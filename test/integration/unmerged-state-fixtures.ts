@@ -12,6 +12,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import * as os from 'node:os';
@@ -33,7 +34,31 @@ export const DATED_ENV = {
 export const PEER_URL = 'https://example.com/peer.git';
 
 export type StateLayout = 'flat' | 'nested';
-export type StateName = 'st' | 'co' | 'cp' | 'rv' | 'mg' | 'rb' | 'stk' | 'sts' | 'stx' | 'am';
+export type StateName =
+  | 'none'
+  | 'st'
+  | 'co'
+  | 'cp'
+  | 'rv'
+  | 'mg'
+  | 'rb'
+  | 'stk'
+  | 'sts'
+  | 'stx'
+  | 'am'
+  | 'seq'
+  | 'rba'
+  | 'mas'
+  | 'cpr'
+  | 'rvr'
+  | 'mgr'
+  | 'rbr'
+  | 'sequenceDone'
+  | 'applyDone'
+  | 'amr'
+  | 'sequenceBare'
+  | 'bis'
+  | 'asr';
 
 export interface StateRoot {
   readonly root: string;
@@ -116,7 +141,10 @@ export const createStateRoot = (slug: string, layout: StateLayout): StateRoot =>
   return { root, peerRoot, peerPath };
 };
 
+const resolveC = (dir: string): void => step(dir, ['checkout', 'HEAD', '--', 'c']);
+
 const STATE_COMMANDS: Readonly<Record<StateName, (dir: string, root: string) => void>> = {
+  none: () => undefined,
   st: (dir) => step(dir, ['stash', 'apply']),
   stk: (dir) => {
     step(dir, ['stash', 'apply']);
@@ -142,7 +170,36 @@ const STATE_COMMANDS: Readonly<Record<StateName, (dir: string, root: string) => 
   rv: (dir) => step(dir, ['revert', '--no-edit', 'HEAD~1']),
   mg: (dir) => step(dir, ['merge', '--no-edit', 'x']),
   rb: (dir) => step(dir, ['checkout', '-q', 'x'], ['rebase', 'main']),
+  seq: (dir) => step(dir, ['cherry-pick', 'x', 'u3']),
+  rba: (dir) => step(dir, ['checkout', '-q', 'x'], ['rebase', '--apply', 'main']),
+  mas: (dir) => {
+    put(dir, 'keep', 'dirty\n');
+    step(dir, ['merge', '--autostash', '--no-edit', 'x']);
+  },
+  cpr: (dir, root) => resolved(dir, root, 'cp'),
+  rvr: (dir, root) => resolved(dir, root, 'rv'),
+  mgr: (dir, root) => resolved(dir, root, 'mg'),
+  rbr: (dir, root) => resolved(dir, root, 'rb'),
+  sequenceDone: (dir, root) => resolved(dir, root, 'seq'),
+  applyDone: (dir, root) => resolved(dir, root, 'rba'),
+  amr: (dir, root) => resolved(dir, root, 'am'),
+  sequenceBare: (dir, root) => {
+    resolved(dir, root, 'seq');
+    step(dir, ['update-ref', '-d', 'CHERRY_PICK_HEAD']);
+    rmSync(path.join(dir, '.git', 'MERGE_MSG'), { force: true });
+  },
+  bis: (dir) => step(dir, ['bisect', 'start']),
+  asr: (dir, root) => {
+    resolved(dir, root, 'mas');
+    for (const name of ['MERGE_HEAD', 'MERGE_MODE', 'MERGE_MSG'])
+      rmSync(path.join(dir, '.git', name), { force: true });
+  },
 };
+
+function resolved(dir: string, root: string, state: StateName): void {
+  STATE_COMMANDS[state](dir, root);
+  resolveC(dir);
+}
 
 const built = new Map<string, string>();
 
@@ -197,6 +254,8 @@ const MARKERS = [
   'SQUASH_MSG',
   'FETCH_HEAD',
   'REBASE_HEAD',
+  'BISECT_LOG',
+  'BISECT_START',
 ] as const;
 const STATE_DIRECTORIES = ['sequencer', 'rebase-merge', 'rebase-apply'] as const;
 
@@ -230,6 +289,7 @@ const bytesOrAbsent = (file: string): string | null =>
 const refsOf = (dir: string) => ({
   head: gitOut(dir, ['rev-parse', 'HEAD']),
   parents: gitOut(dir, ['log', '-1', '--format=%P', 'HEAD']),
+  commit: gitOut(dir, ['cat-file', 'commit', 'HEAD']),
   symbolic: gitOut(dir, ['symbolic-ref', '-q', 'HEAD']),
   refs: gitOut(dir, ['for-each-ref', '--format=%(refname) %(objectname)']),
   stashes: gitOut(dir, ['stash', 'list', '--format=%H %gs']),

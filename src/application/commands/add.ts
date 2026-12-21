@@ -49,7 +49,6 @@ import {
 import { matchesIndexPath, matchesUnmergedIndexPath } from '../../domain/pathspec/matching-path.js';
 import { globSpecialIndex } from '../../domain/pathspec/wildcard.js';
 import { noCommitCheckedOut } from '../../domain/repository/error.js';
-import { CHERRY_PICK, MERGE, REBASE, REVERT } from '../../domain/sequencer/operation-labels.js';
 import type { SparseMatcher } from '../../domain/sparse/index.js';
 import type { Context } from '../../ports/context.js';
 import type { FileStat } from '../../ports/file-system.js';
@@ -80,6 +79,7 @@ import {
   buildCheckinAttributeProvider,
 } from '../primitives/internal/read-gitattributes.js';
 import { assertBigFileThresholdValid } from '../primitives/internal/repo-settings-gate.js';
+import { assertNoRefusingMarker } from '../primitives/internal/repo-state.js';
 import {
   createLeadingPathScanner,
   type LeadingPathScanner,
@@ -111,11 +111,7 @@ import {
   unmatchedPositives,
 } from './internal/pathspec-intake.js';
 import { pruneGitlinkDirectories } from './internal/prune-gitlink-directories.js';
-import {
-  assertNoPendingOperation,
-  assertOperationalRepository,
-  requireWorkTree,
-} from './internal/repo-state.js';
+import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
 import {
   assertNoSymlinkedLeadingPath,
   namesDirectoryOnly,
@@ -263,9 +259,8 @@ const addInScope = async (
 ): Promise<AddResult> => {
   await assertOperationalRepository(ctx);
   requireWorkTree(ctx, 'add');
-  // Allow `add` during a conflicted operation — staging resolved files IS the
-  // path forward for merge / cherry-pick / revert / rebase alike.
-  await assertNoPendingOperation(ctx, { except: [MERGE, CHERRY_PICK, REVERT, REBASE] });
+  // git's add checks no marker: staging resolved files is the way forward of every operation.
+  await assertNoRefusingMarker(ctx, 'add');
   // Build the attribute provider ONCE per add invocation; a runner-less
   // context builds it only when a driver is required.
   const scope = await buildConversionScope(ctx);

@@ -21,7 +21,6 @@ import type { AuthorIdentity, FilePath, ObjectId, RefName } from '../../../domai
 import type { TodoCommand, TodoEntry } from '../../../domain/sequencer/index.js';
 import {
   CHERRY_PICK,
-  MERGE,
   type PendingOperation,
   REVERT,
 } from '../../../domain/sequencer/operation-labels.js';
@@ -36,7 +35,7 @@ import { removeAutoMerge } from '../../primitives/internal/auto-merge-ref.js';
 import { assertDiffConfigValid } from '../../primitives/internal/diff-config-gate.js';
 import { acquireIndexLock, type IndexLock } from '../../primitives/internal/index-lock.js';
 import {
-  assertNoPendingOperation,
+  assertNoRefusingMarker,
   readHeadRaw,
   requireWorkTree,
 } from '../../primitives/internal/repo-state.js';
@@ -143,9 +142,6 @@ export const toConflictList = (
 ): ReadonlyArray<ReplayConflict> =>
   conflicts.map((c) => ({ path: viewOfEscaped(c.path), type: c.type }));
 
-/** git's sequencer reads none of these markers before it picks. */
-const MARKERS_THE_SEQUENCER_IGNORES: ReadonlyArray<PendingOperation> = [MERGE, CHERRY_PICK, REVERT];
-
 /**
  * A fresh run's pre-flight (after the caller's operational-tier check): a work
  * tree, no rebase in progress, every source loadable, an attached HEAD on a born
@@ -157,7 +153,7 @@ export const openReplayRun = async (
   commits: ReadonlyArray<string>,
 ): Promise<{ readonly ourId: ObjectId; readonly revisions: SequencerRevisions }> => {
   requireWorkTree(ctx, command.operation);
-  await assertNoPendingOperation(ctx, { except: MARKERS_THE_SEQUENCER_IGNORES });
+  await assertNoRefusingMarker(ctx, 'replay');
   await assertEverySourceLoadable(ctx);
   const head = await readHeadRaw(ctx);
   if (head.kind !== 'symbolic')

@@ -8,15 +8,18 @@ import {
 } from '../../../../../src/application/primitives/config-read.js';
 import {
   assertEagerConfigValid,
+  assertNoRefusingMarker,
   assertOperationalRepository,
   assertOperationalRepositoryWithCommandKeys,
   assertRepository,
+  type MarkerGuardedCommand,
 } from '../../../../../src/application/primitives/internal/repo-state.js';
 import {
   updateConfigEntries,
   updateCoreConfig,
 } from '../../../../../src/application/primitives/update-config.js';
 import { permissionDenied, TsgitError } from '../../../../../src/domain/error.js';
+import type { PendingOperation } from '../../../../../src/domain/sequencer/operation-labels.js';
 import type { Context } from '../../../../../src/ports/context.js';
 import type { FileStat } from '../../../../../src/ports/file-system.js';
 import { instrumentedContext, withNodeIdentity } from '../fixtures.js';
@@ -71,6 +74,147 @@ const catchAnyError = async (thunk: () => Promise<unknown>): Promise<unknown> =>
   }
   throw new Error('expected thunk to throw');
 };
+
+/** A refusal's data, or 'returned' when the thunk resolved. */
+const catchOutcome = async (thunk: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    await thunk();
+  } catch (err) {
+    if (err instanceof TsgitError) return err.data;
+    throw err;
+  }
+  return 'returned';
+};
+
+const SOME_ID = `${'a'.repeat(40)}\n`;
+
+const MARKER_FILES: Readonly<Record<PendingOperation, ReadonlyArray<string>>> = {
+  merge: ['MERGE_HEAD'],
+  'cherry-pick': ['CHERRY_PICK_HEAD'],
+  revert: ['REVERT_HEAD'],
+  rebase: ['rebase-merge/head-name'],
+  am: ['rebase-apply/applying'],
+};
+
+const REFUSED_BY: Readonly<Record<MarkerGuardedCommand, ReadonlyArray<PendingOperation>>> = {
+  merge: ['merge', 'cherry-pick'],
+  pull: ['merge'],
+  rebase: ['am', 'rebase'],
+  mv: [],
+  'sparse-checkout': [],
+  add: [],
+  replay: ['rebase'],
+};
+
+const plant = async (ctx: Context, operations: ReadonlyArray<PendingOperation>): Promise<void> => {
+  for (const operation of operations)
+    for (const file of MARKER_FILES[operation])
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/${file}`, SOME_ID);
+};
+
+const COMMANDS = Object.keys(REFUSED_BY) as ReadonlyArray<MarkerGuardedCommand>;
+const OPERATIONS = Object.keys(MARKER_FILES) as ReadonlyArray<PendingOperation>;
+const SWEEP = COMMANDS.flatMap((command) =>
+  OPERATIONS.map((operation) => ({
+    command,
+    operation,
+    refused: REFUSED_BY[command].includes(operation),
+  })),
+);
+
+describe('assertNoRefusingMarker', () => {
+  describe.each(SWEEP)('Given $operation left its marker and the command is $command', (row) => {
+    describe('When the command checks its markers', () => {
+      it('Then it refuses exactly where the command checks that marker', async () => {
+        // Arrange
+        const ctx = await seededCtx();
+        await plant(ctx, [row.operation]);
+        const sut = assertNoRefusingMarker;
+
+        // Act
+        const outcome = await catchOutcome(() => sut(ctx, row.command));
+
+        // Assert
+        expect(outcome).toEqual(
+          row.refused ? { code: 'OPERATION_IN_PROGRESS', operation: row.operation } : 'returned',
+        );
+      });
+    });
+  });
+
+  describe('Given MERGE_HEAD and CHERRY_PICK_HEAD both exist', () => {
+    describe('When merge checks its markers', () => {
+      it('Then it names the merge', async () => {
+        // Arrange
+        const ctx = await seededCtx();
+        await plant(ctx, ['merge', 'cherry-pick']);
+        const sut = assertNoRefusingMarker;
+
+        // Act
+        const outcome = await catchOutcome(() => sut(ctx, 'merge'));
+
+        // Assert
+        expect(outcome).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'merge' });
+      });
+    });
+  });
+
+  describe('Given an am and a rebase-merge directory both exist', () => {
+    describe('When rebase checks its markers', () => {
+      it('Then it names the am', async () => {
+        // Arrange
+        const ctx = await seededCtx();
+        await plant(ctx, ['am', 'rebase']);
+        const sut = assertNoRefusingMarker;
+
+        // Act
+        const outcome = await catchOutcome(() => sut(ctx, 'rebase'));
+
+        // Assert
+        expect(outcome).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'am' });
+      });
+    });
+  });
+
+  describe.each(COMMANDS)('Given no marker exists and the command is %s', (command) => {
+    describe('When the command checks its markers', () => {
+      it('Then it returns', async () => {
+        // Arrange
+        const ctx = await seededCtx();
+        const sut = assertNoRefusingMarker;
+
+        // Act
+        const outcome = await catchOutcome(() => sut(ctx, command));
+
+        // Assert
+        expect(outcome).toBe('returned');
+      });
+    });
+  });
+
+  describe.each(COMMANDS.filter((command) => REFUSED_BY[command].length === 0))(
+    'Given a file system whose reads fail and the command is %s',
+    (command) => {
+      describe('When the command checks its markers', () => {
+        it('Then it reads no marker and returns', async () => {
+          // Arrange
+          const base = await seededCtx();
+          const failing: Context = {
+            ...base,
+            fs: { ...base.fs, exists: () => Promise.reject(new Error('read a marker')) },
+          };
+          const sut = assertNoRefusingMarker;
+
+          // Act
+          const outcome = await catchOutcome(() => sut(failing, command));
+
+          // Assert
+          expect(outcome).toBe('returned');
+        });
+      });
+    },
+  );
+});
 
 describe('primitives/internal/repo-state', () => {
   beforeEach(() => {
