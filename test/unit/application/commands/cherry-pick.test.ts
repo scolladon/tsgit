@@ -1102,6 +1102,22 @@ describe('cherryPickRun', () => {
         );
       });
     });
+
+    describe('When a clean no-commit pick runs', () => {
+      it('Then MERGE_MSG ends with the footer and one newline', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        const sut = cherryPickRun;
+
+        // Act
+        await sut(ctx, { commits: ['feature'], noCommit: true, recordOrigin: true });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(
+          `add feat\n\nbody line\n\n(cherry picked from commit ${feature})\n`,
+        );
+      });
+    });
   });
 
   describe('Given two clean picks given as separate arguments', () => {
@@ -1349,6 +1365,28 @@ describe('cherryPickRun', () => {
     });
   });
 
+  describe('Given a clean two-commit no-commit run', () => {
+    describe('When it returns', () => {
+      it('Then MERGE_MSG holds the last message and no sequencer is written', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        await checkout(ctx, { rev: 'feature' });
+        await ctx.fs.writeUtf8(work(ctx, 'feat2.txt'), 'feat2\n');
+        await add(ctx, ['feat2.txt']);
+        const second = await commit(ctx, { message: 'add feat2', author: FEAT_AUTHOR });
+        await checkout(ctx, { rev: 'main' });
+        const sut = cherryPickRun;
+
+        // Act
+        await sut(ctx, { commits: [feature, second.id], noCommit: true });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe('add feat2\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+
   describe('Given --no-commit and a conflicting pick', () => {
     describe('When run', () => {
       it('Then reports the conflict but persists no resume state', async () => {
@@ -1412,6 +1450,19 @@ describe('cherryPickRun', () => {
         const main = await resolveRef(ctx, 'refs/heads/main' as RefName);
         expect(await readSequencerHead(ctx)).toBe(main);
         expect(await readAbortSafety(ctx)).toBe(main);
+      });
+
+      it("Then MERGE_MSG holds the stopped commit's message and the # Conflicts: block", async () => {
+        // Arrange
+        const sut = stoppedAtSecond;
+
+        // Act
+        const { ctx } = await sut();
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(
+          'c2 change s\n\n# Conflicts:\n#\ts.txt\n',
+        );
       });
     });
 

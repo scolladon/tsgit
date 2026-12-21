@@ -819,6 +819,13 @@ const LEFTOVER_COMMANDS: ReadonlyArray<LeftoverCommand> = [
     committed: 'reverted',
     refusedByTodo: false,
   },
+  {
+    name: 'a no-commit pick',
+    git: ['cherry-pick', '-n', 'u3'],
+    run: pickU3NoCommit,
+    committed: 'no-commit',
+    refusedByTodo: false,
+  },
 ];
 
 const LEFTOVER_STATES: ReadonlyArray<readonly [string, StateName, boolean]> = [

@@ -865,6 +865,106 @@ describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, 
         await repo.revert.abort();
       },
     },
+    {
+      label: 'rv1',
+      title: 'a clean no-commit revert',
+      git: [['revert', '-n', 'HEAD']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD'], noCommit: true });
+      },
+    },
+    {
+      label: 'rv1-commit',
+      title: 'a clean no-commit revert, then a commit that takes the draft',
+      git: [['revert', '-n', 'HEAD'], ['commit']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD'], noCommit: true });
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'rv1-continue',
+      title: 'a clean no-commit revert, then --continue',
+      git: [
+        ['revert', '-n', 'HEAD'],
+        ['revert', '--continue'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD'], noCommit: true });
+        const resumed = await repo.revert.continue();
+        expect(resumed.kind).toBe('reverted');
+      },
+    },
+    {
+      label: 'rv1-abort',
+      title: 'a clean no-commit revert, then --abort',
+      git: [
+        ['revert', '-n', 'HEAD'],
+        ['revert', '--abort'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD'], noCommit: true });
+        await repo.revert.abort();
+      },
+    },
+    {
+      label: 'rv1-skip',
+      title: 'a clean no-commit revert, then --skip',
+      git: [
+        ['revert', '-n', 'HEAD'],
+        ['revert', '--skip'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD'], noCommit: true });
+        const skipped = await repo.revert.skip();
+        expect(skipped).toMatchObject({ kind: 'reverted', commits: [] });
+      },
+    },
+    {
+      label: 'rvX',
+      title: 'a conflicted no-commit revert',
+      git: [['revert', '-n', 'HEAD~1']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~1'], noCommit: true });
+      },
+    },
+    {
+      label: 'rvX-commit',
+      title: 'a conflicted no-commit revert, resolved, then a commit that takes the draft',
+      git: [['revert', '-n', 'HEAD~1'], ['add', 'c'], ['commit']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~1'], noCommit: true });
+        await repo.add(['c']);
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'rvX-abort',
+      title: 'a conflicted no-commit revert, then --abort',
+      git: [
+        ['revert', '-n', 'HEAD~1'],
+        ['revert', '--abort'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~1'], noCommit: true });
+        await repo.revert.abort();
+      },
+    },
+    {
+      label: 'rvX-continue',
+      title: 'a conflicted no-commit revert, resolved, then --continue',
+      git: [
+        ['revert', '-n', 'HEAD~1'],
+        ['add', 'c'],
+        ['revert', '--continue'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~1'], noCommit: true });
+        await repo.add(['c']);
+        const resumed = await repo.revert.continue();
+        expect(resumed.kind).toBe('reverted');
+      },
+    },
   ].flatMap((row) => [[row.label, row.title, row] as const]);
 
   describe.each(ROWS)('Given %s, %s', (_label, _title, row) => {

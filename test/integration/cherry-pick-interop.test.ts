@@ -960,6 +960,26 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick interop — a later pick that fails
 
 // ── the no-commit state, against a twin seed ────────────────────────────────
 
+const FOLLOWERS = [
+  { name: 'continue', run: (ns: Repository['cherryPick']) => ns.continue() },
+  { name: 'abort', run: (ns: Repository['cherryPick']) => ns.abort() },
+  { name: 'skip', run: (ns: Repository['cherryPick']) => ns.skip() },
+] as const;
+
+const expectNoOperation = async (run: () => Promise<unknown>): Promise<void> => {
+  try {
+    await run();
+    expect.unreachable('git refuses: no cherry-pick or revert in progress');
+  } catch (error) {
+    expect(error).toBeInstanceOf(TsgitError);
+    if (error instanceof TsgitError)
+      expect(error.data).toMatchObject({
+        code: 'NO_OPERATION_IN_PROGRESS',
+        operation: 'cherry-pick',
+      });
+  }
+};
+
 describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, () => {
   let root: string;
   let seed: string;
@@ -1041,6 +1061,76 @@ describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, 
         expect(skipped.kind).toBe('no-commit');
       },
     },
+    {
+      label: 'cp1',
+      title: 'a clean no-commit pick',
+      git: [['cherry-pick', '-n', 'u3']],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3'], noCommit: true });
+      },
+    },
+    {
+      label: 'cp1x',
+      title: 'a clean no-commit pick that records its origin',
+      git: [['cherry-pick', '-n', '-x', 'u3']],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3'], noCommit: true, recordOrigin: true });
+      },
+    },
+    ...FOLLOWERS.map((follower) => ({
+      label: `cp1-${follower.name}`,
+      title: `a clean no-commit pick, then --${follower.name}`,
+      git: [
+        ['cherry-pick', '-n', 'u3'],
+        ['cherry-pick', `--${follower.name}`],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3'], noCommit: true });
+        await expectNoOperation(() => follower.run(repo.cherryPick));
+      },
+    })),
+    {
+      label: 'cpN',
+      title: 'a clean no-commit sequence',
+      git: [['cherry-pick', '-n', 'u3', 'u4']],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3', 'u4'], noCommit: true });
+      },
+    },
+    ...FOLLOWERS.filter((follower) => follower.name !== 'skip').map((follower) => ({
+      label: `cpN-${follower.name}`,
+      title: `a clean no-commit sequence, then --${follower.name}`,
+      git: [
+        ['cherry-pick', '-n', 'u3', 'u4'],
+        ['cherry-pick', `--${follower.name}`],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3', 'u4'], noCommit: true });
+        await expectNoOperation(() => follower.run(repo.cherryPick));
+      },
+    })),
+    {
+      label: 'cpX',
+      title: 'a conflicted no-commit pick',
+      git: [['cherry-pick', '-n', 'x']],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['x'], noCommit: true });
+      },
+    },
+    ...FOLLOWERS.map((follower) => ({
+      label: `cpX-${follower.name}`,
+      title: `a conflicted no-commit pick, resolved, then --${follower.name}`,
+      git: [
+        ['cherry-pick', '-n', 'x'],
+        ...(follower.name === 'continue' ? [['add', 'c']] : []),
+        ['cherry-pick', `--${follower.name}`],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['x'], noCommit: true });
+        if (follower.name === 'continue') await repo.add(['c']);
+        await expectNoOperation(() => follower.run(repo.cherryPick));
+      },
+    })),
   ].flatMap((row) => [[row.label, row.title, row] as const]);
 
   describe.each(ROWS)('Given %s, %s', (_label, _title, row) => {

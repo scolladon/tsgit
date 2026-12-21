@@ -319,11 +319,11 @@ const readReplayed = async (
 };
 
 /**
- * `-n` / `--no-commit`: apply each replay to the index + working tree,
- * accumulating across the list, without creating any commit. A conflict in a
- * multi-pick run keeps the sequencer from the stopped commit on, to resume from.
+ * One no-commit pass over `todo`: the replays accumulate in the index and work tree without a
+ * commit. Like git, the last replay leaves its message (and a revert its stop marker); a conflict
+ * leaves the stopped replay's, and keeps the sequencer from there on to resume from.
  */
-export const runNoCommitReplay = async (
+const applyNoCommit = async (
   ctx: Context,
   command: ReplayCommand,
   todo: ReadonlyArray<ObjectId>,
@@ -332,17 +332,36 @@ export const runNoCommitReplay = async (
   const lock = await acquireIndexLock(ctx);
   try {
     const replayed = await accumulateReplays(ctx, lock, command, todo);
-    if (replayed.kind === 'conflict') {
-      const remaining = todo.slice(replayed.at);
-      await stopSequence(ctx, command, { ...resume, remaining }, resume.opts);
-      return noCommitConflict(replayed, todo.length);
-    }
+    if (replayed.kind === 'conflict')
+      return await stopNoCommit(ctx, command, todo, resume, replayed);
     await lock.commit(replayed.index.entries, 'replace');
+    if (replayed.last !== undefined)
+      await command.writeNoCommitMarkers(ctx, replayed.last, undefined, resume.opts);
     return { kind: 'no-commit', sources: todo };
   } finally {
     await lock.release();
   }
 };
+
+const stopNoCommit = async (
+  ctx: Context,
+  command: ReplayCommand,
+  todo: ReadonlyArray<ObjectId>,
+  resume: NoCommitResume,
+  stopped: Extract<AccumulatedReplays, { readonly kind: 'conflict' }>,
+): Promise<NoCommitResult> => {
+  await command.writeNoCommitMarkers(ctx, stopped.replayed, stopped.conflicts, resume.opts);
+  await stopSequence(ctx, command, { ...resume, remaining: todo.slice(stopped.at) }, resume.opts);
+  return noCommitConflict(stopped, todo.length);
+};
+
+/** `-n` / `--no-commit`: a fresh run's pass, leaving the state a no-commit run leaves. */
+export const runNoCommitReplay = (
+  ctx: Context,
+  command: ReplayCommand,
+  todo: ReadonlyArray<ObjectId>,
+  resume: NoCommitResume,
+): Promise<NoCommitResult> => applyNoCommit(ctx, command, todo, resume);
 
 /** The sequence a resumed `--no-commit` run belongs to, for the stop it may leave behind. */
 export interface NoCommitResume {
@@ -352,10 +371,8 @@ export interface NoCommitResume {
 }
 
 /**
- * `--continue` / `--skip` of a `--no-commit` sequence: the remaining replays
- * accumulate in the index and work tree without a commit. Like git, the last
- * replay leaves its message (and a revert its marker) and ends the sequencer;
- * a conflict leaves them too, and keeps the sequencer to resume from.
+ * `--continue` / `--skip` of a `--no-commit` sequence: the same pass over what remains; once it
+ * runs to the end the sequencer is done.
  */
 export const resumeNoCommitReplay = async (
   ctx: Context,
@@ -363,23 +380,9 @@ export const resumeNoCommitReplay = async (
   rest: ReadonlyArray<ObjectId>,
   resume: NoCommitResume,
 ): Promise<NoCommitResult> => {
-  const lock = await acquireIndexLock(ctx);
-  try {
-    const replayed = await accumulateReplays(ctx, lock, command, rest);
-    if (replayed.kind === 'conflict') {
-      await command.writeNoCommitMarkers(ctx, replayed.replayed, replayed.conflicts, resume.opts);
-      const remaining = rest.slice(replayed.at);
-      await stopSequence(ctx, command, { ...resume, remaining }, resume.opts);
-      return noCommitConflict(replayed, rest.length);
-    }
-    await lock.commit(replayed.index.entries, 'replace');
-    if (replayed.last !== undefined)
-      await command.writeNoCommitMarkers(ctx, replayed.last, undefined, resume.opts);
-    await clearSequencer(ctx);
-    return { kind: 'no-commit', sources: rest };
-  } finally {
-    await lock.release();
-  }
+  const result = await applyNoCommit(ctx, command, rest, resume);
+  if (result.kind === 'no-commit') await clearSequencer(ctx);
+  return result;
 };
 
 type AccumulatedReplays =

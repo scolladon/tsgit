@@ -1283,7 +1283,9 @@ describe('revert no-commit (-n)', () => {
         expect(await ctx.fs.exists(work(ctx, 'f2.txt'))).toBe(true);
         // HEAD is unmoved and no new commit was created.
         expect(await resolveRef(ctx, 'refs/heads/main' as RefName)).toBe(headBefore);
-        expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
+        expect((await ctx.fs.readUtf8(`${gitDir(ctx)}/REVERT_HEAD`)).trim()).toBe(
+          result.sources.at(-1),
+        );
         expect(await exists(ctx, 'sequencer')).toBe(false);
       });
     });
@@ -1304,13 +1306,39 @@ describe('revert no-commit (-n)', () => {
         expect(result.kind).toBe('no-commit');
         const index = await readIndex(ctx);
         expect(index.entries.map((e) => e.path)).toEqual(['f.txt', 'other.txt']);
+        expect((await ctx.fs.readUtf8(`${gitDir(ctx)}/REVERT_HEAD`)).trim()).toBe(c2);
+        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/MERGE_MSG`)).toBe(
+          `Revert "c2 mid"\n\nThis reverts commit ${c2}.\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given a clean no-commit revert', () => {
+    describe('When it returns', () => {
+      it('Then REVERT_HEAD names the reverted commit, and revertContinue commits the draft', async () => {
+        // Arrange
+        const { ctx, c2 } = await seedLinear();
+        await revertRun(ctx, { commits: [c2], noCommit: true });
+        const sut = revertContinue;
+
+        // Act
+        const marker = (await ctx.fs.readUtf8(`${gitDir(ctx)}/REVERT_HEAD`)).trim();
+        const result = await sut(ctx);
+
+        // Assert
+        expect(marker).toBe(c2);
+        expect(result.kind).toBe('reverted');
+        if (result.kind !== 'reverted') throw new Error('expected reverted');
+        expect(result.commits.map((c) => c.source)).toEqual([c2]);
+        expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
       });
     });
   });
 
   describe('Given a conflicting revert with --no-commit', () => {
     describe('When run', () => {
-      it('Then returns a conflict and persists no resume state', async () => {
+      it('Then returns a conflict, with REVERT_HEAD and the draft with its # Conflicts: block', async () => {
         // Arrange — c3 makes reverting c2 conflict.
         const { ctx, c2 } = await seedLinear();
         await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'a\nB3\nc\n');
@@ -1322,8 +1350,10 @@ describe('revert no-commit (-n)', () => {
 
         // Assert
         expect(result.kind).toBe('conflict');
-        expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
-        expect(await exists(ctx, 'MERGE_MSG')).toBe(false);
+        expect((await ctx.fs.readUtf8(`${gitDir(ctx)}/REVERT_HEAD`)).trim()).toBe(c2);
+        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/MERGE_MSG`)).toBe(
+          `Revert "c2 mid"\n\nThis reverts commit ${c2}.\n\n# Conflicts:\n#\tf.txt\n`,
+        );
         expect(await exists(ctx, 'sequencer')).toBe(false);
       });
     });
