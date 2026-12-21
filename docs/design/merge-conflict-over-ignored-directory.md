@@ -3609,7 +3609,7 @@ const untrackedDirectories = await cleanSparseDirectories(ctx, workdir, committe
   runs it after `write_locked_index`. It returns `[]` when `inConeDirectory` is absent (non-cone,
   `disable`, a degraded cone file) or when an entry is unmerged. For each stage-0 entry it takes the
   highest leading directory outside the cone; a directory qualifies when every entry under it
-  carries the bit. For each qualifying directory that `lstat` finds a directory, in path order: a
+  carries the bit. For each qualifying directory that `lstat` finds a directory, in git's index order of `<dir>/` (raw bytes, so `a-b` before `a`): a
   depth-first walk (`ctx.fs.readdir`) skips tracked paths and ignored paths
   (`createIgnoreSession(ctx)`, `primitives/internal/ignore-evaluator.ts:120`), and stops at the first
   untracked file, symlink, or directory holding a `.git`; found, the directory is kept and listed;
