@@ -15,6 +15,7 @@ import { chmodSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'no
 import { cp, readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { MergeRunInput } from '../../src/application/commands/index.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import type { AuthorIdentity } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
@@ -26,6 +27,8 @@ import {
   runGitEnv,
   tryRunGitWithExit,
 } from './interop-helpers.js';
+import { mergeFileLabelsOf, withMergeFileLabelsNamed } from './merge-file-labels.js';
+import { stopState } from './rename-twin-fixtures.js';
 
 const IDENTITY: AuthorIdentity = {
   name: 'Ada',
@@ -429,3 +432,251 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — several heads', () => {
     });
   });
 });
+
+type Shape = 'content' | 'two-files' | 'binary' | 'rename' | 'moddel';
+type Style = 'merge' | 'diff3' | 'zdiff3';
+
+interface LabelRow {
+  readonly title: string;
+  readonly shape: Shape;
+  readonly style: Style;
+  readonly gitArgs: ReadonlyArray<string>;
+  readonly run: Pick<MergeRunInput, 'rev' | 'strategy'>;
+  readonly exitCode: number;
+  readonly verdict: Readonly<Record<string, unknown>>;
+  /** Labels each conflicted file holds, by file; `undefined` for a row that compares the files raw. */
+  readonly labelled: Readonly<Record<string, number>> | undefined;
+}
+
+const OCTOPUS_RUN = { rev: ['u2', 'u'] };
+const OCTOPUS_ARGS = ['merge', '--no-edit', 'u2', 'u'];
+const RESOLVE_RUN = { rev: 'u', strategy: 'resolve' };
+const RESOLVE_ARGS = ['merge', '--no-edit', '-s', 'resolve', 'u'];
+const CONTENT_VERDICT = { kind: 'conflict', conflicts: [{ path: 'c', type: 'content' }] };
+
+const labelRow = (
+  title: string,
+  shape: Shape,
+  style: Style,
+  via: 'octopus' | 'resolve',
+  labelled: number,
+): LabelRow => ({
+  title,
+  shape,
+  style,
+  gitArgs: via === 'octopus' ? OCTOPUS_ARGS : RESOLVE_ARGS,
+  run: via === 'octopus' ? OCTOPUS_RUN : RESOLVE_RUN,
+  exitCode: 1,
+  verdict: CONTENT_VERDICT,
+  labelled: shape === 'two-files' ? { c: labelled, m: labelled } : { c: labelled },
+});
+
+const plainRow = (
+  title: string,
+  shape: Shape,
+  gitArgs: ReadonlyArray<string>,
+  run: LabelRow['run'],
+  exitCode: number,
+  verdict: Readonly<Record<string, unknown>>,
+  labelled: LabelRow['labelled'],
+): LabelRow => ({ title, shape, style: 'merge', gitArgs, run, exitCode, verdict, labelled });
+
+const LABEL_ROWS: ReadonlyArray<LabelRow> = [
+  labelRow('content, merge', 'content', 'merge', 'octopus', 2),
+  labelRow('content, diff3', 'content', 'diff3', 'octopus', 3),
+  labelRow('content, zdiff3', 'content', 'zdiff3', 'octopus', 3),
+  {
+    ...labelRow('two files, merge', 'two-files', 'merge', 'octopus', 2),
+    verdict: {
+      kind: 'conflict',
+      conflicts: [
+        { path: 'c', type: 'content' },
+        { path: 'm', type: 'content' },
+      ],
+    },
+  },
+  labelRow('resolve, merge', 'content', 'merge', 'resolve', 2),
+  labelRow('resolve, diff3', 'content', 'diff3', 'resolve', 3),
+  plainRow(
+    'binary',
+    'binary',
+    OCTOPUS_ARGS,
+    OCTOPUS_RUN,
+    1,
+    { kind: 'conflict', conflicts: [{ path: 'bin', type: 'content' }] },
+    {},
+  ),
+  plainRow(
+    'rename against a change',
+    'rename',
+    OCTOPUS_ARGS,
+    OCTOPUS_RUN,
+    1,
+    { kind: 'conflict', conflicts: [{ path: 'c', type: 'modify-delete' }] },
+    {},
+  ),
+  plainRow(
+    'modify and delete',
+    'moddel',
+    OCTOPUS_ARGS,
+    OCTOPUS_RUN,
+    1,
+    { kind: 'conflict', conflicts: [{ path: 'c', type: 'modify-delete' }] },
+    {},
+  ),
+  plainRow(
+    'a conflict before the last head',
+    'content',
+    ['merge', '--no-edit', 'u2', 'u3', 'u'],
+    { rev: ['u2', 'u3', 'u'] },
+    2,
+    { code: 'OCTOPUS_MERGE_FAILED', head: 'u3', reason: 'conflict-before-last-head' },
+    {},
+  ),
+  plainRow(
+    'the octopus strategy over one head',
+    'content',
+    ['merge', '--no-edit', '-s', 'octopus', 'u'],
+    { rev: 'u', strategy: 'octopus' },
+    2,
+    { code: 'MERGE_STRATEGY_FAILED', strategy: 'octopus' },
+    {},
+  ),
+  plainRow(
+    'a two-head merge',
+    'content',
+    ['merge', '--no-edit', 'u'],
+    { rev: 'u' },
+    1,
+    CONTENT_VERDICT,
+    undefined,
+  ),
+];
+
+const BASE_FILES: Readonly<Record<string, string>> = {
+  c: 'c1\nc2\nc3\n',
+  m: '1\n2\n3\n',
+  keep: 'keep\n',
+  bin: 'b\0x\n',
+};
+
+const writeFiles = (dir: string, files: Readonly<Record<string, string>>): void => {
+  for (const [name, content] of Object.entries(files)) writeFileSync(path.join(dir, name), content);
+};
+
+const commitAll = (dir: string, name: string): void => {
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', name);
+};
+
+const THEIR_CHANGE: Readonly<Record<Shape, (dir: string) => void>> = {
+  content: (dir) => writeFiles(dir, { c: 'c1\ntheirs\nc3\n' }),
+  'two-files': (dir) => writeFiles(dir, { c: 'c1\ntheirs\nc3\n', m: 'T\n2\n3\n' }),
+  binary: (dir) => writeFiles(dir, { bin: 'b\0theirs\n' }),
+  rename: (dir) => {
+    git(dir, 'mv', 'c', 'c2');
+    writeFiles(dir, { c2: 'c1\nc2\nc3\ntheirs-added\n' });
+  },
+  moddel: (dir) => {
+    git(dir, 'rm', '-q', 'c');
+  },
+};
+
+const OUR_CHANGE: Readonly<Record<Shape, Readonly<Record<string, string>>>> = {
+  content: { c: 'c1\nours\nc3\n' },
+  'two-files': { c: 'c1\nours\nc3\n', m: 'O\n2\n3\n' },
+  binary: { bin: 'b\0ours\n' },
+  rename: { c: 'c1\nours\nc3\n' },
+  moddel: { c: 'c1\nours\nc3\n' },
+};
+
+/** base; u2, u and u3 off it; main off it too, left checked out. */
+const seedLabelHistory = (dir: string, shape: Shape, style: Style): void => {
+  runGit(['init', '-q', '-b', 'main', dir]);
+  writeFiles(dir, BASE_FILES);
+  commitAll(dir, 'base');
+  const branchOff = (name: string, change: () => void): void => {
+    git(dir, 'checkout', '-q', '-b', name, 'main');
+    change();
+    commitAll(dir, name);
+    git(dir, 'checkout', '-q', 'main');
+  };
+  branchOff('u2', () => writeFiles(dir, { o2: 'o2\n' }));
+  branchOff('u', () => THEIR_CHANGE[shape](dir));
+  branchOff('u3', () => writeFiles(dir, { c: 'c1\nc2\nc3-u3\n' }));
+  writeFiles(dir, OUR_CHANGE[shape]);
+  commitAll(dir, 'main');
+  if (style !== 'merge') git(dir, 'config', 'merge.conflictStyle', style);
+};
+
+const distinctCounts = (labels: Readonly<Record<string, ReadonlyArray<string>>>) =>
+  Object.fromEntries(Object.entries(labels).map(([name, list]) => [name, list.length]));
+
+const observed = (dir: string) => {
+  const { files, ...rest } = stopState(dir);
+  const named = withMergeFileLabelsNamed(files);
+  return {
+    ...rest,
+    files: named.files,
+    labels: named.labels,
+    flagged: git(dir, 'ls-files', '-s', '-v'),
+  };
+};
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'merge interop — git-merge-one-file labels',
+  { timeout: 60_000 },
+  () => {
+    const pairs: PeerPair[] = [];
+
+    afterEach(async () => {
+      await Promise.all(pairs.splice(0).map((p) => p.dispose()));
+    });
+
+    const tsgitRuns = async (dir: string, row: LabelRow): Promise<unknown> => {
+      const repo = await openRepository({ cwd: dir });
+      try {
+        return await repo.merge.run({ ...row.run, author: IDENTITY, committer: IDENTITY });
+      } catch (error) {
+        return (error as TsgitError).data;
+      } finally {
+        await repo.dispose();
+      }
+    };
+
+    describe.each(LABEL_ROWS)('Given $title', (row) => {
+      describe('When both tools merge it', () => {
+        it('Then every file, index line and state file agrees, and the labels have git shape', async () => {
+          // Arrange
+          const pair = await makePeerPair('merge-file-labels');
+          pairs.push(pair);
+          seedLabelHistory(pair.peer, row.shape, row.style);
+          await cp(pair.peer, pair.ours, { recursive: true });
+          const sut = tsgitRuns;
+
+          // Act
+          const gitRun = tryRunGitWithExit(['-C', pair.peer, ...row.gitArgs], { env: COMMIT_ENV });
+          const result = await sut(pair.ours, row);
+
+          // Assert
+          expect(gitRun.exitCode).toBe(row.exitCode);
+          expect(result).toMatchObject(row.verdict);
+          if (row.labelled === undefined) {
+            expect(mergeFileLabelsOf(stopState(pair.ours).files)).toEqual([]);
+            expect(mergeFileLabelsOf(stopState(pair.peer).files)).toEqual([]);
+            expect(stopState(pair.ours)).toEqual(stopState(pair.peer));
+            return;
+          }
+          const { labels: oursLabels, ...oursRest } = observed(pair.ours);
+          const { labels: peerLabels, ...peerRest } = observed(pair.peer);
+          expect(oursRest).toEqual(peerRest);
+          expect(distinctCounts(oursLabels)).toEqual(row.labelled);
+          expect(distinctCounts(peerLabels)).toEqual(row.labelled);
+          for (const list of [...Object.values(oursLabels), ...Object.values(peerLabels)]) {
+            expect(new Set(list).size).toBe(list.length);
+          }
+        });
+      });
+    });
+  },
+);

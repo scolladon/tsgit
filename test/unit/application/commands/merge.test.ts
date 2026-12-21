@@ -6108,6 +6108,16 @@ describe('merge — several heads (octopus)', () => {
     });
   });
 
+  const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  /** Math.random values that draw each character of `names`, in order. */
+  const drawsOf = (...names: ReadonlyArray<string>): number[] =>
+    names.flatMap((name) => [...name].map((ch) => (ALPHABET.indexOf(ch) + 0.5) / ALPHABET.length));
+  const scriptDraws = (...names: ReadonlyArray<string>): void => {
+    const draws = drawsOf(...names);
+    vi.spyOn(Math, 'random').mockImplementation(() => draws.shift() ?? 0);
+  };
+  const LABELLED_M = '<<<<<<< .merge_file_AAAAAA\nm2\n=======\nc1\n>>>>>>> .merge_file_BBBBBB\n';
+
   /** c1 rewrites `m` one way; main then rewrites it another. */
   const seedConflicting = async (): Promise<Context> => {
     const ctx = await seedOctopus();
@@ -6251,6 +6261,7 @@ describe('merge — several heads (octopus)', () => {
 
       it('Then the working tree holds the merged files and m with conflict markers', async () => {
         // Arrange
+        scriptDraws('AAAAAA', 'BBBBBB', 'CCCCCC');
         const ctx = await seedConflicting();
         const sut = mergeRun;
 
@@ -6261,7 +6272,25 @@ describe('merge — several heads (octopus)', () => {
         const read = (name: string) => ctx.fs.readUtf8(`${ctx.layout.workDir}/${name}`);
         expect(await read('b1')).toBe('b1\n');
         expect(await read('b2')).toBe('b2\n');
-        expect(await read('m')).toBe('<<<<<<< HEAD\nm2\n=======\nc1\n>>>>>>> c1\n');
+        expect(await read('m')).toBe(LABELLED_M);
+      });
+    });
+  });
+
+  describe('Given c1 conflicting with main', () => {
+    describe('When merge runs with the resolve strategy', () => {
+      it('Then m carries the scripted temporary-file labels', async () => {
+        // Arrange
+        scriptDraws('AAAAAA', 'BBBBBB', 'CCCCCC');
+        const ctx = await seedConflicting();
+        const sut = mergeRun;
+
+        // Act
+        await sut(ctx, { rev: 'c1', strategy: 'resolve', author: t, committer: t });
+
+        // Assert
+        const read = (name: string) => ctx.fs.readUtf8(`${ctx.layout.workDir}/${name}`);
+        expect(await read('m')).toBe(LABELLED_M);
       });
     });
   });

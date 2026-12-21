@@ -38,7 +38,8 @@ import {
 } from '../../src/application/commands/rebase.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
-import { MARKING_DRIVER } from './merge-twin-fixtures.js';
+import { withMergeFileLabelsNamed } from './merge-file-labels.js';
+import { MARKING_DRIVER, twinState } from './merge-twin-fixtures.js';
 import {
   indexState,
   listing,
@@ -1003,6 +1004,33 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
         expect(readGit(dirs.ours, 'MERGE_HEAD')).toBe(readGit(dirs.theirs, 'MERGE_HEAD'));
         expect(readGit(dirs.ours, 'MERGE_MODE')).toBe('no-ff');
         expect(readGit(dirs.ours, 'AUTO_MERGE')).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given an octopus merge whose last head conflicts on f when recreated', () => {
+    describe('When both tools rebase it with merges', () => {
+      it("Then f carries git's temporary-file labels and every file matches", async () => {
+        // Arrange
+        const dirs = setUp('octopus-labels', octopusLastHeadConflict);
+        const sut = rebaseBoth;
+
+        // Act
+        const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        if (result.kind !== 'conflict') throw new Error(`expected conflict, got ${result.kind}`);
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(git(dirs.ours, 'ls-files', '-s', '-v')).toEqual(
+          git(dirs.theirs, 'ls-files', '-s', '-v'),
+        );
+        const ours = withMergeFileLabelsNamed(twinState(dirs.ours).files);
+        const theirs = withMergeFileLabelsNamed(twinState(dirs.theirs).files);
+        expect(ours.files).toEqual(theirs.files);
+        for (const labelled of [ours.labels.f, theirs.labels.f]) {
+          expect(labelled).toHaveLength(2);
+          expect(new Set(labelled).size).toBe(2);
+        }
       });
     });
   });

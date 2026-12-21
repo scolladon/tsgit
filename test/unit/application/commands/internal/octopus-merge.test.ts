@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { init } from '../../../../../src/application/commands/init.js';
 import { octopusMerge } from '../../../../../src/application/commands/internal/octopus-merge.js';
+import { invalidateConfigCache } from '../../../../../src/application/primitives/config-read.js';
 import { flattenTree } from '../../../../../src/application/primitives/flatten-tree.js';
 import { hasObject } from '../../../../../src/application/primitives/has-object.js';
 import { hashBlob } from '../../../../../src/application/primitives/hash-blob.js';
@@ -71,6 +72,7 @@ describe('octopusMerge', () => {
     describe('When merged', () => {
       it('Then the path conflicts as add-add with both additions marked', async () => {
         // Arrange
+        scriptDraws('AAAAAA', 'BBBBBB', 'CCCCCC');
         const { ctx, head, remotes } = await setup({ x: ['ours\n'] }, { x: ['theirs\n'] });
         const sut = octopusMerge;
 
@@ -82,7 +84,7 @@ describe('octopusMerge', () => {
         expect(conflict?.type).toBe('add-add');
         expect(conflict?.baseId).toBeUndefined();
         expect(new TextDecoder().decode(conflict?.conflictContent)).toBe(
-          '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> r2\n',
+          '<<<<<<< .merge_file_AAAAAA\nours\n=======\ntheirs\n>>>>>>> .merge_file_BBBBBB\n',
         );
       });
     });
@@ -399,6 +401,157 @@ describe('octopusMerge over non-UTF-8 paths', () => {
         // Assert
         const paths = result.kind === 'conflict' ? result.conflicts.map((c) => c.path) : [];
         expect(paths).toEqual(['\uFF5E', decodeEscapingInvalid(FF)]);
+      });
+    });
+  });
+});
+
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+/** Math.random values that draw each character of `names`, in order. */
+const drawsOf = (...names: ReadonlyArray<string>): number[] =>
+  names.flatMap((name) => [...name].map((ch) => (ALPHABET.indexOf(ch) + 0.5) / ALPHABET.length));
+const scriptDraws = (...names: ReadonlyArray<string>): void => {
+  const draws = drawsOf(...names);
+  vi.spyOn(Math, 'random').mockImplementation(() => draws.shift() ?? 0);
+};
+
+const useDiff3 = async (ctx: Context): Promise<void> => {
+  const config = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+  await ctx.fs.writeUtf8(
+    `${ctx.layout.gitDir}/config`,
+    `${config}[merge]\n\tconflictStyle = diff3\n`,
+  );
+  invalidateConfigCache(ctx);
+};
+
+const BASE_F: Files = { f: ['1\n2\n3\n'] };
+const OURS_F: Files = { f: ['1\nours\n3\n'] };
+const THEIRS_F: Files = { f: ['1\ntheirs\n3\n'] };
+
+const contentOf = (result: Awaited<ReturnType<typeof octopusMerge>>, path = 'f'): string => {
+  const conflict =
+    result.kind === 'conflict' ? result.conflicts.find((c) => c.path === path) : undefined;
+  return new TextDecoder().decode(conflict?.conflictContent);
+};
+
+const MERGE_BYTES =
+  '1\n<<<<<<< .merge_file_AAAAAA\nours\n=======\ntheirs\n>>>>>>> .merge_file_BBBBBB\n3\n';
+const diff3Bytes = (base: string): string =>
+  `1\n<<<<<<< .merge_file_AAAAAA\nours\n||||||| ${base}\n2\n=======\ntheirs\n>>>>>>> .merge_file_BBBBBB\n3\n`;
+
+describe('octopusMerge marker labels', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  describe('Given a content conflict on the last head', () => {
+    describe('When merged', () => {
+      it('Then the markers carry the first two draws, ours then theirs', async () => {
+        // Arrange
+        scriptDraws('AAAAAA', 'BBBBBB', 'CCCCCC');
+        const { ctx, head, remotes } = await setup(OURS_F, THEIRS_F, BASE_F);
+        const sut = octopusMerge;
+
+        // Act
+        const result = await sut(ctx, head, remotes);
+
+        // Assert
+        expect(contentOf(result)).toBe(MERGE_BYTES);
+      });
+    });
+  });
+
+  describe('Given the same conflict under diff3', () => {
+    describe('When merged', () => {
+      it('Then the base line carries the third draw', async () => {
+        // Arrange
+        scriptDraws('AAAAAA', 'BBBBBB', 'CCCCCC');
+        const { ctx, head, remotes } = await setup(OURS_F, THEIRS_F, BASE_F);
+        await useDiff3(ctx);
+        const sut = octopusMerge;
+
+        // Act
+        const result = await sut(ctx, head, remotes);
+
+        // Assert
+        expect(contentOf(result)).toBe(diff3Bytes('.merge_file_CCCCCC'));
+      });
+    });
+  });
+
+  describe('Given two conflicted files', () => {
+    describe('When merged', () => {
+      it('Then each file carries its own draws', async () => {
+        // Arrange
+        scriptDraws('AAAAAA', 'BBBBBB', 'CCCCCC', 'DDDDDD', 'EEEEEE', 'FFFFFF');
+        const { ctx, head, remotes } = await setup(
+          { ...OURS_F, g: ['1\nours\n3\n'] },
+          { ...THEIRS_F, g: ['1\ntheirs\n3\n'] },
+          { ...BASE_F, g: ['1\n2\n3\n'] },
+        );
+        const sut = octopusMerge;
+
+        // Act
+        const result = await sut(ctx, head, remotes);
+
+        // Assert
+        expect(contentOf(result, 'f')).toBe(MERGE_BYTES);
+        expect(contentOf(result, 'g')).toBe(
+          '1\n<<<<<<< .merge_file_DDDDDD\nours\n=======\ntheirs\n>>>>>>> .merge_file_EEEEEE\n3\n',
+        );
+      });
+    });
+  });
+
+  describe('Given a second draw that repeats the first', () => {
+    describe('When merged', () => {
+      it('Then theirs carries the third draw and the labels differ', async () => {
+        // Arrange
+        scriptDraws('AAAAAA', 'AAAAAA', 'BBBBBB', 'CCCCCC');
+        const { ctx, head, remotes } = await setup(OURS_F, THEIRS_F, BASE_F);
+        const sut = octopusMerge;
+
+        // Act
+        const result = await sut(ctx, head, remotes);
+
+        // Assert
+        expect(contentOf(result)).toBe(MERGE_BYTES);
+      });
+    });
+  });
+
+  describe('Given a base draw that repeats ours', () => {
+    describe('When merged under diff3', () => {
+      it('Then the base line carries the next draw', async () => {
+        // Arrange
+        scriptDraws('AAAAAA', 'BBBBBB', 'AAAAAA', 'CCCCCC');
+        const { ctx, head, remotes } = await setup(OURS_F, THEIRS_F, BASE_F);
+        await useDiff3(ctx);
+        const sut = octopusMerge;
+
+        // Act
+        const result = await sut(ctx, head, remotes);
+
+        // Assert
+        expect(contentOf(result)).toBe(diff3Bytes('.merge_file_CCCCCC'));
+      });
+    });
+  });
+
+  describe('Given a base draw that repeats theirs', () => {
+    describe('When merged under diff3', () => {
+      it('Then the base line carries the next draw', async () => {
+        // Arrange
+        scriptDraws('AAAAAA', 'BBBBBB', 'BBBBBB', 'CCCCCC');
+        const { ctx, head, remotes } = await setup(OURS_F, THEIRS_F, BASE_F);
+        await useDiff3(ctx);
+        const sut = octopusMerge;
+
+        // Act
+        const result = await sut(ctx, head, remotes);
+
+        // Assert
+        expect(contentOf(result)).toBe(diff3Bytes('.merge_file_CCCCCC'));
       });
     });
   });
