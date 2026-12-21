@@ -14,6 +14,8 @@ interface SparseCheckoutAppliedResult {
   readonly materialized: number;
   readonly removed: number;
   readonly retained: ReadonlyArray<FilePath>;
+  readonly unmerged?: ReadonlyArray<FilePath>; // present only when non-empty
+  readonly untrackedDirectories?: ReadonlyArray<FilePath>; // present only when non-empty
 }
 
 interface SparseCheckoutNamespace {
@@ -57,8 +59,10 @@ The four mutating methods share `SparseCheckoutAppliedResult`; `list` returns th
 - **`disable` writes** `core.sparseCheckout = false`, `core.sparseCheckoutCone = false` and `index.sparse = false` to `config.worktree`; the local file is left as it is.
 - **`sparse.expectFilesOutsideOfPatterns`.** Read from the local config and, when `extensions.worktreeConfig` is on, from `config.worktree` (which wins). At its default (`false`) every index read clears the skip-worktree bit of an entry whose path is present on disk, in memory only; see [`readIndex`](../primitives/read-index.md). When `true` the bits are read as stored.
 - **A bad boolean refuses.** A value outside git's boolean grammar for either key in `config.worktree` refuses every operational command with `CONFIG_BAD_BOOLEAN_VALUE`, after a bad local value.
-- **Dirty out-of-cone files are retained**, not discarded, unless `force: true`.
-- **The dirty check converts first.** The narrowing pre-scan compares the on-disk file with its index blob through the check-in conversion (`core.autocrlf`, `core.eol`, `text`/`eol`/`ident`, clean filter), so a CRLF-checked-out file that converts back to its blob is not dirty and is removed without `force`.
+- **Dirty out-of-cone files are retained**, not discarded, unless `force: true`. A file counts as dirty as git judges it: its cached stat data (mtime, ctime, inode, size, executable bit under `core.fileMode`) differs from `lstat`, or it is racy and its bytes differ. A stat-drifted file with the same bytes (touched, rewritten, `chmod +x`) is therefore kept and listed in `retained`, its skip-worktree bit cleared, as git keeps it. A file whose skip-worktree bit was set by hand, present and outside the patterns, is kept whole, the bit included.
+- **Unmerged paths are left, and reported.** A path with conflict stages 1–3 is never removed or flagged out. `unmerged` lists those paths, in path order, when there are any. The verbs run during a merge, cherry-pick or revert, as git does, and keep every stage of such a path.
+- **A directory left empty is removed; one holding untracked content is kept.** After a cone verb narrows, a directory outside the cone that holds no tracked file is removed, ignored files in it included, and a symlink to a directory is followed to clear its contents, the link kept. A directory still holding an untracked, non-ignored file stays, and is listed in `untrackedDirectories`.
+- **The dirty check converts first.** The narrowing pre-scan compares the on-disk file with its index blob through the check-in conversion (`core.autocrlf`, `core.eol`, `text`/`eol`/`ident`, clean filter), so a CRLF-checked-out file that converts back to its blob, with unchanged stat data, is not dirty and is removed without `force`.
 - **Re-inclusion keeps an occupant.** A re-included entry with anything at its path (a dangling symlink counts), or a regular file or symlink in a leading path, is not written and the occupant stays; its skip-worktree bit is cleared. For the leading-path case one warning is logged through the logger, listing the obstructing components, as git's "already present and thus not updated despite sparse patterns" does.
 - **Narrowing removes a tracked dangling symlink.** The presence probe does not follow symlinks, so an excluded tracked entry whose link dangles is removed.
 - **Materialised files are converted.** Files written back into the cone go through the checkout conversion (LF to CRLF, `ident`, smudge), reading attributes from the stage-0 index entries first, then the worktree.

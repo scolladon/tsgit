@@ -40,6 +40,7 @@ type MvSkipReason =
   | 'destination-exists'
   | 'into-self'
   | 'destination-beyond-symlink'
+  | 'conflicted'
   | 'rename-failed';
 
 interface MvResult {
@@ -141,10 +142,11 @@ A directory source selects its members by raw path bytes. A lossy member (a non-
 - `MV_OVERLAPPING_SOURCES` — a source is a directory containing another source (`mv a a/b dir`).
 - `EMPTY_PATHSPEC` — no sources were given.
 - `WORK_TREE_REQUIRED` — the repository has no work tree (bare, or opened without one).
+- `MV_SOURCE_CONFLICTED` — a source is an unmerged path (conflict stages 1–3), or a directory holding one; `source` and `destination` name the pair (for a directory, the first unmerged member and that member's destination). Git refuses it too: resolve the conflict first (`add`, `rm`). Under `skipErrors` it is collected as `'conflicted'`.
 - `MV_DESTINATION_BEYOND_SYMLINK` — a leading directory of an absent destination is a symbolic link, wherever it points (`source` and `destination` name the pair; for a directory, its first member and that member's destination). `force` does not lift it.
 - `PATH_TOO_LONG` — the file system refused a destination as too long; `path` names that destination, repository-relative (inside a directory move, the directory's destination; entry by entry, the leaf's destination). Nothing is moved and the index is unchanged, unless `skipErrors`.
 
-The first five, and `MV_DESTINATION_BEYOND_SYMLINK`, are planning refusals and, under `skipErrors`, are collected in
+The first five, `MV_SOURCE_CONFLICTED` and `MV_DESTINATION_BEYOND_SYMLINK` are planning refusals and, under `skipErrors`, are collected in
 `skipped` under their own reason; a working-tree rename the file system refuses is collected as
 `'rename-failed'`; the rest always throw.
 
