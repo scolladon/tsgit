@@ -623,6 +623,29 @@ describe('commands/internal/apply-sparse-checkout', () => {
     });
   });
 
+  describe('Given an excluded file behind a file standing at its directory and force', () => {
+    describe('When applySparseCheckout', () => {
+      it('Then nothing is removed, the file stands and the entry is flagged', async () => {
+        // Arrange — `docs` is a file, so `docs/b` cannot exist on disk.
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const docId = await writeBlob(ctx, 'bbb');
+        await seedIndex(ctx, [makeEntry('src/a', srcId), makeEntry('docs/b', docId)]);
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await seedWorkFile(ctx, 'docs', 'a file');
+
+        // Act
+        const result = await applySparseCheckout(ctx, { matcher: srcOnly, force: true });
+
+        // Assert
+        expect(result).toEqual({ materialized: 0, removed: 0, retained: [] });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/docs`)).toBe('a file');
+        const byPath = await readBackIndex(ctx);
+        expect(byPath.get('docs/b' as FilePath)?.flags.skipWorktree).toBe(true);
+      });
+    });
+  });
+
   describe('Given a matcher of undefined', () => {
     describe('When applySparseCheckout', () => {
       it('Then every absent file is re-materialised and every skip bit cleared', async () => {

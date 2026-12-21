@@ -330,6 +330,7 @@ const absentNewlyFlagged = async (
   part: Partitioned,
 ): Promise<ReadonlyArray<string>> => {
   const scanner = createLeadingPathScanner(ctx);
+  // Stryker disable next-line ArrayDeclaration: equivalent — a seeded top-level name has no parent directory, so the prune schedules nothing for it
   const paths: string[] = [];
   for (const { entry, present } of part.removable) {
     if (present || isLossy(entry)) continue;
@@ -350,6 +351,7 @@ const highestOutsideCone = (
   path: string,
   inCone: (directory: string) => boolean,
 ): string | undefined => {
+  // Stryker disable next-line StringLiteral: equivalent — searching for "" yields the root, which every cone holds, so the walk only adds one pass
   let slash = path.indexOf('/');
   while (slash !== -1) {
     const directory = path.slice(0, slash);
@@ -505,6 +507,7 @@ export const applySparseCheckout = async (
   try {
     const index = await readIndexUnder(ctx, opts.startConfig);
     const merged = index.entries.filter(isStageZero);
+    // Stryker disable next-line StringLiteral: equivalent — the label only names a missing work tree, which requireWorkTree above already refused
     const judging = await withEntryKinds(ctx, 'sparse-checkout', opts.matcher, [merged]);
     const part = await partition(
       ctx,
