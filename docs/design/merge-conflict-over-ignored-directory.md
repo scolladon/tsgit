@@ -275,7 +275,10 @@ directory, through both writers: the matrix does), 083 (the `clearOccupant` comm
     as a parent.
 25. `commit` with no message (`message: ''`) takes `MERGE_MSG` whenever it exists, with `SQUASH_MSG`
     prepended when present, whatever marker stands, as git does (R-1455, edge L); the hook source is
-    `merge`. A call that threw `EMPTY_COMMIT_MESSAGE` now returns.
+    `merge`. A call that threw `EMPTY_COMMIT_MESSAGE` now returns. With no draft at all,
+    `prepare-commit-msg` gets git's source for the marker that stands: `merge` for `MERGE_HEAD`,
+    `commit CHERRY_PICK_HEAD` for `CHERRY_PICK_HEAD`, and the message path alone for
+    `REVERT_HEAD` or no marker (a cherry-pick or revert stop used to pass `merge`).
 26. `sequencer/todo` names each commit by git's unique abbreviation (`core.abbrev`, or the automatic
     length, lengthened past any rival), as git writes it (R-1455, closing the ledger entry "(sequencer)
     `sequencer/todo` names each commit by its full id"); both forms keep reading. The `rebase-merge/`
