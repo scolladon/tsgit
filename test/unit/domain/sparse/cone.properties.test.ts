@@ -2,7 +2,11 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { FilePath } from '../../../../src/domain/objects/object-id.js';
-import { buildConeSpec, coneMatcher } from '../../../../src/domain/sparse/cone.js';
+import {
+  buildConeSpec,
+  coneDirectoryMatcher,
+  coneMatcher,
+} from '../../../../src/domain/sparse/cone.js';
 import { arbCaseMask, flipAsciiCase } from '../path/arbitraries.js';
 
 const NUM_RUNS = 100;
@@ -66,6 +70,31 @@ describe('coneMatcher properties', () => {
 
             // Assert
             expect(result).toBe(coneMatcher(spec, { ignoreCase: false })(p));
+          }),
+          { numRuns: NUM_RUNS },
+        );
+      });
+    });
+  });
+});
+
+describe('coneDirectoryMatcher properties', () => {
+  describe.each([
+    ['exact', {}],
+    ['ignoreCase', { ignoreCase: true }],
+  ])('Given %s matching', (_label, options) => {
+    describe('When it judges a directory', () => {
+      it('Then it agrees with the file matcher on a file inside it', () => {
+        fc.assert(
+          fc.property(arbSpec, arbDir, (spec, directory) => {
+            // Arrange
+            const sut = coneDirectoryMatcher;
+
+            // Act
+            const result = sut(spec, options)(directory);
+
+            // Assert
+            expect(result).toBe(coneMatcher(spec, options)(FilePath.from(`${directory}/f`)));
           }),
           { numRuns: NUM_RUNS },
         );

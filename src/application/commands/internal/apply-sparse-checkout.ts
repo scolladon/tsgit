@@ -23,13 +23,14 @@ import {
   type StageZeroEntry,
 } from '../../../domain/git-index/stage-zero-rewrite.js';
 import { FILE_MODE } from '../../../domain/objects/index.js';
-import type { FilePath } from '../../../domain/objects/object-id.js';
+import { FilePath } from '../../../domain/objects/object-id.js';
 import type { SparseMatcher } from '../../../domain/sparse/index.js';
 import type { Context } from '../../../ports/context.js';
 import type { FileStat } from '../../../ports/file-system.js';
 import { applyChangesetWithAttributes } from '../../primitives/apply-changeset.js';
 import type { Changeset, ChangesetEntry } from '../../primitives/compute-changeset.js';
 import { lstatIfReachable } from '../../primitives/internal/fs-probes.js';
+import { createIgnoreSession } from '../../primitives/internal/ignore-evaluator.js';
 import type { IndexMtime } from '../../primitives/internal/is-entry-stat-clean.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
 import {
@@ -52,6 +53,8 @@ export interface ApplySparseCheckoutOpts {
   readonly matcher: SparseMatcher | undefined;
   /** Overwrite locally-modified files the matcher would now exclude. */
   readonly force?: boolean;
+  /** Cone mode only: whether the cone holds a directory. */
+  readonly inConeDirectory?: (directory: string) => boolean;
 }
 
 export interface ApplySparseCheckoutResult {
@@ -63,6 +66,8 @@ export interface ApplySparseCheckoutResult {
   readonly retained: ReadonlyArray<FilePath>;
   /** Unmerged paths left despite the patterns; absent when none. */
   readonly unmerged?: ReadonlyArray<FilePath>;
+  /** Directories outside the cone kept for the untracked content they hold, in path order. */
+  readonly untrackedDirectories?: ReadonlyArray<FilePath>;
 }
 
 /** An excluded entry paired with whether its working-tree file is on disk. */
@@ -282,6 +287,84 @@ const unmergedPathsOf = (entries: ReadonlyArray<IndexEntry>): ReadonlyArray<File
   return [...paths];
 };
 
+/** The first directory on `path`'s leading path that `inCone` rejects, if any. */
+const highestOutsideCone = (
+  path: string,
+  inCone: (directory: string) => boolean,
+): string | undefined => {
+  let slash = path.indexOf('/');
+  while (slash !== -1) {
+    const directory = path.slice(0, slash);
+    if (!inCone(directory)) return directory;
+    slash = path.indexOf('/', slash + 1);
+  }
+  return undefined;
+};
+
+/** Directories wholly outside the cone whose entries all carry the bit, in path order. */
+const candidateDirectories = (
+  entries: ReadonlyArray<IndexEntry>,
+  inCone: (directory: string) => boolean,
+): ReadonlyArray<string> => {
+  const allFlagged = new Map<string, boolean>();
+  for (const entry of entries) {
+    const directory = highestOutsideCone(entry.path, inCone);
+    if (directory === undefined) continue;
+    allFlagged.set(directory, (allFlagged.get(directory) ?? true) && entry.flags.skipWorktree);
+  }
+  return [...allFlagged]
+    .filter(([, flagged]) => flagged)
+    .map(([directory]) => directory)
+    .sort();
+};
+
+type IgnoredCheck = (path: string, isDirectory: boolean) => Promise<boolean>;
+
+const ignoredCheckOf = async (ctx: Context): Promise<IgnoredCheck> => {
+  const session = await createIgnoreSession(ctx);
+  return async (path, isDirectory) =>
+    (await session.match(FilePath.from(path), isDirectory)).verdict === 'ignored';
+};
+
+/** Whether `directory` holds an untracked file, link or nested repository that no exclude covers. */
+const holdsUntracked = async (
+  ctx: Context,
+  workdir: string,
+  directory: string,
+  isIgnored: IgnoredCheck,
+): Promise<boolean> => {
+  for (const child of await ctx.fs.readdir(joinPath(workdir, directory))) {
+    const path = `${directory}/${child.name}`;
+    if (await isIgnored(path, child.isDirectory)) continue;
+    if (!child.isDirectory) return true;
+    const nestedGit = await lstatIfReachable(ctx.fs, joinPath(workdir, `${path}/.git`));
+    if (nestedGit !== undefined) return true;
+    if (await holdsUntracked(ctx, workdir, path, isIgnored)) return true;
+  }
+  return false;
+};
+
+/** Removes the directories outside the cone that hold nothing untracked; returns those it kept. */
+const cleanSparseDirectories = async (
+  ctx: Context,
+  workdir: string,
+  entries: ReadonlyArray<IndexEntry>,
+  inCone: ((directory: string) => boolean) | undefined,
+): Promise<ReadonlyArray<FilePath>> => {
+  if (inCone === undefined || entries.some((entry) => entry.flags.stage !== 0)) return [];
+  const kept: FilePath[] = [];
+  let isIgnored: IgnoredCheck | undefined;
+  for (const directory of candidateDirectories(entries, inCone)) {
+    const stat = await lstatIfReachable(ctx.fs, joinPath(workdir, directory));
+    if (stat?.isDirectory !== true) continue;
+    isIgnored ??= await ignoredCheckOf(ctx);
+    if (await holdsUntracked(ctx, workdir, directory, isIgnored))
+      kept.push(FilePath.from(directory));
+    else await ctx.fs.rmRecursive(joinPath(workdir, directory));
+  }
+  return kept;
+};
+
 /**
  * Re-shape the working tree to match `opts.matcher` and rewrite the index
  * with skip-worktree bits. Runs under `acquireIndexLock`; the index is read
@@ -312,9 +395,13 @@ export const applySparseCheckout = async (
     );
     await pruneEmptiedDirectories(ctx, workdir, absentNewlyFlagged(part), NOTHING_SURVIVES);
     const newEntries = assembleEntries(part, applied.writtenEntries);
-    await lock.commit(
-      rewriteStageZero(index.entries, () => newEntries),
-      'update',
+    const committed = rewriteStageZero(index.entries, () => newEntries);
+    await lock.commit(committed, 'update');
+    const untrackedDirectories = await cleanSparseDirectories(
+      ctx,
+      workdir,
+      committed,
+      opts.inConeDirectory,
     );
     const unmerged = unmergedPathsOf(index.entries);
     return {
@@ -322,6 +409,7 @@ export const applySparseCheckout = async (
       removed: applied.deleted,
       retained: part.retained.map((entry) => entry.path),
       ...(unmerged.length > 0 ? { unmerged } : {}),
+      ...(untrackedDirectories.length === 0 ? {} : { untrackedDirectories }),
     };
   } finally {
     await lock.release();

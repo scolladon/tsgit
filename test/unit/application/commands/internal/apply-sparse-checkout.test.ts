@@ -13,8 +13,11 @@ import {
 } from '../../../../../src/domain/git-index/index.js';
 import { FILE_MODE } from '../../../../../src/domain/objects/file-mode.js';
 import type { FilePath, ObjectId } from '../../../../../src/domain/objects/object-id.js';
+import { coneDirectoryMatcher } from '../../../../../src/domain/sparse/cone.js';
 import {
+  buildConeSpec,
   buildSparseMatcher,
+  coneMatcher,
   parseSparseCheckout,
   type SparseMatcher,
 } from '../../../../../src/domain/sparse/index.js';
@@ -93,6 +96,41 @@ afterEach(() => {
 
 /** Matcher selecting everything directly under `src/`. */
 const srcOnly: SparseMatcher = (path) => path.startsWith('src/');
+
+/** The cone of `dirs`, as the engine takes it: the file matcher and the directory matcher. */
+const coneOf = (dirs: ReadonlyArray<string>) => {
+  const spec = buildConeSpec(dirs);
+  return { matcher: coneMatcher(spec), inConeDirectory: coneDirectoryMatcher(spec) };
+};
+
+const writeExclude = async (ctx: Context, patterns: string): Promise<void> => {
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/exclude`, patterns);
+};
+
+/** `src/a` (kept) and `docs/b` (clean, leaves the cone) seeded in the index and on disk. */
+const seedNarrowing = async (ctx: Context): Promise<void> => {
+  const srcId = await writeBlob(ctx, 'aaa');
+  const docId = await writeBlob(ctx, 'bbb');
+  await seedWorkFile(ctx, 'src/a', 'aaa');
+  await seedWorkFile(ctx, 'docs/b', 'bbb');
+  await seedIndex(ctx, [makeEntry('src/a', srcId), await cleanEntry(ctx, 'docs/b', docId)]);
+};
+
+const existsAt = (ctx: Context, path: string): Promise<boolean> =>
+  ctx.fs.exists(`${ctx.layout.workDir}/${path}`);
+
+/** Narrow the base seed to the cone of `src` after `arrange` stood extra paths on disk. */
+const narrowAfter = async (
+  arrange: (ctx: Context) => Promise<void>,
+  exclude = '*.log\nig/\nnr/\n',
+) => {
+  const ctx = createMemoryContext();
+  await seedNarrowing(ctx);
+  await writeExclude(ctx, exclude);
+  await arrange(ctx);
+  const result = await applySparseCheckout(ctx, coneOf(['src']));
+  return { ctx, result };
+};
 
 describe('commands/internal/apply-sparse-checkout', () => {
   describe('Given an excluded clean file', () => {
@@ -1210,6 +1248,255 @@ describe('commands/internal/apply-sparse-checkout', () => {
         expect(warnings).toEqual([
           'The following paths were already present and thus not updated despite sparse patterns:\n\td\n\td\n\nAfter fixing the above paths, you may want to run `git sparse-checkout reapply`.',
         ]);
+      });
+    });
+  });
+});
+
+describe('commands/internal/apply-sparse-checkout cone directory cleanup', () => {
+  describe.each([
+    ['an ignored file', async (ctx: Context) => seedWorkFile(ctx, 'docs/x.log', 'x')],
+    ['an ignored directory', async (ctx: Context) => seedWorkFile(ctx, 'docs/ig/y', 'y')],
+    ['an empty subdirectory', async (ctx: Context) => ctx.fs.mkdir(`${ctx.layout.workDir}/docs/e`)],
+    [
+      'an ignored nested repository',
+      async (ctx: Context) => seedWorkFile(ctx, 'docs/nr/.git/HEAD', 'ref: refs/heads/main\n'),
+    ],
+  ])('Given %s outside the cone', (_label, arrange) => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the directory is removed with it and nothing is reported', async () => {
+        // Arrange
+        const sut = narrowAfter;
+
+        // Act
+        const { ctx, result } = await sut(arrange);
+
+        // Assert
+        expect(await existsAt(ctx, 'docs')).toBe(false);
+        expect(result).toEqual({ materialized: 0, removed: 1, retained: [] });
+      });
+    });
+  });
+
+  describe('Given the flagged entry already absent and its directory empty', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the directory is removed', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const docId = await writeBlob(ctx, 'bbb');
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await ctx.fs.mkdir(`${ctx.layout.workDir}/docs`);
+        await seedIndex(ctx, [
+          makeEntry('src/a', srcId),
+          skipWorktreeOf(makeEntry('docs/b', docId)),
+        ]);
+        const sut = applySparseCheckout;
+
+        // Act
+        await sut(ctx, coneOf(['src']));
+
+        // Assert
+        expect(await existsAt(ctx, 'docs')).toBe(false);
+      });
+    });
+  });
+
+  describe.each([
+    ['an untracked file', async (ctx: Context) => seedWorkFile(ctx, 'docs/u', 'u')],
+    [
+      'a symlink',
+      async (ctx: Context) => ctx.fs.symlink('nowhere', `${ctx.layout.workDir}/docs/l`),
+    ],
+  ])('Given %s outside the cone', (_label, arrange) => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the directory stays and is reported', async () => {
+        // Arrange
+        const sut = narrowAfter;
+
+        // Act
+        const { ctx, result } = await sut(arrange);
+
+        // Assert
+        expect(await existsAt(ctx, 'docs')).toBe(true);
+        expect(result.untrackedDirectories).toEqual(['docs']);
+      });
+    });
+  });
+
+  describe('Given a nested repository whose own content is excluded', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the directory stays and is reported', async () => {
+        // Arrange
+        const sut = narrowAfter;
+
+        // Act
+        const { ctx, result } = await sut(async (c) => {
+          await seedWorkFile(c, 'docs/nr/.git/HEAD', 'ref: refs/heads/main\n');
+          await seedWorkFile(c, 'docs/nr/z', 'z');
+        }, 'docs/nr/*\n');
+
+        // Assert
+        expect(await existsAt(ctx, 'docs/nr/z')).toBe(true);
+        expect(result.untrackedDirectories).toEqual(['docs']);
+      });
+    });
+  });
+
+  describe('Given untracked files in two directories outside the cone', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the directories are reported in path order', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const id = await writeBlob(ctx, 'aaa');
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await seedWorkFile(ctx, 'zeta/u', 'u');
+        await seedWorkFile(ctx, 'alpha/u', 'u');
+        await seedIndex(ctx, [
+          makeEntry('src/a', id),
+          skipWorktreeOf(makeEntry('zeta/f', id)),
+          skipWorktreeOf(makeEntry('alpha/f', id)),
+        ]);
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, coneOf(['src']));
+
+        // Assert
+        expect(result.untrackedDirectories).toEqual(['alpha', 'zeta']);
+      });
+    });
+  });
+
+  describe('Given an ignored file and no inConeDirectory', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then the ignored file stays', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedNarrowing(ctx);
+        await writeExclude(ctx, '*.log\n');
+        await seedWorkFile(ctx, 'docs/x.log', 'x');
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, { matcher: coneOf(['src']).matcher });
+
+        // Assert
+        expect(await existsAt(ctx, 'docs/x.log')).toBe(true);
+        expect(result.untrackedDirectories).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given an unmerged entry beside an ignored file outside the cone', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the ignored file and the stages stay', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const id = await writeBlob(ctx, 'aaa');
+        const docId = await writeBlob(ctx, 'bbb');
+        await seedWorkFile(ctx, 'src/c', 'ccc');
+        await seedWorkFile(ctx, 'docs/b', 'bbb');
+        await seedWorkFile(ctx, 'docs/x.log', 'x');
+        await writeExclude(ctx, '*.log\n');
+        await seedIndex(ctx, [
+          { ...makeEntry('src/c', id), flags: { ...STAGE0_FLAGS, stage: 2 } },
+          await cleanEntry(ctx, 'docs/b', docId),
+        ]);
+        const sut = applySparseCheckout;
+
+        // Act
+        await sut(ctx, coneOf(['src']));
+
+        // Assert
+        expect(await existsAt(ctx, 'docs/x.log')).toBe(true);
+        const stages = (await readIndex(ctx)).entries.map((entry) => entry.flags.stage);
+        expect(stages).toContain(2);
+      });
+    });
+  });
+
+  describe('Given the cone of docs/keep and an ignored file in its parent directory', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then only the directory outside the cone is a candidate', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const id = await writeBlob(ctx, 'aaa');
+        await seedWorkFile(ctx, 'docs/b', 'aaa');
+        await seedWorkFile(ctx, 'docs/x.log', 'x');
+        await writeExclude(ctx, '*.log\n');
+        await seedIndex(ctx, [
+          makeEntry('docs/b', id),
+          skipWorktreeOf(makeEntry('docs/other/c', id)),
+        ]);
+        const sut = applySparseCheckout;
+
+        // Act
+        await sut(ctx, coneOf(['docs/keep']));
+
+        // Assert
+        expect(await existsAt(ctx, 'docs/x.log')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a modified file and an ignored file outside the cone', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then both stay', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedNarrowing(ctx);
+        await seedWorkFile(ctx, 'docs/b', 'changed content');
+        await seedWorkFile(ctx, 'docs/x.log', 'x');
+        await writeExclude(ctx, '*.log\n');
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, coneOf(['src']));
+
+        // Assert
+        expect(result.retained).toEqual(['docs/b']);
+        expect(await existsAt(ctx, 'docs/b')).toBe(true);
+        expect(await existsAt(ctx, 'docs/x.log')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a file standing where the flagged entry directory is', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the file stays', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const id = await writeBlob(ctx, 'aaa');
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await seedWorkFile(ctx, 'docs', 'occupant');
+        await seedIndex(ctx, [makeEntry('src/a', id), skipWorktreeOf(makeEntry('docs/b', id))]);
+        const sut = applySparseCheckout;
+
+        // Act
+        await sut(ctx, coneOf(['src']));
+
+        // Assert
+        expect(await existsAt(ctx, 'docs')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given an ignored file inside the cone', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then it stays', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedNarrowing(ctx);
+        await seedWorkFile(ctx, 'src/x.log', 'x');
+        await writeExclude(ctx, '*.log\n');
+        const sut = applySparseCheckout;
+
+        // Act
+        await sut(ctx, coneOf(['src']));
+
+        // Assert
+        expect(await existsAt(ctx, 'src/x.log')).toBe(true);
       });
     });
   });

@@ -3,6 +3,7 @@ import { TsgitError } from '../../../../src/domain/error.js';
 import { FilePath } from '../../../../src/domain/objects/object-id.js';
 import {
   buildConeSpec,
+  coneDirectoryMatcher,
   coneMatcher,
   parseCone,
   serializeCone,
@@ -489,6 +490,58 @@ describe('coneMatcher with ignoreCase', () => {
 
         // Act
         const result = sut(path('B/f'));
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+});
+
+describe('coneDirectoryMatcher', () => {
+  describe('Given the cone of a/b', () => {
+    describe('When it asks about a/b, a, a/b/c and z', () => {
+      it.each([
+        ['a/b', true],
+        ['a', true],
+        ['a/b/c', true],
+        ['z', false],
+      ])('Then %s is %s', (directory, expected) => {
+        // Arrange
+        const sut = coneDirectoryMatcher;
+
+        // Act
+        const result = sut(buildConeSpec(['a/b']))(directory);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given ignoreCase', () => {
+    describe('When it asks about A/B', () => {
+      it('Then the directory is in', () => {
+        // Arrange
+        const sut = coneDirectoryMatcher;
+
+        // Act
+        const result = sut(buildConeSpec(['a/b']), { ignoreCase: true })('A/B');
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
+  describe('Given no ignoreCase', () => {
+    describe('When it asks about A/B', () => {
+      it('Then the directory is out', () => {
+        // Arrange
+        const sut = coneDirectoryMatcher;
+
+        // Act
+        const result = sut(buildConeSpec(['a/b']))('A/B');
 
         // Assert
         expect(result).toBe(false);
