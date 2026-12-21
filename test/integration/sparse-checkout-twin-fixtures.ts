@@ -61,6 +61,7 @@ export type SeedName =
   | 'wide'
   | 'nonConeWide'
   | 'narrow'
+  | 'nonConeNarrow'
   | 'deepNarrow'
   | 'wideBranch'
   | 'deepFull'
@@ -293,6 +294,7 @@ const PLAIN_SEEDS: ReadonlyMap<string, Step> = new Map<string, Step>([
   ['wide', buildSparse('set', 'dir', 'other')],
   ['nonConeWide', buildSparse('set', '--no-cone', '/dir/', '/other/')],
   ['narrow', buildSparse('set', 'dir')],
+  ['nonConeNarrow', buildSparse('set', '--no-cone', '/dir/')],
   ['deepNarrow', buildDeep(['sparse-checkout', 'set', 'dir'])],
   ['wideBranch', buildWideBranch],
   ['deepFull', buildDeepFull],
@@ -444,6 +446,20 @@ const linkToStore = async (
   await symlink(STORE, path.join(repo, name));
 };
 
+/** `sparse.expectFilesOutsideOfPatterns` on, and `other/o2` flagged skip-worktree where it stands. */
+const expectFlagged: Step = async (repo) => {
+  gitIn(repo, ['config', 'sparse.expectFilesOutsideOfPatterns', 'true']);
+  gitIn(repo, ['update-index', '--skip-worktree', OTHER_FILE]);
+};
+
+/** The narrowed seed already flags `other/o2`: only the setting and a file standing in its place. */
+const expectNarrowedFile =
+  (body: string): Step =>
+  async (repo) => {
+    gitIn(repo, ['config', 'sparse.expectFilesOutsideOfPatterns', 'true']);
+    await write(repo, OTHER_FILE, body);
+  };
+
 export const STATES = {
   fresh: noChange,
   racy: async (repo) => {
@@ -565,6 +581,21 @@ export const STATES = {
     await write(repo, STORE, 'k\n');
     await symlink(STORE, path.join(repo, 'other'));
   },
+  expectClean: expectFlagged,
+  expectDrifted: async (repo) => {
+    await expectFlagged(repo);
+    await touchOther(repo);
+  },
+  expectModified: async (repo) => {
+    await expectFlagged(repo);
+    await write(repo, OTHER_FILE, 'mod\n');
+  },
+  expectUntracked: async (repo) => {
+    await expectFlagged(repo);
+    await write(repo, 'other/u', 'u\n');
+  },
+  expectNarrowedClean: expectNarrowedFile('o2\n'),
+  expectNarrowedModified: expectNarrowedFile('mod\n'),
   forgedMinimal: forgeMinimal,
   forgedDefault: forgeUnderRecordedStat,
 } as const satisfies Readonly<Record<string, Step>>;

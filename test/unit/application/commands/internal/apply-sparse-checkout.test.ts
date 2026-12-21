@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { applySparseCheckout } from '../../../../../src/application/commands/internal/apply-sparse-checkout.js';
+import { invalidateConfigCache } from '../../../../../src/application/primitives/config-read.js';
 import * as gitattributesMod from '../../../../../src/application/primitives/internal/read-gitattributes.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { writeObject } from '../../../../../src/application/primitives/write-object.js';
@@ -1149,6 +1150,8 @@ describe('commands/internal/apply-sparse-checkout', () => {
         // IS present on disk, its skip-worktree bit must be cleared so `status`
         // sees the now-present dirty file.
         const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tsparseCheckout = true\n');
+        invalidateConfigCache(ctx);
         const srcId = await writeBlob(ctx, 'aaa');
         const docId = await writeBlob(ctx, 'bbb');
         const skippedDoc: IndexEntry = {
@@ -1734,6 +1737,133 @@ describe('commands/internal/apply-sparse-checkout cone directory cleanup', () =>
         // Assert
         await expect(attempt).rejects.toThrow('stat docs');
         expect(await existsAt(ctx, 'store/h')).toBe(true);
+      });
+    });
+  });
+});
+
+const EXPECT_FILES_CONFIG =
+  '[core]\n\tsparseCheckout = true\n[sparse]\n\texpectFilesOutsideOfPatterns = true\n';
+
+/** The repository set to expect files outside the patterns, so a present flagged file keeps its bit. */
+const expectingFilesContext = async (): Promise<Context> => {
+  const ctx = createMemoryContext();
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, EXPECT_FILES_CONFIG);
+  invalidateConfigCache(ctx);
+  return ctx;
+};
+
+/** `src/a` (kept) and a flagged `docs/b` present on disk, clean or carrying other bytes. */
+const seedFlaggedPresent = async (ctx: Context, modified: boolean): Promise<IndexEntry> => {
+  const srcId = await writeBlob(ctx, 'aaa');
+  const docId = await writeBlob(ctx, 'bbb');
+  await seedWorkFile(ctx, 'src/a', 'aaa');
+  await seedWorkFile(ctx, 'docs/b', modified ? 'changed' : 'bbb');
+  const flagged = skipWorktreeOf(
+    modified ? makeEntry('docs/b', docId) : await cleanEntry(ctx, 'docs/b', docId),
+  );
+  await seedIndex(ctx, [makeEntry('src/a', srcId), flagged]);
+  return flagged;
+};
+
+describe('commands/internal/apply-sparse-checkout under expectFilesOutsideOfPatterns', () => {
+  describe('Given a flagged clean file present outside the patterns', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then the file stays, nothing is removed or retained and its entry is unchanged', async () => {
+        // Arrange
+        const ctx = await expectingFilesContext();
+        const flagged = await seedFlaggedPresent(ctx, false);
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(await existsAt(ctx, 'docs/b')).toBe(true);
+        expect(result).toEqual({ materialized: 0, removed: 0, retained: [] });
+        expect((await readBackIndex(ctx)).get('docs/b' as FilePath)).toEqual(flagged);
+      });
+    });
+  });
+
+  describe('Given a flagged modified file present outside the patterns', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then the file stays, nothing is retained and the entry keeps the bit', async () => {
+        // Arrange
+        const ctx = await expectingFilesContext();
+        await seedFlaggedPresent(ctx, true);
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(await existsAt(ctx, 'docs/b')).toBe(true);
+        expect(result.retained).toEqual([]);
+        const entry = (await readBackIndex(ctx)).get('docs/b' as FilePath);
+        expect(entry?.flags.skipWorktree).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a flagged modified file alone in a directory outside the cone', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the directory is removed with the file and nothing is reported', async () => {
+        // Arrange
+        const ctx = await expectingFilesContext();
+        await seedFlaggedPresent(ctx, true);
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, coneOf(['src']));
+
+        // Assert
+        expect(await existsAt(ctx, 'docs')).toBe(false);
+        expect(result).toEqual({ materialized: 0, removed: 0, retained: [] });
+      });
+    });
+  });
+
+  describe('Given a flagged modified file beside an untracked file outside the cone', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the directory and both files stay and the directory is reported', async () => {
+        // Arrange
+        const ctx = await expectingFilesContext();
+        await seedFlaggedPresent(ctx, true);
+        await seedWorkFile(ctx, 'docs/u', 'u');
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, coneOf(['src']));
+
+        // Assert
+        expect(await existsAt(ctx, 'docs/b')).toBe(true);
+        expect(await existsAt(ctx, 'docs/u')).toBe(true);
+        expect(result.untrackedDirectories).toEqual(['docs']);
+      });
+    });
+  });
+
+  describe('Given a flagged entry whose file is absent', () => {
+    describe('When applySparseCheckout narrows', () => {
+      it('Then its entry is unchanged and nothing is pruned', async () => {
+        // Arrange
+        const ctx = await expectingFilesContext();
+        const srcId = await writeBlob(ctx, 'aaa');
+        const docId = await writeBlob(ctx, 'bbb');
+        await seedWorkFile(ctx, 'src/a', 'aaa');
+        await ctx.fs.mkdir(`${ctx.layout.workDir}/docs`);
+        const flagged = skipWorktreeOf(makeEntry('docs/b', docId));
+        await seedIndex(ctx, [makeEntry('src/a', srcId), flagged]);
+        const sut = applySparseCheckout;
+
+        // Act
+        const result = await sut(ctx, { matcher: srcOnly });
+
+        // Assert
+        expect(result).toEqual({ materialized: 0, removed: 0, retained: [] });
+        expect((await readBackIndex(ctx)).get('docs/b' as FilePath)).toEqual(flagged);
+        expect(await existsAt(ctx, 'docs')).toBe(true);
       });
     });
   });

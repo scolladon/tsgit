@@ -87,6 +87,8 @@ interface Partitioned {
   readonly removable: ReadonlyArray<ExcludedEntry>;
   /** Out-of-pattern entries with uncommitted edits — retained, left on disk. */
   readonly retained: ReadonlyArray<StageZeroEntry>;
+  /** Out-of-pattern entries that already carry the bit — git's, never verified. */
+  readonly alreadyFlagged: ReadonlyArray<StageZeroEntry>;
 }
 
 const isIncluded = (matcher: SparseMatcher | undefined, entry: IndexEntry): boolean =>
@@ -145,10 +147,15 @@ const partition = async (
   const included: StageZeroEntry[] = [];
   const removable: ExcludedEntry[] = [];
   const retained: StageZeroEntry[] = [];
+  const alreadyFlagged: StageZeroEntry[] = [];
   const judge = createUptodateJudge(ctx, indexMtime);
   for (const entry of entries) {
     if (isIncluded(opts.matcher, entry)) {
       included.push(entry);
+      continue;
+    }
+    if (entry.flags.skipWorktree) {
+      alreadyFlagged.push(entry);
       continue;
     }
     if (isLossy(entry)) {
@@ -161,7 +168,7 @@ const partition = async (
     if (dirty && opts.force !== true) retained.push(entry);
     else removable.push({ entry, present: stat !== undefined && stat !== BEHIND_FILE });
   }
-  return { included, removable, retained };
+  return { included, removable, retained, alreadyFlagged };
 };
 
 /** A `delete` changeset entry for an excluded file currently on disk. */
@@ -294,6 +301,7 @@ const assembleEntries = (
   }
   for (const { entry } of part.removable) out.push(withSkipWorktree(entry));
   for (const entry of part.retained) out.push(clearSkipWorktree(entry));
+  out.push(...part.alreadyFlagged);
   return out;
 };
 
@@ -310,7 +318,7 @@ const absentNewlyFlagged = async (
   const scanner = createLeadingPathScanner(ctx);
   const paths: string[] = [];
   for (const { entry, present } of part.removable) {
-    if (present || entry.flags.skipWorktree || isLossy(entry)) continue;
+    if (present || isLossy(entry)) continue;
     if (!(await scanner.hasSymlinkedLeadingPath(entry.path))) paths.push(entry.path);
   }
   return paths;
@@ -368,14 +376,16 @@ const holdsUntracked = async (
   workdir: string,
   directory: string,
   isIgnored: IgnoredCheck,
+  tracked: ReadonlySet<string>,
 ): Promise<boolean> => {
   for (const child of await ctx.fs.readdir(joinPath(workdir, directory))) {
     const path = `${directory}/${child.name}`;
+    if (tracked.has(path)) continue;
     if (await isIgnored(path, child.isDirectory)) continue;
     if (!child.isDirectory) return true;
     const nestedGit = await lstatIfReachable(ctx.fs, joinPath(workdir, `${path}/.git`));
     if (nestedGit !== undefined) return true;
-    if (await holdsUntracked(ctx, workdir, path, isIgnored)) return true;
+    if (await holdsUntracked(ctx, workdir, path, isIgnored, tracked)) return true;
   }
   return false;
 };
@@ -385,6 +395,7 @@ interface CleanEnv {
   readonly workdir: string;
   readonly scanner: LeadingPathScanner;
   readonly ignoredCheck: () => Promise<IgnoredCheck>;
+  readonly tracked: () => ReadonlySet<string>;
 }
 
 const lazily = <T>(make: () => Promise<T>): (() => Promise<T>) => {
@@ -392,6 +403,14 @@ const lazily = <T>(make: () => Promise<T>): (() => Promise<T>) => {
   return () => {
     made ??= make();
     return made;
+  };
+};
+
+const memoized = <T>(make: () => T): (() => T) => {
+  let made: { readonly value: T } | undefined;
+  return () => {
+    made ??= { value: make() };
+    return made.value;
   };
 };
 
@@ -428,7 +447,7 @@ const cleanDirectory = async (env: CleanEnv, directory: string): Promise<boolean
   const behindLink = await env.scanner.hasSymlinkedLeadingPath(FilePath.from(directory));
   if (
     !behindLink &&
-    (await holdsUntracked(env.ctx, env.workdir, directory, await env.ignoredCheck()))
+    (await holdsUntracked(env.ctx, env.workdir, directory, await env.ignoredCheck(), env.tracked()))
   )
     return true;
   await env.ctx.fs.rmRecursive(joinPath(env.workdir, directory));
@@ -448,6 +467,7 @@ const cleanSparseDirectories = async (
     workdir,
     scanner: createLeadingPathScanner(ctx),
     ignoredCheck: lazily(() => ignoredCheckOf(ctx)),
+    tracked: memoized(() => new Set<string>(entries.map((entry) => entry.path))),
   };
   const kept: FilePath[] = [];
   for (const directory of candidateDirectories(entries, inCone)) {
