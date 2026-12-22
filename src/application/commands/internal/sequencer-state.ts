@@ -21,7 +21,7 @@ import {
   type TodoEntry,
 } from '../../../domain/sequencer/index.js';
 import type { Context } from '../../../ports/context.js';
-import { abbreviateObjectId } from '../../primitives/abbreviate-object-id.js';
+import { abbreviationOf, type KnownAbbreviations } from '../../primitives/abbreviate-object-id.js';
 import { parseIniSections } from '../../primitives/config-read.js';
 import { resolveOidPrefix } from '../../primitives/resolve-oid-prefix.js';
 import { readOptionalOidFile } from './oid-file.js';
@@ -56,17 +56,24 @@ export const writeAbortSafety = (ctx: Context, headId: ObjectId): Promise<void> 
 export const readAbortSafety = (ctx: Context): Promise<ObjectId | undefined> =>
   readOptionalOidFile(ctx, abortSafetyPath(ctx));
 
-const abbreviatedEntry = async (ctx: Context, entry: ResolvedTodoEntry): Promise<TodoEntry> => ({
+const abbreviatedEntry = async (
+  ctx: Context,
+  entry: ResolvedTodoEntry,
+  known: KnownAbbreviations | undefined,
+): Promise<TodoEntry> => ({
   ...entry,
-  oid: await abbreviateObjectId(ctx, entry.oid),
+  oid: await abbreviationOf(ctx, known, entry.oid),
 });
 
 /** Write the todo work-list with git's unique abbreviation of each id; reads resolve either form. */
 export const writeSequencerTodo = async (
   ctx: Context,
   entries: ReadonlyArray<ResolvedTodoEntry>,
+  known?: KnownAbbreviations,
 ): Promise<void> => {
-  const abbreviated = await Promise.all(entries.map((entry) => abbreviatedEntry(ctx, entry)));
+  const abbreviated = await Promise.all(
+    entries.map((entry) => abbreviatedEntry(ctx, entry, known)),
+  );
   await ctx.fs.writeUtf8(todoPath(ctx), serializeTodo(abbreviated));
 };
 

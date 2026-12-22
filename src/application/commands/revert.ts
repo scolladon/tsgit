@@ -21,6 +21,7 @@ import {
   REVERT_SKIP,
 } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
+import { abbreviationOf, type KnownAbbreviations } from '../primitives/abbreviate-object-id.js';
 import { createCommit } from '../primitives/create-commit.js';
 import {
   assertDiffConfigValid,
@@ -49,7 +50,9 @@ import {
   HEAD,
   openReplayResume,
   openReplayRun,
+  openSequence,
   type ReplayCommand,
+  type Replayed,
   readReplayCommit,
   refusePickThenRethrow,
   replayOntoHead,
@@ -172,13 +175,13 @@ const buildRevertCommit = async (
 /** Apply one commit's reverse change onto `ourId`, committing when the merge is clean. */
 const applyOneRevert = (
   ctx: Context,
-  source: ObjectId,
-  cData: CommitData,
+  replayed: Replayed,
   ourId: ObjectId,
 ): Promise<RevertOutcome> =>
-  replayOntoHead(ctx, REVERT_COMMAND, { source, cData }, ourId, async (res, oursTree, lock) => {
+  replayOntoHead(ctx, REVERT_COMMAND, replayed, ourId, async (res, oursTree, lock) => {
     if (res.indexTree === oursTree) return { kind: 'empty' };
     await lock.commit(res.result.newIndexEntries, 'replace');
+    const { source, cData } = replayed;
     const { id, subject } = await buildRevertCommit(ctx, source, cData, ourId, res.indexTree);
     // Written through the literal `HEAD` — revert refuses on a detached
     // HEAD, so `HEAD` always names the branch being advanced here.
@@ -251,7 +254,8 @@ const runSequence = async (
       throw REVERT_COMMAND.refuseMerge(source);
     }
     const { cData } = read;
-    const outcome = await applyOneRevert(ctx, source, cData, ourId).catch((failure: unknown) =>
+    const replayed = { source, cData, abbrev: await abbreviationOf(ctx, seq.known, source) };
+    const outcome = await applyOneRevert(ctx, replayed, ourId).catch((failure: unknown) =>
       refusePickThenRethrow(
         ctx,
         REVERT_COMMAND,
@@ -284,10 +288,10 @@ export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<Re
   const { ourId, revisions } = await openReplayRun(ctx, REVERT_COMMAND, input.commits);
   const todo = revisions.commits;
   const noCommit = input.noCommit === true;
-  const seq: SequenceState = {
+  const seq = await openSequence(ctx, todo, {
     multiPick: isSequence(input.commits, revisions),
     sequenceHead: ourId,
-  };
+  });
   await assertIndexAcceptsRun(
     ctx,
     REVERT_COMMAND,
@@ -346,7 +350,7 @@ export const revertContinue = async (ctx: Context): Promise<RevertResult> => {
   const { applied, ourId, rest } = start;
   // An empty `rest` flows through `runSequence` unchanged (it clears the sequencer
   // and returns `reverted []`), so no separate early-return is needed.
-  const result = await resumeReverts(ctx, rest, ourId);
+  const result = await resumeReverts(ctx, rest, ourId, resume.known);
   return result.kind === 'reverted'
     ? { kind: 'reverted', commits: [...applied, ...result.commits] }
     : result;
@@ -357,9 +361,10 @@ const resumeReverts = async (
   ctx: Context,
   rest: ReadonlyArray<ObjectId>,
   ourId: ObjectId,
+  known: KnownAbbreviations,
 ): Promise<RevertResult> => {
   const sequenceHead = (await readSequencerHead(ctx)) ?? ourId;
-  const seq: SequenceState = { multiPick: true, sequenceHead };
+  const seq: SequenceState = { multiPick: true, sequenceHead, known };
   const opts = await readSequencerOpts(ctx);
   if (!opts.noCommit || rest.length === 0) return runSequence(ctx, rest, ourId, seq);
   return resumeNoCommitReplay(ctx, REVERT_COMMAND, rest, { seq, opts, currentHead: ourId });
@@ -382,7 +387,7 @@ export const revertSkip = async (ctx: Context): Promise<RevertResult> => {
   await skipSequencerReset(ctx, ourId);
   // An empty `rest` flows through `runSequence` (clears the sequencer, returns
   // `reverted []`); no separate early-return is needed.
-  return resumeReverts(ctx, todoOidsOf(resume).slice(1), ourId);
+  return resumeReverts(ctx, todoOidsOf(resume).slice(1), ourId, resume.known);
 };
 
 /**

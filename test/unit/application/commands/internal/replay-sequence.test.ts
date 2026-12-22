@@ -6,10 +6,12 @@ import { commit } from '../../../../../src/application/commands/commit.js';
 import { init } from '../../../../../src/application/commands/init.js';
 import {
   advanceAbortSafety,
+  openReplayResume,
   openReplayRun,
   type ReplayCommand,
   refusePickThenRethrow,
   resumeNoCommitReplay,
+  stopSequence,
   stopThenRethrow,
   toConflictList,
   touchAbortSafety,
@@ -71,7 +73,7 @@ describe('stopThenRethrow', () => {
   const OPTS = { recordOrigin: false, allowEmpty: false, noCommit: false };
   const COMMAND = { todoCommand: 'pick' } as ReplayCommand;
   const stopOf = (multiPick: boolean) => ({
-    seq: { multiPick, sequenceHead: OID },
+    seq: { multiPick, sequenceHead: OID, known: new Map() },
     remaining: [OID],
     currentHead: OID,
   });
@@ -141,7 +143,7 @@ describe('refusePickThenRethrow', () => {
         vi.spyOn(ctx.fs, 'writeUtf8').mockRejectedValue(writeFailure);
         const sut = refusePickThenRethrow;
         const stop = {
-          seq: { multiPick: false, sequenceHead: OID },
+          seq: { multiPick: false, sequenceHead: OID, known: new Map() },
           remaining: [OID],
           currentHead: OID,
         };
@@ -171,7 +173,7 @@ describe('resumeNoCommitReplay', () => {
           writeNoCommitMarkers: () => Promise.reject(new Error('a marker was written')),
         } as unknown as ReplayCommand;
         const resume = {
-          seq: { multiPick: true, sequenceHead: OID },
+          seq: { multiPick: true, sequenceHead: OID, known: new Map() },
           opts: { recordOrigin: false, allowEmpty: false, noCommit: true },
           currentHead: OID,
         };
@@ -475,7 +477,7 @@ describe('advanceAbortSafety', () => {
           const sut = advanceAbortSafety;
 
           // Act
-          await sut(ctx, { multiPick, sequenceHead: STALE }, HEAD);
+          await sut(ctx, { multiPick, sequenceHead: STALE, known: new Map() }, HEAD);
 
           // Assert
           expect(await readAbortSafety(ctx)).toBe(expected);
@@ -483,4 +485,101 @@ describe('advanceAbortSafety', () => {
       });
     },
   );
+});
+
+/** A repository with two commits, and their ids. */
+const twoCommitRepo = async (): Promise<{ ctx: Context; first: ObjectId; second: ObjectId }> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  const author: AuthorIdentity = {
+    name: 'Ada',
+    email: 'ada@example.com',
+    timestamp: 1_700_000_000,
+    timezoneOffset: '+0000',
+  };
+  const commitFile = async (path: string): Promise<ObjectId> => {
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${path}`, `${path}\n`);
+    await add(ctx, [path]);
+    return (await commit(ctx, { message: path, author })).id;
+  };
+  return { ctx, first: await commitFile('a'), second: await commitFile('b') };
+};
+
+describe('stopSequence', () => {
+  describe('Given a map holding shorter texts than a lookup would give', () => {
+    describe('When a multi-pick sequence stops', () => {
+      it("Then the todo holds the map's texts", async () => {
+        // Arrange
+        const { ctx, first, second } = await twoCommitRepo();
+        const known = new Map([
+          [first, first.slice(0, 4)],
+          [second, second.slice(0, 4)],
+        ]);
+        const stop = {
+          seq: { multiPick: true, sequenceHead: first, known },
+          remaining: [first, second],
+          currentHead: first,
+        };
+        const sut = stopSequence;
+
+        // Act
+        await sut(ctx, { todoCommand: 'pick' } as ReplayCommand, stop, {
+          recordOrigin: false,
+          allowEmpty: false,
+          noCommit: false,
+        });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`)).toBe(
+          `pick ${first.slice(0, 4)} a\npick ${second.slice(0, 4)} b\n`,
+        );
+      });
+    });
+  });
+});
+
+describe('openReplayResume', () => {
+  const stoppedAt = (source: ObjectId) =>
+    ({ readStopHead: () => Promise.resolve(source) }) as unknown as ReplayCommand;
+
+  describe('Given a todo of two entries', () => {
+    describe('When the resume opens', () => {
+      it('Then it knows one abbreviation per entry', async () => {
+        // Arrange
+        const { ctx, first, second } = await twoCommitRepo();
+        await writeSequencerTodo(ctx, [
+          { command: 'pick', oid: first, subject: 'a' },
+          { command: 'pick', oid: second, subject: 'b' },
+        ]);
+        const sut = openReplayResume;
+
+        // Act
+        const result = await sut(ctx, stoppedAt(first), 'cherryPick.continue');
+
+        // Assert
+        expect(result.known).toEqual(
+          new Map([
+            [first, first.slice(0, 7)],
+            [second, second.slice(0, 7)],
+          ]),
+        );
+      });
+    });
+  });
+
+  describe('Given a lone stopped pick with no todo', () => {
+    describe('When the resume opens', () => {
+      it('Then it knows no abbreviation', async () => {
+        // Arrange
+        const { ctx, first } = await twoCommitRepo();
+        const sut = openReplayResume;
+
+        // Act
+        const result = await sut(ctx, stoppedAt(first), 'cherryPick.continue');
+
+        // Assert
+        expect(result.known).toEqual(new Map());
+      });
+    });
+  });
 });

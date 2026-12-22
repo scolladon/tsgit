@@ -20,6 +20,7 @@ import {
   CHERRY_PICK_SKIP,
 } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
+import { abbreviationOf, type KnownAbbreviations } from '../primitives/abbreviate-object-id.js';
 import { createCommit } from '../primitives/create-commit.js';
 import {
   assertDiffConfigValid,
@@ -52,7 +53,9 @@ import {
   HEAD,
   openReplayResume,
   openReplayRun,
+  openSequence,
   type ReplayCommand,
+  type Replayed,
   readReplayCommit,
   refusePickThenRethrow,
   replayOntoHead,
@@ -189,7 +192,8 @@ const runSequence = async (
       throw CHERRY_PICK_COMMAND.refuseMerge(source);
     }
     const { cData } = read;
-    const outcome = await applyOnePick(ctx, source, cData, ourId, opts).catch((failure: unknown) =>
+    const replayed = { source, cData, abbrev: await abbreviationOf(ctx, seq.known, source) };
+    const outcome = await applyOnePick(ctx, replayed, ourId, opts).catch((failure: unknown) =>
       refusePickThenRethrow(
         ctx,
         CHERRY_PICK_COMMAND,
@@ -279,29 +283,23 @@ const createPickCommit = async (
 /** Apply one commit's change onto `ourId`, committing it when the merge is clean. */
 const applyOnePick = async (
   ctx: Context,
-  source: ObjectId,
-  cData: CommitData,
+  replayed: Replayed,
   ourId: ObjectId,
   opts: PickOptions,
 ): Promise<PickOutcome> =>
-  replayOntoHead(
-    ctx,
-    CHERRY_PICK_COMMAND,
-    { source, cData },
-    ourId,
-    async (res, oursTree, lock) => {
-      if (res.indexTree === oursTree && !opts.allowEmpty) return { kind: 'empty' };
-      await lock.commit(res.result.newIndexEntries, 'replace');
-      const id = await createPickCommit(ctx, source, cData, ourId, res.indexTree, opts);
-      // Written through the literal `HEAD` — cherry-pick refuses on a
-      // detached HEAD, so `HEAD` always names the branch being advanced here.
-      await updateRef(ctx, HEAD, id, {
-        expected: ourId,
-        reflogMessage: cherryPickReflog(subjectLine(cData.message)),
-      });
-      return { kind: 'committed', id };
-    },
-  );
+  replayOntoHead(ctx, CHERRY_PICK_COMMAND, replayed, ourId, async (res, oursTree, lock) => {
+    if (res.indexTree === oursTree && !opts.allowEmpty) return { kind: 'empty' };
+    await lock.commit(res.result.newIndexEntries, 'replace');
+    const { source, cData } = replayed;
+    const id = await createPickCommit(ctx, source, cData, ourId, res.indexTree, opts);
+    // Written through the literal `HEAD` — cherry-pick refuses on a
+    // detached HEAD, so `HEAD` always names the branch being advanced here.
+    await updateRef(ctx, HEAD, id, {
+      expected: ourId,
+      reflogMessage: cherryPickReflog(subjectLine(cData.message)),
+    });
+    return { kind: 'committed', id };
+  });
 
 /** Persist single-pick stop state (`CHERRY_PICK_HEAD` + `MERGE_MSG`). */
 const persistStop = async (
@@ -329,10 +327,10 @@ export const cherryPickRun = async (
     recordOrigin: input.recordOrigin ?? false,
     allowEmpty: input.allowEmpty ?? false,
   };
-  const seq: SequenceState = {
+  const seq = await openSequence(ctx, todo, {
     multiPick: isSequence(input.commits, revisions),
     sequenceHead: ourId,
-  };
+  });
   await assertIndexAcceptsRun(
     ctx,
     CHERRY_PICK_COMMAND,
@@ -387,9 +385,10 @@ const resumePicks = async (
   rest: ReadonlyArray<ObjectId>,
   ourId: ObjectId,
   opts: SequencerOpts,
+  known: KnownAbbreviations,
 ): Promise<CherryPickResult> => {
   const sequenceHead = (await readSequencerHead(ctx)) ?? ourId;
-  const seq: SequenceState = { multiPick: true, sequenceHead };
+  const seq: SequenceState = { multiPick: true, sequenceHead, known };
   if (!opts.noCommit) return runSequence(ctx, rest, ourId, opts, seq);
   return resumeNoCommitReplay(ctx, CHERRY_PICK_COMMAND, rest, { seq, opts, currentHead: ourId });
 };
@@ -439,7 +438,7 @@ export const cherryPickContinue = async (
     await clearSequencer(ctx);
     return { kind: 'picked', commits: applied };
   }
-  const result = await resumePicks(ctx, rest, ourId, opts);
+  const result = await resumePicks(ctx, rest, ourId, opts, resume.known);
   return result.kind === 'picked'
     ? { kind: 'picked', commits: [...applied, ...result.commits] }
     : result;
@@ -477,7 +476,7 @@ export const cherryPickSkip = async (
     await clearSequencer(ctx);
     return { kind: 'picked', commits: [] };
   }
-  return resumePicks(ctx, rest, ourId, opts);
+  return resumePicks(ctx, rest, ourId, opts, resume.known);
 };
 
 /**

@@ -25,7 +25,11 @@ import {
   REVERT,
 } from '../../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../../ports/context.js';
-import { abbreviateObjectId } from '../../primitives/abbreviate-object-id.js';
+import {
+  abbreviateAll,
+  abbreviationOf,
+  type KnownAbbreviations,
+} from '../../primitives/abbreviate-object-id.js';
 import {
   type ApplyMergeInput,
   type ApplyMergeResult,
@@ -237,6 +241,8 @@ export const readReplayCommit = async (ctx: Context, source: ObjectId): Promise<
 export interface Replayed {
   readonly source: ObjectId;
   readonly cData: CommitData;
+  /** The text a conflict label names `source` by. */
+  readonly abbrev: string;
 }
 
 type CleanMerge = Extract<ApplyMergeResult, { readonly kind: 'clean' }>;
@@ -256,10 +262,9 @@ const replayMerge = async (
   ctx: Context,
   lock: IndexLock,
   command: ReplayCommand,
-  { source, cData }: Replayed,
+  { cData, abbrev }: Replayed,
   trees: Omit<ApplyMergeInput, 'labels'>,
 ): Promise<ReplayMerge> => {
-  const abbrev = await abbreviateObjectId(ctx, source);
   const labels = command.labels(abbrev, subjectLine(cData.message));
   const res = await applyMergeToWorktree(ctx, { ...trees, labels });
   if (res.kind === 'would-overwrite')
@@ -314,10 +319,11 @@ const readReplayed = async (
   ctx: Context,
   command: ReplayCommand,
   source: ObjectId,
+  known: KnownAbbreviations,
 ): Promise<Replayed> => {
   const read = await readReplayCommit(ctx, source);
   if (read.kind === 'merge') throw command.refuseMerge(source);
-  return { source, cData: read.cData };
+  return { source, cData: read.cData, abbrev: await abbreviationOf(ctx, known, source) };
 };
 
 /**
@@ -333,7 +339,7 @@ const applyNoCommit = async (
 ): Promise<NoCommitResult> => {
   const lock = await acquireIndexLock(ctx);
   try {
-    const replayed = await accumulateReplays(ctx, lock, command, todo);
+    const replayed = await accumulateReplays(ctx, lock, command, todo, resume.seq.known);
     if (replayed.kind === 'conflict')
       return await stopNoCommit(ctx, command, todo, resume, replayed);
     await lock.commit(replayed.index.entries, 'replace');
@@ -416,11 +422,12 @@ const accumulateReplays = async (
   lock: IndexLock,
   command: ReplayCommand,
   todo: ReadonlyArray<ObjectId>,
+  known: KnownAbbreviations,
 ): Promise<AccumulatedReplays> => {
   let currentIndex = await readIndex(ctx);
   let last: Replayed | undefined;
   for (let at = 0; at < todo.length; at += 1) {
-    const replayed = await readReplayed(ctx, command, todo[at] as ObjectId);
+    const replayed = await readReplayed(ctx, command, todo[at] as ObjectId, known);
     const res = await replayOntoIndex(ctx, lock, command, replayed, currentIndex);
     if (res.kind === 'conflict')
       return { kind: 'conflict', at, replayed, conflicts: res.conflicts };
@@ -451,6 +458,7 @@ export interface SequencerStop {
   readonly remaining: ReadonlyArray<ObjectId>;
   readonly currentHead: ObjectId;
   readonly opts: SequencerOpts;
+  readonly known: KnownAbbreviations;
 }
 
 /** Persist the git-faithful sequencer dir on a multi-commit stop. */
@@ -460,7 +468,8 @@ export const writeSequencerStop = async (
   stop: SequencerStop,
 ): Promise<void> => {
   await writeSequencerHead(ctx, stop.sequenceHead);
-  await writeSequencerTodo(ctx, await buildTodoEntries(ctx, command.todoCommand, stop.remaining));
+  const entries = await buildTodoEntries(ctx, command.todoCommand, stop.remaining);
+  await writeSequencerTodo(ctx, entries, stop.known);
   await writeAbortSafety(ctx, stop.currentHead);
   await writeSequencerOpts(ctx, stop.opts);
 };
@@ -469,7 +478,16 @@ export const writeSequencerStop = async (
 export interface SequenceState {
   readonly multiPick: boolean;
   readonly sequenceHead: ObjectId;
+  /** Read before the first replay, as git lists the whole sequence before its first pick. */
+  readonly known: KnownAbbreviations;
 }
+
+/** The sequence of a run over `todo`, abbreviated against the store as it stands now. */
+export const openSequence = async (
+  ctx: Context,
+  todo: ReadonlyArray<ObjectId>,
+  sequence: Omit<SequenceState, 'known'>,
+): Promise<SequenceState> => ({ ...sequence, known: await abbreviateAll(ctx, todo) });
 
 /** Where a sequence stopped: the stopped commit, first in `remaining`, and the HEAD it stopped over. */
 export interface StopContext {
@@ -493,6 +511,7 @@ export const stopSequence = async (
     remaining: stop.remaining,
     currentHead: stop.currentHead,
     opts,
+    known: stop.seq.known,
   });
 };
 
@@ -582,10 +601,14 @@ export const commitsAfterStop = (stop: StopContext): number => stop.remaining.le
 export interface ResumeState {
   readonly source: ObjectId | undefined;
   readonly todoOnDisk: ReadonlyArray<ResolvedTodoEntry> | undefined;
+  /** One abbreviation per todo entry, read before the resume writes anything. */
+  readonly known: KnownAbbreviations;
 }
 
 /** The oids of the todo on disk, the stopped entry first. */
-export const todoOidsOf = ({ todoOnDisk }: ResumeState): ReadonlyArray<ObjectId> =>
+export const todoOidsOf = ({
+  todoOnDisk,
+}: Pick<ResumeState, 'todoOnDisk'>): ReadonlyArray<ObjectId> =>
   (todoOnDisk ?? []).map((entry) => entry.oid);
 
 /**
@@ -604,7 +627,8 @@ export const openReplayResume = async (
     throw noOperationInProgress(command.operation);
   }
   await assertEverySourceLoadable(ctx);
-  return { source, todoOnDisk };
+  const known = await abbreviateAll(ctx, todoOidsOf({ todoOnDisk }));
+  return { source, todoOnDisk, known };
 };
 
 /** The branch an attached HEAD names; a `--continue` refuses a detached one. */
