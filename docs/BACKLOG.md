@@ -63,6 +63,7 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a4 | **merge renames** | ~~32.109~~ | S | wrong-result: a rename against a type change merges clean where git conflicts; one arm of `merge-renames.ts`, before row 5d rewrites the walk |
 | 4a4b | **merge over an ignored file** | ~~32.112~~ | S | data-integrity: a merge throws half-way and leaves files with no merge state; above the refusal rows, and before row 5d rewrites the walk |
 | 4a4c | **conflict label length** | 32.113 | S | wrong-result: conflict-marker labels and `AUTO_MERGE` take a fixed 7-character oid where git honours `core.abbrev` and the automatic length; above the refusal rows; decision point: supersede R-169 for labels |
+| 4a4d | **rebase patch file** | 32.114 | L | wrong-result: `rebase-merge/patch` differs from git's at most stops in source code; design committed ([rebase-patch-file](design/rebase-patch-file.md)), rulings settled; right after 32.113, whose ids and quoting it reuses |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
 | 4a6 | **detached pick** | 32.111 | S | refusal mismatch on a common path: `cherry-pick` and `revert` refuse every detached HEAD where git picks onto it; own seam (`history-rewrite.ts`) and pins |
 | 4b | **merge command** | 32.1 rows A2, A13 · 32.9 | M | one file and one interop suite: the state gate, the octopus step and the `pre-merge-commit` / `commit-msg` hooks; the hooks are a wrong-result that sat in row 8 behind options needing new capabilities |
@@ -1006,3 +1007,10 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
     tsgit (from code):                       >>>>>>> d489fad (x)   in every case
   ```
   Fix: compute the label oid through `abbreviateObjectId` (`src/application/primitives/abbreviate-object-id.ts`, which `merge.ts` already uses) in the application layer, and pass the abbreviated text into the domain label builders. Decision point: supersede R-169 for labels. Pin cherry-pick, revert, rebase and a diff3 base label against git under `core.abbrev` 12, `no` and the automatic length past 16384 packed objects. Not folded: out of scope. Wrong result.
+- [ ] **32.114** `rebase-merge/patch` differs from git's — pre-existing at dd216dcf, pinned against git 2.56.1. The `index` lines are fixed at 7 characters where git follows `core.abbrev`, changes inside directories are listed, and eleven further shapes differ. Rulings R-1492, R-1494, R-1495, R-1496 are settled; the pins, the parts 6 to 16 and their order are in [rebase-patch-file](design/rebase-patch-file.md). Wrong result.
+  ```
+  conflicting `git rebase main`, core.abbrev = 12, a function line above the hunk
+    git:    index de980441c3ab..0c02cccd4ca0    @@ -7,6 +7,6 @@ int main(void)
+    tsgit:  index de98044..0c02ccc              @@ -7,6 +7,6 @@
+  ```
+  Needs 32.113 first: it uses `abbreviateAll`, `quoteCStyle` and the byte-exact decoding. The built-in driver table is written from the design's rule table, without opening git's `userdiff.c`.
