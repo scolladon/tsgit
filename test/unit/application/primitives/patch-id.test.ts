@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
+import { readCommitData } from '../../../../src/application/primitives/internal/read-commit-data.js';
 import { computePatchId } from '../../../../src/application/primitives/patch-id.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import { MAX_LINE_BYTES } from '../../../../src/domain/diff/index.js';
 import { FILE_MODE, type FileMode } from '../../../../src/domain/objects/file-mode.js';
-import type { AuthorIdentity, ObjectId } from '../../../../src/domain/objects/index.js';
+import type { AuthorIdentity, ObjectId, TreeEntry } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { buildSeededContext } from './fixtures.js';
@@ -43,6 +44,26 @@ interface FileSpec {
   readonly path?: string | Uint8Array;
 }
 
+const writeText = (ctx: Context, content: string | Uint8Array): Promise<ObjectId> =>
+  writeObject(ctx, {
+    type: 'blob',
+    id: '' as ObjectId,
+    content: typeof content === 'string' ? encoder.encode(content) : content,
+  });
+
+const commitTree = async (
+  ctx: Context,
+  entries: ReadonlyArray<TreeEntry>,
+  parents: ReadonlyArray<ObjectId>,
+): Promise<ObjectId> =>
+  createCommit(ctx, {
+    tree: await writeTree(ctx, entries),
+    parents: [...parents],
+    author: AUTHOR,
+    committer: AUTHOR,
+    message: 'c',
+  });
+
 /** Build a commit whose tree holds `files`, each at `f` unless told otherwise. */
 const commitEntries = async (
   ctx: Context,
@@ -50,23 +71,11 @@ const commitEntries = async (
   parents: ReadonlyArray<ObjectId>,
 ): Promise<ObjectId> => {
   const entries = await Promise.all(
-    files.map(async ({ content, mode = FILE_MODE.REGULAR, path = 'f' }) => {
-      const blob = await writeObject(ctx, {
-        type: 'blob',
-        id: '' as ObjectId,
-        content: typeof content === 'string' ? encoder.encode(content) : content,
-      });
-      return treeEntry(mode, path, blob);
-    }),
+    files.map(async ({ content, mode = FILE_MODE.REGULAR, path = 'f' }) =>
+      treeEntry(mode, path, await writeText(ctx, content)),
+    ),
   );
-  const tree = await writeTree(ctx, entries);
-  return createCommit(ctx, {
-    tree,
-    parents: [...parents],
-    author: AUTHOR,
-    committer: AUTHOR,
-    message: 'c',
-  });
+  return commitTree(ctx, entries, parents);
 };
 
 const commitEntry = (
@@ -656,6 +665,126 @@ describe('computePatchId', () => {
 
         // Assert
         expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe('Given commits each editing one of two equal files whose paths are not UTF-8', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids differ', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const one = { content: 'x\n', path: latin1('\xe9') };
+        const two = { content: 'x\n', path: latin1('\xe8') };
+        const base = await commitEntries(ctx, [one, two], []);
+        const oneEdited = await commitEntries(ctx, [{ ...one, content: 'y\n' }, two], [base]);
+        const twoEdited = await commitEntries(ctx, [one, { ...two, content: 'y\n' }], [base]);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, oneEdited);
+        const other = await sut(ctx, twoEdited);
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe('Given equal files in a directory, at two paths that are not UTF-8', () => {
+    const inDirectory = async (ctx: Context, path: string, parents: ReadonlyArray<ObjectId>) => {
+      const file = await commitEntry(ctx, { content: 'y\n', path: latin1(path) }, []);
+      const { tree } = await readCommitData(ctx, file);
+      return commitTree(ctx, [treeEntry(FILE_MODE.DIRECTORY, 'dir', tree)], parents);
+    };
+
+    describe('When the patch-ids of the commits adding the directory are computed', () => {
+      it('Then the patch-ids differ', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const one = await inDirectory(ctx, '\xe9', []);
+        const two = await inDirectory(ctx, '\xe8', []);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, one);
+        const other = await sut(ctx, two);
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+
+    describe('When the patch-ids of the commits removing the directory are computed', () => {
+      it('Then the patch-ids differ', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const one = await commitTree(ctx, [], [await inDirectory(ctx, '\xe9', [])]);
+        const two = await commitTree(ctx, [], [await inDirectory(ctx, '\xe8', [])]);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, one);
+        const other = await sut(ctx, two);
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe('Given an edit of a path that is not UTF-8 beside a directory whose tree is missing', () => {
+    describe('When the patch-id is computed', () => {
+      it('Then it equals the id of the edit alone (an unchanged directory is never read)', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const missing = 'e'.repeat(ctx.hashConfig.hexLength) as ObjectId;
+        const path = latin1('\xe9');
+        const withDirectory = async (content: string, parents: ReadonlyArray<ObjectId>) =>
+          commitTree(
+            ctx,
+            [
+              treeEntry(FILE_MODE.DIRECTORY, 'dir', missing),
+              treeEntry(FILE_MODE.REGULAR, path, await writeText(ctx, content)),
+            ],
+            parents,
+          );
+        const edit = await withDirectory('y\n', [await withDirectory('x\n', [])]);
+        const alone = await commitEntry(ctx, { content: 'y\n', path }, [
+          await commitEntry(ctx, { content: 'x\n', path }, []),
+        ]);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, edit);
+
+        // Assert
+        expect(result).toBe(await sut(ctx, alone));
+      });
+    });
+  });
+
+  describe('Given equal content at two paths that differ by a whitespace character git ignores', () => {
+    describe('When patch-ids are computed', () => {
+      it.each([
+        { label: 'a space', character: ' ' },
+        { label: 'a TAB', character: '\t' },
+        { label: 'a CR', character: '\r' },
+        { label: 'an LF', character: '\n' },
+      ])('Then $label in the path leaves the patch-ids equal', async ({ character }) => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = idsOfSiblings;
+
+        // Act
+        const [result, other] = await sut(
+          ctx,
+          { content: 'y\n', path: 'ab' },
+          { content: 'y\n', path: `a${character}b` },
+        );
+
+        // Assert
+        expect(result).toBe(other);
       });
     });
   });

@@ -24,6 +24,8 @@ import {
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { computePatchId } from '../../src/application/primitives/patch-id.js';
+import type { ObjectId } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import { GIT_AVAILABLE, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
@@ -190,10 +192,9 @@ const titleOf = (fate: Fate, compared: string): string =>
     ? `Then git stops and tsgit matches its ${compared}`
     : `Then git has the commit ${fate} and tsgit matches its ${compared}`;
 
-const rebaseTitleOf = ({ fate, patchLine }: Row): string => {
+const rebaseTitleOf = ({ fate }: Row): string => {
   const title = titleOf(fate, 'answer, index, HEAD and todo files');
-  if (fate !== 'stopped') return title;
-  return patchLine === undefined ? `${title} (patch file not compared)` : `${title} and patch file`;
+  return fate === 'stopped' ? `${title} and patch file` : title;
 };
 
 const FORMS = [
@@ -237,9 +238,9 @@ const describeRow = (row: Row): void => {
           expect(gitFate(fixture.theirs, exitCode)).toBe(row.fate);
           expect(answerOf(result)).toEqual(ANSWERS[row.fate]);
           expect(stateOf(fixture.ours)).toEqual(stateOf(fixture.theirs));
-          if (row.patchLine !== undefined) {
+          if (row.fate === 'stopped') {
             const theirPatch = patchOf(fixture.theirs);
-            expect(theirPatch.includes(row.patchLine)).toBe(true);
+            expect(theirPatch.includes(row.patchLine ?? '')).toBe(true);
             expect(patchOf(fixture.ours)).toEqual(theirPatch);
           }
         },
@@ -285,6 +286,95 @@ const describeRow = (row: Row): void => {
 
 describe.skipIf(!GIT_AVAILABLE)('rebase patch id interop', () => {
   for (const row of ROWS) describeRow(row);
+});
+
+/** One file of a commit built by `fast-import`, which takes a name no work tree could hold. */
+interface ImportedFile {
+  readonly name: string;
+  readonly content: string;
+}
+
+const LATIN1_E_ACUTE = '\xe9';
+const LATIN1_E_GRAVE = '\xe8';
+
+const IMPORTED_BASE: ReadonlyArray<ImportedFile> = [
+  { name: LATIN1_E_ACUTE, content: 'x\n' },
+  { name: LATIN1_E_GRAVE, content: 'x\n' },
+];
+
+const IMPORTED_PAIRS: ReadonlyArray<{
+  readonly label: string;
+  readonly areEquivalent: boolean;
+  readonly one: ImportedFile;
+  readonly other: ImportedFile;
+}> = [
+  {
+    label: 'the same edit of two files whose names differ by a byte that is not UTF-8',
+    areEquivalent: false,
+    one: { name: LATIN1_E_ACUTE, content: 'y\n' },
+    other: { name: LATIN1_E_GRAVE, content: 'y\n' },
+  },
+  {
+    label: 'the same edit of one file whose name is not UTF-8',
+    areEquivalent: true,
+    one: { name: LATIN1_E_ACUTE, content: 'y\n' },
+    other: { name: LATIN1_E_ACUTE, content: 'y\n' },
+  },
+  {
+    label: 'equal files added in a directory, at names that differ by a byte that is not UTF-8',
+    areEquivalent: false,
+    one: { name: `dir/${LATIN1_E_ACUTE}`, content: 'y\n' },
+    other: { name: `dir/${LATIN1_E_GRAVE}`, content: 'y\n' },
+  },
+  {
+    label: 'equal files added at a name holding a TAB and at the name without it',
+    areEquivalent: true,
+    one: { name: 'a\tb', content: 'y\n' },
+    other: { name: 'ab', content: 'y\n' },
+  },
+];
+
+const importCommit = (branch: string, files: ReadonlyArray<ImportedFile>, from: string): string =>
+  [
+    `commit refs/heads/${branch}\ncommitter A <a@x> ${EPOCH} +0000\ndata ${branch.length}\n${branch}\n${from}`,
+    ...files.map(
+      ({ name, content }) => `M 100644 inline ${name}\ndata ${content.length}\n${content}\n`,
+    ),
+  ].join('');
+
+describe.skipIf(!GIT_AVAILABLE)('patch id of commits built without a work tree interop', () => {
+  describe.each(IMPORTED_PAIRS)(
+    'Given two commits making $label',
+    ({ areEquivalent, one, other }) => {
+      describe('When both tools compare their patch ids', () => {
+        it('Then they agree on whether the commits are equivalent', async () => {
+          // Arrange
+          const fixture = await twin((dir) => {
+            const stream = [
+              importCommit('one', IMPORTED_BASE, ''),
+              'reset refs/heads/other\nfrom refs/heads/one\n\n',
+              importCommit('one', [one], ''),
+              importCommit('other', [other], ''),
+            ].join('');
+            runGit(['-C', dir, 'fast-import', '--quiet'], { input: text(stream) });
+          });
+          const [first = '', second = ''] = git(fixture.theirs, 'rev-parse', 'one', 'other')
+            .trim()
+            .split('\n');
+          const sut = computePatchId;
+
+          // Act
+          const marked = git(fixture.theirs, 'rev-list', '--cherry-mark', 'one...other');
+          const result = await sut(fixture.repo.ctx, first as ObjectId);
+          const rival = await sut(fixture.repo.ctx, second as ObjectId);
+
+          // Assert
+          expect(marked.includes('=')).toBe(areEquivalent);
+          expect(result === rival).toBe(areEquivalent);
+        });
+      });
+    },
+  );
 });
 
 // An executable bit is a POSIX file mode.

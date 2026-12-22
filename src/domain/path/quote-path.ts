@@ -1,3 +1,4 @@
+import { mapChangePaths } from '../diff/change-path.js';
 import type { DiffChange } from '../diff/diff-change.js';
 import type { FilePath } from '../objects/index.js';
 
@@ -35,17 +36,5 @@ export const quoteCStyle = (name: string): string => {
 const quotePath = (path: FilePath): FilePath => quoteCStyle(path) as FilePath;
 
 /** The change with every path it names quoted. */
-export const quoteChangePaths = (change: DiffChange): DiffChange => {
-  switch (change.type) {
-    case 'add':
-      return { ...change, newPath: quotePath(change.newPath) };
-    case 'delete':
-      return { ...change, oldPath: quotePath(change.oldPath) };
-    case 'rename':
-    case 'copy':
-      return { ...change, oldPath: quotePath(change.oldPath), newPath: quotePath(change.newPath) };
-    case 'modify':
-    case 'type-change':
-      return { ...change, path: quotePath(change.path) };
-  }
-};
+export const quoteChangePaths = (change: DiffChange): DiffChange =>
+  mapChangePaths(change, quotePath);

@@ -15,13 +15,12 @@
  * binary patches apart; their blob oids are folded into the key (mirroring git's
  * binary patch-id path) so distinct binary content yields distinct ids.
  */
-import { primaryPath } from '../../domain/diff/change-path.js';
+import { mapChangePaths } from '../../domain/diff/change-path.js';
 import { type DiffChange, isBinary, type PatchFile, renderPatch } from '../../domain/diff/index.js';
-import { encodeEscaped, REPLACEMENT_CHARACTER } from '../../domain/objects/encoding.js';
-import type { ObjectId } from '../../domain/objects/index.js';
+import { encodeEscaped } from '../../domain/objects/encoding.js';
+import type { FilePath, ObjectId } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
-import { diffTrees } from './diff-trees.js';
-import { flattenEscapedTree } from './flatten-tree.js';
+import { diffTreesEscaped } from './diff-trees.js';
 import { readCommitData } from './internal/read-commit-data.js';
 import { materialiseQuotedPatchFiles } from './materialise-patch-files.js';
 
@@ -29,8 +28,6 @@ const EMPTY = new Uint8Array();
 /** git ignores these four and no other: any other character is part of the change. */
 const GIT_WHITESPACE = /[ \t\r\n]/g;
 const SKIPPED_PREFIXES = ['@@ ', 'index ', '\\ '];
-/** No path holds a NUL, so joined paths split back one way only. */
-const PATH_SEPARATOR = '\0';
 
 const isSkippedLine = (line: string): boolean =>
   SKIPPED_PREFIXES.some((prefix) => line.startsWith(prefix));
@@ -65,31 +62,9 @@ const oidsOf = (change: DiffChange): string => {
   return `${old}${next}`;
 };
 
-/** The files of `tree` by escaped path; a root commit has no parent tree and so no file. */
-const escapedEntries = async (ctx: Context, tree: ObjectId | undefined) =>
-  new Map(tree === undefined ? [] : (await flattenEscapedTree(ctx, tree)).entries);
-
-/** `diffTrees` reads every byte that is not UTF-8 in a path as U+FFFD, so two
- *  such paths render alike: the changed paths are then hashed byte for byte too. */
-const lossyPathKey = async (
-  ctx: Context,
-  trees: { readonly old: ObjectId | undefined; readonly next: ObjectId },
-  changes: ReadonlyArray<DiffChange>,
-): Promise<string> => {
-  if (!changes.some((c) => primaryPath(c).includes(REPLACEMENT_CHARACTER))) return '';
-  const [old, next] = await Promise.all([
-    escapedEntries(ctx, trees.old),
-    escapedEntries(ctx, trees.next),
-  ]);
-  const paths = new Set([...old.keys(), ...next.keys()]);
-  return [...paths]
-    .filter((path) => {
-      const [before, after] = [old.get(path), next.get(path)];
-      return before?.id !== after?.id || before?.mode !== after?.mode;
-    })
-    .sort()
-    .join(PATH_SEPARATOR);
-};
+/** git strips a path as it strips a line; what is left cannot start one of its own. */
+const withoutWhitespace = (path: FilePath): FilePath =>
+  path.replace(GIT_WHITESPACE, '') as FilePath;
 
 const binaryKeyOf = (files: ReadonlyArray<PatchFile>): string =>
   files
@@ -105,11 +80,12 @@ export const computePatchId = async (ctx: Context, commitId: ObjectId): Promise<
     parentId !== undefined ? (await readCommitData(ctx, parentId)).tree : undefined;
   // git's patch-id is a recursive diff: a commit touching a nested file must
   // surface per-file hunks, not a tree-oid change that patch hydration rejects.
-  const diff = await diffTrees(ctx, parentTree, cData.tree, { recursive: true });
-  // Quoted, a path also cannot forge a line that `canonicalise` drops.
-  const files = await materialiseQuotedPatchFiles(ctx, diff.changes);
+  const { changes } = await diffTreesEscaped(ctx, parentTree, cData.tree);
+  const files = await materialiseQuotedPatchFiles(
+    ctx,
+    changes.map((change) => mapChangePaths(change, withoutWhitespace)),
+  );
   // Stryker disable next-line StringLiteral: equivalent — the `a/`/`b/` prefixes are cosmetic: the `diff --git` header renders both `a/<path>` and `b/<path>`, so dropping either prefix leaves the path recoverable from the other, and the patch-id equivalence relation is unchanged.
   const text = renderPatch(files, { contextLines: 3, pathPrefix: { old: 'a/', new: 'b/' } });
-  const pathKey = await lossyPathKey(ctx, { old: parentTree, next: cData.tree }, diff.changes);
-  return ctx.hash.hashHex(encodeEscaped(canonicalise(text) + binaryKeyOf(files) + pathKey));
+  return ctx.hash.hashHex(encodeEscaped(canonicalise(text) + binaryKeyOf(files)));
 };
