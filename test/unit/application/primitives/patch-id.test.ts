@@ -771,6 +771,7 @@ describe('computePatchId', () => {
         { label: 'a TAB', character: '\t' },
         { label: 'a CR', character: '\r' },
         { label: 'an LF', character: '\n' },
+        { label: 'a run of two', character: ' \t' },
       ])('Then $label in the path leaves the patch-ids equal', async ({ character }) => {
         // Arrange
         const ctx = await buildSeededContext();

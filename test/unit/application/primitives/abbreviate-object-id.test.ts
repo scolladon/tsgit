@@ -129,6 +129,31 @@ describe('abbreviateObjectId', () => {
     });
   });
 
+  describe('Given a multi-pack-index of 2^13 objects', () => {
+    describe('When abbreviating a unique id', () => {
+      it.each([
+        { label: 'a covered pack adds nothing', isCovered: true, length: 7 },
+        { label: 'a pack outside it adds its own', isCovered: false, length: 8 },
+      ])('Then $label', async ({ isCovered, length }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { primary } = await getObjectStore(ctx);
+        await reportPackedObjects(ctx, `${ctx.layout.gitDir}/objects`, primary, 2 ** 13);
+        const packs = await primary.registry.all();
+        vi.spyOn(primary.registry, 'midxPacks').mockResolvedValue(isCovered ? packs : []);
+        vi.spyOn(primary.registry, 'midxObjectCount').mockResolvedValue(2 ** 13);
+        const id = oidOf('abcdef0', '1');
+        const sut = abbreviateObjectId;
+
+        // Act
+        const result = await sut(ctx, id);
+
+        // Assert
+        expect(result).toBe(id.slice(0, length));
+      });
+    });
+  });
+
   describe('Given 2^13 packed objects in the primary and 2^13 in an alternate', () => {
     describe('When abbreviating a unique id', () => {
       it('Then the count sums every source', async () => {
