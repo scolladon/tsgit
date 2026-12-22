@@ -765,3 +765,20 @@ git supports a form that tsgit does not offer, and no caller has asked for it.
   not checked out:           git rc=1  s at stages 1 2 3
   tsgit, both:               UNSUPPORTED_OPERATION "conflict type 'gitlink' not supported in v1"
   ```
+
+- **(local transport)** `pull`, `fetch`, `clone` and `push` refuse a remote whose URL is an absolute local path, where git fetches from it — pre-existing, pinned against git 2.56.1. `parseRemoteUrl` accepts only `http(s)://`, `ssh://` and the scp-like form; a path with no `:` ends at `invalidUrl('unrecognised remote URL')` (`src/application/commands/internal/remote-url.ts:93`), reached from `openGitSession` (`src/application/commands/internal/git-service-session.ts:70`).
+  ```
+  git clone <scratch>/up down; commit in up; git -C down pull -q --no-rebase
+    git:   rc=0, log: b a          (remote.origin.url = <scratch>/up)
+    tsgit: INVALID_URL { reason: 'unrecognised remote URL' }
+  ```
+  Not folded: adds feature behaviour.
+
+- **(url rewrite)** `fetch`, `pull`, `clone` and `push` never apply `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` — pre-existing, pinned against git 2.56.1. git contacts the rewritten URL and names it in `FETCH_HEAD` and the merge message; tsgit parses the configured URL as written (`src/application/commands/internal/git-service-session.ts:70`). The only reader of the keys, `src/application/commands/internal/remote-branch-guess.ts`, checks only that they hold a value. The common form lives in the global config, which tsgit reads once 32.7 lands: re-judge it then.
+  ```
+  remote.origin.url=https://example.com/pulled; url.<scratch>/up.insteadOf=https://example.com/pulled
+  git -C down pull -q --no-rebase --no-edit origin main
+    git:   rc=0; "Merge branch 'main' of <scratch>/up"; FETCH_HEAD "branch 'main' of <scratch>/up"
+    tsgit: contacts https://example.com/pulled and names it (from code; the start-refresh-interop twin recorded "Merge branch 'u3' of https://example.com/pulled")
+  ```
+  Not folded: needs a probe.
