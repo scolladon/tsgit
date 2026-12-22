@@ -162,6 +162,8 @@ A damaged object, ref, index or state file, or a file the process cannot read.
   (b) git stash push: rc=128, q='loc'  tsgit: saved, q='q'
   ```
 
+- **(cherry-pick, revert)** When a blob is missing only at checkout, `--continue` keeps `sequencer/abort-safety`, so a later `abort` keeps the commit the user made since the stop; git moves the file, so its `--abort` discards that commit — pinned against git 2.56.1. A sequence stops on its first step, the user commits the resolution by hand, and a blob the second step writes out unmerged is deleted: git `--continue` exits 128, then `--abort` returns to the pre-sequence `HEAD`; tsgit `abort` returns `rewound: false`. Deliberate, on the safe side. Locus: `src/application/commands/internal/replay-sequence.ts` (`movesAbortSafety`).
+
 ## Message only
 
 Exit codes and data match git; only the wording or the named path differs.
