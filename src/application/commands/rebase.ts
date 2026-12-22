@@ -2467,6 +2467,7 @@ const replayMeld = async (
   const { ic, index, inst, cData } = line;
   const isLast = !meldContinues(ic.todo, index);
   const meld = await meldGroupMember(ctx, inst, cData, replay.head, replay.group, isLast, ic);
+  await touchAbortSafety(ctx, 'created' in meld ? meld.created : replay.head);
   if (meld.kind === 'refused') return refuseMeldMember(ctx, line, replay, meld);
   if (meld.kind === 'empty') return { stop: await stopOnEmptyMeld(ctx, line, replay) };
   if (meld.kind === 'dropped') return dropMeldMember(ctx, line, replay, isLast);
@@ -2499,15 +2500,17 @@ const persistMeldStop = async (
   await writeSquashMsg(ctx, files.messageSquash);
 };
 
-/** git commits a group holding a `squash` through its message editor and writes REBASE_HEAD for it;
- *  the next todo line unlinks it, so only a group closing the todo leaves it behind. */
+/** git commits a group holding a `squash` through its message editor, by a `git commit` that drops
+ *  AUTO_MERGE, and writes REBASE_HEAD for it; the next todo line unlinks that one, so only a group
+ *  closing the todo leaves it behind. */
 const closeSquashGroup = async (
   ctx: Context,
   line: ReplayedLine,
   group: MeldGroup,
 ): Promise<void> => {
-  if (remainingAfter(line) > 0) return;
   if (!group.fixups.some((member) => member.action === 'squash')) return;
+  await removeAutoMerge(ctx);
+  if (remainingAfter(line) > 0) return;
   await writeRebaseHead(ctx, line.inst.oid);
 };
 
