@@ -20,7 +20,7 @@ import type { IndexEntry } from '../../domain/git-index/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
 import { amendedExtraHeaders } from '../../domain/objects/amend-headers.js';
 import type { CommitData, ExtraHeader } from '../../domain/objects/commit.js';
-import { subjectLine } from '../../domain/objects/commit-message.js';
+import { replaySubject, subjectLine } from '../../domain/objects/commit-message.js';
 import {
   type AuthorIdentity,
   emptyTreeOid,
@@ -452,7 +452,7 @@ const mergeUnderLock = async (
     baseTree: parentId !== undefined ? await treeOf(ctx, parentId) : undefined,
     ours: ourId,
     theirsTree: cData.tree,
-    labels: replayLabels(abbrev, subjectLine(cData.message)),
+    labels: replayLabels(abbrev, replaySubject(cData.message)),
     indexAs: 'on-disk',
   });
 };

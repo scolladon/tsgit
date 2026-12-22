@@ -120,3 +120,24 @@ describe('sequencer todo', () => {
     });
   });
 });
+
+describe('parseTodo subjects', () => {
+  describe('Given a line whose subject holds a line break other than LF', () => {
+    describe('When the todo is parsed', () => {
+      it.each([
+        { name: 'a trailing CR', subject: 's\r' },
+        { name: 'U+2028', subject: 's\u2028t' },
+        { name: 'U+2029', subject: 's\u2029t' },
+      ])('Then the subject keeps $name', ({ subject }) => {
+        // Arrange
+        const sut = parseTodo;
+
+        // Act
+        const result = sut(`pick abcdef0 ${subject}\n`);
+
+        // Assert
+        expect(result).toEqual([{ command: 'pick', oid: 'abcdef0', subject }]);
+      });
+    });
+  });
+});

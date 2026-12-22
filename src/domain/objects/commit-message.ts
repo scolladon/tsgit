@@ -26,6 +26,16 @@ export const subjectLine = (message: string): string => {
   return newline === -1 ? message : message.slice(0, newline);
 };
 
+const LEADING_BLANK_LINES = /^(?:[ \t\v\f\r]*\n)*(?:[ \t\v\f\r]+$)?/;
+
+/** The message from its first line that holds more than ASCII whitespace: git's `skip_blank_lines`. */
+export const skipLeadingBlankLines = (message: string): string =>
+  message.replace(LEADING_BLANK_LINES, '');
+
+/** The subject git names a replayed commit by (`find_commit_subject`): its first line that is not blank. */
+export const replaySubject = (message: string): string =>
+  subjectLine(skipLeadingBlankLines(message));
+
 /**
  * A commit's folded subject — git's `%s` (`format_subject`): the leading
  * paragraph collapsed to a single line, joining consecutive non-blank lines with

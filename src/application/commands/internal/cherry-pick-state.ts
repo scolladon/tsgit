@@ -5,6 +5,7 @@
  * `commit` reads it to allow the resolving commit and clears it on success.
  * `MERGE_MSG` is shared with the merge machine (`internal/merge-state.ts`).
  */
+import { skipLeadingBlankLines } from '../../../domain/objects/commit-message.js';
 import type { FilePath, ObjectId, RefName } from '../../../domain/objects/index.js';
 import { CHERRY_PICK_HEAD } from '../../../domain/refs/state-files.js';
 import type { Context } from '../../../ports/context.js';
@@ -25,15 +26,12 @@ export const clearCherryPickHead = (ctx: Context): Promise<void> =>
   deleteRootRef(ctx, CHERRY_PICK_HEAD_REF);
 
 /**
- * Build the `MERGE_MSG` draft for a conflicted pick: the source message, a blank
- * line, then a tab-indented `# Conflicts:` block — byte-faithful to git.
+ * The `MERGE_MSG` draft of a conflicted replay: the source message as it is, its
+ * leading blank lines aside, then a LF and the `# Conflicts:` block. A message
+ * with no final LF therefore gets no blank line before the block.
  */
-export const conflictMergeMsg = (draft: string, paths: ReadonlyArray<FilePath>): string => {
-  // Trim the draft's trailing whitespace so a stripspace'd message (which ends
-  // in a single LF) yields exactly one blank line before the block — git's bytes.
-  const body = draft.replace(/\s+$/, '');
-  return `${body}\n${conflictsHint(paths)}`;
-};
+export const conflictMergeMsg = (draft: string, paths: ReadonlyArray<FilePath>): string =>
+  `${skipLeadingBlankLines(draft)}${conflictsHint(paths)}`;
 
 /** git comments line by line, so a newline inside a path cannot leak it into the message. */
 const commentLine = (line: string): string =>

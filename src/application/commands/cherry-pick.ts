@@ -140,7 +140,7 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
   writeNoCommitMarkers: (ctx, { source, cData }, conflicts, opts) =>
     writeMergeMsg(
       ctx,
-      withConflictBlock(noCommitDraft(cData.message, source, opts.recordOrigin), conflicts),
+      withConflictBlock(messageDraft(cData.message, source, opts.recordOrigin), conflicts),
     ),
 };
 
@@ -241,22 +241,18 @@ const stopRun = async (
     : { kind: 'empty', commit: stop.source, remaining };
 };
 
-/** git's `-x` footer: a blank line then `(cherry picked from commit <full-oid>)`. */
+/** git's `-x` footer: a blank line then the line `(cherry picked from commit <full-oid>)`. */
 const appendCherryPickOrigin = (message: string, source: ObjectId): string =>
   // equivalent-mutant (`/\s$/`): sanitizeMessage re-runs stripspace on this draft, so the greedy
   // `\s+$` and single-char `\s$` trailing-whitespace strips collapse to identical bytes.
   // The same-line sibling `/\S+$/` (strip the last word) is NOT equivalent — picking -x a
   // source message that lacks a trailing newline drops its final word — so the line stays
   // unsuppressed (a Regex directive would also mask the killable `/\S+$/`).
-  `${message.replace(/\s+$/, '')}\n\n(cherry picked from commit ${source})`;
+  `${message.replace(/\s+$/, '')}\n\n(cherry picked from commit ${source})\n`;
 
-/** The message a pick will commit: the source message, optionally `-x`-stamped. */
+/** The message a pick drafts: the source message, optionally `-x`-stamped. */
 const messageDraft = (message: string, source: ObjectId, recordOrigin: boolean): string =>
   recordOrigin ? appendCherryPickOrigin(message, source) : message;
-
-/** git's no-commit MERGE_MSG: the source message, `-x`-stamped and ending in a newline. */
-const noCommitDraft = (message: string, source: ObjectId, recordOrigin: boolean): string =>
-  recordOrigin ? `${appendCherryPickOrigin(message, source)}\n` : message;
 
 /** Build the new commit: preserved author + message, current committer, single parent. */
 const createPickCommit = async (

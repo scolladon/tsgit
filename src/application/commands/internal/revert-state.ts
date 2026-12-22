@@ -8,7 +8,7 @@
  */
 
 import type { CommitData } from '../../../domain/objects/commit.js';
-import { subjectLine } from '../../../domain/objects/commit-message.js';
+import { replaySubject } from '../../../domain/objects/commit-message.js';
 import type { ObjectId, RefName } from '../../../domain/objects/index.js';
 import { REVERT_HEAD } from '../../../domain/refs/state-files.js';
 import type { Context } from '../../../ports/context.js';
@@ -39,6 +39,6 @@ export const quoteSubject = (subject: string): string => `"${subject.replace(/([
  * reverted commit only) then `This reverts commit <oid>.` — byte-faithful to git.
  */
 export const revertMessage = (cData: CommitData, reverted: ObjectId): string => {
-  const subject = subjectLine(cData.message);
+  const subject = replaySubject(cData.message);
   return `Revert ${quoteSubject(subject)}\n\nThis reverts commit ${reverted}.\n`;
 };

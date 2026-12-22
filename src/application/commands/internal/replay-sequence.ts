@@ -16,7 +16,7 @@ import type { GitIndex } from '../../../domain/git-index/index.js';
 import { viewOfEscaped } from '../../../domain/git-index/index-path-key.js';
 import type { ConflictType, MergeConflict, MergeLabels } from '../../../domain/merge/index.js';
 import type { CommitData } from '../../../domain/objects/commit.js';
-import { subjectLine } from '../../../domain/objects/commit-message.js';
+import { replaySubject, subjectLine } from '../../../domain/objects/commit-message.js';
 import type { AuthorIdentity, FilePath, ObjectId, RefName } from '../../../domain/objects/index.js';
 import type { TodoCommand } from '../../../domain/sequencer/index.js';
 import {
@@ -265,7 +265,7 @@ const replayMerge = async (
   { cData, abbrev }: Replayed,
   trees: Omit<ApplyMergeInput, 'labels'>,
 ): Promise<ReplayMerge> => {
-  const labels = command.labels(abbrev, subjectLine(cData.message));
+  const labels = command.labels(abbrev, replaySubject(cData.message));
   const res = await applyMergeToWorktree(ctx, { ...trees, labels });
   if (res.kind === 'would-overwrite')
     throw workingTreeDirty({ localChanges: res.localChanges, untracked: res.untracked });
@@ -446,7 +446,7 @@ const buildTodoEntries = async (
   const entries: ResolvedTodoEntry[] = [];
   for (const oid of oids) {
     const cData = await readCommitData(ctx, oid);
-    entries.push({ command, oid, subject: subjectLine(cData.message) });
+    entries.push({ command, oid, subject: replaySubject(cData.message) });
   }
   return entries;
 };
