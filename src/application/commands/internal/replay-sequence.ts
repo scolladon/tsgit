@@ -176,7 +176,7 @@ export const openReplayRun = async (
 };
 
 /** git's committed pick removes a leftover CHERRY_PICK_HEAD and MERGE_MSG, whichever command left them. */
-export const clearPickStopState = async (ctx: Context): Promise<void> => {
+const clearPickStopState = async (ctx: Context): Promise<void> => {
   await clearCherryPickHead(ctx);
   await clearMergeMsg(ctx);
 };
@@ -237,7 +237,7 @@ type ReplayCommit =
 const MERGE_COMMIT: ReplayCommit = { kind: 'merge' };
 
 /** The commit to replay; a merge commit is reported, for the caller to stop at and refuse. */
-export const readReplayCommit = async (ctx: Context, source: ObjectId): Promise<ReplayCommit> => {
+const readReplayCommit = async (ctx: Context, source: ObjectId): Promise<ReplayCommit> => {
   const cData = await readCommitData(ctx, source);
   return isMergeCommit(cData) ? MERGE_COMMIT : { kind: 'replay', cData };
 };
@@ -614,7 +614,7 @@ export const stopSequence = async (
  * A sequence stops AT a merge commit it has no mainline for, keeping it first in the todo and
  * what was replayed before it. No marker is written, since its replay never started.
  */
-export const refuseMergeAt = async (
+const refuseMergeAt = async (
   ctx: Context,
   command: ReplayCommand,
   {
@@ -716,6 +716,84 @@ export const finishReplayStop = async (
 
 /** The commits a stopped sequence still holds after the stopped one. */
 export const commitsAfterStop = (stop: StopContext): number => stop.remaining.length - 1;
+
+/** How applying one commit ends: committed, or stopping the sequence. */
+export type StepOutcome = StopOutcome | { readonly kind: 'committed'; readonly id: ObjectId };
+
+/** The commits a committing run replays, and how its command applies one. */
+export interface ReplayRun {
+  readonly todo: ReadonlyArray<ObjectId>;
+  readonly startOurId: ObjectId;
+  readonly seq: SequenceState;
+  readonly opts: SequencerOpts;
+  readonly applyOne: (replayed: Replayed, ourId: ObjectId) => Promise<StepOutcome>;
+}
+
+/** A stop the run leaves for its command to persist. */
+interface StoppedRun {
+  readonly kind: 'stopped';
+  readonly outcome: StopOutcome;
+  readonly stop: StopContext;
+}
+
+export type ReplayRunResult =
+  { readonly kind: 'completed'; readonly applied: ReadonlyArray<ReplayedCommit> } | StoppedRun;
+
+type CommittingStep = { readonly kind: 'committed'; readonly commit: ReplayedCommit } | StoppedRun;
+
+/** Apply the commit `stop` names over its HEAD; one that fails to run stops the sequence there. */
+const applyStep = async (
+  ctx: Context,
+  command: ReplayCommand,
+  { opts, applyOne }: ReplayRun,
+  stop: StopContext,
+): Promise<StepOutcome> => {
+  const { seq, source, cData, currentHead } = stop;
+  const replayed = { source, cData, abbrev: await abbreviationOf(ctx, seq.known, source) };
+  return applyOne(replayed, currentHead).catch((failure: unknown) =>
+    refusePickThenRethrow(ctx, command, failure, stop, opts),
+  );
+};
+
+const commitStep = async (
+  ctx: Context,
+  command: ReplayCommand,
+  run: ReplayRun,
+  { at, currentHead }: { readonly at: number; readonly currentHead: ObjectId },
+): Promise<CommittingStep> => {
+  const { todo, seq, opts } = run;
+  const source = todo[at] as ObjectId;
+  const read = await readReplayCommit(ctx, source);
+  if (read.kind === 'merge')
+    return refuseMergeAt(ctx, command, { seq, todo, at, currentHead }, opts);
+  const stop = { seq, source, cData: read.cData, remaining: todo.slice(at), currentHead };
+  const outcome = await applyStep(ctx, command, run, stop);
+  if (outcome.kind !== 'committed') return { kind: 'stopped', outcome, stop };
+  await clearPickStopState(ctx);
+  await advanceAbortSafety(ctx, seq, outcome.id);
+  return { kind: 'committed', commit: { source, created: outcome.id } };
+};
+
+/**
+ * Drive the work-list from `startOurId`, committing each clean replay. It returns at the
+ * first stop, unpersisted; on full consumption it clears a multi-commit sequencer.
+ */
+export const replaySequence = async (
+  ctx: Context,
+  command: ReplayCommand,
+  run: ReplayRun,
+): Promise<ReplayRunResult> => {
+  const applied: ReplayedCommit[] = [];
+  let currentHead = run.startOurId;
+  for (let at = 0; at < run.todo.length; at += 1) {
+    const step = await commitStep(ctx, command, run, { at, currentHead });
+    if (step.kind === 'stopped') return step;
+    applied.push(step.commit);
+    currentHead = step.commit.created;
+  }
+  if (run.seq.multiPick) await clearSequencer(ctx);
+  return { kind: 'completed', applied };
+};
 
 /** The state a `--continue` / `--skip` resumes: the stopped commit and the todo on disk. */
 export interface ResumeState {

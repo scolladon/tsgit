@@ -20,7 +20,6 @@ import {
   CHERRY_PICK_SKIP,
 } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
-import { abbreviationOf } from '../primitives/abbreviate-object-id.js';
 import { createCommit } from '../primitives/create-commit.js';
 import {
   assertDiffConfigValid,
@@ -40,9 +39,7 @@ import { readCommitData, treeOf } from './internal/history-rewrite.js';
 import { writeMergeMsg } from './internal/merge-state.js';
 import {
   abortReplay,
-  advanceAbortSafety,
   assertIndexAcceptsRun,
-  clearPickStopState,
   commitResolvedReplay,
   commitsAfterStop,
   type Finalised,
@@ -56,16 +53,16 @@ import {
   type ReplayCommand,
   type Replayed,
   type ResumeState,
-  readReplayCommit,
-  refuseMergeAt,
-  refusePickThenRethrow,
   replayOntoHead,
+  replaySequence,
   requireContinuableHead,
   resumeNoCommitReplay,
   resumeSequence,
   runNoCommitReplay,
   type SequenceState,
+  type StepOutcome,
   type StopContext,
+  type StopOutcome,
   skipStoppedReplay,
   toConflictList,
   todoOidsOf,
@@ -119,11 +116,6 @@ export type CherryPickResult =
     }
   | { readonly kind: 'empty'; readonly commit: ObjectId; readonly remaining: number };
 
-type PickOutcome =
-  | { readonly kind: 'committed'; readonly id: ObjectId }
-  | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
-  | { readonly kind: 'empty' };
-
 /** A pick replays `C` as the 3-way merge `base = parent(C)`, `theirs = C`. */
 const CHERRY_PICK_COMMAND: ReplayCommand = {
   operation: CHERRY_PICK,
@@ -167,10 +159,9 @@ const sequencerOptsOf = (opts: PickOptions): SequencerOpts => ({
 });
 
 /**
- * Drive the pick work-list from `startOurId`, committing each clean pick and
- * advancing HEAD. On a conflict/empty stop it persists `CHERRY_PICK_HEAD` +
+ * Replay the picks from `startOurId`. A conflict/empty stop persists `CHERRY_PICK_HEAD` +
  * `MERGE_MSG` and, for a multi-pick sequence, the sequencer dir (current pick at
- * `todo[0]`, remaining after). On full consumption it clears any sequencer state.
+ * `todo[0]`, remaining after).
  */
 const runSequence = async (
   ctx: Context,
@@ -179,51 +170,22 @@ const runSequence = async (
   opts: PickOptions,
   seq: SequenceState,
 ): Promise<CherryPickResult> => {
-  let ourId = startOurId;
-  const applied: CherryPickedCommit[] = [];
-  for (let i = 0; i < todo.length; i += 1) {
-    const source = todo[i] as ObjectId;
-    const read = await readReplayCommit(ctx, source);
-    if (read.kind === 'merge')
-      return refuseMergeAt(
-        ctx,
-        CHERRY_PICK_COMMAND,
-        { seq, todo, at: i, currentHead: ourId },
-        sequencerOptsOf(opts),
-      );
-    const { cData } = read;
-    const replayed = { source, cData, abbrev: await abbreviationOf(ctx, seq.known, source) };
-    const outcome = await applyOnePick(ctx, replayed, ourId, opts).catch((failure: unknown) =>
-      refusePickThenRethrow(
-        ctx,
-        CHERRY_PICK_COMMAND,
-        failure,
-        { seq, remaining: todo.slice(i), currentHead: ourId },
-        sequencerOptsOf(opts),
-      ),
-    );
-    if (outcome.kind === 'committed') {
-      await clearPickStopState(ctx);
-      await advanceAbortSafety(ctx, seq, outcome.id);
-      applied.push({ source, created: outcome.id });
-      ourId = outcome.id;
-      continue;
-    }
-    return stopRun(
-      ctx,
-      outcome,
-      { seq, source, cData, remaining: todo.slice(i), currentHead: ourId },
-      opts,
-    );
-  }
-  if (seq.multiPick) await clearSequencer(ctx);
-  return { kind: 'picked', commits: applied };
+  const run = await replaySequence(ctx, CHERRY_PICK_COMMAND, {
+    todo,
+    startOurId,
+    seq,
+    opts: sequencerOptsOf(opts),
+    applyOne: (replayed, ourId) => applyOnePick(ctx, replayed, ourId, opts),
+  });
+  return run.kind === 'completed'
+    ? { kind: 'picked', commits: run.applied }
+    : stopRun(ctx, run.outcome, run.stop, opts);
 };
 
 /** Persist a conflict/empty stop (markers + sequencer for a multi-pick) and shape the result. */
 const stopRun = async (
   ctx: Context,
-  outcome: Exclude<PickOutcome, { readonly kind: 'committed' }>,
+  outcome: StopOutcome,
   stop: StopContext,
   opts: PickOptions,
 ): Promise<CherryPickResult> => {
@@ -284,7 +246,7 @@ const applyOnePick = async (
   replayed: Replayed,
   ourId: ObjectId,
   opts: PickOptions,
-): Promise<PickOutcome> =>
+): Promise<StepOutcome> =>
   replayOntoHead(ctx, CHERRY_PICK_COMMAND, replayed, ourId, async (res, oursTree, lock) => {
     if (res.indexTree === oursTree && !opts.allowEmpty) return { kind: 'empty' };
     await lock.commit(res.result.newIndexEntries, 'replace');
