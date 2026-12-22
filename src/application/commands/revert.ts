@@ -54,6 +54,7 @@ import {
   type Replayed,
   type ResumeState,
   readReplayCommit,
+  refuseMergeAt,
   refusePickThenRethrow,
   replayOntoHead,
   requireContinuableHead,
@@ -64,7 +65,6 @@ import {
   type StopContext,
   type StopOutcome,
   skipStoppedReplay,
-  stopSequence,
   toConflictList,
   todoOidsOf,
   touchAbortSafetyThenRethrow,
@@ -247,13 +247,13 @@ const runSequence = async (
   for (let i = 0; i < todo.length; i += 1) {
     const source = todo[i] as ObjectId;
     const read = await readReplayCommit(ctx, source);
-    if (read.kind === 'merge') {
-      // Partial-apply: earlier reverts are committed. A merge stops AT it, keeping
-      // it as todo[0] (no REVERT_HEAD — it never started).
-      const stop = { seq, remaining: todo.slice(i), currentHead: ourId };
-      await stopSequence(ctx, REVERT_COMMAND, stop, REVERT_SEQUENCER_OPTS);
-      throw REVERT_COMMAND.refuseMerge(source);
-    }
+    if (read.kind === 'merge')
+      return refuseMergeAt(
+        ctx,
+        REVERT_COMMAND,
+        { seq, todo, at: i, currentHead: ourId },
+        REVERT_SEQUENCER_OPTS,
+      );
     const { cData } = read;
     const replayed = { source, cData, abbrev: await abbreviationOf(ctx, seq.known, source) };
     const outcome = await applyOneRevert(ctx, replayed, ourId).catch((failure: unknown) =>
@@ -373,6 +373,8 @@ const resumeReverts = async (
 export interface RevertAbortResult {
   readonly head: ObjectId;
   readonly branch: RefName;
+  /** False when HEAD had moved since the stop: only the sequence is dropped, as git warns. */
+  readonly rewound: boolean;
 }
 
 /**

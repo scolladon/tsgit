@@ -13,7 +13,7 @@
  * no sequencer dir at all for a single-commit pick.
  */
 import { invalidSequencerTodo } from '../../../domain/commands/error.js';
-import type { ObjectId } from '../../../domain/objects/index.js';
+import { ObjectId } from '../../../domain/objects/index.js';
 import {
   parseTodo,
   serializeTodo,
@@ -24,7 +24,6 @@ import type { Context } from '../../../ports/context.js';
 import { abbreviationOf, type KnownAbbreviations } from '../../primitives/abbreviate-object-id.js';
 import { parseIniSections } from '../../primitives/config-read.js';
 import { resolveOidPrefix } from '../../primitives/resolve-oid-prefix.js';
-import { readOptionalOidFile } from './oid-file.js';
 
 export interface SequencerOpts {
   readonly recordOrigin: boolean;
@@ -49,14 +48,18 @@ const optsPath = (ctx: Context): string => `${seqDir(ctx)}/opts`;
 export const writeSequencerHead = (ctx: Context, headId: ObjectId): Promise<void> =>
   ctx.fs.writeUtf8(headPath(ctx), `${headId}\n`);
 
+/** An id file of the sequencer; git refuses to go on with one it cannot read, an empty one included. */
+const readSequencerOid = async (ctx: Context, path: string): Promise<ObjectId | undefined> =>
+  (await ctx.fs.exists(path)) ? ObjectId.from((await ctx.fs.readUtf8(path)).trim()) : undefined;
+
 export const readSequencerHead = (ctx: Context): Promise<ObjectId | undefined> =>
-  readOptionalOidFile(ctx, headPath(ctx));
+  readSequencerOid(ctx, headPath(ctx));
 
 export const writeAbortSafety = (ctx: Context, headId: ObjectId): Promise<void> =>
   ctx.fs.writeUtf8(abortSafetyPath(ctx), `${headId}\n`);
 
 export const readAbortSafety = (ctx: Context): Promise<ObjectId | undefined> =>
-  readOptionalOidFile(ctx, abortSafetyPath(ctx));
+  readSequencerOid(ctx, abortSafetyPath(ctx));
 
 const abbreviatedEntry = async (
   ctx: Context,

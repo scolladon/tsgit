@@ -347,6 +347,8 @@ const applyNoCommit = async (
     const replayed = await accumulateReplays(ctx, lock, command, todo, resume.seq.known);
     if (replayed.kind === 'conflict')
       return await stopNoCommit(ctx, command, todo, resume, replayed);
+    if (replayed.kind === 'refused')
+      return await refuseNoCommit(ctx, lock, command, { todo, resume, refused: replayed });
     await lock.commit(replayed.index.entries, 'replace');
     if (replayed.last !== undefined)
       await command.writeNoCommitMarkers(ctx, replayed.last, undefined, resume.opts);
@@ -366,6 +368,44 @@ const stopNoCommit = async (
   await command.writeNoCommitMarkers(ctx, stopped.replayed, stopped.conflicts, resume.opts);
   await stopSequence(ctx, command, { ...resume, remaining: todo.slice(stopped.at) }, resume.opts);
   return noCommitConflict(stopped, todo.length);
+};
+
+/** What a refused no-commit pass leaves: the replays before it in the index, and the stop. */
+interface NoCommitRefusal {
+  readonly todo: ReadonlyArray<ObjectId>;
+  readonly resume: NoCommitResume;
+  readonly refused: Extract<AccumulatedReplays, { readonly kind: 'refused' }>;
+}
+
+const keepRefusedNoCommit = async (
+  ctx: Context,
+  lock: IndexLock,
+  command: ReplayCommand,
+  { todo, resume, refused }: NoCommitRefusal,
+): Promise<void> => {
+  const { at, last, index, hasStarted } = refused;
+  if (last !== undefined) {
+    await lock.commit(index.entries, 'replace');
+    await command.writeNoCommitMarkers(ctx, last, undefined, resume.opts);
+  }
+  const { seq, currentHead } = resume;
+  const safeHead = hasStarted ? currentHead : headBeforeRefusal(seq, at, currentHead);
+  const stop = { seq, remaining: todo.slice(at), currentHead: safeHead };
+  await stopSequence(ctx, command, stop, resume.opts);
+};
+
+/** A write that fails too does not hide the refusal: the refusal is thrown, the write's its `cause`. */
+const refuseNoCommit = async (
+  ctx: Context,
+  lock: IndexLock,
+  command: ReplayCommand,
+  refusal: NoCommitRefusal,
+): Promise<never> => {
+  const { failure } = refusal.refused;
+  await keepRefusedNoCommit(ctx, lock, command, refusal).catch((writeFailure: unknown) => {
+    throw withCause(failure, writeFailure);
+  });
+  throw failure;
 };
 
 /** `-n` / `--no-commit`: a fresh run's pass, leaving the state a no-commit run leaves. */
@@ -405,7 +445,41 @@ type AccumulatedReplays =
       readonly replayed: Replayed;
       readonly conflicts: ReadonlyArray<MergeConflict>;
     }
+  | {
+      readonly kind: 'refused';
+      readonly at: number;
+      readonly failure: unknown;
+      /** Whether the replay began: git refuses a merge commit before it does. */
+      readonly hasStarted: boolean;
+      readonly index: GitIndex;
+      readonly last: Replayed | undefined;
+    }
   | { readonly kind: 'accumulated'; readonly index: GitIndex; readonly last: Replayed | undefined };
+
+type ReplayStep =
+  | { readonly kind: 'merged'; readonly replayed: Replayed; readonly merge: ReplayMerge }
+  | { readonly kind: 'refused'; readonly failure: unknown; readonly hasStarted: boolean };
+
+const refusedStep =
+  (hasStarted: boolean) =>
+  (failure: unknown): ReplayStep => ({ kind: 'refused', failure, hasStarted });
+
+/** One replay of a no-commit pass; a failure comes back as data, for the pass to keep what precedes it. */
+const replayStep = (
+  ctx: Context,
+  lock: IndexLock,
+  command: ReplayCommand,
+  source: { readonly oid: ObjectId; readonly known: KnownAbbreviations },
+  currentIndex: GitIndex,
+): Promise<ReplayStep> =>
+  readReplayed(ctx, command, source.oid, source.known).then(
+    (replayed) =>
+      replayOntoIndex(ctx, lock, command, replayed, currentIndex).then(
+        (merge): ReplayStep => ({ kind: 'merged', replayed, merge }),
+        refusedStep(true),
+      ),
+    refusedStep(false),
+  );
 
 const noCommitConflict = (
   stopped: Extract<AccumulatedReplays, { readonly kind: 'conflict' }>,
@@ -420,7 +494,7 @@ const noCommitConflict = (
 /**
  * The index lock commits once, so accumulate in memory across replays (the
  * working tree is written per replay by `applyMergeToWorktree`); the caller
- * commits the final accumulated index. Stops at the first conflict.
+ * commits the final accumulated index. Stops at the first conflict or failure.
  */
 const accumulateReplays = async (
   ctx: Context,
@@ -432,11 +506,13 @@ const accumulateReplays = async (
   let currentIndex = await readIndex(ctx);
   let last: Replayed | undefined;
   for (let at = 0; at < todo.length; at += 1) {
-    const replayed = await readReplayed(ctx, command, todo[at] as ObjectId, known);
-    const res = await replayOntoIndex(ctx, lock, command, replayed, currentIndex);
-    if (res.kind === 'conflict')
-      return { kind: 'conflict', at, replayed, conflicts: res.conflicts };
-    currentIndex = { ...currentIndex, entries: res.result.newIndexEntries };
+    const source = { oid: todo[at] as ObjectId, known };
+    const step = await replayStep(ctx, lock, command, source, currentIndex);
+    if (step.kind === 'refused') return { ...step, at, index: currentIndex, last };
+    const { replayed, merge } = step;
+    if (merge.kind === 'conflict')
+      return { kind: 'conflict', at, replayed, conflicts: merge.conflicts };
+    currentIndex = { ...currentIndex, entries: merge.result.newIndexEntries };
     last = replayed;
   }
   return { kind: 'accumulated', index: currentIndex, last };
@@ -495,6 +571,22 @@ export interface StopContext {
   readonly currentHead: ObjectId;
 }
 
+/** Where a sequence stops, a refusal before its first replay included: then `currentHead` is unset. */
+type SequenceStop = Pick<StopContext, 'seq' | 'remaining'> & {
+  readonly currentHead: ObjectId | undefined;
+};
+
+/**
+ * The HEAD git's abort-safety names once it refuses the replay at `at` before starting it: the
+ * last one the run stood on. A resume that replayed nothing has none, and leaves the file as it
+ * is: the user may have moved HEAD since the stop, and a skip or an abort must still see it.
+ */
+const headBeforeRefusal = (
+  seq: SequenceState,
+  at: number,
+  currentHead: ObjectId,
+): ObjectId | undefined => (at > 0 || seq.sequenceHead !== undefined ? currentHead : undefined);
+
 /** The todo lines of the stopped commit and the ones after it. */
 const remainingEntries = async (
   ctx: Context,
@@ -508,14 +600,39 @@ const remainingEntries = async (
 export const stopSequence = async (
   ctx: Context,
   command: ReplayCommand,
-  stop: Pick<StopContext, 'seq' | 'remaining' | 'currentHead'>,
+  stop: SequenceStop,
   opts: SequencerOpts,
 ): Promise<void> => {
   if (!stop.seq.multiPick) return;
   if (stop.seq.sequenceHead !== undefined) await writeSequencerHead(ctx, stop.seq.sequenceHead);
   await writeSequencerTodo(ctx, await remainingEntries(ctx, command, stop), stop.seq.known);
-  await writeAbortSafety(ctx, stop.currentHead);
+  if (stop.currentHead !== undefined) await writeAbortSafety(ctx, stop.currentHead);
   await writeSequencerOpts(ctx, opts);
+};
+
+/**
+ * A sequence stops AT a merge commit it has no mainline for, keeping it first in the todo and
+ * what was replayed before it. No marker is written, since its replay never started.
+ */
+export const refuseMergeAt = async (
+  ctx: Context,
+  command: ReplayCommand,
+  {
+    seq,
+    todo,
+    at,
+    currentHead,
+  }: {
+    readonly seq: SequenceState;
+    readonly todo: ReadonlyArray<ObjectId>;
+    readonly at: number;
+    readonly currentHead: ObjectId;
+  },
+  opts: SequencerOpts,
+): Promise<never> => {
+  const safeHead = headBeforeRefusal(seq, at, currentHead);
+  await stopSequence(ctx, command, { seq, remaining: todo.slice(at), currentHead: safeHead }, opts);
+  throw command.refuseMerge(todo[at] as ObjectId);
 };
 
 /**
@@ -800,13 +917,16 @@ export const finaliseStoppedReplay = async (
 export interface ReplayAbortResult {
   readonly head: ObjectId;
   readonly branch: RefName;
+  /** False when HEAD had moved since the stop: only the sequence is dropped, as git warns. */
+  readonly rewound: boolean;
 }
 
 /**
  * Abort the replay: hard-reset the working tree, index, and branch to the
  * pre-sequence HEAD (sequencer `head`, or the current HEAD for a lone replay),
  * and clear all state. The branch update records git's faithful
- * `reset: moving to <oid>` reflog. Refuses when nothing is in progress.
+ * `reset: moving to <oid>` reflog. Refuses when nothing is in progress. A sequence whose HEAD
+ * moved since it stopped is not rewound: that would drop the commits the user made on top.
  */
 export const abortReplay = async (
   ctx: Context,
@@ -818,7 +938,12 @@ export const abortReplay = async (
   const seqHead = await readSequencerHead(ctx);
   if (source === undefined && seqHead === undefined) throw noOperationInProgress(command.operation);
   const branch = await requireSymbolicHead(ctx, label);
-  const target = seqHead ?? (await resolveRef(ctx, branch));
+  const ourId = await resolveRef(ctx, branch);
+  if (seqHead !== undefined && (await readAbortSafety(ctx)) !== ourId) {
+    await clearSequencer(ctx);
+    return { head: ourId, branch, rewound: false };
+  }
+  const target = seqHead ?? ourId;
   await abortSequencerReset(ctx, { target });
-  return { head: target, branch };
+  return { head: target, branch, rewound: true };
 };

@@ -2813,6 +2813,100 @@ describe('cherryPick --skip — what it drops and what it refuses', () => {
     });
   });
 
+  describe('Given a refused pick without a marker, whose abort-safety is lost, and staged work', () => {
+    describe('When --skip runs', () => {
+      it('Then it throws NOTHING_TO_SKIP and keeps the staged work', async () => {
+        // Arrange
+        const { ctx, sequencer } = await stoppedOnFirst();
+        await ctx.fs.rm(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`);
+        await ctx.fs.rm(`${sequencer}/abort-safety`);
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'staged\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickSkip;
+
+        // Act
+        const data = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(data).toEqual({ code: 'NOTHING_TO_SKIP', operation: 'cherry-pick' });
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('staged\n');
+      });
+    });
+  });
+
+  describe('Given a stopped pick, then a commit made on top of it', () => {
+    describe('When --abort runs', () => {
+      it('Then HEAD and the staged work stay, and only the sequencer goes', async () => {
+        // Arrange
+        const { ctx, sequencer } = await stoppedOnFirst();
+        await writeAbortSafety(ctx, 'f'.repeat(40) as ObjectId);
+        const before = await resolveRef(ctx, 'HEAD' as RefName);
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'staged\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickAbort;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual({ head: before, branch: 'refs/heads/main', rewound: false });
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('staged\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(true);
+        expect(await ctx.fs.exists(sequencer)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a stopped pick whose sequencer files hold no id', () => {
+    describe('When --abort runs', () => {
+      it.each([
+        { file: 'head', content: '' },
+        { file: 'head', content: 'zz\n' },
+        { file: 'abort-safety', content: '' },
+        { file: 'abort-safety', content: 'zz\n' },
+      ])(
+        'Then $file holding "$content" is refused with nothing changed',
+        async ({ file, content }) => {
+          // Arrange
+          const { ctx, sequencer } = await stoppedOnFirst();
+          const conflicted = await ctx.fs.readUtf8(work(ctx, 'f.txt'));
+          await ctx.fs.writeUtf8(`${sequencer}/${file}`, content);
+          const sut = cherryPickAbort;
+
+          // Act
+          const data = await dataOf(() => sut(ctx));
+
+          // Assert
+          expect(data).toMatchObject({ code: 'INVALID_OBJECT_ID' });
+          expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe(conflicted);
+          expect(await ctx.fs.exists(`${sequencer}/todo`)).toBe(true);
+        },
+      );
+    });
+  });
+
+  describe('Given a commit whose message opens with blank lines', () => {
+    describe('When it is picked with recordOrigin and without committing', () => {
+      it('Then the draft drops them before the footer goes on', async () => {
+        // Arrange
+        const { ctx, feature } = await seedRange();
+        const source = await createCommit(ctx, {
+          ...(await readCommit(ctx, feature)),
+          message: '\n\ns\n',
+        });
+        const sut = cherryPickRun;
+
+        // Act
+        await sut(ctx, { commits: [source], noCommit: true, recordOrigin: true });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(
+          `s\n\n(cherry picked from commit ${source})\n`,
+        );
+      });
+    });
+  });
+
   describe('Given an object store that cannot be loaded', () => {
     describe('When --skip runs', () => {
       it('Then it refuses with the stop left as it was', async () => {

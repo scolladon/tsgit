@@ -57,6 +57,7 @@ import {
   type Replayed,
   type ResumeState,
   readReplayCommit,
+  refuseMergeAt,
   refusePickThenRethrow,
   replayOntoHead,
   requireContinuableHead,
@@ -66,7 +67,6 @@ import {
   type SequenceState,
   type StopContext,
   skipStoppedReplay,
-  stopSequence,
   toConflictList,
   todoOidsOf,
   touchAbortSafetyThenRethrow,
@@ -184,14 +184,13 @@ const runSequence = async (
   for (let i = 0; i < todo.length; i += 1) {
     const source = todo[i] as ObjectId;
     const read = await readReplayCommit(ctx, source);
-    if (read.kind === 'merge') {
-      // Partial-apply: earlier picks are already committed. A merge stops AT it —
-      // the sequencer keeps it as todo[0] (no CHERRY_PICK_HEAD, since it never
-      // started). The user resolves with `skip` or `abort`.
-      const stop = { seq, remaining: todo.slice(i), currentHead: ourId };
-      await stopSequence(ctx, CHERRY_PICK_COMMAND, stop, sequencerOptsOf(opts));
-      throw CHERRY_PICK_COMMAND.refuseMerge(source);
-    }
+    if (read.kind === 'merge')
+      return refuseMergeAt(
+        ctx,
+        CHERRY_PICK_COMMAND,
+        { seq, todo, at: i, currentHead: ourId },
+        sequencerOptsOf(opts),
+      );
     const { cData } = read;
     const replayed = { source, cData, abbrev: await abbreviationOf(ctx, seq.known, source) };
     const outcome = await applyOnePick(ctx, replayed, ourId, opts).catch((failure: unknown) =>
@@ -446,6 +445,8 @@ export const cherryPickContinue = async (
 export interface CherryPickAbortResult {
   readonly head: ObjectId;
   readonly branch: RefName;
+  /** False when HEAD had moved since the stop: only the sequence is dropped, as git warns. */
+  readonly rewound: boolean;
 }
 
 /**
