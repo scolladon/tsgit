@@ -682,4 +682,86 @@ describe('computePatchId', () => {
       });
     });
   });
+
+  describe('Given two commits editing a path holding a newline differently', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids differ', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const path = 'a\nb';
+        const base = await commitEntry(ctx, { content: 'x\n', path }, []);
+        const one = await commitEntry(ctx, { content: 'y\n', path }, [base]);
+        const two = await commitEntry(ctx, { content: 'z\n', path }, [base]);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, one);
+        const other = await sut(ctx, two);
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe('Given the same edit of a path holding a newline on two bases', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids are equal', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const path = 'a\nb';
+        const beside = { content: 'z\n', path: 'g' };
+        const bare = await commitEntries(ctx, [{ content: 'x\n', path }], []);
+        const crowded = await commitEntries(ctx, [{ content: 'x\n', path }, beside], []);
+        const onBare = await commitEntries(ctx, [{ content: 'y\n', path }], [bare]);
+        const onCrowded = await commitEntries(ctx, [{ content: 'y\n', path }, beside], [crowded]);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, onBare);
+        const other = await sut(ctx, onCrowded);
+
+        // Assert
+        expect(result).toBe(other);
+      });
+    });
+  });
+
+  describe('Given equal content at a path holding a newline and at its quoted spelling', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids differ', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = computePatchId;
+        const one = await commitEntry(ctx, { content: 'y\n', path: 'a\nb' }, []);
+        const two = await commitEntry(ctx, { content: 'y\n', path: '"a\\nb"' }, []);
+
+        // Act
+        const result = await sut(ctx, one);
+        const other = await sut(ctx, two);
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe('Given equal content at two paths whose second line reads as an index line', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids differ (a name cannot forge a dropped line)', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = computePatchId;
+        const one = await commitEntry(ctx, { content: 'y\n', path: 'a\nindex x' }, []);
+        const two = await commitEntry(ctx, { content: 'y\n', path: 'a\nindex y' }, []);
+
+        // Act
+        const result = await sut(ctx, one);
+        const other = await sut(ctx, two);
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
 });

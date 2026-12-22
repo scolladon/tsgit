@@ -31,7 +31,6 @@ import {
   type ObjectType,
   type RefName,
 } from '../../domain/objects/index.js';
-import { quoteChangePaths } from '../../domain/path/quote-path.js';
 import {
   buildCombinedMessage,
   type CombinedMessageEntry,
@@ -82,7 +81,7 @@ import {
   readHeadRaw,
 } from '../primitives/internal/repo-state.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
-import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
+import { materialiseQuotedPatchFiles } from '../primitives/materialise-patch-files.js';
 import {
   assertEverySourceLoadable,
   assertPrimarySourceLoadable,
@@ -544,11 +543,9 @@ const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<strin
   // Recurse like git: the patch file must render nested changes per-file, not
   // choke on a sub-tree the patch hydration would read as a blob.
   const diff = await diffTrees(ctx, parentTree, cData.tree, { recursive: true });
-  const files = await materialisePatchFiles(ctx, diff.changes);
-  // The renderer refuses a path that would break the diff grammar; git writes such a path quoted.
-  const quoted = files.map((file) => ({ ...file, change: quoteChangePaths(file.change) }));
+  const files = await materialiseQuotedPatchFiles(ctx, diff.changes);
   // Stryker disable next-line ObjectLiteral: equivalent — `renderPatch`'s defaults are exactly `contextLines: 3` + `{ old: 'a/', new: 'b/' }`, so passing `{}` produces byte-identical output.
-  return renderPatch(quoted, { contextLines: 3, pathPrefix: { old: 'a/', new: 'b/' } });
+  return renderPatch(files, { contextLines: 3, pathPrefix: { old: 'a/', new: 'b/' } });
 };
 
 /** What finishing a rebase moves: the branch (none when detached) from its original tip. */

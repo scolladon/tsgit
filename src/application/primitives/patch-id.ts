@@ -23,7 +23,7 @@ import type { Context } from '../../ports/context.js';
 import { diffTrees } from './diff-trees.js';
 import { flattenEscapedTree } from './flatten-tree.js';
 import { readCommitData } from './internal/read-commit-data.js';
-import { materialisePatchFiles } from './materialise-patch-files.js';
+import { materialiseQuotedPatchFiles } from './materialise-patch-files.js';
 
 const EMPTY = new Uint8Array();
 /** git ignores these four and no other: any other character is part of the change. */
@@ -106,7 +106,8 @@ export const computePatchId = async (ctx: Context, commitId: ObjectId): Promise<
   // git's patch-id is a recursive diff: a commit touching a nested file must
   // surface per-file hunks, not a tree-oid change that patch hydration rejects.
   const diff = await diffTrees(ctx, parentTree, cData.tree, { recursive: true });
-  const files = await materialisePatchFiles(ctx, diff.changes);
+  // Quoted, a path also cannot forge a line that `canonicalise` drops.
+  const files = await materialiseQuotedPatchFiles(ctx, diff.changes);
   // Stryker disable next-line StringLiteral: equivalent — the `a/`/`b/` prefixes are cosmetic: the `diff --git` header renders both `a/<path>` and `b/<path>`, so dropping either prefix leaves the path recoverable from the other, and the patch-id equivalence relation is unchanged.
   const text = renderPatch(files, { contextLines: 3, pathPrefix: { old: 'a/', new: 'b/' } });
   const pathKey = await lossyPathKey(ctx, { old: parentTree, next: cData.tree }, diff.changes);

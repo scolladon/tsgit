@@ -422,3 +422,191 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
     });
   },
 );
+
+const BASE_LINES = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+
+/** The base content with the line at `index` replaced. */
+const editedAt = (index: number, line: string): Buffer =>
+  text(`${BASE_LINES.map((base, at) => (at === index ? line : base)).join('\n')}\n`);
+
+interface NewlineRow {
+  readonly label: string;
+  readonly fate: Exclude<Fate, 'stopped'>;
+  readonly main: Buffer;
+  readonly side: Buffer;
+}
+
+const NEWLINE_ROWS: ReadonlyArray<NewlineRow> = [
+  { label: 'another edit', fate: 'replayed', main: editedAt(0, 'main'), side: editedAt(8, 'side') },
+  { label: 'the same edit', fate: 'dropped', main: editedAt(0, 'same'), side: editedAt(0, 'same') },
+];
+
+const CONFLICTING = { main: editedAt(0, 'main'), side: editedAt(0, 'side') };
+
+/** Both sides edit the newline path of a shared base, side last and checked out. */
+const buildNewlineEdits = (dir: string, main: Buffer, side: Buffer): void => {
+  commitBytes(dir, NEWLINE_PATH, text(`${BASE_LINES.join('\n')}\n`), 'base newline');
+  git(dir, 'checkout', '-q', '-b', 'side');
+  git(dir, 'checkout', '-q', 'main');
+  commitBytes(dir, NEWLINE_PATH, main, 'main edits');
+  git(dir, 'checkout', '-q', 'side');
+  commitBytes(dir, NEWLINE_PATH, side, 'side edits');
+};
+
+/** Both tools stop on side's conflicting edit, in the given form. */
+const stopOnNewlinePath = async (
+  flags: ReadonlyArray<string>,
+  optionsFor: (subject: string) => Parameters<Repository['rebase']['run']>[0],
+) => {
+  const fixture = await twin((dir) => buildNewlineEdits(dir, CONFLICTING.main, CONFLICTING.side));
+  const options = optionsFor(git(fixture.ours, 'rev-parse', 'side').trim());
+  const { exitCode } = tryRunGitWithExit(['-C', fixture.theirs, 'rebase', ...flags, 'main'], {
+    env: DATED_ENV,
+  });
+  const run = () => fixture.repo.rebase.run(options);
+  return { ...fixture, exitCode, run };
+};
+
+const STOPPING_FORMS = [
+  ...FORMS.map(({ form, flags, options }) => ({
+    form,
+    flags,
+    optionsFor: (_subject: string) => ({ upstream: 'main', ...options }),
+  })),
+  {
+    form: 'an interactive rebase',
+    flags: ['-i'],
+    optionsFor: (subject: string) => ({
+      upstream: 'main',
+      interactive: [{ action: 'pick' as const, oid: subject }],
+    }),
+  },
+];
+
+const resolveNewlinePath = (dir: string): void => {
+  writeFileSync(path.join(dir, NEWLINE_PATH), 'resolved\n');
+  git(dir, 'add', NEWLINE_PATH);
+};
+
+describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
+  'rebase edited newline path interop',
+  () => {
+    describe.each(NEWLINE_ROWS)('Given main and side editing a newline path with $label', (row) => {
+      describe.each(FORMS)('When both tools run $form onto main', ({ flags, options }) => {
+        it(
+          titleOf(row.fate, 'answer, index, HEAD and todo files'),
+          async () => {
+            // Arrange
+            const fixture = await twin((dir) => buildNewlineEdits(dir, row.main, row.side));
+            const sut = fixture.repo.rebase;
+
+            // Act
+            const { exitCode } = tryRunGitWithExit(
+              ['-C', fixture.theirs, 'rebase', ...flags, 'main'],
+              { env: DATED_ENV },
+            );
+            const result = await sut.run({ upstream: 'main', ...options });
+
+            // Assert
+            expect(gitFate(fixture.theirs, exitCode)).toBe(row.fate);
+            expect(answerOf(result)).toEqual(ANSWERS[row.fate]);
+            expect(stateOf(fixture.ours)).toEqual(stateOf(fixture.theirs));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+
+      describe('When both tools run an interactive rebase onto main', () => {
+        it(
+          titleOf(row.fate, 'todo backup'),
+          async () => {
+            // Arrange
+            const fixture = await twin(
+              (dir) => buildNewlineEdits(dir, row.main, row.side),
+              addStopper,
+            );
+            const [subject = '', stopper = ''] = git(fixture.ours, 'rev-parse', 'side~1', 'side')
+              .trim()
+              .split('\n');
+            const sut = fixture.repo.rebase;
+
+            // Act
+            tryRunGitWithExit(['-C', fixture.theirs, 'rebase', '-i', 'main'], { env: DATED_ENV });
+            await sut.run({
+              upstream: 'main',
+              interactive: [
+                { action: 'pick', oid: subject },
+                { action: 'pick', oid: stopper },
+              ],
+            });
+
+            // Assert
+            const theirBackup = readDirBytes(fixture.theirs, 'rebase-merge')[
+              'git-rebase-todo.backup'
+            ];
+            expect(String(theirBackup).includes('side edits')).toBe(row.fate !== 'dropped');
+            expect(readDirBytes(fixture.ours, 'rebase-merge')['git-rebase-todo.backup']).toEqual(
+              theirBackup,
+            );
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    });
+
+    describe('Given main and side editing a newline path with a conflicting edit', () => {
+      describe.each(STOPPING_FORMS)('When both tools run $form onto main', (stopping) => {
+        it(
+          `Then git stops and tsgit matches its index, conflicted file, messages and todo files ${NOT_COMPARED}`,
+          async () => {
+            // Arrange
+            const sut = await stopOnNewlinePath(stopping.flags, stopping.optionsFor);
+
+            // Act
+            const result = await sut.run();
+
+            // Assert
+            expect(sut.exitCode).toBe(1);
+            expect(stagesOf(sut.theirs)).toEqual(
+              expect.arrayContaining(['1', '2', '3'].map((stage) => `${stage}\t${NEWLINE_PATH}`)),
+            );
+            expect(result.kind).toBe('conflict');
+            expect(conflictStateOf(sut.ours, NEWLINE_PATH)).toEqual(
+              conflictStateOf(sut.theirs, NEWLINE_PATH),
+            );
+          },
+          ROW_TIMEOUT,
+        );
+      });
+
+      describe.each(STOPPING_FORMS)('When $form is resolved and continued', (stopping) => {
+        it(
+          'Then git finishes and tsgit matches its HEAD',
+          async () => {
+            // Arrange
+            const fixture = await stopOnNewlinePath(stopping.flags, stopping.optionsFor);
+            await fixture.run();
+            resolveNewlinePath(fixture.theirs);
+            resolveNewlinePath(fixture.ours);
+            const sut = fixture.repo.rebase;
+
+            // Act
+            const { exitCode } = tryRunGitWithExit(['-C', fixture.theirs, 'rebase', '--continue'], {
+              env: DATED_ENV,
+            });
+            const result = await sut.continue();
+
+            // Assert
+            expect(fixture.exitCode).toBe(1);
+            expect(exitCode).toBe(0);
+            expect(result.kind).toBe('rebased');
+            expect(git(fixture.ours, 'rev-parse', 'HEAD')).toBe(
+              git(fixture.theirs, 'rev-parse', 'HEAD'),
+            );
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    });
+  },
+);
