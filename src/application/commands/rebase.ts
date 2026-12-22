@@ -545,9 +545,9 @@ const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<strin
   // choke on a sub-tree the patch hydration would read as a blob.
   const diff = await diffTrees(ctx, parentTree, cData.tree, { recursive: true });
   const files = await materialisePatchFiles(ctx, diff.changes);
-  // Stryker disable next-line ObjectLiteral: equivalent — `renderPatch`'s defaults are exactly `contextLines: 3` + `{ old: 'a/', new: 'b/' }`, so passing `{}` produces byte-identical output.
   // The renderer refuses a path that would break the diff grammar; git writes such a path quoted.
   const quoted = files.map((file) => ({ ...file, change: quoteChangePaths(file.change) }));
+  // Stryker disable next-line ObjectLiteral: equivalent — `renderPatch`'s defaults are exactly `contextLines: 3` + `{ old: 'a/', new: 'b/' }`, so passing `{}` produces byte-identical output.
   return renderPatch(quoted, { contextLines: 3, pathPrefix: { old: 'a/', new: 'b/' } });
 };
 

@@ -36,7 +36,7 @@ const isSkippedLine = (line: string): boolean =>
   SKIPPED_PREFIXES.some((prefix) => line.startsWith(prefix));
 
 /** Drop the line-number `@@` headers, the base-oid `index` lines and the
- *  `\\ No newline at end of file` markers, then strip the whitespace git ignores —
+ *  `\ No newline at end of file` markers, then strip the whitespace git ignores —
  *  what is left distinguishes a change from an equivalent one.
  *  Walked one line at a time rather than `split`/`filter`/`map`/`join`, which
  *  holds every line AND every stripped line alongside the patch text: the peak
