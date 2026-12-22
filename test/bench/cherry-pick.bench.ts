@@ -117,7 +117,15 @@ scenario(
  *   abbreviation.
  * - defect twin: the new work, then a second abbreviation pass over the same entries.
  *
- * Gate: owed, nine quiet runs, run with the other owed trios.
+ * Gate, checked by hand from the bench output. The abbreviation scans the object store once per
+ * line, so the new work is far above the full-id floor; the gate guards against paying it twice.
+ * Nine runs on Node v22.22.3, 1-minute load 2.3 to 3.8 at the run starts:
+ *
+ * - new/floor: 74.126 76.904 89.701 88.882 86.584 84.071 88.092 84.358 86.892
+ * - defect/floor: 141.207 170.014 187.848 174.094 161.545 163.786 166.286 160.564 166.807
+ *
+ * The gate sits between 89.701 and 141.207: a todo write whose new/floor ratio reaches 141.207
+ * abbreviates each line twice.
  */
 const TODO_GIVEN = 'Given a packed repository with 1,000 commits left to pick';
 

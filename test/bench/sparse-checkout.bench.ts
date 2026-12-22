@@ -11,8 +11,14 @@
  *   instead of each directory.
  *
  * Gate, checked by hand from the bench output (no tooling reads a ratio between two rows): it sits
- * between the highest new/floor mean ratio and the lowest defect/floor mean ratio. No ratio is
- * recorded yet: the gate is open until the nine runs on a quiet machine are made.
+ * between the highest new/floor mean ratio and the lowest defect/floor mean ratio. Nine runs on
+ * Node v22.22.3, 1-minute load 2.3 to 3.8 at the run starts:
+ *
+ * - new/floor: 0.862 1.066 1.118 0.982 1.076 1.000 1.021 1.008 1.002
+ * - defect/floor: 2.448 2.936 3.460 2.784 2.867 2.911 2.913 2.922 2.918
+ *
+ * The gate sits between 1.118 and 2.448: a reapply whose new/floor ratio reaches 2.448 probes each
+ * entry instead of each directory.
  */
 import { setTimeout as sleep } from 'node:timers/promises';
 

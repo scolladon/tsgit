@@ -326,8 +326,14 @@ fastForwardScenario(
  * - new work: the stat pass the conflict stop runs over the stopped entries.
  * - defect twin: the new work with the pass paid twice.
  *
- * The gate sits between the measured new/floor ratio and the defect/floor ratio. No ratio is
- * recorded yet: the gate is open until the nine runs on a quiet machine are made.
+ * The gate sits between the highest new/floor mean ratio and the lowest defect/floor mean ratio.
+ * Nine runs on Node v22.22.3, 1-minute load 2.3 to 3.8 at the run starts:
+ *
+ * - new/floor: 1.534 1.447 1.461 1.247 1.445 1.404 1.468 1.446 1.415
+ * - defect/floor: 3.115 2.938 2.897 3.346 2.893 2.959 2.910 2.947 2.823
+ *
+ * The gate sits between 1.534 and 2.823: a stop whose new/floor ratio reaches 2.823 takes its stat
+ * data twice.
  */
 const GIVEN_CONFLICT_STOP = 'Given a merge that stops on one conflict after writing 2,000 files';
 const WRITTEN_COUNT = 2000;

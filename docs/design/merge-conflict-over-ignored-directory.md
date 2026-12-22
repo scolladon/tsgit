@@ -1673,6 +1673,9 @@ stop. git does the same: it records the stat of each file it checks out. The ind
 per command run, which R-1410's counter-case covers. The `lstat` is I/O per written entry, which
 neither counter-case covers (R-1416 is for CPU-only passes). D-7 applies: candidate 32. It
 removes no work. `status` after a stop re-hashes fewer files, but no gate claims that gain.
+Gate (`test/bench/merge.bench.ts`, conflict-stop trio): nine runs on Node v22.22.3 at load 2.3 to
+3.8 put new/floor between 1.247 and 1.534 and defect/floor between 2.823 and 3.346; the gate sits
+between 1.534 and 2.823.
 
 **Return shape.** Index stat data only. No verdict, refusal or type changes in merge itself; the
 autostash apply that refused now applies (D-6: a verdict change is not breaking). `fix(merge):`,
