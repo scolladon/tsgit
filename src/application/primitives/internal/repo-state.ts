@@ -30,6 +30,8 @@ import {
 } from '../../../domain/sequencer/operation-labels.js';
 import type { Context, RepositoryFormatRefusal } from '../../../ports/context.js';
 import {
+  type DiffKeyRefusal,
+  findFirstInvalidAbbrev,
   findFirstInvalidAutoCrlf,
   findFirstInvalidAutoSetupMerge,
   findFirstInvalidAutoSetupRebase,
@@ -194,6 +196,9 @@ export type EagerCandidate =
   | { readonly kind: 'boolean'; readonly line: number; readonly entry: InvalidBooleanEntry }
   | { readonly kind: 'enum'; readonly line: number; readonly entry: InvalidBooleanEntry };
 
+export const toCandidate = (refusal: DiffKeyRefusal | undefined): EagerCandidate | undefined =>
+  refusal === undefined ? undefined : { ...refusal, line: refusal.entry.line };
+
 export const throwEagerCandidate = (candidate: EagerCandidate): never => {
   if (candidate.kind === 'numeric') {
     const { entry } = candidate;
@@ -230,7 +235,7 @@ export const throwEagerCandidate = (candidate: EagerCandidate): never => {
  * `core.sparseCheckout`, `core.sparseCheckoutCone`, `core.logAllRefUpdates`,
  * and `branch.autoSetupMerge`, whose three exact literals precede that grammar) holds a value
  * git's boolean grammar refuses, or when `branch.autoSetupRebase` is valueless or
- * outside its four literals — mirroring git's eager `git_default_config`
+ * outside its four literals, or when `core.abbrev` is valueless or unusable — mirroring git's eager `git_default_config`
  * validation, which dies on the operational surface while the `config` porcelain
  * (`assertRepository` alone) survives. `hookspath` is NOT in this broad set:
  * it dies on a narrower surface.
@@ -250,11 +255,11 @@ export const throwEagerCandidate = (candidate: EagerCandidate): never => {
  * reads them in `prepare_repo_settings`, so `branch --list` and `tag --list`
  * never see them.
  *
- * Cross-class ordering (the seven finders below): run all seven in
- * parallel and throw the LOWEST-line entry's shape — string
- * (`CONFIG_MISSING_VALUE`), compression (`CONFIG_BAD_NUMERIC_VALUE` /
- * `CONFIG_BAD_ZLIB_LEVEL`), or boolean (`CONFIG_BAD_BOOLEAN_VALUE`). No-op
- * when every class is valid or absent.
+ * Cross-class ordering: run every finder below and throw the LOWEST-line
+ * entry's shape — valueless (`CONFIG_MISSING_VALUE`), numeric and compression
+ * (`CONFIG_BAD_NUMERIC_VALUE` / `CONFIG_BAD_ZLIB_LEVEL`), boolean
+ * (`CONFIG_BAD_BOOLEAN_VALUE`) or enum. No-op when every class is valid or
+ * absent.
  */
 export const assertEagerConfigValid = async (ctx: Context): Promise<void> => {
   const selected = await selectEagerCandidate(ctx);
@@ -267,6 +272,7 @@ const selectEagerCandidate = async (ctx: Context): Promise<EagerCandidate | unde
     ...(await coreCandidates(ctx)),
     ...(await sparseCandidates(ctx)),
     ...(await autoSetupRebaseCandidates(ctx)),
+    toCandidate(await findFirstInvalidAbbrev(ctx)),
   ];
   return candidates.reduce<EagerCandidate | undefined>(
     (winner, candidate) => pickLowerLine(winner, candidate),

@@ -1639,18 +1639,45 @@ const applyAbbrevEntry = (core: MutableCore, value: string): MutableCore | undef
   return verdict.ok ? { ...core, abbrev: verdict.value } : undefined;
 };
 
+type AbbrevRefusal = Extract<DiffKeyRefusal, { readonly kind: 'numeric' | 'valueless' }>;
+
+const abbrevRefusalOf = (
+  { line, value }: { readonly line: number; readonly value: string | null },
+  source: string,
+): AbbrevRefusal | undefined => {
+  const key = 'core.abbrev';
+  if (value === null) return { kind: 'valueless', entry: { key, source, line } };
+  const verdict = classifyAbbrev(value);
+  if (verdict.ok) return undefined;
+  return { kind: 'numeric', entry: { key, source, line, value, reason: verdict.reason } };
+};
+
 /**
- * Refuse with `CONFIG_BAD_NUMERIC_VALUE` when any `core.abbrev` entry holds a
- * value git's grammar refuses, or `CONFIG_MISSING_VALUE` for a valueless key (git dies on each entry as it reads it, so a
- * later valid entry does not rescue an earlier bad one).
+ * The first `core.abbrev` entry git refuses: it dies on each entry as it reads
+ * it, so a later valid entry does not rescue an earlier bad one.
+ */
+export const findFirstInvalidAbbrev = async (ctx: Context): Promise<AbbrevRefusal | undefined> => {
+  const { tokens, source } = await readConfigEntry(ctx);
+  for (const entry of entriesIn(tokens, source, 'core', ABBREV_KEY)) {
+    const refusal = abbrevRefusalOf(entry, source);
+    if (refusal !== undefined) return refusal;
+  }
+  return undefined;
+};
+
+/**
+ * Refuse with `CONFIG_BAD_NUMERIC_VALUE` or, for a valueless key,
+ * `CONFIG_MISSING_VALUE`, for callers that run behind no eager gate.
  */
 export const assertValidAbbrevConfig = async (ctx: Context): Promise<void> => {
-  const { tokens, source } = await readConfigEntry(ctx);
-  for (const { line, value } of entriesIn(tokens, source, 'core', ABBREV_KEY)) {
-    if (value === null) throw configMissingValue('core.abbrev', source, line);
-    const verdict = classifyAbbrev(value);
-    if (!verdict.ok) throw configBadNumericValue('core.abbrev', source, value, verdict.reason);
+  const refusal = await findFirstInvalidAbbrev(ctx);
+  if (refusal === undefined) return;
+  if (refusal.kind === 'valueless') {
+    const { key, source, line } = refusal.entry;
+    throw configMissingValue(key, source, line);
   }
+  const { key, source, value, reason } = refusal.entry;
+  throw configBadNumericValue(key, source, value, reason);
 };
 
 // One map is BOTH the key set and the field dispatch: a new boolean key
