@@ -3340,6 +3340,10 @@ describe('cherryPick over merge commits — the state a refusal leaves', () => {
         { object: 'parent commit', noCommit: true, moves: false },
         { object: 'tree', noCommit: false, moves: true },
         { object: 'tree', noCommit: true, moves: true },
+        { object: 'parent tree', noCommit: false, moves: true },
+        { object: 'parent tree', noCommit: true, moves: true },
+        { object: 'blob', noCommit: false, moves: false },
+        { object: 'blob', noCommit: true, moves: false },
       ] as const)(
         'Then abort-safety moves to HEAD for a missing $object (noCommit $noCommit): $moves',
         async ({ object, noCommit, moves }) => {
@@ -3347,10 +3351,17 @@ describe('cherryPick over merge commits — the state a refusal leaves', () => {
           const { ctx, base, otherMerge, feature } = await seedTwoMerges();
           const picked = await readCommit(ctx, feature);
           const missing = 'd'.repeat(40) as ObjectId;
-          const broken = await createCommit(ctx, {
-            ...picked,
-            ...(object === 'tree' ? { tree: missing } : { parents: [missing] }),
-          });
+          const lacking = {
+            'parent commit': async () => ({ parents: [missing] }),
+            tree: async () => ({ tree: missing }),
+            'parent tree': async () => ({
+              parents: [await createCommit(ctx, { ...picked, tree: missing })],
+            }),
+            blob: async () => ({
+              tree: await writeTree(ctx, [treeEntry(FILE_MODE.REGULAR, 'base.txt', missing)]),
+            }),
+          };
+          const broken = await createCommit(ctx, { ...picked, ...(await lacking[object]()) });
           await dataOf(() => cherryPickRun(ctx, { commits: [otherMerge, feature] }));
           const head = await commitByHand(ctx);
           const sut = cherryPickRun;

@@ -2265,32 +2265,79 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick and revert abbreviate before the fi
     const parent = git(dir, 'rev-parse', 'own~1').trim();
     rmSync(path.join(dir, '.git/objects', parent.slice(0, 2), parent.slice(2)));
   };
+  const withoutBlob = (dir: string): void => {
+    const blob = git(dir, 'rev-parse', 'own:f').trim();
+    rmSync(path.join(dir, '.git/objects', blob.slice(0, 2), blob.slice(2)));
+  };
+  const withoutTree = (dir: string): void => {
+    const tree = git(dir, 'rev-parse', 'own^{tree}').trim();
+    rmSync(path.join(dir, '.git/objects', tree.slice(0, 2), tree.slice(2)));
+  };
   const withHeldBranch = (dir: string): void =>
     writeFileSync(path.join(dir, '.git/refs/heads/main.lock'), '');
 
   describe.each([
-    { command: 'cherry-pick', cause: 'no identity', break: withoutIdentity, safety: 'main' },
-    { command: 'cherry-pick', cause: 'a missing parent', break: withoutParent, safety: 'main' },
     {
       command: 'cherry-pick',
+      own: 'cf',
+      cause: 'a missing blob to merge',
+      break: withoutBlob,
+      safety: 'main',
+    },
+    {
+      command: 'cherry-pick',
+      own: 'last',
+      cause: 'a missing tree',
+      break: withoutTree,
+      safety: 'user commit',
+    },
+    {
+      command: 'cherry-pick',
+      own: 'last',
+      cause: 'no identity',
+      break: withoutIdentity,
+      safety: 'main',
+    },
+    {
+      command: 'cherry-pick',
+      own: 'last',
+      cause: 'a missing parent',
+      break: withoutParent,
+      safety: 'main',
+    },
+    {
+      command: 'cherry-pick',
+      own: 'last',
       cause: 'a held branch',
       break: withHeldBranch,
       safety: 'user commit',
     },
-    { command: 'revert', cause: 'no identity', break: withoutIdentity, safety: 'all' },
-    { command: 'revert', cause: 'a held branch', break: withHeldBranch, safety: 'user commit' },
+    {
+      command: 'revert',
+      own: 'HEAD~1',
+      cause: 'no identity',
+      break: withoutIdentity,
+      safety: 'all',
+    },
+    {
+      command: 'revert',
+      own: 'HEAD~1',
+      cause: 'a held branch',
+      break: withHeldBranch,
+      safety: 'user commit',
+    },
   ] as const)(
     'Given a $command stopped on a merge, a commit made by hand, and $cause',
-    ({ command, break: breakIt, safety }) => {
+    ({ command, own, break: breakIt, safety }) => {
       describe.each(['--continue', 'a lone run'] as const)(
-        'When %s fails on a clean commit',
+        'When %s fails on the next commit',
         (how) => {
           it(
             'Then both leave the same abort-safety',
             async () => {
               // Arrange
               seedWithMerges(command);
-              inBoth((dir) => git(dir, 'tag', 'own', command === 'revert' ? 'HEAD~1' : 'last'));
+              inBoth((dir) => git(dir, 'tag', 'own', own));
               await runInBoth(command, ['m1', 'own']);
               inBoth(commitByHand);
               inBoth(breakIt);

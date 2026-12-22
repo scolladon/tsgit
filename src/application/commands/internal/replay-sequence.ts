@@ -472,14 +472,28 @@ const RETURNED_FAILURES: ReadonlySet<TsgitErrorData['code']> = new Set([
   'WORKING_TREE_DIRTY',
   'RESOURCE_LOCKED',
   'REF_LOCKED',
-  'OBJECT_NOT_FOUND',
 ] as const);
 
-/** git reads the replayed commit's parent before it starts: a missing one is no failure of the replay. */
-const movesAbortSafety = (failure: unknown, { parents }: CommitData): boolean => {
+/** Whether `id` is the root tree of the replayed commit or of its parent. */
+const isRootTree = async (
+  ctx: Context,
+  id: ObjectId,
+  { tree, parents }: CommitData,
+): Promise<boolean> => {
+  const parent = parents[0];
+  if (id === tree) return true;
+  return parent !== undefined && id !== parent && id === (await treeOf(ctx, parent));
+};
+
+/** Of the objects a replay can lack, git returns for a root tree and dies on what the merge reads. */
+const movesAbortSafety = async (
+  ctx: Context,
+  failure: unknown,
+  cData: CommitData,
+): Promise<boolean> => {
   if (!(failure instanceof TsgitError)) return false;
   const { data } = failure;
-  if (data.code === 'OBJECT_NOT_FOUND' && data.id === parents[0]) return false;
+  if (data.code === 'OBJECT_NOT_FOUND') return isRootTree(ctx, data.id, cData);
   return RETURNED_FAILURES.has(data.code);
 };
 
@@ -495,10 +509,10 @@ const replayStep = (
     (replayed) =>
       replayOntoIndex(ctx, lock, command, replayed, currentIndex).then(
         (merge): ReplayStep => ({ kind: 'merged', replayed, merge }),
-        (failure: unknown): ReplayStep => ({
+        async (failure: unknown): Promise<ReplayStep> => ({
           kind: 'refused',
           failure,
-          isMoving: movesAbortSafety(failure, replayed.cData),
+          isMoving: await movesAbortSafety(ctx, failure, replayed.cData),
         }),
       ),
     (failure: unknown): ReplayStep => ({ kind: 'refused', failure, isMoving: false }),
@@ -704,7 +718,7 @@ export const refusePickThenRethrow = async (
   opts: SequencerOpts,
 ): Promise<never> => {
   const { seq, cData, remaining, at, currentHead } = stop;
-  if (!movesAbortSafety(failure, cData)) {
+  if (!(await movesAbortSafety(ctx, failure, cData))) {
     const safeHead = headBeforeRefusal(seq, at, currentHead);
     return stopThenRethrow(ctx, command, failure, { seq, remaining, currentHead: safeHead }, opts);
   }
