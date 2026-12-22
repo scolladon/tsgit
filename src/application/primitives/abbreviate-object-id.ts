@@ -73,12 +73,40 @@ const abbreviateFrom = async (
   return id.slice(0, Math.min(longestShared + 1, fullLength));
 };
 
-export const abbreviateObjectId = async (ctx: Context, id: ObjectId): Promise<string> => {
+/** Checks the config, then reads what every abbreviation of one moment shares. */
+const prepareAbbreviation = async (ctx: Context) => {
   await assertValidAbbrevConfig(ctx);
   await assertEverySourceLoadable(ctx);
   const { sources } = await getObjectStore(ctx);
-  return abbreviateFrom(ctx, sources, id, await baseLength(ctx, sources));
+  return { sources, length: await baseLength(ctx, sources) };
 };
+
+export const abbreviateObjectId = async (ctx: Context, id: ObjectId): Promise<string> => {
+  const { sources, length } = await prepareAbbreviation(ctx);
+  return abbreviateFrom(ctx, sources, id, length);
+};
+
+/** Abbreviations read at one moment, to be written later without looking again. */
+export type KnownAbbreviations = ReadonlyMap<ObjectId, string>;
+
+/** Every id abbreviated against the store as it stands now. */
+export const abbreviateAll = async (
+  ctx: Context,
+  ids: ReadonlyArray<ObjectId>,
+): Promise<KnownAbbreviations> => {
+  const { sources, length } = await prepareAbbreviation(ctx);
+  const known = new Map<ObjectId, string>();
+  // One id at a time: a long todo must not open every fan-out directory at once.
+  for (const id of new Set(ids)) known.set(id, await abbreviateFrom(ctx, sources, id, length));
+  return known;
+};
+
+/** The id's abbreviation from `known`, else looked up now. */
+export const abbreviationOf = async (
+  ctx: Context,
+  known: KnownAbbreviations | undefined,
+  id: ObjectId,
+): Promise<string> => known?.get(id) ?? abbreviateObjectId(ctx, id);
 
 /** `repo_find_unique_abbrev(oid, len)`: an explicit floor, as `describe --abbrev=<n>` asks. */
 export const abbreviateObjectIdFrom = async (

@@ -39,6 +39,7 @@ import type { TsgitError } from '../../src/domain/error.js';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import {
+  findObjectWithPrefix,
   GIT_AVAILABLE,
   git,
   makePeerPair,
@@ -66,6 +67,7 @@ import {
   withRest,
 } from './merge-twin-fixtures.js';
 import { mutateMidxOrThrow } from './midx-fixture-helpers.js';
+import { withFixedClock } from './no-commit-state-fixtures.js';
 import { outcomeOfGitStderr } from './occupant-displacement-fixtures.js';
 import {
   clearHookFlags,
@@ -4303,6 +4305,244 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interop — a side that changes the mode
         expect(onDisk(pair.peer, 'f')).toBe(`${POSIX && onto === 'exec' ? 'exec' : 'plain'} B\n`);
         expect(rebaseState(pair.ours)).toEqual(rebaseState(pair.peer));
       });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('rebase abbreviates its todo before the first pick', () => {
+  const ROW_TIMEOUT = 60_000;
+  const ENV = {
+    ...runGitEnv(),
+    GIT_AUTHOR_DATE: FIXED_DATE,
+    GIT_COMMITTER_DATE: FIXED_DATE,
+    GIT_EDITOR: 'true',
+  };
+  const LINES = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+  const textOf = (lines: ReadonlyArray<string>): string => `${lines.join('\n')}\n`;
+  /** What replaying y1 onto main writes for `k`: both sides' lines. */
+  const mergedK = (last: string): string => textOf(['one', ...LINES.slice(1, 8), last]);
+
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('rebase-abbrev');
+  });
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const commitFiles = (dir: string, files: Record<string, string>, message: string): void => {
+    for (const [rel, content] of Object.entries(files)) writeWork(dir, rel, content);
+    git(dir, 'add', ...Object.keys(files));
+    gitCommit(dir, message);
+  };
+
+  /** topic: y1 changes line 1 of `k` (and `g` when it must stop), y2 sets `f`, y3 adds `h`.
+   *  extra, off the base too: x1 sets `f`. */
+  const buildSides = (dir: string, shape: { tail: boolean; firstConflicts: boolean }): void => {
+    runGit(['init', '-q', '-b', 'main', dir]);
+    configGit(dir);
+    git(dir, 'config', 'core.abbrev', '4');
+    git(dir, 'config', 'commit.gpgsign', 'false');
+    git(dir, 'config', 'merge.conflictStyle', 'merge');
+    commitFiles(dir, { k: textOf(LINES), f: 'base\n', g: 'base\n' }, 'base');
+    git(dir, 'checkout', '-q', '-b', 'extra');
+    commitFiles(dir, { f: 'EXTRA\n' }, 'x1');
+    git(dir, 'checkout', '-q', '-b', 'topic', 'main');
+    const y1 = { k: textOf(['one', ...LINES.slice(1)]) };
+    commitFiles(dir, shape.firstConflicts ? { ...y1, g: 'TOPIC\n' } : y1, 'y1');
+    commitFiles(dir, { f: 'TOPIC\n' }, 'y2');
+    if (shape.tail) commitFiles(dir, { h: 'h\n' }, 'y3');
+    git(dir, 'checkout', '-q', 'main');
+  };
+
+  const advanceMain = (dir: string, last: string): void => {
+    commitFiles(dir, { k: textOf([...LINES.slice(0, 8), last]), f: 'MAIN\n', g: 'MAIN\n' }, 'm1');
+    git(dir, 'checkout', '-q', 'topic');
+  };
+
+  const inBoth = (action: (dir: string) => void): void => {
+    action(pair.peer);
+    action(pair.ours);
+  };
+
+  /** Both repositories, with main chosen so that y1's merged `k` shares 4 digits with `rivalled`. */
+  const seedColliding = (rivalled: string, tail: boolean): string => {
+    inBoth((dir) => buildSides(dir, { tail, firstConflicts: false }));
+    const prefix = oidAt(pair.peer, rivalled).slice(0, 4);
+    const rival = findObjectWithPrefix(prefix, (counter) => ({
+      type: 'blob',
+      body: mergedK(`v${counter}`),
+    }));
+    inBoth((dir) => advanceMain(dir, rival.body.split('\n')[8] ?? ''));
+    return runGit(['hash-object', '--stdin'], { input: rival.body }).trim();
+  };
+
+  const expectRivalInBoth = (rivalId: string, rivalled: string): void => {
+    inBoth((dir) => {
+      expect(git(dir, 'cat-file', '-t', rivalId).trim()).toBe('blob');
+      expect(rivalId.slice(0, 4)).toBe(oidAt(dir, rivalled).slice(0, 4));
+    });
+  };
+
+  const readGitDir = (dir: string, rel: string): string =>
+    readFileSync(path.join(dir, '.git', rel), 'utf8');
+
+  const stopOf = (dir: string) => ({
+    f: readFileSync(path.join(dir, 'f'), 'utf8'),
+    autoMerge: readGitDir(dir, 'AUTO_MERGE'),
+    todo: ['done', 'git-rebase-todo', 'git-rebase-todo.backup'].map((name) =>
+      readGitDir(dir, `rebase-merge/${name}`),
+    ),
+  });
+
+  const labelLength = (dir: string): number =>
+    /^>>>>>>> ([0-9a-f]+) /m.exec(readFileSync(path.join(dir, 'f'), 'utf8'))?.[1]?.length ?? 0;
+
+  const expectSameStop = (length: number): void => {
+    expect(labelLength(pair.peer)).toBe(length);
+    expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
+  };
+
+  const withRepo = async <T>(
+    act: (repo: Awaited<ReturnType<typeof openRepository>>) => Promise<T>,
+  ): Promise<T> => {
+    const repo = await openRepository({ cwd: pair.ours });
+    try {
+      return await withFixedClock(() => act(repo));
+    } finally {
+      await repo.dispose();
+    }
+  };
+
+  const picks = (...revs: ReadonlyArray<string>) =>
+    revs.map((rev) => ({ action: 'pick' as const, oid: oidAt(pair.ours, rev) }));
+
+  const FORMS = [
+    { form: 'a plain', flags: [], input: () => ({}) },
+    {
+      form: 'an interactive',
+      flags: ['-i'],
+      input: (revs: ReadonlyArray<string>) => ({ interactive: picks(...revs) }),
+    },
+    { form: 'a --rebase-merges', flags: ['-r'], input: () => ({ rebaseMerges: true }) },
+  ];
+
+  const POSITIONS = [
+    { position: 'the last pick', tail: false, rivalled: 'topic', revs: ['topic~1', 'topic'] },
+    {
+      position: 'a middle pick',
+      tail: true,
+      rivalled: 'topic~1',
+      revs: ['topic~2', 'topic~1', 'topic'],
+    },
+  ];
+
+  describe.each(POSITIONS)(
+    "Given core.abbrev=4 and y1's merged blob sharing 4 digits with $position",
+    ({ tail, rivalled, revs }) => {
+      describe.each(FORMS)('When both tools run $form rebase', ({ flags, input }) => {
+        it(
+          'Then both label that pick with the 4 characters read before y1',
+          async () => {
+            // Arrange
+            const rivalId = seedColliding(rivalled, tail);
+            const sut = withRepo;
+
+            // Act
+            tryRunGitWithExit(['-C', pair.peer, 'rebase', ...flags, 'main'], {
+              env: { ...ENV, GIT_SEQUENCE_EDITOR: 'true' },
+            });
+            const result = await sut((repo) =>
+              repo.rebase.run({ upstream: 'main', ...input(revs) }),
+            );
+
+            // Assert
+            expect(result.kind).toBe('conflict');
+            expectRivalInBoth(rivalId, rivalled);
+            expectSameStop(4);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each(['--continue', '--skip'] as const)(
+    'Given y1 stopped, its resolution writing a blob that shares 4 digits with y2',
+    (step) => {
+      describe(`When both tools run rebase ${step}`, () => {
+        it(
+          'Then both look y2 up at its pick and label it with 5 characters',
+          async () => {
+            // Arrange
+            inBoth((dir) => buildSides(dir, { tail: false, firstConflicts: true }));
+            inBoth((dir) => advanceMain(dir, 'nine'));
+            const prefix = oidAt(pair.peer, 'topic').slice(0, 4);
+            const resolution = findObjectWithPrefix(prefix, (counter) => ({
+              type: 'blob',
+              body: `resolved ${counter}\n`,
+            }));
+            tryRunGitWithExit(['-C', pair.peer, 'rebase', 'main'], { env: ENV });
+            await withRepo((repo) => repo.rebase.run({ upstream: 'main' }));
+            inBoth((dir) => {
+              writeWork(dir, 'g', resolution.body);
+              git(dir, 'add', 'g');
+            });
+            const sut = withRepo;
+
+            // Act
+            tryRunGitWithExit(['-C', pair.peer, 'rebase', step], { env: ENV });
+            const result = await sut((repo) =>
+              step === '--continue' ? repo.rebase.continue() : repo.rebase.skip(),
+            );
+
+            // Assert
+            expect(result.kind).toBe('conflict');
+            expect(labelLength(pair.peer)).toBe(5);
+            expect(readFileSync(path.join(pair.ours, 'f'), 'utf8')).toBe(
+              readFileSync(path.join(pair.peer, 'f'), 'utf8'),
+            );
+            expect(readGitDir(pair.ours, 'AUTO_MERGE')).toBe(readGitDir(pair.peer, 'AUTO_MERGE'));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe("Given an interactive todo naming a commit outside the default todo, y1's blob sharing 4 digits with it", () => {
+    describe('When both tools rebase with that todo', () => {
+      it(
+        'Then both look it up at its pick and label it with 5 characters',
+        async () => {
+          // Arrange
+          const rivalId = seedColliding('extra', false);
+          const todo = picks('topic~1', 'extra');
+          const todoFile = `${pair.peer}.todo`;
+          writeFileSync(todoFile, todo.map(({ action, oid }) => `${action} ${oid}\n`).join(''));
+          const sut = withRepo;
+
+          // Act
+          tryRunGitWithExit(['-C', pair.peer, 'rebase', '-i', 'main'], {
+            env: { ...ENV, GIT_SEQUENCE_EDITOR: `cp ${todoFile}` },
+          });
+          const result = await sut((repo) =>
+            repo.rebase.run({ upstream: 'main', interactive: todo }),
+          );
+          rmSync(todoFile);
+
+          // Assert
+          expect(result.kind).toBe('conflict');
+          expectRivalInBoth(rivalId, 'extra');
+          expect(labelLength(pair.peer)).toBe(5);
+          expect(readFileSync(path.join(pair.ours, 'f'), 'utf8')).toBe(
+            readFileSync(path.join(pair.peer, 'f'), 'utf8'),
+          );
+          expect(readGitDir(pair.ours, 'AUTO_MERGE')).toBe(readGitDir(pair.peer, 'AUTO_MERGE'));
+        },
+        ROW_TIMEOUT,
+      );
     });
   });
 });

@@ -58,7 +58,12 @@ import {
   rebaseStartCheckout,
 } from '../../domain/reflog/reflog-messages.js';
 import type { Context } from '../../ports/context.js';
-import { abbreviateObjectId } from '../primitives/abbreviate-object-id.js';
+import {
+  abbreviateAll,
+  abbreviateObjectId,
+  abbreviationOf,
+  type KnownAbbreviations,
+} from '../primitives/abbreviate-object-id.js';
 import { readConfig } from '../primitives/config-read.js';
 import { createCommit, createCommitWithStoredHeaders } from '../primitives/create-commit.js';
 import { diffTrees } from '../primitives/diff-trees.js';
@@ -297,8 +302,6 @@ interface PlannedMerge {
 /** Any resolved line of a non-interactive todo, `--rebase-merges` verbs included. */
 type PlannedLine = PlannedPick | PlannedMerge | RebaseLabelLine | RebaseResetLine;
 
-const shortOid = (oid: ObjectId): string => oid.slice(0, 7);
-
 const buildTodoEntries = async (
   ctx: Context,
   oids: ReadonlyArray<ObjectId>,
@@ -441,9 +444,10 @@ const mergeUnderLock = async (
   source: ObjectId,
   cData: CommitData,
   ourId: ObjectId,
+  known: KnownAbbreviations | undefined,
 ) => {
   const parentId = cData.parents[0];
-  const abbrev = await abbreviateObjectId(ctx, source);
+  const abbrev = await abbreviationOf(ctx, known, source);
   return mergeTreesUnderLock(ctx, {
     baseTree: parentId !== undefined ? await treeOf(ctx, parentId) : undefined,
     ours: ourId,
@@ -472,11 +476,11 @@ const replayOne = async (
   source: ObjectId,
   cData: CommitData,
   ourId: ObjectId,
-  { reflogAction, onEmpty }: Pick<ReplayContext, 'reflogAction' | 'onEmpty'>,
+  { reflogAction, onEmpty, fresh }: Pick<ReplayContext, 'reflogAction' | 'onEmpty' | 'fresh'>,
 ): Promise<ReplayOutcome> => {
   await clearLeftoverPickState(ctx);
   if (cData.parents[0] === ourId) return fastForwardReplayed(ctx, source, reflogAction);
-  const outcome = await mergeUnderLock(ctx, source, cData, ourId);
+  const outcome = await mergeUnderLock(ctx, source, cData, ourId, fresh?.known);
   if (outcome.kind !== 'clean') return outcome;
   if (await becameEmpty(ctx, outcome, cData, onEmpty)) return { kind: 'empty' };
   const picked = await hookRefusal(() =>
@@ -557,6 +561,8 @@ interface FreshStop {
   readonly backup: RebaseTodoBackup;
   /** git's generator text for the lines of a fresh run: a commit empty by origin carries its mark. */
   readonly mark: (lines: ReadonlyArray<RebaseTodoLine>) => ReadonlyArray<RebaseTodoLine>;
+  /** git abbreviates its whole todo before the first pick, so what a pick writes cannot lengthen a later one. */
+  readonly known: KnownAbbreviations;
 }
 
 /** The first stop of a fresh run: the backup holds git's default todo, marks included. */
@@ -570,7 +576,11 @@ const freshStopOf = async (
     defaultTodo.flatMap((line) => (line.action === 'pick' ? [line.oid] : [])),
   );
   const mark = (lines: ReadonlyArray<RebaseTodoLine>) => markOriginallyEmpty(lines, empty);
-  return { backup: { header, todo: mark(defaultTodo) }, mark };
+  const known = await abbreviateAll(
+    ctx,
+    defaultTodo.flatMap((line) => ('oid' in line ? [line.oid] : [])),
+  );
+  return { backup: { header, todo: mark(defaultTodo) }, mark, known };
 };
 
 /** The lines a stop writes. A fresh run stops once with git's generator text and the backup git writes
@@ -1215,7 +1225,8 @@ const startReplay = async (
   await assertCommitCleanupValued(ctx);
   const todo = await planTodo(ctx, mode, { upstream, head: headCommit });
   const carried = await gitlinksToCarry(ctx, headCommit, onto, preflight.carried);
-  const fresh = await freshStopOf(ctx, backupHeaderOf(upstream, headCommit, onto), todo);
+  const header = await backupHeaderOf(ctx, upstream, headCommit, onto);
+  const fresh = await freshStopOf(ctx, header, todo);
   const rc: ReplayContext = {
     branch: sides.branch,
     onto,
@@ -1258,10 +1269,15 @@ const recordStart = async (
   });
 };
 
-const backupHeaderOf = (upstream: ObjectId, origHead: ObjectId, onto: ObjectId) => ({
-  shortUpstream: shortOid(upstream),
-  shortOrigHead: shortOid(origHead),
-  shortOnto: shortOid(onto),
+const backupHeaderOf = async (
+  ctx: Context,
+  upstream: ObjectId,
+  origHead: ObjectId,
+  onto: ObjectId,
+) => ({
+  shortUpstream: await abbreviateObjectId(ctx, upstream),
+  shortOrigHead: await abbreviateObjectId(ctx, origHead),
+  shortOnto: await abbreviateObjectId(ctx, onto),
 });
 
 export interface RebaseAbortResult {
@@ -1996,13 +2012,13 @@ const produceOnto = async (
   cData: CommitData,
   head: ObjectId,
   reflog: (subject: string) => string,
-  onEmpty: RedundantCommitPolicy,
+  policy: PickPolicy,
 ): Promise<Produced> => {
   await clearLeftoverPickState(ctx);
   if (cData.parents[0] === head) return fastForwardProduced(ctx, inst.oid);
-  const outcome = await mergeUnderLock(ctx, inst.oid, cData, head);
+  const outcome = await mergeUnderLock(ctx, inst.oid, cData, head, policy.fresh?.known);
   if (outcome.kind !== 'clean') return outcome;
-  if (await becameEmpty(ctx, outcome, cData, onEmpty)) return { kind: 'empty' };
+  if (await becameEmpty(ctx, outcome, cData, policy.onEmpty)) return { kind: 'empty' };
   const picked = await hookRefusal(() => pickMessage(ctx, cData.message));
   if (picked.kind === 'refused') return { kind: 'pick-refused', error: picked.error };
   const created = await commitAndAdvance(ctx, {
@@ -2023,9 +2039,9 @@ const stepPick = async (
   inst: PlannedInstruction,
   cData: CommitData,
   head: ObjectId,
-  onEmpty: RedundantCommitPolicy,
+  policy: PickPolicy,
 ): Promise<Step> => {
-  const produced = await produceOnto(ctx, inst, cData, head, rebasePickReflog, onEmpty);
+  const produced = await produceOnto(ctx, inst, cData, head, rebasePickReflog, policy);
   if (produced.kind !== 'committed') return produced;
   return { kind: 'advanced', created: produced.created };
 };
@@ -2036,9 +2052,9 @@ const stepEdit = async (
   inst: PlannedInstruction,
   cData: CommitData,
   head: ObjectId,
-  onEmpty: RedundantCommitPolicy,
+  policy: PickPolicy,
 ): Promise<Step> => {
-  const produced = await produceOnto(ctx, inst, cData, head, rebaseEditReflog, onEmpty);
+  const produced = await produceOnto(ctx, inst, cData, head, rebaseEditReflog, policy);
   if (produced.kind !== 'committed') return produced;
   return { kind: 'edit-stop', created: produced.created };
 };
@@ -2055,9 +2071,9 @@ const stepReword = async (
   inst: PlannedInstruction,
   cData: CommitData,
   head: ObjectId,
-  onEmpty: RedundantCommitPolicy,
+  policy: PickPolicy,
 ): Promise<Step> => {
-  const produced = await produceOnto(ctx, inst, cData, head, rebaseRewordReflog, onEmpty);
+  const produced = await produceOnto(ctx, inst, cData, head, rebaseRewordReflog, policy);
   if (produced.kind !== 'committed') return produced;
   const amended = await hookRefusal(() => amendMessage(ctx, produced.created, inst.message));
   if (amended.kind === 'refused') {
@@ -2108,11 +2124,11 @@ const stepInstruction = (
   inst: PlannedInstruction,
   cData: CommitData,
   head: ObjectId,
-  onEmpty: RedundantCommitPolicy,
+  policy: PickPolicy,
 ): Promise<Step> => {
-  if (inst.action === 'reword') return stepReword(ctx, inst, cData, head, onEmpty);
-  if (inst.action === 'edit') return stepEdit(ctx, inst, cData, head, onEmpty);
-  return stepPick(ctx, inst, cData, head, onEmpty);
+  if (inst.action === 'reword') return stepReword(ctx, inst, cData, head, policy);
+  if (inst.action === 'edit') return stepEdit(ctx, inst, cData, head, policy);
+  return stepPick(ctx, inst, cData, head, policy);
 };
 
 /** The replay context. `doneBefore` are the instructions completed before this
@@ -2130,6 +2146,9 @@ interface InteractiveContext {
   /** What the loop does with a pick that became empty: a start stops, a resume reads git's policy file. */
   readonly onEmpty: RedundantCommitPolicy;
 }
+
+/** What producing one interactive line reads from its run. */
+type PickPolicy = Pick<InteractiveContext, 'onEmpty' | 'fresh'>;
 
 interface StopFields {
   readonly stoppedSha: ObjectId;
@@ -2273,12 +2292,12 @@ const meldGroupMember = async (
   head: ObjectId,
   group: MeldGroup,
   isLast: boolean,
-  onEmpty: RedundantCommitPolicy,
+  policy: PickPolicy,
 ): Promise<MeldOutcome> => {
   const headData = await readCommitData(ctx, head);
-  const outcome = await mergeUnderLock(ctx, inst.oid, cData, head);
+  const outcome = await mergeUnderLock(ctx, inst.oid, cData, head, policy.fresh?.known);
   if (outcome.kind !== 'clean') return outcome;
-  if (onEmpty === 'drop' && (await becameEmpty(ctx, outcome, cData, onEmpty))) {
+  if (policy.onEmpty === 'drop' && (await becameEmpty(ctx, outcome, cData, policy.onEmpty))) {
     return { kind: 'dropped' };
   }
   if (await meldEmptiesGroup(ctx, outcome, cData, headData)) return { kind: 'empty' };
@@ -2447,15 +2466,7 @@ const replayMeld = async (
 ): Promise<InteractiveLineOutcome> => {
   const { ic, index, inst, cData } = line;
   const isLast = !meldContinues(ic.todo, index);
-  const meld = await meldGroupMember(
-    ctx,
-    inst,
-    cData,
-    replay.head,
-    replay.group,
-    isLast,
-    ic.onEmpty,
-  );
+  const meld = await meldGroupMember(ctx, inst, cData, replay.head, replay.group, isLast, ic);
   if (meld.kind === 'refused') return refuseMeldMember(ctx, line, replay, meld);
   if (meld.kind === 'empty') return { stop: await stopOnEmptyMeld(ctx, line, replay) };
   if (meld.kind === 'dropped') return dropMeldMember(ctx, line, replay, isLast);
@@ -2630,7 +2641,7 @@ const replayStep = async (
   replay: InteractiveReplay,
 ): Promise<InteractiveLineOutcome> => {
   const { inst, cData } = line;
-  const step = await stepInstruction(ctx, inst, cData, replay.head, line.ic.onEmpty);
+  const step = await stepInstruction(ctx, inst, cData, replay.head, line.ic);
   await touchAbortSafety(ctx, 'created' in step ? step.created : replay.head);
   if (step.kind === 'refused') return refuseInteractiveLine(ctx, line, replay, step);
   if (step.kind === 'conflict') {
@@ -2794,11 +2805,8 @@ const refuseNotStarted = async (
 const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promise<RebaseResult> => {
   assertInstructionsWellFormed(plan.instructions);
   const defaultTodo = await defaultTodoOf(ctx, plan);
-  const fresh = await freshStopOf(
-    ctx,
-    backupHeaderOf(plan.upstream, plan.headCommit, plan.onto),
-    defaultTodo,
-  );
+  const header = await backupHeaderOf(ctx, plan.upstream, plan.headCommit, plan.onto);
+  const fresh = await freshStopOf(ctx, header, defaultTodo);
   const start = { branch: plan.branch, onto: plan.onto, origHead: plan.headCommit };
   const written = plan.instructions.map(({ action, oid }) => ({ action, oid }));
   // git holds the todo as written until its parser has read every line, so a line that dies it leaves this state.

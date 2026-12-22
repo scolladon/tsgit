@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { MemoryHookRunner } from '../../../../src/adapters/memory/memory-hook-runner.js';
@@ -22,6 +23,7 @@ import {
 } from '../../../../src/application/commands/rebase.js';
 import { reset } from '../../../../src/application/commands/reset.js';
 import { rm } from '../../../../src/application/commands/rm.js';
+import { abbreviateObjectId } from '../../../../src/application/primitives/abbreviate-object-id.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
 import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
@@ -8856,4 +8858,144 @@ describe('rebase — leftover merge and cherry-pick markers', () => {
       });
     });
   });
+});
+
+/** topic adds t1, sets f (conflicting with main) and adds t3; HEAD on topic. */
+const seedHeaderTopic = async (): Promise<{ ctx: Context; mainTip: ObjectId; todo: TodoIds }> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  await setUser(ctx);
+  await writeAddCommit(ctx, 'f.txt', 'base\n', 'base');
+  await branchCreate(ctx, { name: 'topic' });
+  await checkout(ctx, { rev: 'topic' });
+  const t1 = await writeAddCommit(ctx, 'a.txt', 'a\n', 't1');
+  const t2 = await writeAddCommit(ctx, 'f.txt', 'TOPIC\n', 't2');
+  const t3 = await writeAddCommit(ctx, 'c.txt', 'c\n', 't3');
+  await checkout(ctx, { rev: 'main' });
+  const mainTip = await writeAddCommit(ctx, 'f.txt', 'MAIN\n', 'm1');
+  await checkout(ctx, { rev: 'topic' });
+  return { ctx, mainTip, todo: [t1, t2, t3] };
+};
+
+type TodoIds = readonly [ObjectId, ObjectId, ObjectId];
+
+const allPick = (ids: ReadonlyArray<ObjectId>) =>
+  ids.map((oid) => ({ action: 'pick' as const, oid }));
+
+/** A loose object name sharing `shared` hex digits with `id`: the abbreviation reads names only. */
+const addLooseRival = async (ctx: Context, id: ObjectId, shared: number): Promise<void> => {
+  const next = id[shared] === '0' ? '1' : '0';
+  const rival = `${id.slice(0, shared)}${next}`.padEnd(id.length, '0');
+  await ctx.fs.write(
+    `${ctx.layout.gitDir}/objects/${rival.slice(0, 2)}/${rival.slice(2)}`,
+    new Uint8Array([1]),
+  );
+};
+
+const configureAbbrev = async (ctx: Context, value: string): Promise<void> => {
+  await appendConfig(ctx, `[core]\n\tabbrev = ${value}\n`);
+  invalidateConfigCache(ctx);
+};
+
+const HEADER_FORMS = [
+  { form: 'plain', interactive: false },
+  { form: 'interactive', interactive: true },
+];
+
+describe('rebaseRun — abbreviated backup header', () => {
+  describe.each([
+    { state: 'core.abbrev=12', abbrev: '12', rival: false, lengths: [12, 12, 12] },
+    { state: 'core.abbrev=no', abbrev: 'no', rival: false, lengths: [40, 40, 40] },
+    {
+      state: 'core.abbrev=4 and a rival sharing 4 digits with the upstream',
+      abbrev: '4',
+      rival: true,
+      lengths: [5, 4, 5],
+    },
+  ])('Given $state', ({ abbrev, rival, lengths }) => {
+    describe.each(HEADER_FORMS)('When a $form rebase stops', ({ interactive }) => {
+      it(`Then the header ids are ${lengths.join(', ')} characters long`, async () => {
+        // Arrange
+        const { ctx, mainTip, todo } = await seedHeaderTopic();
+        await configureAbbrev(ctx, abbrev);
+        if (rival) await addLooseRival(ctx, mainTip, 4);
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, {
+          upstream: 'main',
+          ...(interactive ? { interactive: allPick(todo) } : {}),
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        const [upstream, origHead, onto] = [mainTip, todo[2], mainTip].map((id, i) =>
+          id.slice(0, lengths[i]),
+        );
+        expect(await readMerge(ctx, 'git-rebase-todo.backup')).toContain(
+          `# Rebase ${upstream}..${origHead} onto ${onto} (3 commands)\n`,
+        );
+      });
+    });
+  });
+});
+
+const NINE_LINES = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+const textOf = (lines: ReadonlyArray<string>): string => `${lines.join('\n')}\n`;
+
+/** The first `k` main can hold so that the blob replaying y1 writes starts with `prefix`. */
+const collidingLastLine = (prefix: string): string => {
+  for (let counter = 0; ; counter++) {
+    const last = `v${counter}`;
+    const merged = textOf(['one', ...NINE_LINES.slice(1, 8), last]);
+    const id = createHash('sha1').update(`blob ${merged.length}\0${merged}`).digest('hex');
+    if (id.startsWith(prefix)) return last;
+  }
+};
+
+/** topic: y1 changes line 1 of `k`, y2 sets `f`; main changes line 9 of `k` and sets `f`. */
+const seedCollidingTopic = async (): Promise<{ ctx: Context; y1: ObjectId; y2: ObjectId }> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  await setUser(ctx);
+  await configureAbbrev(ctx, '4');
+  await writeAddCommit(ctx, 'f.txt', 'base\n', 'base-f');
+  await writeAddCommit(ctx, 'k.txt', textOf(NINE_LINES), 'base');
+  await branchCreate(ctx, { name: 'topic' });
+  await checkout(ctx, { rev: 'topic' });
+  const y1 = await writeAddCommit(ctx, 'k.txt', textOf(['one', ...NINE_LINES.slice(1)]), 'y1');
+  const y2 = await writeAddCommit(ctx, 'f.txt', 'TOPIC\n', 'y2');
+  await checkout(ctx, { rev: 'main' });
+  const last = collidingLastLine(y2.slice(0, 4));
+  await writeAddCommit(ctx, 'k.txt', textOf([...NINE_LINES.slice(0, 8), last]), 'm1');
+  await writeAddCommit(ctx, 'f.txt', 'MAIN\n', 'm2');
+  await checkout(ctx, { rev: 'topic' });
+  return { ctx, y1, y2 };
+};
+
+describe('rebaseRun — a pick abbreviated before an earlier pick wrote its rival', () => {
+  describe.each(HEADER_FORMS)(
+    "Given y1's merged blob sharing 4 digits with y2 and a $form rebase",
+    ({ interactive }) => {
+      describe('When y2 stops on a conflict', () => {
+        it('Then its label holds the 4 characters read before y1', async () => {
+          // Arrange
+          const { ctx, y1, y2 } = await seedCollidingTopic();
+          const sut = rebaseRun;
+
+          // Act
+          const result = await sut(ctx, {
+            upstream: 'main',
+            ...(interactive ? { interactive: allPick([y1, y2]) } : {}),
+          });
+
+          // Assert
+          expect(result.kind).toBe('conflict');
+          const stopped = await ctx.fs.readUtf8(work(ctx, 'f.txt'));
+          expect(stopped).toContain(`>>>>>>> ${y2.slice(0, 4)} (y2)\n`);
+          await expect(abbreviateObjectId(ctx, y2)).resolves.toBe(y2.slice(0, 5));
+        });
+      });
+    },
+  );
 });
