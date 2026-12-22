@@ -670,7 +670,10 @@ done
 # 1 653 814 B, 2 102 B over the old cap, attributable to the config refusal, the abbreviations
 # threaded through the replay engines, the byte-exact patch id and the path quoting — runtime
 # code in every distribution form, none removable without dropping the behaviour.
-SIZE_CAP=$((1618 * 1024))
+# Raised 1618 -> 1621 KiB by the replay sequence changes: the measured pack landed at 1 656 951 B,
+# 119 B over the old cap, attributable to the refused skips and aborts that keep the user's
+# commits — runtime code in every distribution form, none removable without dropping the behaviour.
+SIZE_CAP=$((1621 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
