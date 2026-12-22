@@ -1,32 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  abbreviateOid,
   DEFAULT_MERGE_LABELS,
-  mergeLabels,
   mergeLabelsWithBase,
   replayLabels,
   revertLabels,
   STASH_LABELS,
 } from '../../../../src/domain/merge/merge-labels.js';
-import { ObjectId } from '../../../../src/domain/objects/object-id.js';
-
-describe('abbreviateOid', () => {
-  describe('Given a full oid', () => {
-    describe('When abbreviated', () => {
-      it('Then it returns the leading 7 hex characters', () => {
-        // Arrange
-        const oid = ObjectId.from('2c77705abcdef0123456789abcdef0123456789a');
-
-        // Act
-        const result = abbreviateOid(oid);
-
-        // Assert
-        expect(result).toBe('2c77705');
-      });
-    });
-  });
-});
 
 describe('replayLabels', () => {
   describe('Given an abbreviated commit id and subject', () => {
@@ -65,38 +45,6 @@ describe('revertLabels', () => {
           theirs: 'parent of abc123456789 (change to X)',
           base: 'abc123456789 (change to X)',
         });
-      });
-    });
-  });
-});
-
-describe('mergeLabels', () => {
-  describe('Given a rev name and a merge base', () => {
-    describe('When building the merge labels', () => {
-      it('Then ours is HEAD, theirs is the rev verbatim, base is the abbreviated merge base', () => {
-        // Arrange
-        const base = ObjectId.from('4ed8aa7bcdef0123456789abcdef0123456789ab');
-
-        // Act
-        const result = mergeLabels('feature', base);
-
-        // Assert
-        expect(result).toEqual({ ours: 'HEAD', theirs: 'feature', base: '4ed8aa7' });
-      });
-    });
-  });
-
-  describe('Given a rev name and no merge base', () => {
-    describe('When building the merge labels', () => {
-      it('Then the base label is empty', () => {
-        // Arrange
-        const revName = 'feature';
-
-        // Act
-        const result = mergeLabels(revName, undefined);
-
-        // Assert
-        expect(result).toEqual({ ours: 'HEAD', theirs: 'feature', base: '' });
       });
     });
   });

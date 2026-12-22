@@ -667,23 +667,24 @@ export const packTinyBlobs = (dir: string, count: number): void => {
   runGit(['-C', dir, 'fast-import', '--quiet'], { input: blobs.join('') });
 };
 
-export interface ObjectBody {
+export interface ObjectBody<Body extends string | Uint8Array = string | Uint8Array> {
   readonly type: 'blob' | 'tree' | 'commit' | 'tag';
-  readonly body: string;
+  readonly body: Body;
 }
 
 const PREFIX_SEARCH_BOUND_MS = 10_000;
 
 const sha1Of = ({ type, body }: ObjectBody): string =>
   createHash('sha1')
-    .update(`${type} ${Buffer.byteLength(body)}\0${body}`)
+    .update(`${type} ${Buffer.byteLength(body)}\0`)
+    .update(body)
     .digest('hex');
 
 /** The first object `build` yields, counting from 0, whose SHA-1 id starts with `prefix`. */
-export const findObjectWithPrefix = (
+export const findObjectWithPrefix = <Body extends string | Uint8Array>(
   prefix: string,
-  build: (counter: number) => ObjectBody,
-): ObjectBody => {
+  build: (counter: number) => ObjectBody<Body>,
+): ObjectBody<Body> => {
   const deadline = Date.now() + PREFIX_SEARCH_BOUND_MS;
   let counter = 0;
   while (Date.now() < deadline) {
