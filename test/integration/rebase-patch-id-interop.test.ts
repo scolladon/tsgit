@@ -294,3 +294,131 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
     describeRow(EXECUTABLE_ROW);
   },
 );
+
+/** A path git quotes in every header of its patch file. */
+const NEWLINE_PATH = 'a\nb';
+const NOT_COMPARED = '(patch file excluded: its quoted header form differs)';
+
+/**
+ * side holds one commit of its own; other, from the base and outside the todo git generates, adds
+ * `name`. For a conflict, main adds it first, below the fork of side, so that no commit of the
+ * rebased range or of its upstream side names it.
+ */
+const buildPicked = (dir: string, name: string, clash: 'clean' | 'conflicting'): void => {
+  const base = git(dir, 'rev-parse', 'HEAD').trim();
+  if (clash === 'conflicting') commitBytes(dir, name, text('ours\n'), 'main adds');
+  git(dir, 'branch', 'side');
+  commitBytes(dir, 'g', text('main\n'), 'main g');
+  git(dir, 'checkout', '-q', '-b', 'other', base);
+  commitBytes(dir, name, text('theirs\n'), 'other adds');
+  git(dir, 'checkout', '-q', 'side');
+  commitBytes(dir, 's', text('s\n'), 'side s');
+};
+
+const LINE_FORMAT = '--format=pick %H # %s';
+
+/** Both tools rebase onto main with a todo that picks side's commit, then other's. */
+const pickBoth = async (name: string, clash: 'clean' | 'conflicting') => {
+  const fixture = await twin((dir) => buildPicked(dir, name, clash));
+  const oids = git(fixture.theirs, 'rev-parse', 'side', 'other').trim().split('\n');
+  const interactive = oids.map((oid) => ({ action: 'pick' as const, oid }));
+  const todoFile = `${fixture.theirs}.todo`;
+  // tsgit's todo lines carry their subject, so git is handed them in the same form.
+  writeFileSync(todoFile, git(fixture.theirs, 'log', '--no-walk=unsorted', LINE_FORMAT, ...oids));
+  const { exitCode } = tryRunGitWithExit(['-C', fixture.theirs, 'rebase', '-i', 'main'], {
+    env: { ...DATED_ENV, GIT_SEQUENCE_EDITOR: `cp ${todoFile}` },
+  });
+  const run = () => fixture.repo.rebase.run({ upstream: 'main', interactive });
+  return { ...fixture, exitCode, run };
+};
+
+const conflictStateOf = (dir: string, name: string) => ({
+  ...stateOf(dir),
+  file: readFileSync(path.join(dir, name)),
+  mergeMsg: readFileSync(path.join(dir, '.git', 'MERGE_MSG'), 'utf8'),
+  message: readFileSync(path.join(dir, '.git', 'rebase-merge', 'message'), 'utf8'),
+  rebaseHead: readFileSync(path.join(dir, '.git', 'REBASE_HEAD'), 'utf8'),
+});
+
+const stagesOf = (dir: string): ReadonlyArray<string> =>
+  git(dir, 'ls-files', '--stage', '-z')
+    .split('\0')
+    .filter((entry) => entry !== '')
+    .map((entry) => entry.replace(/^\d+ [0-9a-f]+ /, ''));
+
+// A newline is a legal byte of a POSIX file name only.
+describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
+  'rebase picked newline path interop',
+  () => {
+    describe('Given a todo picking a commit that adds a path holding a newline', () => {
+      describe('When the pick applies cleanly', () => {
+        it(
+          'Then git finishes and tsgit matches its HEAD and tree',
+          async () => {
+            // Arrange
+            const sut = await pickBoth(NEWLINE_PATH, 'clean');
+
+            // Act
+            const result = await sut.run();
+
+            // Assert
+            expect(sut.exitCode).toBe(0);
+            expect(git(sut.theirs, 'ls-tree', '-z', '--name-only', 'HEAD').split('\0')).toContain(
+              NEWLINE_PATH,
+            );
+            expect(result.kind).toBe('rebased');
+            expect(git(sut.ours, 'rev-parse', 'HEAD', 'HEAD^{tree}')).toBe(
+              git(sut.theirs, 'rev-parse', 'HEAD', 'HEAD^{tree}'),
+            );
+          },
+          ROW_TIMEOUT,
+        );
+      });
+
+      describe('When the pick conflicts', () => {
+        it(
+          `Then git stops and tsgit matches its index, conflicted file, messages and todo files ${NOT_COMPARED}`,
+          async () => {
+            // Arrange
+            const sut = await pickBoth(NEWLINE_PATH, 'conflicting');
+
+            // Act
+            const result = await sut.run();
+
+            // Assert
+            expect(sut.exitCode).toBe(1);
+            expect(stagesOf(sut.theirs)).toEqual(
+              expect.arrayContaining([`2\t${NEWLINE_PATH}`, `3\t${NEWLINE_PATH}`]),
+            );
+            expect(result.kind).toBe('conflict');
+            expect(conflictStateOf(sut.ours, NEWLINE_PATH)).toEqual(
+              conflictStateOf(sut.theirs, NEWLINE_PATH),
+            );
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    });
+
+    describe('Given a todo picking a commit that adds a plain path', () => {
+      describe('When the pick conflicts', () => {
+        it(
+          'Then git stops and tsgit matches its patch file',
+          async () => {
+            // Arrange
+            const sut = await pickBoth('plain', 'conflicting');
+
+            // Act
+            const result = await sut.run();
+
+            // Assert
+            expect(sut.exitCode).toBe(1);
+            expect(result.kind).toBe('conflict');
+            expect(patchOf(sut.ours)).toEqual(patchOf(sut.theirs));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    });
+  },
+);

@@ -31,6 +31,7 @@ import {
   type ObjectType,
   type RefName,
 } from '../../domain/objects/index.js';
+import { quoteChangePaths } from '../../domain/path/quote-path.js';
 import {
   buildCombinedMessage,
   type CombinedMessageEntry,
@@ -545,7 +546,9 @@ const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<strin
   const diff = await diffTrees(ctx, parentTree, cData.tree, { recursive: true });
   const files = await materialisePatchFiles(ctx, diff.changes);
   // Stryker disable next-line ObjectLiteral: equivalent — `renderPatch`'s defaults are exactly `contextLines: 3` + `{ old: 'a/', new: 'b/' }`, so passing `{}` produces byte-identical output.
-  return renderPatch(files, { contextLines: 3, pathPrefix: { old: 'a/', new: 'b/' } });
+  // The renderer refuses a path that would break the diff grammar; git writes such a path quoted.
+  const quoted = files.map((file) => ({ ...file, change: quoteChangePaths(file.change) }));
+  return renderPatch(quoted, { contextLines: 3, pathPrefix: { old: 'a/', new: 'b/' } });
 };
 
 /** What finishing a rebase moves: the branch (none when detached) from its original tip. */
