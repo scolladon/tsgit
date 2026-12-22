@@ -50,7 +50,7 @@ import { readIndex } from '../../primitives/read-index.js';
 import { resolveRef } from '../../primitives/resolve-ref.js';
 import { synthesizeTreeFromIndex } from '../../primitives/synthesize-tree-from-index.js';
 import { updateRef } from '../../primitives/update-ref.js';
-import { abortSequencerReset } from './abort-sequencer-reset.js';
+import { abortSequencerReset, skipSequencerReset } from './abort-sequencer-reset.js';
 import { clearCherryPickHead } from './cherry-pick-state.js';
 import { assertCleanIndex, assertNoUnmergedEntries } from './clean-work-tree.js';
 import { sanitizeMessage, stripComments } from './commit-message.js';
@@ -73,6 +73,7 @@ import {
   type ResolvedTodoEntry,
   readSequencerHead,
   readSequencerTodo,
+  readTodoLines,
   type SequencerOpts,
   writeAbortSafety,
   writeSequencerHead,
@@ -195,7 +196,7 @@ export const advanceAbortSafety = async (
 
 /** git's `create_seq_dir`: a new sequence refuses while `sequencer/todo` names a command. */
 const assertNoSequenceInProgress = async (ctx: Context): Promise<void> => {
-  const first = (await readSequencerTodo(ctx))?.[0];
+  const first = (await readTodoLines(ctx))?.[0];
   if (first !== undefined)
     throw operationInProgress(first.command === 'revert' ? REVERT : CHERRY_PICK);
 };
@@ -451,43 +452,38 @@ const buildTodoEntries = async (
   return entries;
 };
 
-/** The sequencer dir a multi-commit run persists when it stops. */
-export interface SequencerStop {
-  readonly sequenceHead: ObjectId;
-  /** The stopped commit first, then the ones after it. */
-  readonly remaining: ReadonlyArray<ObjectId>;
-  readonly currentHead: ObjectId;
-  readonly opts: SequencerOpts;
-  readonly known: KnownAbbreviations;
-}
-
-/** Persist the git-faithful sequencer dir on a multi-commit stop. */
-export const writeSequencerStop = async (
-  ctx: Context,
-  command: ReplayCommand,
-  stop: SequencerStop,
-): Promise<void> => {
-  await writeSequencerHead(ctx, stop.sequenceHead);
-  const entries = await buildTodoEntries(ctx, command.todoCommand, stop.remaining);
-  await writeSequencerTodo(ctx, entries, stop.known);
-  await writeAbortSafety(ctx, stop.currentHead);
-  await writeSequencerOpts(ctx, stop.opts);
-};
-
 /** A pick or revert run's sequence: whether it replays several commits, and the HEAD it started from. */
 export interface SequenceState {
   readonly multiPick: boolean;
   readonly sequenceHead: ObjectId;
   /** Read before the first replay, as git lists the whole sequence before its first pick. */
   readonly known: KnownAbbreviations;
+  /** The todo a resume read, whose lines git writes back as they are; a fresh run has none. */
+  readonly todoOnDisk: ReadonlyArray<ResolvedTodoEntry> | undefined;
 }
 
 /** The sequence of a run over `todo`, abbreviated against the store as it stands now. */
 export const openSequence = async (
   ctx: Context,
   todo: ReadonlyArray<ObjectId>,
-  sequence: Omit<SequenceState, 'known'>,
-): Promise<SequenceState> => ({ ...sequence, known: await abbreviateAll(ctx, todo) });
+  sequence: Omit<SequenceState, 'known' | 'todoOnDisk'>,
+): Promise<SequenceState> => ({
+  ...sequence,
+  known: await abbreviateAll(ctx, todo),
+  todoOnDisk: undefined,
+});
+
+/** The sequence a resume goes on with, from the HEAD it started at. */
+export const resumeSequence = async (
+  ctx: Context,
+  { known, todoOnDisk }: ResumeState,
+  ourId: ObjectId,
+): Promise<SequenceState> => ({
+  multiPick: true,
+  sequenceHead: (await readSequencerHead(ctx)) ?? ourId,
+  known,
+  todoOnDisk,
+});
 
 /** Where a sequence stopped: the stopped commit, first in `remaining`, and the HEAD it stopped over. */
 export interface StopContext {
@@ -498,6 +494,15 @@ export interface StopContext {
   readonly currentHead: ObjectId;
 }
 
+/** The todo lines of the stopped commit and the ones after it. */
+const remainingEntries = async (
+  ctx: Context,
+  command: ReplayCommand,
+  { seq, remaining }: Pick<StopContext, 'seq' | 'remaining'>,
+): Promise<ReadonlyArray<ResolvedTodoEntry>> =>
+  seq.todoOnDisk?.slice(-remaining.length) ??
+  (await buildTodoEntries(ctx, command.todoCommand, remaining));
+
 /** Persist the sequencer dir when a multi-commit sequence stops; a single commit leaves none. */
 export const stopSequence = async (
   ctx: Context,
@@ -506,13 +511,10 @@ export const stopSequence = async (
   opts: SequencerOpts,
 ): Promise<void> => {
   if (!stop.seq.multiPick) return;
-  await writeSequencerStop(ctx, command, {
-    sequenceHead: stop.seq.sequenceHead,
-    remaining: stop.remaining,
-    currentHead: stop.currentHead,
-    opts,
-    known: stop.seq.known,
-  });
+  await writeSequencerHead(ctx, stop.seq.sequenceHead);
+  await writeSequencerTodo(ctx, await remainingEntries(ctx, command, stop), stop.seq.known);
+  await writeAbortSafety(ctx, stop.currentHead);
+  await writeSequencerOpts(ctx, opts);
 };
 
 /**
@@ -620,15 +622,58 @@ export const openReplayResume = async (
   command: ReplayCommand,
   label: string,
 ): Promise<ResumeState> => {
+  const source = await requireStoppedReplay(ctx, command, label);
+  const todoOnDisk = await readSequencerTodo(ctx);
+  await assertEverySourceLoadable(ctx);
+  return resumeStateOf(ctx, source, todoOnDisk);
+};
+
+/** The stop marker's commit; refuses when neither it nor a todo line is there to resume. */
+const requireStoppedReplay = async (
+  ctx: Context,
+  command: ReplayCommand,
+  label: string,
+): Promise<ObjectId | undefined> => {
   requireWorkTree(ctx, label);
   const source = await command.readStopHead(ctx);
-  const todoOnDisk = await readSequencerTodo(ctx);
-  if (source === undefined && (todoOnDisk === undefined || todoOnDisk.length === 0)) {
+  if (source === undefined && ((await readTodoLines(ctx)) ?? []).length === 0) {
     throw noOperationInProgress(command.operation);
   }
+  return source;
+};
+
+const resumeStateOf = async (
+  ctx: Context,
+  source: ObjectId | undefined,
+  todoOnDisk: ReadonlyArray<ResolvedTodoEntry> | undefined,
+): Promise<ResumeState> => ({
+  source,
+  todoOnDisk,
+  known: await abbreviateAll(ctx, todoOidsOf({ todoOnDisk })),
+});
+
+/** What a `--skip` goes on with once the stopped replay is dropped, and the HEAD it goes on from. */
+export interface SkippedReplay {
+  readonly resume: ResumeState;
+  readonly ourId: ObjectId;
+}
+
+/**
+ * Drop the stopped replay, then read the todo: git resets before it looks the
+ * ids up, and never does when the stop was the sequence's last step.
+ */
+export const skipStoppedReplay = async (
+  ctx: Context,
+  command: ReplayCommand,
+  label: string,
+): Promise<SkippedReplay> => {
+  const source = await requireStoppedReplay(ctx, command, label);
   await assertEverySourceLoadable(ctx);
-  const known = await abbreviateAll(ctx, todoOidsOf({ todoOnDisk }));
-  return { source, todoOnDisk, known };
+  const ourId = await resolveRef(ctx, await requireSymbolicHead(ctx, label));
+  await skipSequencerReset(ctx, ourId);
+  const isLastStep = source !== undefined && ((await readTodoLines(ctx)) ?? []).length <= 1;
+  const todoOnDisk = isLastStep ? undefined : await readSequencerTodo(ctx);
+  return { ourId, resume: await resumeStateOf(ctx, source, todoOnDisk) };
 };
 
 /** The branch an attached HEAD names; a `--continue` refuses a detached one. */

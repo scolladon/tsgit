@@ -1578,46 +1578,87 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick and revert abbreviate before the fi
     },
   );
 
-  const RESUMED_RUNS: ReadonlyArray<{
+  interface StoppedRun {
+    readonly label: string;
     readonly command: string;
+    readonly flags: ReadonlyArray<string>;
     readonly history: History;
     readonly start: Step;
-    readonly resume: Step;
-  }> = [
-    {
-      command: 'cherry-pick',
-      history: picking({ leading: 'z' }),
-      start: (repo: Repository) => repo.cherryPick.run({ commits: ['z', 'y1', 'y2'] }),
-      resume: (repo: Repository) => repo.cherryPick.continue(),
-    },
-    {
-      command: 'revert',
-      history: reverting,
-      start: (repo: Repository) => repo.revert.run({ commits: ['z', 'y1', 'y2'] }),
-      resume: (repo: Repository) => repo.revert.continue(),
-    },
-  ];
+    readonly '--continue': Step;
+    readonly '--skip': Step;
+  }
+
+  const PICKED_THREE = ['z', 'y1', 'y2'];
+  const PICK_RUN: StoppedRun = {
+    label: 'cherry-pick',
+    command: 'cherry-pick',
+    flags: [],
+    history: picking({ leading: 'z' }),
+    start: (repo: Repository) => repo.cherryPick.run({ commits: PICKED_THREE }),
+    '--continue': (repo: Repository) => repo.cherryPick.continue(),
+    '--skip': (repo: Repository) => repo.cherryPick.skip(),
+  };
+  const REVERT_RUN: StoppedRun = {
+    label: 'revert',
+    command: 'revert',
+    flags: ['--no-edit'],
+    history: reverting,
+    start: (repo: Repository) => repo.revert.run({ commits: PICKED_THREE }),
+    '--continue': (repo: Repository) => repo.revert.continue(),
+    '--skip': (repo: Repository) => repo.revert.skip(),
+  };
+  const NO_COMMIT_PICK_RUN: StoppedRun = {
+    ...PICK_RUN,
+    label: 'cherry-pick --no-commit',
+    flags: ['-n'],
+    start: (repo: Repository) => repo.cherryPick.run({ commits: PICKED_THREE, noCommit: true }),
+  };
+  const NO_COMMIT_REVERT_RUN: StoppedRun = {
+    ...REVERT_RUN,
+    label: 'revert --no-commit',
+    flags: ['-n'],
+    start: (repo: Repository) => repo.revert.run({ commits: PICKED_THREE, noCommit: true }),
+  };
+
+  /** Both tools run the sequence, which stops on its first step. */
+  const startBoth = async ({ command, flags, start }: StoppedRun): Promise<void> => {
+    tryRunGitWithExit(['-C', pair.peer, command, ...flags, ...PICKED_THREE], { env: ENV });
+    await withRepo(start);
+  };
+
+  const resolveInBoth = (): void =>
+    inBoth((dir) => {
+      writeWork(dir, 'g', 'resolved\n');
+      git(dir, 'add', 'g');
+    });
+
+  // git refuses to continue a no-commit cherry-pick over its own staged resolution.
+  const RESUMED_RUNS = [
+    { step: '--continue', run: PICK_RUN },
+    { step: '--continue', run: REVERT_RUN },
+    { step: '--continue', run: NO_COMMIT_REVERT_RUN },
+    { step: '--skip', run: PICK_RUN },
+    { step: '--skip', run: REVERT_RUN },
+    { step: '--skip', run: NO_COMMIT_PICK_RUN },
+    { step: '--skip', run: NO_COMMIT_REVERT_RUN },
+  ] as const;
 
   describe.each(RESUMED_RUNS)(
-    "Given a $command stopped with two steps left, the first one's blob sharing 4 digits with the second",
-    ({ command, history, start, resume }) => {
-      describe(`When both tools run ${command} --continue`, () => {
+    "Given a $run.label stopped with two steps left, the first one's blob sharing 4 digits with the second",
+    ({ step, run }) => {
+      describe(`When both tools run ${run.command} ${step}`, () => {
         it(
           'Then both label the stop with the 4 characters read before either step',
           async () => {
             // Arrange
-            const rivalId = seedColliding(history, 'y2');
-            tryRunGitWithExit(['-C', pair.peer, command, 'z', 'y1', 'y2'], { env: ENV });
-            await withRepo(start);
-            inBoth((dir) => {
-              writeWork(dir, 'g', 'resolved\n');
-              git(dir, 'add', 'g');
-            });
+            const rivalId = seedColliding(run.history, 'y2');
+            await startBoth(run);
+            if (step === '--continue') resolveInBoth();
             const sut = withRepo;
 
             // Act
-            tryRunGitWithExit(['-C', pair.peer, command, '--continue'], { env: ENV });
-            const result = await sut(resume);
+            tryRunGitWithExit(['-C', pair.peer, run.command, step], { env: ENV });
+            const result = await sut(run[step]);
 
             // Assert
             expect(result.kind).toBe('conflict');
@@ -1630,47 +1671,124 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick and revert abbreviate before the fi
     },
   );
 
-  const SKIPPED_RUNS: ReadonlyArray<{
-    readonly command: string;
-    readonly history: History;
-    readonly start: Step;
-    readonly skip: Step;
-  }> = [
-    {
-      command: 'cherry-pick',
-      history: picking({ leading: 'z' }),
-      start: (repo: Repository) => repo.cherryPick.run({ commits: ['z', 'y1', 'y2'] }),
-      skip: (repo: Repository) => repo.cherryPick.skip(),
-    },
-    {
-      command: 'revert',
-      history: reverting,
-      start: (repo: Repository) => repo.revert.run({ commits: ['z', 'y1', 'y2'] }),
-      skip: (repo: Repository) => repo.revert.skip(),
-    },
-  ];
+  const COMMITTING_RESUMES = [
+    { step: '--continue', run: PICK_RUN },
+    { step: '--continue', run: REVERT_RUN },
+    { step: '--skip', run: PICK_RUN },
+    { step: '--skip', run: REVERT_RUN },
+  ] as const;
 
-  describe.each(SKIPPED_RUNS)(
-    "Given a $command stopped with two steps left, the first one's blob sharing 4 digits with the second",
-    ({ command, history, start, skip }) => {
-      describe(`When both tools run ${command} --skip`, () => {
+  describe.each(COMMITTING_RESUMES)(
+    'Given a $run.label stopped under core.abbrev=4, its last todo line reworded and core.abbrev now 12',
+    ({ step, run }) => {
+      describe(`When both tools run ${run.command} ${step} and stop again`, () => {
         it(
-          'Then both label the stop with the 4 characters read before either step',
+          'Then both keep the todo line as it was and label the stop with 12 characters',
           async () => {
             // Arrange
-            const rivalId = seedColliding(history, 'y2');
-            tryRunGitWithExit(['-C', pair.peer, command, 'z', 'y1', 'y2'], { env: ENV });
-            await withRepo(start);
+            inBoth(run.history.build);
+            inBoth((dir) => run.history.advance(dir, 'nine'));
+            await startBoth(run);
+            if (step === '--continue') resolveInBoth();
+            inBoth((dir) => {
+              const todo = readGitDir(dir, 'sequencer/todo').replace(/y2\n$/, 'reworded\n');
+              writeFileSync(path.join(dir, '.git', 'sequencer/todo'), todo);
+              git(dir, 'config', 'core.abbrev', '12');
+            });
             const sut = withRepo;
 
             // Act
-            tryRunGitWithExit(['-C', pair.peer, command, '--skip'], { env: ENV });
-            const result = await sut(skip);
+            tryRunGitWithExit(['-C', pair.peer, run.command, step], { env: ENV });
+            const result = await sut(run[step]);
 
             // Assert
             expect(result.kind).toBe('conflict');
-            expectRivalInBoth(rivalId, 'y2');
-            expectSameStop();
+            expect(readGitDir(pair.peer, 'sequencer/todo')).toMatch(/^\w+ [0-9a-f]{4} reworded\n$/);
+            expect(labelLength(pair.peer)).toBe(12);
+            expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  const AMBIGUOUS_SKIPS: ReadonlyArray<{
+    readonly run: StoppedRun;
+    readonly history: History;
+    readonly startAt: (commits: ReadonlyArray<string>) => Step;
+    readonly after: string;
+  }> = [
+    {
+      run: PICK_RUN,
+      history: picking({ tail: 'y3' }),
+      startAt: (commits) => (repo) => repo.cherryPick.run({ commits }),
+      after: 'y3',
+    },
+    {
+      run: REVERT_RUN,
+      history: reverting,
+      startAt: (commits) => (repo) => repo.revert.run({ commits }),
+      after: 'z',
+    },
+  ];
+
+  const skippedStateOf = (dir: string) => ({
+    index: git(dir, 'ls-files', '--stage'),
+    work: git(dir, 'status', '--porcelain'),
+    left: ['CHERRY_PICK_HEAD', 'REVERT_HEAD', 'MERGE_MSG', 'AUTO_MERGE', 'sequencer/todo'].filter(
+      (name) => existsSync(path.join(dir, '.git', name)),
+    ),
+  });
+
+  describe.each(AMBIGUOUS_SKIPS)(
+    'Given a $run.label stopped on a todo id its own first step made ambiguous',
+    ({ run, history, startAt, after }) => {
+      const startOver = async (commits: ReadonlyArray<string>): Promise<void> => {
+        seedColliding(history, 'y2');
+        tryRunGitWithExit(['-C', pair.peer, run.command, ...run.flags, ...commits], { env: ENV });
+        await withRepo(startAt(commits));
+      };
+
+      describe(`When both tools run ${run.command} --skip with a step left`, () => {
+        it(
+          'Then both reset the stopped step, then refuse the todo',
+          async () => {
+            // Arrange
+            await startOver(['y1', 'y2', after]);
+            const sut = withRepo;
+
+            // Act
+            const peer = tryRunGitWithExit(['-C', pair.peer, run.command, '--skip'], { env: ENV });
+            const caught = await sut<unknown>(run['--skip']).catch((error: unknown) => error);
+
+            // Assert
+            expect(peer.exitCode).toBe(128);
+            expect((caught as TsgitError).data).toMatchObject({ code: 'AMBIGUOUS_OID_PREFIX' });
+            expect(skippedStateOf(pair.peer).left).toEqual(['sequencer/todo']);
+            expect(skippedStateOf(pair.ours)).toEqual(skippedStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+
+      describe(`When both tools run ${run.command} --skip with no step left`, () => {
+        it(
+          'Then both end the sequence without looking the id up',
+          async () => {
+            // Arrange
+            await startOver(['y1', 'y2']);
+            const sut = withRepo;
+
+            // Act
+            const peer = tryRunGitWithExit(['-C', pair.peer, run.command, '--skip'], { env: ENV });
+            const result = await sut(run['--skip']);
+
+            // Assert
+            expect(peer.exitCode).toBe(0);
+            expect(result).toMatchObject({ commits: [] });
+            expect(skippedStateOf(pair.peer).left).toEqual([]);
+            expect(skippedStateOf(pair.ours)).toEqual(skippedStateOf(pair.peer));
           },
           ROW_TIMEOUT,
         );

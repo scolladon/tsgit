@@ -20,7 +20,7 @@ import {
   CHERRY_PICK_SKIP,
 } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
-import { abbreviationOf, type KnownAbbreviations } from '../primitives/abbreviate-object-id.js';
+import { abbreviationOf } from '../primitives/abbreviate-object-id.js';
 import { createCommit } from '../primitives/create-commit.js';
 import {
   assertDiffConfigValid,
@@ -28,7 +28,6 @@ import {
 } from '../primitives/internal/diff-config-gate.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
-import { skipSequencerReset } from './internal/abort-sequencer-reset.js';
 import {
   clearCherryPickHead,
   conflictMergeMsg,
@@ -37,7 +36,7 @@ import {
 } from './internal/cherry-pick-state.js';
 import { sanitizeMessage } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
-import { readCommitData, requireSymbolicHead, treeOf } from './internal/history-rewrite.js';
+import { readCommitData, treeOf } from './internal/history-rewrite.js';
 import { writeMergeMsg } from './internal/merge-state.js';
 import {
   abortReplay,
@@ -56,14 +55,17 @@ import {
   openSequence,
   type ReplayCommand,
   type Replayed,
+  type ResumeState,
   readReplayCommit,
   refusePickThenRethrow,
   replayOntoHead,
   requireContinuableHead,
   resumeNoCommitReplay,
+  resumeSequence,
   runNoCommitReplay,
   type SequenceState,
   type StopContext,
+  skipStoppedReplay,
   stopSequence,
   toConflictList,
   todoOidsOf,
@@ -381,10 +383,9 @@ const resumePicks = async (
   rest: ReadonlyArray<ObjectId>,
   ourId: ObjectId,
   opts: SequencerOpts,
-  known: KnownAbbreviations,
+  resume: ResumeState,
 ): Promise<CherryPickResult> => {
-  const sequenceHead = (await readSequencerHead(ctx)) ?? ourId;
-  const seq: SequenceState = { multiPick: true, sequenceHead, known };
+  const seq = await resumeSequence(ctx, resume, ourId);
   if (!opts.noCommit) return runSequence(ctx, rest, ourId, opts, seq);
   return resumeNoCommitReplay(ctx, CHERRY_PICK_COMMAND, rest, { seq, opts, currentHead: ourId });
 };
@@ -434,7 +435,7 @@ export const cherryPickContinue = async (
     await clearSequencer(ctx);
     return { kind: 'picked', commits: applied };
   }
-  const result = await resumePicks(ctx, rest, ourId, opts, resume.known);
+  const result = await resumePicks(ctx, rest, ourId, opts, resume);
   return result.kind === 'picked'
     ? { kind: 'picked', commits: [...applied, ...result.commits] }
     : result;
@@ -457,11 +458,8 @@ export const cherryPickSkip = async (
     diff: 'basic',
     workTree: CHERRY_PICK_SKIP,
   });
-  const resume = await openReplayResume(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_SKIP);
-  const branch = await requireSymbolicHead(ctx, CHERRY_PICK_SKIP);
-  const ourId = await resolveRef(ctx, branch);
+  const { resume, ourId } = await skipStoppedReplay(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_SKIP);
   const opts = await resolveResumeOpts(ctx, input);
-  await skipSequencerReset(ctx, ourId);
   // Skip always drops the current instruction (todo[0]) — whether it stopped as a
   // conflict (CHERRY_PICK_HEAD set) or a merge (no head). Resume the rest.
   const rest = todoOidsOf(resume).slice(1);
@@ -472,7 +470,7 @@ export const cherryPickSkip = async (
     await clearSequencer(ctx);
     return { kind: 'picked', commits: [] };
   }
-  return resumePicks(ctx, rest, ourId, opts, resume.known);
+  return resumePicks(ctx, rest, ourId, opts, resume);
 };
 
 /**

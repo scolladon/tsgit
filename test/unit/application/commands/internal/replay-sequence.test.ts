@@ -73,7 +73,7 @@ describe('stopThenRethrow', () => {
   const OPTS = { recordOrigin: false, allowEmpty: false, noCommit: false };
   const COMMAND = { todoCommand: 'pick' } as ReplayCommand;
   const stopOf = (multiPick: boolean) => ({
-    seq: { multiPick, sequenceHead: OID, known: new Map() },
+    seq: { multiPick, sequenceHead: OID, known: new Map(), todoOnDisk: undefined },
     remaining: [OID],
     currentHead: OID,
   });
@@ -143,7 +143,7 @@ describe('refusePickThenRethrow', () => {
         vi.spyOn(ctx.fs, 'writeUtf8').mockRejectedValue(writeFailure);
         const sut = refusePickThenRethrow;
         const stop = {
-          seq: { multiPick: false, sequenceHead: OID, known: new Map() },
+          seq: { multiPick: false, sequenceHead: OID, known: new Map(), todoOnDisk: undefined },
           remaining: [OID],
           currentHead: OID,
         };
@@ -173,7 +173,7 @@ describe('resumeNoCommitReplay', () => {
           writeNoCommitMarkers: () => Promise.reject(new Error('a marker was written')),
         } as unknown as ReplayCommand;
         const resume = {
-          seq: { multiPick: true, sequenceHead: OID, known: new Map() },
+          seq: { multiPick: true, sequenceHead: OID, known: new Map(), todoOnDisk: undefined },
           opts: { recordOrigin: false, allowEmpty: false, noCommit: true },
           currentHead: OID,
         };
@@ -477,7 +477,11 @@ describe('advanceAbortSafety', () => {
           const sut = advanceAbortSafety;
 
           // Act
-          await sut(ctx, { multiPick, sequenceHead: STALE, known: new Map() }, HEAD);
+          await sut(
+            ctx,
+            { multiPick, sequenceHead: STALE, known: new Map(), todoOnDisk: undefined },
+            HEAD,
+          );
 
           // Assert
           expect(await readAbortSafety(ctx)).toBe(expected);
@@ -516,7 +520,7 @@ describe('stopSequence', () => {
           [second, second.slice(0, 4)],
         ]);
         const stop = {
-          seq: { multiPick: true, sequenceHead: first, known },
+          seq: { multiPick: true, sequenceHead: first, known, todoOnDisk: undefined },
           remaining: [first, second],
           currentHead: first,
         };

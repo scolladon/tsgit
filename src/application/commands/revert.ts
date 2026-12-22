@@ -21,7 +21,7 @@ import {
   REVERT_SKIP,
 } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
-import { abbreviationOf, type KnownAbbreviations } from '../primitives/abbreviate-object-id.js';
+import { abbreviationOf } from '../primitives/abbreviate-object-id.js';
 import { createCommit } from '../primitives/create-commit.js';
 import {
   assertDiffConfigValid,
@@ -30,11 +30,10 @@ import {
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { writeTree } from '../primitives/write-tree.js';
-import { skipSequencerReset } from './internal/abort-sequencer-reset.js';
 import { conflictMergeMsg } from './internal/cherry-pick-state.js';
 import { sanitizeMessage } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
-import { requireSymbolicHead, treeOf } from './internal/history-rewrite.js';
+import { treeOf } from './internal/history-rewrite.js';
 import { writeMergeMsg } from './internal/merge-state.js';
 import {
   abortReplay,
@@ -53,15 +52,18 @@ import {
   openSequence,
   type ReplayCommand,
   type Replayed,
+  type ResumeState,
   readReplayCommit,
   refusePickThenRethrow,
   replayOntoHead,
   requireContinuableHead,
   resumeNoCommitReplay,
+  resumeSequence,
   runNoCommitReplay,
   type SequenceState,
   type StopContext,
   type StopOutcome,
+  skipStoppedReplay,
   stopSequence,
   toConflictList,
   todoOidsOf,
@@ -76,7 +78,6 @@ import {
 import { isSequence } from './internal/sequencer-revisions.js';
 import {
   clearSequencer,
-  readSequencerHead,
   readSequencerOpts,
   type SequencerOpts,
 } from './internal/sequencer-state.js';
@@ -350,7 +351,7 @@ export const revertContinue = async (ctx: Context): Promise<RevertResult> => {
   const { applied, ourId, rest } = start;
   // An empty `rest` flows through `runSequence` unchanged (it clears the sequencer
   // and returns `reverted []`), so no separate early-return is needed.
-  const result = await resumeReverts(ctx, rest, ourId, resume.known);
+  const result = await resumeReverts(ctx, rest, ourId, resume);
   return result.kind === 'reverted'
     ? { kind: 'reverted', commits: [...applied, ...result.commits] }
     : result;
@@ -361,10 +362,9 @@ const resumeReverts = async (
   ctx: Context,
   rest: ReadonlyArray<ObjectId>,
   ourId: ObjectId,
-  known: KnownAbbreviations,
+  resume: ResumeState,
 ): Promise<RevertResult> => {
-  const sequenceHead = (await readSequencerHead(ctx)) ?? ourId;
-  const seq: SequenceState = { multiPick: true, sequenceHead, known };
+  const seq = await resumeSequence(ctx, resume, ourId);
   const opts = await readSequencerOpts(ctx);
   if (!opts.noCommit || rest.length === 0) return runSequence(ctx, rest, ourId, seq);
   return resumeNoCommitReplay(ctx, REVERT_COMMAND, rest, { seq, opts, currentHead: ourId });
@@ -381,13 +381,10 @@ export interface RevertAbortResult {
  */
 export const revertSkip = async (ctx: Context): Promise<RevertResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT_SKIP });
-  const resume = await openReplayResume(ctx, REVERT_COMMAND, REVERT_SKIP);
-  const branch = await requireSymbolicHead(ctx, REVERT_SKIP);
-  const ourId = await resolveRef(ctx, branch);
-  await skipSequencerReset(ctx, ourId);
+  const { resume, ourId } = await skipStoppedReplay(ctx, REVERT_COMMAND, REVERT_SKIP);
   // An empty `rest` flows through `runSequence` (clears the sequencer, returns
   // `reverted []`); no separate early-return is needed.
-  return resumeReverts(ctx, todoOidsOf(resume).slice(1), ourId, resume.known);
+  return resumeReverts(ctx, todoOidsOf(resume).slice(1), ourId, resume);
 };
 
 /**

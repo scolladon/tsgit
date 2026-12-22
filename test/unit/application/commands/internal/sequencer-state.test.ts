@@ -128,8 +128,8 @@ describe('sequencer-state', () => {
           `pick ${idA.slice(0, 7)} c1\npick ${idB.slice(0, 7)} c2\n`,
         );
         expect(result).toEqual([
-          { command: 'pick', oid: idA, subject: 'c1' },
-          { command: 'pick', oid: idB, subject: 'c2' },
+          { command: 'pick', oid: idA, subject: 'c1', written: idA.slice(0, 7) },
+          { command: 'pick', oid: idB, subject: 'c2', written: idB.slice(0, 7) },
         ]);
       });
     });
@@ -154,8 +154,8 @@ describe('sequencer-state', () => {
           `revert ${idA.slice(0, 7)} Revert "c1"\nrevert ${idB.slice(0, 7)} Revert "c2"\n`,
         );
         expect(result).toEqual([
-          { command: 'revert', oid: idA, subject: 'Revert "c1"' },
-          { command: 'revert', oid: idB, subject: 'Revert "c2"' },
+          { command: 'revert', oid: idA, subject: 'Revert "c1"', written: idA.slice(0, 7) },
+          { command: 'revert', oid: idB, subject: 'Revert "c2"', written: idB.slice(0, 7) },
         ]);
       });
     });
@@ -211,7 +211,9 @@ describe('sequencer-state', () => {
         const result = await readSequencerTodo(ctx);
 
         // Assert
-        expect(result).toEqual([{ command: 'pick', oid: id, subject: 'subj' }]);
+        expect(result).toEqual([
+          { command: 'pick', oid: id, subject: 'subj', written: id.slice(0, 7) },
+        ]);
       });
     });
 

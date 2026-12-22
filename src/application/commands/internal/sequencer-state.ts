@@ -36,6 +36,8 @@ export interface ResolvedTodoEntry {
   readonly command: TodoCommand;
   readonly oid: ObjectId;
   readonly subject: string;
+  /** The id as the todo on disk spells it; a line written back keeps it. */
+  readonly written?: string;
 }
 
 const seqDir = (ctx: Context): string => `${ctx.layout.gitDir}/sequencer`;
@@ -62,7 +64,7 @@ const abbreviatedEntry = async (
   known: KnownAbbreviations | undefined,
 ): Promise<TodoEntry> => ({
   ...entry,
-  oid: await abbreviationOf(ctx, known, entry.oid),
+  oid: entry.written ?? (await abbreviationOf(ctx, known, entry.oid)),
 });
 
 /** Write the todo work-list with git's unique abbreviation of each id; reads resolve either form. */
@@ -77,6 +79,15 @@ export const writeSequencerTodo = async (
   await ctx.fs.writeUtf8(todoPath(ctx), serializeTodo(abbreviated));
 };
 
+/** The todo's lines with their ids as written, not looked up; `undefined` when absent. */
+export const readTodoLines = async (
+  ctx: Context,
+): Promise<ReadonlyArray<TodoEntry> | undefined> => {
+  const path = todoPath(ctx);
+  if (!(await ctx.fs.exists(path))) return undefined;
+  return parseTodo(await ctx.fs.readUtf8(path));
+};
+
 /**
  * Read the todo, resolving each (possibly abbreviated) oid to a full ObjectId.
  * Returns `undefined` when absent. A line referencing an unresolvable oid is a
@@ -85,14 +96,13 @@ export const writeSequencerTodo = async (
 export const readSequencerTodo = async (
   ctx: Context,
 ): Promise<ReadonlyArray<ResolvedTodoEntry> | undefined> => {
-  const path = todoPath(ctx);
-  if (!(await ctx.fs.exists(path))) return undefined;
-  const parsed = parseTodo(await ctx.fs.readUtf8(path));
+  const parsed = await readTodoLines(ctx);
+  if (parsed === undefined) return undefined;
   const resolved: ResolvedTodoEntry[] = [];
   for (const entry of parsed) {
     const oid = await resolveOidPrefix(ctx, entry.oid);
     if (oid === undefined) throw invalidSequencerTodo(`cannot resolve commit ${entry.oid}`);
-    resolved.push({ command: entry.command, oid, subject: entry.subject });
+    resolved.push({ ...entry, oid, written: entry.oid });
   }
   return resolved;
 };

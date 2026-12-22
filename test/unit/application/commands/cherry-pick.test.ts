@@ -1811,6 +1811,36 @@ describe('cherryPickRun', () => {
       });
     });
 
+    describe('When a sequence runs and the todo id names no object', () => {
+      it('Then it still throws OPERATION_IN_PROGRESS (the id is not looked up)', async () => {
+        // Arrange
+        const { ctx, base } = await seedRange();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/sequencer/todo`, 'pick deadbeef gone\n');
+        const sut = cherryPickRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: [`${base}..feature`] }));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'OPERATION_IN_PROGRESS', operation: 'cherry-pick' });
+      });
+    });
+
+    describe('When the skip runs and the only todo id names no object', () => {
+      it('Then it throws INVALID_SEQUENCER_TODO (only a marked last step ends unread)', async () => {
+        // Arrange
+        const { ctx } = await seedRange();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/sequencer/todo`, 'pick deadbeef gone\n');
+        const sut = cherryPickSkip;
+
+        // Act
+        const data = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'INVALID_SEQUENCER_TODO' });
+      });
+    });
+
     describe('When a single pick runs', () => {
       it('Then it commits and the sequencer directory stays', async () => {
         // Arrange
