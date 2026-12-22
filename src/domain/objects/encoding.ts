@@ -201,6 +201,10 @@ const codePoint = (bytes: Uint8Array, at: number, length: number): number => {
   return point;
 };
 
+// `Reflect.apply` reads the array by index; a spread runs its iterator, which costs as much as the decoding.
+const textOf = (points: Uint32Array): string =>
+  Reflect.apply(String.fromCodePoint, undefined, points);
+
 /** Small enough to pass as call arguments. */
 const DECODED_POINTS_PER_CHUNK = 8192;
 
@@ -222,11 +226,11 @@ export function decodeEscapingInvalid(bytes: Uint8Array): string {
     count++;
     at += Math.max(length, 1);
     if (count === points.length) {
-      result += String.fromCodePoint(...points);
+      result += textOf(points);
       count = 0;
     }
   }
-  return result + String.fromCodePoint(...points.subarray(0, count));
+  return result + textOf(points.subarray(0, count));
 }
 
 const HIGH_SURROGATE_MIN = 0xd800;
@@ -251,6 +255,9 @@ const isHighSurrogate = (unit: number): boolean =>
 
 const MAX_UTF8_BYTES_PER_UNIT = 3;
 
+const encodeRun = (run: string, out: Uint8Array, at: number): number =>
+  textEncoder.encodeInto(run, out.subarray(at)).written;
+
 // Inverse of `decodeEscapingInvalid`: a lone U+DC80..U+DCFF is its byte, the rest is UTF-8.
 export function encodeEscaped(text: string): Uint8Array {
   // Stryker disable next-line ConditionalExpression: equivalent — without a lone U+DC80..U+DCFF the loop below stores no byte and the text is encoded whole.
@@ -263,13 +270,13 @@ export function encodeEscaped(text: string): Uint8Array {
     if (unit < ESCAPE_MIN || unit > ESCAPE_MAX) continue;
     // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent — at i = 0, charCodeAt(-1) is NaN, which isHighSurrogate rejects, so dropping or widening the i > 0 guard changes nothing.
     if (i > 0 && isHighSurrogate(text.charCodeAt(i - 1))) continue;
-    size += textEncoder.encodeInto(text.slice(runStart, i), out.subarray(size)).written;
+    if (runStart < i) size += encodeRun(text.slice(runStart, i), out, size);
     // Stryker disable next-line ArithmeticOperator: equivalent — 0xdc00 is a multiple of 256 and Uint8Array stores modulo 256, so unit ± 0xdc00 store the same byte.
     out[size] = unit - ESCAPE_BASE;
     size++;
     runStart = i + 1;
   }
-  size += textEncoder.encodeInto(text.slice(runStart), out.subarray(size)).written;
+  size += encodeRun(text.slice(runStart), out, size);
   return out.slice(0, size);
 }
 

@@ -664,7 +664,7 @@ describe('encoding', () => {
       it('Then no character is lost where one call ends and the next starts', () => {
         // Arrange
         const sut = decodeEscapingInvalid;
-        const repeats = 9_000;
+        const repeats = 100_000;
         const bytes = Uint8Array.from(
           Array.from({ length: repeats }, () => [0x61, 0xe9, 0xc3, 0xa9]).flat(),
         );
