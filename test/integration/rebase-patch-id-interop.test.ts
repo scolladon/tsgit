@@ -54,6 +54,8 @@ interface Row {
   readonly main: Buffer;
   readonly side: Buffer;
   readonly isExecutableOnSide?: true;
+  /** Set on a stopping row: the line of side's content that git's patch file must hold raw. */
+  readonly patchLine?: Buffer;
 }
 
 const text = (content: string): Buffer => Buffer.from(content, 'latin1');
@@ -67,9 +69,15 @@ const ledBy = (label: string, ...bytes: ReadonlyArray<number>): Row => ({
 });
 
 const ROWS: ReadonlyArray<Row> = [
-  { label: 'different Latin-1 edits', fate: 'stopped', main: text('\xe9\n'), side: text('\xe8\n') },
+  {
+    label: 'different Latin-1 edits',
+    fate: 'stopped',
+    main: text('\xe9\n'),
+    side: text('\xe8\n'),
+    patchLine: text('\n+\xe8\n'),
+  },
   ledBy('no-break space', 0xc2, 0xa0),
-  ledBy('byte order mark', 0xef, 0xbb, 0xbf),
+  { ...ledBy('byte order mark', 0xef, 0xbb, 0xbf), patchLine: text('\n+\xef\xbb\xbfy\n') },
   ledBy('vertical tab', 0x0b),
   ledBy('form feed', 0x0c),
   ledBy('line separator', 0xe2, 0x80, 0xa8),
@@ -174,10 +182,19 @@ const ANSWERS: Readonly<Record<Fate, ReturnType<typeof answerOf>>> = {
   replayed: { kind: 'rebased', commits: 1 },
 };
 
+const patchOf = (dir: string): Buffer =>
+  readFileSync(path.join(dir, '.git', 'rebase-merge', 'patch'));
+
 const titleOf = (fate: Fate, compared: string): string =>
   fate === 'stopped'
-    ? `Then git stops and tsgit matches its ${compared} (patch file not compared)`
+    ? `Then git stops and tsgit matches its ${compared}`
     : `Then git has the commit ${fate} and tsgit matches its ${compared}`;
+
+const rebaseTitleOf = ({ fate, patchLine }: Row): string => {
+  const title = titleOf(fate, 'answer, index, HEAD and todo files');
+  if (fate !== 'stopped') return title;
+  return patchLine === undefined ? `${title} (patch file not compared)` : `${title} and patch file`;
+};
 
 const FORMS = [
   { form: 'a plain rebase', flags: [], options: {} },
@@ -203,7 +220,7 @@ const describeRow = (row: Row): void => {
   describe(`Given main and side with ${row.label}`, () => {
     describe.each(FORMS)('When both tools run $form onto main', ({ flags, options }) => {
       it(
-        titleOf(row.fate, 'answer, index, HEAD and todo files'),
+        rebaseTitleOf(row),
         async () => {
           // Arrange
           const fixture = await twin((dir) => buildRow(dir, row));
@@ -220,6 +237,11 @@ const describeRow = (row: Row): void => {
           expect(gitFate(fixture.theirs, exitCode)).toBe(row.fate);
           expect(answerOf(result)).toEqual(ANSWERS[row.fate]);
           expect(stateOf(fixture.ours)).toEqual(stateOf(fixture.theirs));
+          if (row.patchLine !== undefined) {
+            const theirPatch = patchOf(fixture.theirs);
+            expect(theirPatch.includes(row.patchLine)).toBe(true);
+            expect(patchOf(fixture.ours)).toEqual(theirPatch);
+          }
         },
         ROW_TIMEOUT,
       );
@@ -227,7 +249,9 @@ const describeRow = (row: Row): void => {
 
     describe('When both tools run an interactive rebase onto main', () => {
       it(
-        titleOf(row.fate, 'todo backup'),
+        row.fate === 'stopped'
+          ? `${titleOf(row.fate, 'todo backup')} (patch file not compared)`
+          : titleOf(row.fate, 'todo backup'),
         async () => {
           // Arrange
           const fixture = await twin((dir) => buildRow(dir, row), addStopper);

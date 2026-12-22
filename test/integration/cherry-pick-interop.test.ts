@@ -1714,3 +1714,70 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick and revert abbreviate before the fi
     });
   });
 });
+
+// A path holding a newline is a POSIX file name.
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('conflicted path holding a newline interop', () => {
+  const NEWLINE_PATH = 'a\nb';
+  const ENV = {
+    ...runGitEnv(),
+    GIT_AUTHOR_DATE: FIXED_DATE,
+    GIT_COMMITTER_DATE: FIXED_DATE,
+  };
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('cherry-pick-newline-path');
+  });
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  /** `side` and `main` each edit the path their own way; `main` is checked out. */
+  const buildClash = (dir: string): void => {
+    const commit = (content: string, message: string): void => {
+      writeWork(dir, NEWLINE_PATH, content);
+      git(dir, 'add', NEWLINE_PATH);
+      gitCommit(dir, message);
+    };
+    runGit(['init', '-q', '-b', 'main', dir]);
+    configGit(dir);
+    git(dir, 'config', 'commit.gpgsign', 'false');
+    git(dir, 'config', 'merge.conflictStyle', 'merge');
+    commit('x\n', 'base');
+    git(dir, 'checkout', '-q', '-b', 'side');
+    commit('side\n', 'side');
+    git(dir, 'checkout', '-q', 'main');
+    commit('main\n', 'main');
+  };
+
+  const mergeMsgOf = (dir: string): string =>
+    readFileSync(path.join(dir, '.git', 'MERGE_MSG'), 'utf8');
+
+  describe.each([
+    {
+      command: 'cherry-pick',
+      run: (repo: Repository) => repo.cherryPick.run({ commits: ['side'] }),
+    },
+    { command: 'merge', run: (repo: Repository) => repo.merge.run({ rev: 'side' }) },
+  ])('Given both sides editing a path holding a newline', ({ command, run }) => {
+    describe(`When both tools run ${command}`, () => {
+      it('Then MERGE_MSG comments every line of the path as git does', async () => {
+        // Arrange
+        buildClash(pair.peer);
+        buildClash(pair.ours);
+        const sut = await openRepository({ cwd: pair.ours });
+
+        // Act
+        const peer = tryRunGitWithExit(['-C', pair.peer, command, 'side'], { env: ENV });
+        const result = await run(sut);
+
+        // Assert
+        expect(peer.exitCode).toBe(1);
+        expect(result.kind).toBe('conflict');
+        expect(mergeMsgOf(pair.peer)).toContain('# Conflicts:\n#\ta\n# b\n');
+        expect(mergeMsgOf(pair.ours)).toBe(mergeMsgOf(pair.peer));
+        await sut.dispose();
+      });
+    });
+  });
+});

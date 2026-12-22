@@ -122,6 +122,19 @@ describe('rebase-state', () => {
         expect(Array.from(result.subarray(-3))).toEqual([0x09, 0xff, 0x0a]);
       });
 
+      it('Then patch holds the raw content byte of an escaped diff line', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeRebaseStop;
+
+        // Act
+        await sut(ctx, { ...STOP, patch: '-x\n+\uDCE9\n' });
+
+        // Assert
+        const result = await ctx.fs.read(`${ctx.layout.gitDir}/rebase-merge/patch`);
+        expect(Array.from(result.subarray(-3))).toEqual([0x2b, 0xe9, 0x0a]);
+      });
+
       it('Then the backup holds the full todo + help block', async () => {
         // Arrange
         const ctx = createMemoryContext();

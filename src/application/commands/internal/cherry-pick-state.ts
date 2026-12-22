@@ -35,6 +35,12 @@ export const conflictMergeMsg = (draft: string, paths: ReadonlyArray<FilePath>):
   return `${body}\n${conflictsHint(paths)}`;
 };
 
+/** git comments line by line, so a newline inside a path cannot leak it into the message. */
+const commentLine = (line: string): string =>
+  line === '' || line.startsWith('\t') ? `#${line}\n` : `# ${line}\n`;
+
+const commentedPath = (path: FilePath): string => `\t${path}`.split('\n').map(commentLine).join('');
+
 /** git's `append_conflicts_hint`: a blank line, then the `# Conflicts:` block. */
 export const conflictsHint = (paths: ReadonlyArray<FilePath>): string =>
-  `\n# Conflicts:\n${paths.map((p) => `#\t${p}\n`).join('')}`;
+  `\n# Conflicts:\n${paths.map(commentedPath).join('')}`;

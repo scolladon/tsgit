@@ -3,6 +3,7 @@ import { createMemoryContext } from '../../../../../src/adapters/memory/memory-a
 import {
   clearCherryPickHead,
   conflictMergeMsg,
+  conflictsHint,
   readCherryPickHead,
   writeCherryPickHead,
 } from '../../../../../src/application/commands/internal/cherry-pick-state.js';
@@ -158,6 +159,46 @@ describe('cherry-pick-state', () => {
 
         // Assert
         expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given conflictsHint', () => {
+    describe('When a conflicted path is listed', () => {
+      it.each([
+        { label: 'a newline', path: 'a\nb', lines: '#\ta\n# b\n' },
+        { label: 'a newline before a TAB', path: 'a\n\tb', lines: '#\ta\n#\tb\n' },
+        { label: 'two newlines', path: 'a\n\nb', lines: '#\ta\n#\n# b\n' },
+        { label: 'a newline before a hash', path: 'a\n#b', lines: '#\ta\n# #b\n' },
+        { label: 'a newline before a space', path: 'a\n b', lines: '#\ta\n#  b\n' },
+        { label: 'a leading newline', path: '\nb', lines: '#\t\n# b\n' },
+        { label: 'a final newline', path: 'a\n', lines: '#\ta\n#\n' },
+        { label: 'a CR before a newline', path: 'a\r\nb', lines: '#\ta\r\n# b\n' },
+      ])('Then every line of a path holding $label is commented', ({ path, lines }) => {
+        // Arrange
+        const sut = conflictsHint;
+
+        // Act
+        const result = sut([path as FilePath]);
+
+        // Assert
+        expect(result).toBe(`\n# Conflicts:\n${lines}`);
+      });
+
+      it.each([
+        { label: 'a TAB', path: 'a\tb' },
+        { label: 'a double quote', path: 'a"b' },
+        { label: 'a CR', path: 'a\rb' },
+        { label: 'a final CR', path: 'a\r' },
+      ])('Then a path holding $label is written as it is, unquoted', ({ path }) => {
+        // Arrange
+        const sut = conflictsHint;
+
+        // Act
+        const result = sut([path as FilePath]);
+
+        // Assert
+        expect(result).toBe(`\n# Conflicts:\n#\t${path}\n`);
       });
     });
   });
