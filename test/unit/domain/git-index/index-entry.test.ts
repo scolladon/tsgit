@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest';
 import type { IndexEntry, StatData } from '../../../../src/domain/git-index/index-entry.js';
 import {
   cheatsUptodate,
+  flaggedOutEntry,
   isStatClean,
   STAGE0_FLAGS,
   skipWorktreeEntry,
   withPath,
+  withSkipWorktree,
 } from '../../../../src/domain/git-index/index-entry.js';
-import type { ObjectId } from '../../../../src/domain/objects/index.js';
+import type { FileMode, ObjectId } from '../../../../src/domain/objects/index.js';
 import { FILE_MODE, FilePath } from '../../../../src/domain/objects/index.js';
 import { arbIndexEntry } from './arbitraries.js';
 
@@ -279,6 +281,41 @@ describe('skipWorktreeEntry', () => {
   });
 });
 
+describe('withSkipWorktree', () => {
+  describe('Given an entry with assume-unchanged, intent-to-add and stat data', () => {
+    describe('When withSkipWorktree runs', () => {
+      it('Then only the skip-worktree bit changes', () => {
+        // Arrange
+        const entry: IndexEntry = {
+          ...BASE_ENTRY,
+          flags: { ...STAGE0_FLAGS, assumeValid: true, intentToAdd: true },
+        };
+
+        // Act
+        const result = withSkipWorktree(entry);
+
+        // Assert
+        expect(result).toEqual({ ...entry, flags: { ...entry.flags, skipWorktree: true } });
+      });
+    });
+  });
+
+  describe('Given an entry already flagged', () => {
+    describe('When withSkipWorktree runs', () => {
+      it('Then the same entry is returned', () => {
+        // Arrange
+        const entry: IndexEntry = { ...BASE_ENTRY, flags: { ...STAGE0_FLAGS, skipWorktree: true } };
+
+        // Act
+        const result = withSkipWorktree(entry);
+
+        // Assert
+        expect(result).toBe(entry);
+      });
+    });
+  });
+});
+
 const LOSSY_BYTES = Uint8Array.of(0xff, 0x2e, 0x74, 0x78, 0x74);
 const LOSSY_ENTRY: IndexEntry = {
   ...BASE_ENTRY,
@@ -358,6 +395,88 @@ describe('skipWorktreeEntry with raw path bytes', () => {
 
         // Assert
         expect('pathBytes' in result).toBe(false);
+      });
+    });
+  });
+});
+
+describe('flaggedOutEntry', () => {
+  const HELD: IndexEntry = {
+    ...BASE_ENTRY,
+    ctimeSeconds: 11,
+    ctimeNanoseconds: 12,
+    mtimeSeconds: 13,
+    mtimeNanoseconds: 14,
+    dev: 15,
+    ino: 16,
+    fileSize: 3,
+    flags: { ...STAGE0_FLAGS, assumeValid: true },
+  };
+  const target = (over: { id?: ObjectId; mode?: FileMode }) => ({
+    path: HELD.path,
+    id: over.id ?? HELD.id,
+    mode: over.mode ?? HELD.mode,
+  });
+
+  describe('Given a held entry of the same id and mode', () => {
+    describe('When it is flagged out', () => {
+      it('Then only the skip-worktree bit is added', () => {
+        // Arrange
+        const sut = flaggedOutEntry;
+
+        // Act
+        const result = sut(HELD, target({}));
+
+        // Assert
+        expect(result).toEqual({ ...HELD, flags: { ...HELD.flags, skipWorktree: true } });
+      });
+    });
+  });
+
+  describe('Given a held entry of another id', () => {
+    describe('When it is flagged out', () => {
+      it('Then a fresh zeroed entry replaces it', () => {
+        // Arrange
+        const sut = flaggedOutEntry;
+        const changed = target({ id: 'c'.repeat(40) as ObjectId });
+
+        // Act
+        const result = sut(HELD, changed);
+
+        // Assert
+        expect(result).toEqual(skipWorktreeEntry(changed));
+      });
+    });
+  });
+
+  describe('Given a held entry of another mode', () => {
+    describe('When it is flagged out', () => {
+      it('Then a fresh zeroed entry replaces it', () => {
+        // Arrange
+        const sut = flaggedOutEntry;
+        const changed = target({ mode: FILE_MODE.EXECUTABLE });
+
+        // Act
+        const result = sut(HELD, changed);
+
+        // Assert
+        expect(result).toEqual(skipWorktreeEntry(changed));
+      });
+    });
+  });
+
+  describe('Given no held entry', () => {
+    describe('When it is flagged out', () => {
+      it('Then a fresh zeroed entry is made', () => {
+        // Arrange
+        const sut = flaggedOutEntry;
+        const added = target({});
+
+        // Act
+        const result = sut(undefined, added);
+
+        // Assert
+        expect(result).toEqual(skipWorktreeEntry(added));
       });
     });
   });

@@ -7,6 +7,7 @@ import {
   assertCleanIndex,
   assertCleanWorkTree,
   assertNoUnmergedEntries,
+  cleanWorkTreePreflight,
   indexDifferences,
   stagedChangePaths,
   stagedGitlinkChanges,
@@ -14,7 +15,10 @@ import {
 } from '../../../../../src/application/commands/internal/clean-work-tree.js';
 import { invalidateConfigCache } from '../../../../../src/application/primitives/config-read.js';
 import * as trust from '../../../../../src/application/primitives/read-executable-bit-trust.js';
-import { readIndex } from '../../../../../src/application/primitives/read-index.js';
+import {
+  invalidateIndexCache,
+  readIndex,
+} from '../../../../../src/application/primitives/read-index.js';
 import { MAX_GITMODULES_BYTES } from '../../../../../src/application/primitives/types.js';
 import { writeObject } from '../../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../../src/application/primitives/write-tree.js';
@@ -1136,6 +1140,210 @@ describe('refusal and carried-gitlink ordering', () => {
 
         // Assert
         expect(result).toEqual({ refused: [], carried: ['a', 'z'] });
+      });
+    });
+  });
+});
+
+describe('cleanWorkTreePreflight write-back', () => {
+  const T0 = 1_700_000_000_000;
+  const LATER_MS = 10_000;
+  const CLOCK = { toFake: ['Date' as const] };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const seedAt = async (): Promise<{ ctx: Context; headTree: ObjectId }> => {
+    vi.useFakeTimers(CLOCK);
+    vi.setSystemTime(T0);
+    return seedClean('a', 'one\n');
+  };
+
+  const entryOf = async (ctx: Context, name: string): Promise<IndexEntry> => {
+    invalidateIndexCache(ctx);
+    const found = (await readIndex(ctx)).entries.find((e) => e.path === name);
+    if (found === undefined) throw new Error(`${name} is not tracked`);
+    return found;
+  };
+
+  const indexPath = (ctx: Context): string => `${ctx.layout.gitDir}/index`;
+
+  const rewriteLater = async (ctx: Context, content: string): Promise<void> => {
+    vi.setSystemTime(T0 + LATER_MS);
+    await ctx.fs.writeUtf8(work(ctx, 'a'), content);
+  };
+
+  describe('Given a committed file rewritten with the same bytes after the index', () => {
+    describe('When the check runs', () => {
+      it('Then it returns and the index gives that entry the file new mtime', async () => {
+        // Arrange
+        const { ctx, headTree } = await seedAt();
+        await rewriteLater(ctx, 'one\n');
+        const fileMtimeSeconds = Math.floor((await ctx.fs.lstat(work(ctx, 'a'))).mtimeMs / 1000);
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        await sut(ctx, headTree);
+
+        // Assert
+        expect((await entryOf(ctx, 'a')).mtimeSeconds).toBe(fileMtimeSeconds);
+      });
+    });
+  });
+
+  describe('Given that drift plus an unstaged edit of another file', () => {
+    describe('When the check runs', () => {
+      it('Then it refuses naming that file and the index on disk already carries the refreshed entry', async () => {
+        // Arrange
+        const { ctx } = await seedAt();
+        await ctx.fs.writeUtf8(work(ctx, 'b'), 'two\n');
+        await add(ctx, ['b']);
+        const second = await commit(ctx, { message: 'two', author: AUTHOR });
+        await rewriteLater(ctx, 'one\n');
+        await ctx.fs.writeUtf8(work(ctx, 'b'), 'edited\n');
+        const fileMtimeSeconds = Math.floor((await ctx.fs.lstat(work(ctx, 'a'))).mtimeMs / 1000);
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        let data: unknown;
+        try {
+          await sut(ctx, second.tree);
+        } catch (err) {
+          data = (err as TsgitError).data;
+        }
+
+        // Assert
+        expect(data).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: ['b'], untracked: [] });
+        expect((await entryOf(ctx, 'a')).mtimeSeconds).toBe(fileMtimeSeconds);
+      });
+    });
+  });
+
+  describe('Given an entry racy against the index mtime and unchanged content', () => {
+    describe('When the check runs', () => {
+      it('Then the index file is rewritten', async () => {
+        // Arrange
+        const { ctx, headTree } = await seedAt();
+        vi.setSystemTime(T0 + 3_000);
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        await sut(ctx, headTree);
+
+        // Assert
+        expect((await ctx.fs.lstat(indexPath(ctx))).mtimeMs).toBe(T0 + 3_000);
+      });
+    });
+  });
+
+  describe('Given index.lock present and a drifted file', () => {
+    describe('When the check runs', () => {
+      it('Then it returns, the index bytes are unchanged and the lock file is still there', async () => {
+        // Arrange
+        const { ctx, headTree } = await seedAt();
+        await rewriteLater(ctx, 'one\n');
+        const lockPath = `${ctx.layout.gitDir}/index.lock`;
+        await ctx.fs.writeUtf8(lockPath, '');
+        const before = await ctx.fs.read(indexPath(ctx));
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        await sut(ctx, headTree);
+
+        // Assert
+        expect(await ctx.fs.read(indexPath(ctx))).toEqual(before);
+        expect(await ctx.fs.exists(lockPath)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given no drift and no racy entry', () => {
+    describe('When the check runs', () => {
+      it('Then the index bytes are unchanged', async () => {
+        // Arrange
+        const { ctx, headTree } = await seedAt();
+        vi.setSystemTime(T0 + LATER_MS);
+        const before = await ctx.fs.read(indexPath(ctx));
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        await sut(ctx, headTree);
+
+        // Assert
+        expect(await ctx.fs.read(indexPath(ctx))).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a drifted file and no edit', () => {
+    describe('When unstagedChangePaths runs', () => {
+      it('Then it returns [] and the index bytes are unchanged', async () => {
+        // Arrange
+        const { ctx } = await seedAt();
+        await rewriteLater(ctx, 'one\n');
+        const before = await ctx.fs.read(indexPath(ctx));
+        const sut = unstagedChangePaths;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual([]);
+        expect(await ctx.fs.read(indexPath(ctx))).toEqual(before);
+      });
+    });
+  });
+});
+
+describe('cleanWorkTreePreflight racy write', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const SEED_MS = 1_700_000_000_000;
+
+  describe('Given a racy skip-worktree entry over a present file of other content and matching stat', () => {
+    describe('When the pre-flight writes the refreshed index', () => {
+      it('Then the flagged entry keeps its size, as git marks it up to date', async () => {
+        // Arrange — one clock tick for every write, so the entry is not older than the index
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(SEED_MS);
+        const { ctx, headTree } = await seedClean('a.txt', 'v1\n');
+        const { entries } = await readIndex(ctx);
+        await writeFramedIndex(
+          ctx,
+          entries.map((entry) => ({ ...entry, flags: { ...entry.flags, skipWorktree: true } })),
+        );
+        await ctx.fs.writeUtf8(work(ctx, 'a.txt'), 'v2\n');
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        await sut(ctx, headTree);
+
+        // Assert
+        const after = (await readIndex(ctx)).entries.find((e) => e.path === 'a.txt');
+        expect(after?.fileSize).toBe(3);
+      });
+    });
+  });
+});
+
+describe('cleanWorkTreePreflight lock', () => {
+  describe('Given an index that cannot be read', () => {
+    describe('When the pre-flight fails', () => {
+      it('Then it leaves no index.lock behind', async () => {
+        // Arrange
+        const { ctx, headTree } = await seedClean('a.txt', 'v1\n');
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/index`, 'not an index');
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        const code = await codeOf(() => sut(ctx, headTree));
+
+        // Assert
+        expect(code).toBe('INVALID_INDEX_HEADER');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`)).toBe(false);
       });
     });
   });

@@ -37,7 +37,9 @@ import { requireSymbolicHead, treeOf } from './internal/history-rewrite.js';
 import { writeMergeMsg } from './internal/merge-state.js';
 import {
   abortReplay,
+  advanceAbortSafety,
   assertIndexAcceptsRun,
+  clearPickStopState,
   commitResolvedReplay,
   commitsAfterStop,
   type Finalised,
@@ -49,6 +51,7 @@ import {
   openReplayRun,
   type ReplayCommand,
   readReplayCommit,
+  refusePickThenRethrow,
   replayOntoHead,
   requireContinuableHead,
   resumeNoCommitReplay,
@@ -57,9 +60,9 @@ import {
   type StopContext,
   type StopOutcome,
   stopSequence,
-  stopThenRethrow,
   toConflictList,
   todoOidsOf,
+  touchAbortSafetyThenRethrow,
 } from './internal/replay-sequence.js';
 import {
   clearRevertHead,
@@ -210,6 +213,7 @@ const stopRun = async (
 ): Promise<RevertResult> => {
   if (outcome.kind === 'conflict')
     await persistStop(ctx, stop.source, stop.cData, outcome.conflicts);
+  else await writeMergeMsg(ctx, revertDraft(stop.cData, stop.source, undefined));
   await finishReplayStop(ctx, REVERT_COMMAND, outcome, stop, REVERT_SEQUENCER_OPTS);
   const remaining = commitsAfterStop(stop);
   return outcome.kind === 'conflict'
@@ -248,7 +252,7 @@ const runSequence = async (
     }
     const { cData } = read;
     const outcome = await applyOneRevert(ctx, source, cData, ourId).catch((failure: unknown) =>
-      stopThenRethrow(
+      refusePickThenRethrow(
         ctx,
         REVERT_COMMAND,
         failure,
@@ -257,6 +261,8 @@ const runSequence = async (
       ),
     );
     if (outcome.kind === 'committed') {
+      await clearPickStopState(ctx);
+      await advanceAbortSafety(ctx, seq, outcome.id);
       applied.push({ source, created: outcome.id });
       ourId = outcome.id;
       continue;
@@ -269,7 +275,7 @@ const runSequence = async (
       currentHead: ourId,
     });
   }
-  await clearSequencer(ctx);
+  if (seq.multiPick) await clearSequencer(ctx);
   return { kind: 'reverted', commits: applied };
 };
 
@@ -288,7 +294,12 @@ export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<Re
     { ourId, todo, seq },
     { ...REVERT_SEQUENCER_OPTS, noCommit },
   );
-  if (noCommit) return runNoCommitReplay(ctx, REVERT_COMMAND, todo);
+  if (noCommit)
+    return runNoCommitReplay(ctx, REVERT_COMMAND, todo, {
+      seq,
+      opts: { ...REVERT_SEQUENCER_OPTS, noCommit },
+      currentHead: ourId,
+    }).catch((failure: unknown) => touchAbortSafetyThenRethrow(ctx, failure, seq, ourId));
   return runSequence(ctx, todo, ourId, seq);
 };
 

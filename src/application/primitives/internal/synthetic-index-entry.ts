@@ -5,8 +5,9 @@
  * its content-hash path, which is correct for an entry whose on-disk stat is
  * unknown.
  */
-import { type IndexEntry, STAGE0_FLAGS, type StatData } from '../../../domain/git-index/index.js';
+import { STAGE0_FLAGS, type StatData } from '../../../domain/git-index/index.js';
 import { indexPathOfEscaped } from '../../../domain/git-index/index-path-key.js';
+import type { StageZeroEntry } from '../../../domain/git-index/stage-zero-rewrite.js';
 import type { FileMode, FilePath, ObjectId } from '../../../domain/objects/index.js';
 
 export const zeroStat = (mode: FileMode): StatData => ({
@@ -22,7 +23,7 @@ export const zeroStat = (mode: FileMode): StatData => ({
   fileSize: 0,
 });
 
-export const stage0Entry = (path: FilePath, id: ObjectId, mode: FileMode): IndexEntry => ({
+export const stage0Entry = (path: FilePath, id: ObjectId, mode: FileMode): StageZeroEntry => ({
   ...zeroStat(mode),
   id,
   flags: STAGE0_FLAGS,

@@ -10,16 +10,19 @@ import { sortByPath } from '../../../domain/diff/path-compare.js';
 import {
   MAX_CONFLICT_OUTPUT_BYTES,
   type MergeConflict,
+  type MergeLabels,
   mergeContent,
-  mergeLabels,
 } from '../../../domain/merge/index.js';
 import { type OctopusSide, resolveOctopusEntry } from '../../../domain/merge/octopus-entry.js';
 import { unexpectedObjectType } from '../../../domain/objects/error.js';
 import type { FilePath, ObjectId } from '../../../domain/objects/index.js';
+import { emptyBlobOid } from '../../../domain/objects/object-id.js';
 import type { Context } from '../../../ports/context.js';
 import { flattenEscapedTree } from '../../primitives/flatten-tree.js';
+import { hasObject } from '../../primitives/has-object.js';
 import { hashBlob } from '../../primitives/hash-blob.js';
 import { readConflictStyle } from '../../primitives/internal/merge-rename-config.js';
+import { randomSuffix } from '../../primitives/internal/stage-temp-file.js';
 import { stage0Entry } from '../../primitives/internal/synthetic-index-entry.js';
 import { mergeBasesOf } from '../../primitives/merge-base.js';
 import { readBlob } from '../../primitives/read-blob.js';
@@ -89,6 +92,63 @@ const flushUnwritten = async (ctx: Context, step: StepResult): Promise<void> => 
   for (const content of step.unwritten.values()) await writeBlob(ctx, content);
 };
 
+const MERGE_FILE_STEM = '.merge_file_';
+
+/** One more mkstemp name for the file, drawn again while it equals a name already drawn. */
+const drawDistinct = (taken: ReadonlyArray<string>): string => {
+  const label = `${MERGE_FILE_STEM}${randomSuffix()}`;
+  return taken.includes(label) ? drawDistinct(taken) : label;
+};
+
+/** git-merge-one-file's labels: the names of the three mkstemp files git unpack-file makes, which never coincide. */
+const unpackedFileLabels = (): MergeLabels => {
+  // Stryker disable next-line ArrayDeclaration: equivalent — every label starts with `.merge_file_`, so no taken name it could list matches one
+  const ours = drawDistinct([]);
+  const theirs = drawDistinct([ours]);
+  return { ours, theirs, base: drawDistinct([ours, theirs]) };
+};
+
+interface ContentSides {
+  readonly base: OctopusSide | undefined;
+  readonly head: OctopusSide;
+  readonly remote: OctopusSide;
+}
+
+const readSides = (ctx: Context, { base, head, remote }: ContentSides) =>
+  Promise.all([
+    blobBytes(ctx, base),
+    blobBytes(ctx, head),
+    blobBytes(ctx, remote),
+    readConflictStyle(ctx),
+  ]);
+
+/** git-merge-one-file reads the empty blob it hashed without writing it: an add/add merges only when the store holds it. */
+const storeHoldsEmptyBlob = (ctx: Context): Promise<boolean> =>
+  hasObject(ctx, emptyBlobOid(ctx.hashConfig));
+
+const mergeLabelled = async (
+  ctx: Context,
+  path: FilePath,
+  sides: ContentSides,
+  [baseBytes, ours, theirs, style]: Awaited<ReturnType<typeof readSides>>,
+): Promise<PathOutcome> => {
+  const labels = unpackedFileLabels();
+  const result = mergeContent(baseBytes, ours, theirs, { labels, conflictStyle: style ?? 'merge' });
+  const bytes = result.status === 'clean' ? result.bytes : result.markedBytes;
+  if (
+    result.status === 'clean' &&
+    sides.base !== undefined &&
+    sides.head.mode === sides.remote.mode
+  ) {
+    return {
+      kind: 'merged',
+      entry: { id: await hashBlob(ctx, bytes), mode: sides.head.mode },
+      unwritten: bytes,
+    };
+  }
+  return { kind: 'conflict', conflict: contentConflict(path, sides, bytes) };
+};
+
 /**
  * `git-merge-one-file`'s content case: `git merge-file` over the three blobs.
  * A missing base, a conflicted merge, or differing modes leave the path
@@ -97,31 +157,13 @@ const flushUnwritten = async (ctx: Context, step: StepResult): Promise<void> => 
 const mergeOneFile = async (
   ctx: Context,
   path: FilePath,
-  sides: {
-    readonly base: OctopusSide | undefined;
-    readonly head: OctopusSide;
-    readonly remote: OctopusSide;
-  },
-  remoteName: string,
+  sides: ContentSides,
 ): Promise<PathOutcome> => {
-  const { base, head, remote } = sides;
-  const [baseBytes, ours, theirs, style] = await Promise.all([
-    blobBytes(ctx, base),
-    blobBytes(ctx, head),
-    blobBytes(ctx, remote),
-    readConflictStyle(ctx),
-  ]);
-  const labels = mergeLabels(remoteName, base?.id);
-  const result = mergeContent(baseBytes, ours, theirs, { labels, conflictStyle: style ?? 'merge' });
-  const bytes = result.status === 'clean' ? result.bytes : result.markedBytes;
-  if (result.status === 'clean' && base !== undefined && head.mode === remote.mode) {
-    return {
-      kind: 'merged',
-      entry: { id: await hashBlob(ctx, bytes), mode: head.mode },
-      unwritten: bytes,
-    };
+  const read = await readSides(ctx, sides);
+  if (sides.base === undefined && !(await storeHoldsEmptyBlob(ctx))) {
+    return { kind: 'conflict', conflict: contentConflict(path, sides, read[1]) };
   }
-  return { kind: 'conflict', conflict: contentConflict(path, sides, bytes) };
+  return mergeLabelled(ctx, path, sides, read);
 };
 
 const contentConflict = (
@@ -168,7 +210,6 @@ interface StepInput {
   readonly bases: ReadonlyArray<FlatEntries>;
   readonly current: FlatEntries;
   readonly remote: FlatEntries;
-  readonly remoteName: string;
 }
 
 const DROPPED: PathOutcome = { kind: 'dropped' };
@@ -180,7 +221,7 @@ const mergePath = async (ctx: Context, input: StepInput, path: FilePath): Promis
   const resolution = resolveOctopusEntry(bases, head, input.remote.get(path));
   if (resolution.kind === 'take') return { kind: 'merged', entry: resolution.side };
   if (resolution.kind === 'drop') return DROPPED;
-  if (resolution.kind === 'content') return mergeOneFile(ctx, path, resolution, input.remoteName);
+  if (resolution.kind === 'content') return mergeOneFile(ctx, path, resolution);
   const conflict = stageSides(path, resolution.base, resolution.head, resolution.remote);
   return head === undefined
     ? { kind: 'conflict', conflict }
@@ -231,7 +272,7 @@ const advance = async (
   }
   ctx.logger?.info?.(`Trying simple merge with ${remote.name}`);
   const bases = await Promise.all(common.map((id) => flatOfCommit(ctx, id)));
-  const input = { bases, current: running.entries, remote: remoteEntries, remoteName: remote.name };
+  const input = { bases, current: running.entries, remote: remoteEntries };
   const step = await mergeStep(ctx, input);
   const restaged = new Set([...running.restaged, ...step.unwritten.keys()]);
   return { commits: [...running.commits, remote.id], entries: step.merged, restaged, step };

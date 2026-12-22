@@ -6,11 +6,13 @@ import { branchCreate } from '../../../../src/application/commands/branch.js';
 import { checkout } from '../../../../src/application/commands/checkout.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
+import { conflictMergeMsg } from '../../../../src/application/commands/internal/cherry-pick-state.js';
 import {
   stagedChangePaths,
   unstagedChangePaths,
 } from '../../../../src/application/commands/internal/clean-work-tree.js';
 import { bindRebaseNamespace } from '../../../../src/application/commands/internal/rebase-namespace.js';
+import { clearRebaseState } from '../../../../src/application/commands/internal/rebase-state.js';
 import {
   type RebaseRunInput,
   rebaseAbort,
@@ -43,6 +45,7 @@ import type {
   ObjectId,
   RefName,
 } from '../../../../src/domain/objects/index.js';
+import { FilePath as FilePathFactory } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../src/ports/context.js';
 import type { HookRunner } from '../../../../src/ports/hook-runner.js';
@@ -540,7 +543,10 @@ describe('rebaseRun', () => {
           code: 'OPERATION_IN_PROGRESS',
           arrange: async () => {
             const { ctx } = await seedDivergent();
-            await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`, `${'0'.repeat(40)}\n`);
+            await ctx.fs.writeUtf8(
+              `${ctx.layout.gitDir}/rebase-merge/head-name`,
+              'refs/heads/topic\n',
+            );
             return ctx;
           },
         },
@@ -579,6 +585,43 @@ describe('rebaseRun', () => {
 
         // Assert
         expect(data).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'am' });
+      });
+    });
+
+    describe('When a rebase runs over REVERT_HEAD and a clean index', () => {
+      it('Then it rebases and REVERT_HEAD stays', async () => {
+        // Arrange
+        const { ctx } = await seedDivergent();
+        const marker = `${ctx.layout.gitDir}/REVERT_HEAD`;
+        await ctx.fs.writeUtf8(marker, `${'0'.repeat(40)}\n`);
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        expect(result.kind).toBe('rebased');
+        expect(await ctx.fs.exists(marker)).toBe(true);
+      });
+    });
+
+    describe('When a rebase runs over an unmerged entry and CHERRY_PICK_HEAD', () => {
+      it('Then it throws WORKING_TREE_DIRTY naming the path, not OPERATION_IN_PROGRESS', async () => {
+        // Arrange
+        const ctx = await seedConflict();
+        await clearRebaseState(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`, `${'0'.repeat(40)}\n`);
+        const sut = rebaseRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { upstream: 'main' }));
+
+        // Assert
+        expect(data).toEqual({
+          code: 'WORKING_TREE_DIRTY',
+          localChanges: ['f.txt'],
+          untracked: [],
+        });
       });
     });
 
@@ -3889,6 +3932,166 @@ describe('rebaseRun (interactive squash / fixup)', () => {
     });
   });
 
+  describe('Given a squash whose meld conflicts on the last line of its group', () => {
+    describe('When the stop state is persisted', () => {
+      it('Then SQUASH_MSG holds the combined draft, as message-squash does', async () => {
+        // Arrange
+        const { ctx, t1, t2, t3 } = await seedTopicConflict();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'squash', oid: t2 },
+            { action: 'drop', oid: t3 },
+          ],
+        });
+
+        // Assert
+        const draft = await readMerge(ctx, 'message-squash');
+        expect(draft).toContain('# This is a combination of 2 commits.');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/SQUASH_MSG`)).toBe(draft);
+      });
+    });
+  });
+
+  describe('Given a squash then a fixup whose meld conflicts on the last line', () => {
+    describe('When the stop state is persisted', () => {
+      it('Then SQUASH_MSG holds the combined draft, as the group holds a squash', async () => {
+        // Arrange
+        const { ctx, t1, t2, t3 } = await seedTopicConflict();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'squash', oid: t3 },
+            { action: 'fixup', oid: t2 },
+          ],
+        });
+
+        // Assert
+        const draft = await readMerge(ctx, 'message-squash');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/SQUASH_MSG`)).toBe(draft);
+      });
+    });
+  });
+
+  describe('Given a squash whose meld conflicted and a pick follows it', () => {
+    describe('When the resolution is continued', () => {
+      it('Then SQUASH_MSG is gone with the commit', async () => {
+        // Arrange
+        const { ctx, t1, t2, t3 } = await seedTopicConflict();
+        await rebaseRun(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'squash', oid: t2 },
+            { action: 'pick', oid: t3 },
+          ],
+        });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'RESOLVED\n');
+        await add(ctx, ['f.txt']);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/SQUASH_MSG`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a squash whose meld conflicts and a squash follows it', () => {
+    describe('When the stop state is persisted', () => {
+      it('Then no SQUASH_MSG is written, as the group is not closed', async () => {
+        // Arrange
+        const { ctx, t1, t2, t3 } = await seedTopicConflict();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'squash', oid: t2 },
+            { action: 'squash', oid: t3 },
+          ],
+        });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/SQUASH_MSG`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a prepare-commit-msg hook that refuses the last squash of a group', () => {
+    describe('When the meld stops on it', () => {
+      it('Then SQUASH_MSG holds the combined draft, as message-squash does', async () => {
+        // Arrange
+        const script: Partial<Record<HookName, HookScript>> = {};
+        let ctx!: Context;
+        const { runner } = scriptedHookRunner(() => ctx, script);
+        ctx = createMemoryContext({ hooks: runner });
+        const seeded = await seedTopicConflictOn(ctx);
+        let seen = '';
+        script['prepare-commit-msg'] = {
+          exitCode: 1,
+          effect: async (c) => {
+            seen = await c.fs.readUtf8(`${c.layout.gitDir}/COMMIT_EDITMSG`);
+          },
+          refuseWhen: () => seen.includes('t3 subject'),
+        };
+        const sut = rebaseRun;
+
+        // Act
+        const data = await dataOf(() =>
+          sut(ctx, {
+            upstream: 'main',
+            interactive: [
+              { action: 'pick', oid: seeded.t1 },
+              { action: 'squash', oid: seeded.t3 },
+            ],
+          }),
+        );
+
+        // Assert
+        expect(data).toMatchObject({ code: 'HOOK_FAILED', hook: 'prepare-commit-msg' });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/SQUASH_MSG`)).toBe(
+          '# This is a combination of 2 commits.\n# This is the 1st commit message:\n\nt1 subject\n\n# This is the commit message #2:\n\nt3 subject\n',
+        );
+      });
+    });
+  });
+
+  describe('Given a fixup in a group with no squash whose meld conflicts', () => {
+    describe('When the stop state is persisted', () => {
+      it('Then no SQUASH_MSG is written', async () => {
+        // Arrange
+        const { ctx, t1, t2, t3 } = await seedTopicConflict();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: 'main',
+          interactive: [
+            { action: 'pick', oid: t1 },
+            { action: 'fixup', oid: t2 },
+            { action: 'drop', oid: t3 },
+          ],
+        });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/SQUASH_MSG`)).toBe(false);
+      });
+    });
+  });
+
   describe('Given a fixup whose meld conflicts', () => {
     describe('When the stop state is persisted', () => {
       it('Then message-squash marks the fixup body as skipped', async () => {
@@ -5147,6 +5350,53 @@ describe('rebase AUTO_MERGE lifecycle', () => {
 
         // Assert
         const tip = await readCommit(ctx, await resolveRef(ctx, 'refs/heads/topic' as RefName));
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`)).toBe(`${tip.tree}\n`);
+      });
+    });
+  });
+
+  describe('Given a leftover AUTO_MERGE', () => {
+    describe('When an interactive todo of drops only runs', () => {
+      it('Then AUTO_MERGE still names the leftover tree', async () => {
+        // Arrange
+        const { ctx, base, c1, c2, c3 } = await seedLinear();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`, `${base}\n`);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'drop', oid: c1 },
+            { action: 'drop', oid: c2 },
+            { action: 'drop', oid: c3 },
+          ],
+        });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`)).toBe(`${base}\n`);
+      });
+    });
+
+    describe('When a drop precedes a pick', () => {
+      it('Then the pick replaces it with its own result tree', async () => {
+        // Arrange
+        const { ctx, base, c1, c2, c3 } = await seedLinear();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`, `${base}\n`);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'drop', oid: c1 },
+            { action: 'pick', oid: c2 },
+            { action: 'pick', oid: c3 },
+          ],
+        });
+
+        // Assert
+        const tip = await readCommit(ctx, await mainTipOid(ctx));
         expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`)).toBe(`${tip.tree}\n`);
       });
     });
@@ -8397,6 +8647,212 @@ describe('rebaseRun when post-commit stages a change on a path the next pick lea
         const tree = await readObject(ctx, tip.tree);
         if (tree.type !== 'tree') throw new Error('not a tree');
         expect(tree.entries.map((entry) => entry.name)).toEqual(expect.arrayContaining(['g', 'w']));
+      });
+    });
+  });
+});
+
+const LEFTOVER_MARKERS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'MERGE_MSG', 'MERGE_MODE'] as const;
+
+const plantLeftovers = async (ctx: Context, oid: ObjectId): Promise<void> => {
+  const content = {
+    MERGE_HEAD: `${oid}\n`,
+    CHERRY_PICK_HEAD: `${oid}\n`,
+    MERGE_MSG: 'leftover\n',
+    MERGE_MODE: '',
+  };
+  for (const name of LEFTOVER_MARKERS)
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/${name}`, content[name]);
+};
+
+const leftoversPresent = async (ctx: Context): Promise<Record<string, boolean>> =>
+  Object.fromEntries(
+    await Promise.all(
+      LEFTOVER_MARKERS.map(async (name) => [name, await gitFileExists(ctx, name)] as const),
+    ),
+  );
+
+const seedConflictUnder = async (): Promise<Context> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  await setUser(ctx);
+  await writeAddCommit(ctx, 'f.txt', 'l1\nl2\n', 'base');
+  await branchCreate(ctx, { name: 'topic' });
+  await checkout(ctx, { rev: 'topic' });
+  await writeAddCommit(ctx, 'a.txt', 'a\n', 't1');
+  await writeAddCommit(ctx, 'f.txt', 'l1\nTOPIC\n', 't2');
+  await checkout(ctx, { rev: 'main' });
+  const mainTip = await writeAddCommit(ctx, 'f.txt', 'l1\nMAIN\n', 'm1');
+  await checkout(ctx, { rev: 'topic' });
+  await plantLeftovers(ctx, mainTip);
+  await rebaseRun(ctx, { upstream: 'main' });
+  return ctx;
+};
+
+const ALL_STAY = { MERGE_HEAD: true, CHERRY_PICK_HEAD: true, MERGE_MSG: true, MERGE_MODE: true };
+
+describe('rebase — leftover merge and cherry-pick markers', () => {
+  describe('Given a leftover MERGE_HEAD, CHERRY_PICK_HEAD, MERGE_MSG and MERGE_MODE', () => {
+    describe('When a flat rebase picks cleanly', () => {
+      it('Then the merge and cherry-pick markers and the message are gone and MERGE_MODE stays', async () => {
+        // Arrange
+        const { ctx, mainTip } = await seedDivergent();
+        await plantLeftovers(ctx, mainTip);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        expect(await leftoversPresent(ctx)).toEqual({
+          MERGE_HEAD: false,
+          CHERRY_PICK_HEAD: false,
+          MERGE_MSG: false,
+          MERGE_MODE: true,
+        });
+      });
+    });
+
+    describe('When the rebase stops on its first conflicting pick', () => {
+      it('Then the markers are gone, MERGE_MSG holds the stop draft and MERGE_MODE stays', async () => {
+        // Arrange
+        const ctx = await seedConflictUnder();
+        const sut = leftoversPresent;
+
+        // Act
+        const present = await sut(ctx);
+
+        // Assert
+        expect(present).toEqual({
+          MERGE_HEAD: false,
+          CHERRY_PICK_HEAD: false,
+          MERGE_MSG: true,
+          MERGE_MODE: true,
+        });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(
+          conflictMergeMsg('t2\n', [FilePathFactory.from('f.txt')]),
+        );
+      });
+    });
+
+    describe('When the stop is resolved with add and continued', () => {
+      it('Then the resolution commit has one parent and MERGE_MODE is gone', async () => {
+        // Arrange
+        const ctx = await seedConflictUnder();
+        const stoppedAt = await resolveRef(ctx, 'HEAD' as RefName);
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nRESOLVED\n');
+        await add(ctx, ['f.txt']);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const tip = await readCommit(ctx, await resolveRef(ctx, 'refs/heads/topic' as RefName));
+        expect(tip.parents).toEqual([stoppedAt]);
+        expect(await gitFileExists(ctx, 'MERGE_MODE')).toBe(false);
+      });
+    });
+
+    describe('When an interactive rebase reorders two picks', () => {
+      it('Then the markers and the message are gone and MERGE_MODE stays', async () => {
+        // Arrange
+        const { ctx, base, c1, c2 } = await seedLinear();
+        await plantLeftovers(ctx, c1);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: c2 },
+            { action: 'pick', oid: c1 },
+          ],
+        });
+
+        // Assert
+        expect(await leftoversPresent(ctx)).toEqual({
+          MERGE_HEAD: false,
+          CHERRY_PICK_HEAD: false,
+          MERGE_MSG: false,
+          MERGE_MODE: true,
+        });
+      });
+    });
+
+    describe('When an interactive rebase picks commits that all fast-forward', () => {
+      it('Then every marker stays, as in git, which never runs a merge for them', async () => {
+        // Arrange
+        const { ctx, base, c1, c2, c3 } = await seedLinear();
+        await plantLeftovers(ctx, c1);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: c1 },
+            { action: 'pick', oid: c2 },
+            { action: 'pick', oid: c3 },
+          ],
+        });
+
+        // Assert
+        expect(await leftoversPresent(ctx)).toEqual(ALL_STAY);
+      });
+    });
+
+    describe('When every instruction is a drop', () => {
+      it('Then every marker stays', async () => {
+        // Arrange
+        const { ctx, base, c1, c2, c3 } = await seedLinear();
+        await plantLeftovers(ctx, c1);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'drop', oid: c1 },
+            { action: 'drop', oid: c2 },
+            { action: 'drop', oid: c3 },
+          ],
+        });
+
+        // Assert
+        expect(await leftoversPresent(ctx)).toEqual(ALL_STAY);
+      });
+    });
+
+    describe('When the branch is already on its upstream', () => {
+      it('Then every marker stays', async () => {
+        // Arrange
+        const { ctx, mainTip } = await seedDivergent();
+        const base = (await readCommit(ctx, mainTip)).parents[0] ?? mainTip;
+        await plantLeftovers(ctx, mainTip);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: base });
+
+        // Assert
+        expect(await leftoversPresent(ctx)).toEqual(ALL_STAY);
+      });
+    });
+
+    describe('When the todo is empty', () => {
+      it('Then it refuses with INVALID_OPTION and every marker stays', async () => {
+        // Arrange
+        const { ctx, base, c1 } = await seedLinear();
+        await plantLeftovers(ctx, c1);
+        const sut = rebaseRun;
+
+        // Act
+        const code = await codeOf(() => sut(ctx, { upstream: base, interactive: [] }));
+
+        // Assert
+        expect(code).toBe('INVALID_OPTION');
+        expect(await leftoversPresent(ctx)).toEqual(ALL_STAY);
       });
     });
   });

@@ -414,3 +414,66 @@ describe('Given a SHA-1 superproject and a submodule remote serving a SHA-256 re
     });
   });
 });
+
+const unmergedEntry = (path: string, stage: 1 | 2 | 3): IndexEntry => ({
+  ...indexEntry(path, `${stage}`.repeat(40) as ObjectId),
+  flags: { ...STAGE0_FLAGS, stage },
+});
+
+const addUnmerged = async (ctx: Context, path: string): Promise<void> => {
+  const { entries } = await readIndex(ctx);
+  const lock = await acquireIndexLock(ctx);
+  await lock.commit(
+    [...entries, ...([1, 2, 3] as const).map((stage) => unmergedEntry(path, stage))],
+    'update',
+  );
+};
+
+const stagesOfIndex = async (ctx: Context): Promise<ReadonlyArray<string>> =>
+  (await readIndex(ctx)).entries.map((entry) => `${entry.path}@${entry.flags.stage}`);
+
+describe('submodule add over an index holding unmerged paths', () => {
+  describe('Given an unmerged c in the superproject index', () => {
+    describe('When submodule add stages the gitlink', () => {
+      it('Then the three stages of c stay beside the staged gitlink and .gitmodules', async () => {
+        // Arrange
+        const { ctx } = await seedSuper();
+        await addUnmerged(ctx, 'c');
+        const sut = submoduleAdd;
+
+        // Act
+        await sut(ctx, { url: SUB_URL, path: 'libs/sub' });
+
+        // Assert
+        expect(await stagesOfIndex(ctx)).toEqual([
+          '.gitmodules@0',
+          'README@0',
+          'c@1',
+          'c@2',
+          'c@3',
+          'libs/sub@0',
+        ]);
+      });
+    });
+  });
+
+  describe('Given .gitmodules at stages 1, 2 and 3', () => {
+    describe('When submodule add stages the gitlink', () => {
+      it('Then the new stage-0 .gitmodules alone remains', async () => {
+        // Arrange
+        const { ctx } = await seedSuper();
+        await addUnmerged(ctx, '.gitmodules');
+        const sut = submoduleAdd;
+
+        // Act
+        await sut(ctx, { url: SUB_URL, path: 'libs/sub' });
+
+        // Assert
+        const gitmodules = (await stagesOfIndex(ctx)).filter((stage) =>
+          stage.startsWith('.gitmodules'),
+        );
+        expect(gitmodules).toEqual(['.gitmodules@0']);
+      });
+    });
+  });
+});

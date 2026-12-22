@@ -10,7 +10,6 @@ import {
   checkoutOverwriteDirty,
   invalidOption,
   noOperationInProgress,
-  operationInProgress,
   type RebaseTodoFault,
   rebaseTodoInvalid,
   workingTreeDirty,
@@ -58,7 +57,6 @@ import {
   rebaseRewordReflog,
   rebaseStartCheckout,
 } from '../../domain/reflog/reflog-messages.js';
-import { AM, REBASE } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
 import { abbreviateObjectId } from '../primitives/abbreviate-object-id.js';
 import { readConfig } from '../primitives/config-read.js';
@@ -73,11 +71,9 @@ import {
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
 import { peelChain, tagHop } from '../primitives/internal/peel-chain.js';
 import {
-  amInProgress,
-  assertNoPendingOperation,
+  assertNoRefusingMarker,
   branchRefFromHead,
   readHeadRaw,
-  rebaseStateExists,
 } from '../primitives/internal/repo-state.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
@@ -118,7 +114,14 @@ import {
 import { sanitizeMessage, stripComments } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, resolveHeadCommit, treeOf } from './internal/history-rewrite.js';
-import { clearMergeMsg, readMergeHeads, writeOrigHead } from './internal/merge-state.js';
+import {
+  clearLeftoverPickState,
+  clearMergeMsg,
+  clearSquashMsg,
+  readMergeHeads,
+  writeOrigHead,
+  writeSquashMsg,
+} from './internal/merge-state.js';
 import { namesNoObject } from './internal/misspelt-revision.js';
 import { isOriginallyEmpty, originallyEmptyOids } from './internal/original-empty.js';
 import { BRANCH_FLAG } from './internal/post-checkout.js';
@@ -165,7 +168,7 @@ import {
   writeRescheduledLine,
   writeRescheduledPick,
 } from './internal/rebase-state.js';
-import { toConflictList } from './internal/replay-sequence.js';
+import { toConflictList, touchAbortSafety } from './internal/replay-sequence.js';
 import {
   attemptCheckoutWorktreeToCommit,
   checkoutWorktreeToCommit,
@@ -470,6 +473,7 @@ const replayOne = async (
   ourId: ObjectId,
   { reflogAction, onEmpty }: Pick<ReplayContext, 'reflogAction' | 'onEmpty'>,
 ): Promise<ReplayOutcome> => {
+  await clearLeftoverPickState(ctx);
   if (cData.parents[0] === ourId) return fastForwardReplayed(ctx, source, reflogAction);
   const outcome = await mergeUnderLock(ctx, source, cData, ourId);
   if (outcome.kind !== 'clean') return outcome;
@@ -739,6 +743,20 @@ interface LinePosition {
   readonly rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]>;
 }
 
+/** The head a pick leaves behind: its commit, or the head it started from when it made none. */
+const headAfterPick = (outcome: ReplayOutcome, before: ObjectId): ObjectId =>
+  outcome.kind === 'committed' ? outcome.id : before;
+
+/** git's pick ends by moving a sequencer's abort-safety to HEAD, whoever wrote that sequencer. */
+const settleAbortSafety = async (
+  ctx: Context,
+  before: ObjectId,
+  outcome: ReplayOutcome,
+): Promise<ReplayOutcome> => {
+  await touchAbortSafety(ctx, headAfterPick(outcome, before));
+  return outcome;
+};
+
 /** Run one todo line on the detached HEAD `cur`. */
 const replayLine = async (
   ctx: Context,
@@ -757,7 +775,8 @@ const replayLine = async (
       : outcome;
   }
   const cData = await readCommitData(ctx, line.oid);
-  if (line.action !== 'merge') return replayOne(ctx, line.oid, cData, cur, rc);
+  if (line.action !== 'merge')
+    return settleAbortSafety(ctx, cur, await replayOne(ctx, line.oid, cData, cur, rc));
   const step = {
     source: line.oid,
     original: cData,
@@ -1106,9 +1125,7 @@ export const rebaseRun = async (
     workTree: 'rebase',
     settingsFirst: true,
   });
-  if (await amInProgress(ctx)) throw operationInProgress(AM);
-  if (await rebaseStateExists(ctx)) throw operationInProgress(REBASE);
-  await assertNoPendingOperation(ctx);
+  await assertNoRefusingMarker(ctx, 'rebase');
   const sides = await resolveRunSides(ctx, input);
   if (input.interactive !== undefined && rebasingMerges(input.rebaseMerges)) {
     throw invalidOption('rebaseMerges', 'interactive instructions cannot carry merges');
@@ -1980,6 +1997,7 @@ const produceOnto = async (
   reflog: (subject: string) => string,
   onEmpty: RedundantCommitPolicy,
 ): Promise<Produced> => {
+  await clearLeftoverPickState(ctx);
   if (cData.parents[0] === head) return fastForwardProduced(ctx, inst.oid);
   const outcome = await mergeUnderLock(ctx, inst.oid, cData, head);
   if (outcome.kind !== 'clean') return outcome;
@@ -2398,8 +2416,8 @@ const replayInstruction = async (
   replay: InteractiveReplay,
 ): Promise<InteractiveLineOutcome> => {
   const inst = ic.todo[index]!;
-  await removeAutoMerge(ctx);
   if (inst.action === 'drop') return { next: replay };
+  await removeAutoMerge(ctx);
   const cData = await readCommitData(ctx, inst.oid);
   const line: ReplayedLine = { ic, index, inst, cData, patch: await renderCommitPatch(ctx, cData) };
   if (inst.action === 'squash' || inst.action === 'fixup') return replayMeld(ctx, line, replay);
@@ -2441,11 +2459,11 @@ const replayMeld = async (
   if (meld.kind === 'empty') return { stop: await stopOnEmptyMeld(ctx, line, replay) };
   if (meld.kind === 'dropped') return dropMeldMember(ctx, line, replay, isLast);
   if (meld.kind === 'hook-refused') {
-    await persistInteractiveStop(ctx, ic, index, meldStopFields(line, replay));
+    await persistMeldStop(ctx, line, replay);
     throw meld.error;
   }
   if (meld.kind === 'conflict') {
-    await persistInteractiveStop(ctx, ic, index, meldStopFields(line, replay));
+    await persistMeldStop(ctx, line, replay);
     return { stop: conflictResult(inst.oid, meld.conflicts, remainingAfter(line)) };
   }
   await fireAmendRewrite(ctx, replay.head, meld.created);
@@ -2453,6 +2471,20 @@ const replayMeld = async (
   if (meldContinues(ic.todo, index)) return { next: recorded };
   await closeSquashGroup(ctx, line, meld.group);
   return { next: flushMeldGroup(recorded) };
+};
+
+/** A meld's stop (conflict, refused by a hook, or empty); git also drafts `SQUASH_MSG` when the
+ *  group's last line stops while the group holds a `squash`. */
+const persistMeldStop = async (
+  ctx: Context,
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+): Promise<void> => {
+  const files = meldGroupFiles(line, replay);
+  await persistInteractiveStop(ctx, line.ic, line.index, meldStopFields(line, replay, files));
+  if (meldContinues(line.ic.todo, line.index)) return;
+  if (!files.currentFixups.some((member) => member.action === 'squash')) return;
+  await writeSquashMsg(ctx, files.messageSquash);
 };
 
 /** git commits a group holding a `squash` through its message editor and writes REBASE_HEAD for it;
@@ -2531,8 +2563,11 @@ const meldGroupFiles = (line: ReplayedLine, replay: InteractiveReplay) => {
 };
 
 /** The stop a conflicted meld persists. */
-const meldStopFields = (line: ReplayedLine, replay: InteractiveReplay): StopFields => {
-  const files = meldGroupFiles(line, replay);
+const meldStopFields = (
+  line: ReplayedLine,
+  replay: InteractiveReplay,
+  files: ReturnType<typeof meldGroupFiles>,
+): StopFields => {
   return {
     ...stoppedLineFields(line, files.messageSquash),
     rewritten: heldGroupRewrites(replay).rewritten,
@@ -2549,7 +2584,7 @@ const stopOnEmptyMeld = async (
   line: ReplayedLine,
   replay: InteractiveReplay,
 ): Promise<RebaseResult> => {
-  await persistInteractiveStop(ctx, line.ic, line.index, meldStopFields(line, replay));
+  await persistMeldStop(ctx, line, replay);
   await assertDiffConfigValid(ctx, 'status');
   return { kind: 'empty', commit: line.inst.oid, remaining: remainingAfter(line) };
 };
@@ -2595,6 +2630,7 @@ const replayStep = async (
 ): Promise<InteractiveLineOutcome> => {
   const { inst, cData } = line;
   const step = await stepInstruction(ctx, inst, cData, replay.head, line.ic.onEmpty);
+  await touchAbortSafety(ctx, 'created' in step ? step.created : replay.head);
   if (step.kind === 'refused') return refuseInteractiveLine(ctx, line, replay, step);
   if (step.kind === 'conflict') {
     return { stop: await stopOnStepConflict(ctx, line, replay, step.conflicts) };
@@ -2870,6 +2906,7 @@ const resumedSeed = async (
 const concludeStopCommit = async (ctx: Context): Promise<void> => {
   await removeAutoMerge(ctx);
   await clearMergeMsg(ctx);
+  await clearSquashMsg(ctx);
   await clearCherryPickHead(ctx);
 };
 

@@ -27,7 +27,7 @@
 
 import { checkoutOverwriteDirty } from '../../domain/commands/error.js';
 import { comparePaths } from '../../domain/diff/index.js';
-import { type GitIndex, type IndexEntry, skipWorktreeEntry } from '../../domain/git-index/index.js';
+import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
 import {
   escapedPathOf,
   type IndexPath,
@@ -65,6 +65,7 @@ import {
 } from './compute-changeset.js';
 import { readConfig } from './config-read.js';
 import type { CheckoutMetadata } from './internal/apply-smudge-filter.js';
+import { flagOutAgainst } from './internal/flag-out.js';
 import { lstatIfReachable } from './internal/fs-probes.js';
 import { indexPathRulesOf } from './internal/index-path-rules.js';
 import { indexRuleEntries } from './internal/index-rule-entries.js';
@@ -431,12 +432,13 @@ const planMaterialize = (
 const checkoutDirection = (
   opts: MaterializeTreeOpts,
   plan: MaterializePlan,
+  carried: ReadonlyArray<IndexEntry>,
 ): AttributeDirection => {
   const { paths } = opts;
   if (paths === undefined) {
     return {
       kind: 'index-first',
-      index: attributeBlobLookup([...plan.target, ...plan.excluded]),
+      index: attributeBlobLookup([...plan.target, ...plan.excluded, ...carried]),
     };
   }
   const kept = indexRuleEntries(
@@ -1123,11 +1125,15 @@ const assembleIndexEntries = (
     scopedPaths: opts.paths,
     sparse: opts.sparse,
   });
-  // Sparse branch-switch: append one synthesised skip-worktree entry per
-  // excluded target path so the index keeps every tracked path (git-faithful).
+  // Sparse branch-switch: the index keeps every tracked path. An unchanged excluded
+  // path keeps the entry the index held; a changed one gets a fresh skip-worktree entry.
   // Stryker disable next-line ConditionalExpression: equivalent — forcing the guard false re-sorts the already path-sorted `inScope` (from `mergeNewIndexEntries`, same comparator) into a content-identical list; the guard only skips that redundant work.
   if (plan.excluded.length === 0 && carried.length === 0) return inScope;
-  return sortIndexEntries([...inScope, ...carried, ...plan.excluded.map(skipWorktreeEntry)]);
+  return sortIndexEntries([
+    ...inScope,
+    ...carried,
+    ...plan.excluded.map(flagOutAgainst(opts.currentIndex)),
+  ]);
 };
 
 /** `materializeTree` with the routine that judges a stale entry and the fate of hidden deletions named; not part of the public surface. */
@@ -1153,7 +1159,7 @@ export const materializeTreeJudging = async (
       ...applyOptionsOf(opts, withRemovals(judged.changeset, removals), workdir, verifiedClean),
       notUptodate,
     },
-    checkoutDirection(opts, plan),
+    checkoutDirection(opts, plan, carried),
   );
   warnLeftDespiteSparse(ctx, leftDirty.map(escapedPathOf));
   const newIndexEntries = assembleIndexEntries(result, opts, plan, carried);

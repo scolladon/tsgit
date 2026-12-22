@@ -61,7 +61,8 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a2 | **virtual merge base** | ~~32.107~~ | L | data-integrity: a merge of two cross-merged branches silently drops one side's change; ranks above the wrong-result and refusal rows below, and lands before row 5d rewrites the three-way walk |
 | 4a3 | **reset** | ~~32.108~~ | S | data-integrity: `reset --hard` silently destroys an edit git refuses to touch; after ~~32.107~~ because it needs a skip-worktree bit set by hand |
 | 4a4 | **merge renames** | ~~32.109~~ | S | wrong-result: a rename against a type change merges clean where git conflicts; one arm of `merge-renames.ts`, before row 5d rewrites the walk |
-| 4a4b | **merge over an ignored file** | 32.112 | S | data-integrity: a merge throws half-way and leaves files with no merge state; above the refusal rows, and before row 5d rewrites the walk |
+| 4a4b | **merge over an ignored file** | ~~32.112~~ | S | data-integrity: a merge throws half-way and leaves files with no merge state; above the refusal rows, and before row 5d rewrites the walk |
+| 4a4c | **conflict label length** | 32.113 | S | wrong-result: conflict-marker labels and `AUTO_MERGE` take a fixed 7-character oid where git honours `core.abbrev` and the automatic length; above the refusal rows; decision point: supersede R-169 for labels |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
 | 4a6 | **detached pick** | 32.111 | S | refusal mismatch on a common path: `cherry-pick` and `revert` refuse every detached HEAD where git picks onto it; own seam (`history-rewrite.ts`) and pins |
 | 4b | **merge command** | 32.1 rows A2, A13 · 32.9 | M | one file and one interop suite: the state gate, the octopus step and the `pre-merge-commit` / `commit-msg` hooks; the hooks are a wrong-result that sat in row 8 behind options needing new capabilities |
@@ -982,7 +983,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 
 ### Open (scoped 2026-12-16 — follow-ups surfaced by the rename-against-type-change run, triaged)
 
-- [ ] **32.112** A merge whose rename/rename conflict puts a file where a directory holds an ignored file throws half-way — pre-existing, pinned against git 2.56.1. Ours renames `q/f` to `w` with an edit, theirs renames it to `q` with an edit, and an ignored file stands in `q/`. git removes the ignored file and stops on the conflict. tsgit throws `DIRECTORY_NOT_EMPTY` from inside the write wave: files already written stay, the index is not updated and there is no `MERGE_HEAD`, so the next attempt refuses its own leftovers. `merge`, `cherry-pick`, `revert` and `stash apply` all throw. A clean merge, a content conflict and a one-sided rename over an ignored file in `q/` match git. Locus: `rmIfExists` in `src/application/primitives/internal/write-working-tree-file.ts:56` meets the directory; the callers that do not clear it first are `writeConflictingWorkingTree` (`src/application/commands/internal/merge-worktree-write.ts:265`) and `writeConflictWorktree` (`src/application/primitives/apply-merge-to-worktree.ts:237`).
+- [x] **32.112** A merge whose rename/rename conflict puts a file where a directory holds an ignored file throws half-way — pre-existing, pinned against git 2.56.1. Ours renames `q/f` to `w` with an edit, theirs renames it to `q` with an edit, and an ignored file stands in `q/`. git removes the ignored file and stops on the conflict. tsgit throws `DIRECTORY_NOT_EMPTY` from inside the write wave: files already written stay, the index is not updated and there is no `MERGE_HEAD`, so the next attempt refuses its own leftovers. `merge`, `cherry-pick`, `revert` and `stash apply` all throw. A clean merge, a content conflict and a one-sided rename over an ignored file in `q/` match git. Locus: `rmIfExists` in `src/application/primitives/internal/write-working-tree-file.ts:56` meets the directory; the callers that do not clear it first are `writeConflictingWorkingTree` (`src/application/commands/internal/merge-worktree-write.ts:265`) and `writeConflictWorktree` (`src/application/primitives/apply-merge-to-worktree.ts:237`). · R-1403–R-1488 · design/merge-conflict-over-ignored-directory.md
   ```
   base:   a.txt=a   q/f = line 1..8
   ours:   a.txt=a   w = q/f with line 7 edited
@@ -993,3 +994,15 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   tsgit, 2nd run: WORKING_TREE_DIRTY {"localChanges":[],"untracked":["new/deep"]}
   ```
   Fix: before the write wave, clear a directory that holds only ignored files at a conflict file's path, in both writers; `clearDirectoryAt` in `src/application/primitives/apply-changeset.ts:865` already does this for checkout. Pin the four commands, and a non-ignored file in `q/`, against git. Not folded: out of scope. Data integrity.
+
+### Open (scoped 2026-12-22 — follow-ups surfaced by the merge-conflict-over-ignored-directory run, triaged)
+
+- [ ] **32.113** Conflict-marker labels always abbreviate to 7 characters, where git abbreviates them as `core.abbrev` says, or from the packed object count when it is unset — pre-existing at cfb53d39, pinned against git 2.56.1. So the conflicted file and `AUTO_MERGE` differ from git with default config in any repository holding 16384 or more packed objects, and under `core.abbrev = 12` or `no`. Affects cherry-pick, revert, rebase picks, the merge base label and the stash base label. Locus: `abbreviateOid` in `src/domain/merge/merge-labels.ts:16-19` (fixed `ABBREV_LENGTH = 7`, citing R-169); callers include `src/application/primitives/virtual-merge-base.ts:117` and `src/application/commands/stash.ts:953`.
+  ```
+  conflicting `git cherry-pick x` (x = d489fad5be7c33fc50d16e3c9330ac197a2388a9)
+    core.abbrev unset, 17009 packed objects: >>>>>>> d489fad5 (x)
+    core.abbrev 12:                          >>>>>>> d489fad5be7c (x)
+    core.abbrev no:                          >>>>>>> d489fad5be7c33fc50d16e3c9330ac197a2388a9 (x)
+    tsgit (from code):                       >>>>>>> d489fad (x)   in every case
+  ```
+  Fix: compute the label oid through `abbreviateObjectId` (`src/application/primitives/abbreviate-object-id.ts`, which `merge.ts` already uses) in the application layer, and pass the abbreviated text into the domain label builders. Decision point: supersede R-169 for labels. Pin cherry-pick, revert, rebase and a diff3 base label against git under `core.abbrev` 12, `no` and the automatic length past 16384 packed objects. Not folded: out of scope. Wrong result.

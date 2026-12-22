@@ -10,7 +10,7 @@ const MAX_ATTEMPTS = 8;
 const TEMPLATE_SUFFIX = 'XXXXXX';
 
 /** Not security-sensitive: the exclusive create, not the name, is what refuses a planted file. */
-const randomSuffix = (): string => {
+export const randomSuffix = (): string => {
   let suffix = '';
   for (let i = 0; i < SUFFIX_LENGTH; i += 1) {
     suffix += SUFFIX_ALPHABET[Math.floor(Math.random() * SUFFIX_ALPHABET.length)];

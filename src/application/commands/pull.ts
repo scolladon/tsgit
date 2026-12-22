@@ -27,6 +27,7 @@ import { shortBranchName } from '../../domain/refs/short-branch-name.js';
 import type { Context } from '../../ports/context.js';
 import { readConfig } from '../primitives/config-read.js';
 import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
+import { assertNoRefusingMarker } from '../primitives/internal/repo-state.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { materializeTree } from '../primitives/materialize-tree.js';
 import { inMergeBases, mergeBasesOf, reduceHeads } from '../primitives/merge-base.js';
@@ -36,7 +37,7 @@ import { loadSparseMatcher } from '../primitives/read-sparse-checkout.js';
 import { resolveRef, resolveRefOrMissing } from '../primitives/resolve-ref.js';
 import { type FetchResult, type FetchUpdate, fetchWith } from './fetch.js';
 import { configuredAutostash } from './internal/autostash-config.js';
-import { assertCleanWorkTree } from './internal/clean-work-tree.js';
+import { assertCleanWorkTree, assertNoUnmergedEntries } from './internal/clean-work-tree.js';
 import { defaultRemoteName } from './internal/default-remote.js';
 import { configuredPullFastForward } from './internal/fast-forward-config.js';
 import { type FetchHeadLine, readFetchHead } from './internal/fetch-head.js';
@@ -48,7 +49,7 @@ import { configuredPullRebase } from './internal/pull-rebase-config.js';
 import { refspecTrackingRef, upstreamTrackingRef } from './internal/pull-tracking-ref.js';
 import { argvReflogAction } from './internal/reflog-action.js';
 import { buildRemoteTable } from './internal/remote-config.js';
-import { assertNoPendingOperation, branchRefFromHead, readHeadRaw } from './internal/repo-state.js';
+import { branchRefFromHead, readHeadRaw } from './internal/repo-state.js';
 import {
   type MergeInternalOptions,
   type MergeResult,
@@ -367,7 +368,8 @@ interface PullPlan extends Pick<Integration, 'opts' | 'branchRef' | 'rebase' | '
 /** Settle the pull's options against the configuration, its upstream and its rebase. */
 const planPull = async (ctx: Context, given: PullOptions): Promise<PullPlan> => {
   const settled = await settleFastForward(ctx, given);
-  await assertNoPendingOperation(ctx);
+  await assertNoUnmergedEntries(ctx);
+  await assertNoRefusingMarker(ctx, 'pull');
   const branchRef = branchRefFromHead(await readHeadRaw(ctx));
   const currentBranch = branchRef !== undefined ? shortBranchName(branchRef) : undefined;
   const upstream = await readUpstream(ctx, currentBranch, settled);

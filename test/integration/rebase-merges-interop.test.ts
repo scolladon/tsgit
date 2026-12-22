@@ -38,7 +38,8 @@ import {
 } from '../../src/application/commands/rebase.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
-import { MARKING_DRIVER } from './merge-twin-fixtures.js';
+import { withMergeFileLabelsNamed } from './merge-file-labels.js';
+import { MARKING_DRIVER, twinState } from './merge-twin-fixtures.js';
 import {
   indexState,
   listing,
@@ -409,6 +410,7 @@ const twoParentMerge: Shape = (dir) => {
   installPostRewriteLog(dir);
 };
 
+const EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
 const OCTOPUS_MESSAGE = "Merge branches 's1' and 's2' into topic";
 
 /** base; s1 and s2 off base each set one file; topic off base: p, the octopus of s1 and s2, q. */
@@ -456,6 +458,20 @@ const octopusLastHeadConflict: Shape = (dir) => {
   });
   writeFileSync(path.join(dir, 'f'), 'R\n');
   dated(dir, 'add', 'f');
+  dated(dir, 'commit', '-q', '--no-edit');
+  commitFile(dir, 'q');
+  advanceMain(dir);
+};
+
+/** s2 and p both add aa differently; the octopus stops on aa and is resolved by hand. */
+const octopusLastHeadAddAdd: Shape = (dir) => {
+  octopusSides(dir, { s1: ['s1', 's1\n'], s2: ['aa', 'x\ntheirs\n'] });
+  commitFile(dir, 'aa', 'x\nours\n');
+  tryRunGitWithExit(['-C', dir, 'merge', '-q', 's1', 's2', '-m', OCTOPUS_MESSAGE], {
+    env: DATED_ENV,
+  });
+  writeFileSync(path.join(dir, 'aa'), 'R\n');
+  dated(dir, 'add', 'aa');
   dated(dir, 'commit', '-q', '--no-edit');
   commitFile(dir, 'q');
   advanceMain(dir);
@@ -1003,6 +1019,62 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
         expect(readGit(dirs.ours, 'MERGE_HEAD')).toBe(readGit(dirs.theirs, 'MERGE_HEAD'));
         expect(readGit(dirs.ours, 'MERGE_MODE')).toBe('no-ff');
         expect(readGit(dirs.ours, 'AUTO_MERGE')).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given an octopus merge whose last head conflicts on f when recreated', () => {
+    describe('When both tools rebase it with merges', () => {
+      it("Then f carries git's temporary-file labels and every file matches", async () => {
+        // Arrange
+        const dirs = setUp('octopus-labels', octopusLastHeadConflict);
+        const sut = rebaseBoth;
+
+        // Act
+        const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        if (result.kind !== 'conflict') throw new Error(`expected conflict, got ${result.kind}`);
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(git(dirs.ours, 'ls-files', '-s', '-v')).toEqual(
+          git(dirs.theirs, 'ls-files', '-s', '-v'),
+        );
+        const ours = withMergeFileLabelsNamed(twinState(dirs.ours).files);
+        const theirs = withMergeFileLabelsNamed(twinState(dirs.theirs).files);
+        expect(ours.files).toEqual(theirs.files);
+        for (const labelled of [ours.labels.f, theirs.labels.f]) {
+          expect(labelled).toHaveLength(2);
+          expect(new Set(labelled).size).toBe(2);
+        }
+      });
+    });
+  });
+
+  describe('Given an octopus merge whose last head adds aa as the recreated p does', () => {
+    describe('When both tools rebase it with merges', () => {
+      it('Then aa keeps our side with no markers, as git leaves it', async () => {
+        // Arrange
+        const dirs = setUp('octopus-add-add', octopusLastHeadAddAdd);
+        for (const dir of [dirs.ours, dirs.theirs]) {
+          expect(tryRunGitWithExit(['-C', dir, 'cat-file', '-e', EMPTY_BLOB]).exitCode).not.toBe(0);
+        }
+        const sut = rebaseBoth;
+
+        // Act
+        const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        if (result.kind !== 'conflict') throw new Error(`expected conflict, got ${result.kind}`);
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+        expect(git(dirs.ours, 'ls-files', '-s', '-v')).toEqual(
+          git(dirs.theirs, 'ls-files', '-s', '-v'),
+        );
+        const ours = withMergeFileLabelsNamed(twinState(dirs.ours).files);
+        const theirs = withMergeFileLabelsNamed(twinState(dirs.theirs).files);
+        expect(ours.files).toEqual(theirs.files);
+        expect(ours.files.aa).toBe('plain x\nours\n');
+        expect(ours.labels.aa).toBeUndefined();
+        expect(theirs.labels.aa).toBeUndefined();
       });
     });
   });

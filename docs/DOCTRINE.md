@@ -33,9 +33,9 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 ## D-5 — A divergence review proves in a seam the change edits is folded whole, even when its cause predates the change
 
-- **Trigger:** review proves a git divergence whose locus is a line or function the change already edits, but whose cause predates the change and lies outside the brief's subject; the design recommends deferring it to impact triage; or the design recommends the ledger because the divergence needs a rare state, such as a corrupt store.
-- **Rule:** fold it in the current change, per consumer of the seam, with a ruling and an interop pin per consumer; do not defer a proven divergence in an edited seam because it is off-subject; rarity is not a reason to leave it.
-- **Evidence:** R-1234, R-1359
+- **Trigger:** review proves a git divergence whose locus is a line or function the change already edits, but whose cause predates the change and lies outside the brief's subject; the design recommends deferring it to impact triage; or the design recommends the ledger because the divergence needs a rare state, such as a corrupt store; or the design pins one consumer per family of callers and argues that the others reach the seam through the same helper and cannot fail apart.
+- **Rule:** fold it in the current change, per consumer of the seam, with a ruling and an interop pin per consumer; do not defer a proven divergence in an edited seam because it is off-subject; rarity is not a reason to leave it; a command that reaches the seam through a shared helper is still a consumer and gets its own interop row.
+- **Evidence:** R-1234, R-1359, R-1419
 - **Counter-cases:** none
 
 ## D-6 — A faithfulness fix that only changes verdicts or returned values is not marked breaking
@@ -50,7 +50,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Trigger:** a faithfulness fix makes a hot path do work git does and main skipped (a hash per racy entry, an `lstat` per probe, a set test per rule), and the design asks which perf gate to add or proposes a ratio it has not measured.
 - **Rule:** add one bench row for the new work and a floor twin in the same process, made of the command's settled cost plus only the work no implementation can avoid; measure both on the fixture before the ratio is set; put the gate between the measured ratio and the ratio of the defect it guards; never gate against main.
 - **Evidence:** R-1267, R-1255, R-1247
-- **Counter-cases:** none
+- **Counter-cases:** R-1410 — work done once per command run (one index lock, one index write) with no work per entry takes no bench pair; R-1416 — a pass per entry that only uses the CPU, measured below 1 ms per 100,000 entries beside passes of the same size the call already makes, takes no bench pair when the PR states the measurement; R-1482 — a defect that adds under 10% of the command's own cost sits within the run-to-run noise of the floor, so the gate pairs the ratios within each run: every run puts new/floor below defect/floor, and the smallest per-run gap is recorded.
 
 ## D-8 — A config refusal is folded for the keys tsgit reads; display-only keys go to the ledger
 
@@ -64,4 +64,32 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Trigger:** a sequencer or rebase step recreates an operation (a merge, a commit) and the design recommends firing only the hooks tsgit's own command fires, because the command's missing hooks are already a backlog item.
 - **Rule:** fire every hook git fires on that path, in git's order and with git's arguments, and pin each one in interop, including a failing blocking hook (whether the step stops or aborts); the standalone command's gap stays its own item.
 - **Evidence:** R-1317
+- **Counter-cases:** none
+
+## D-10 — A fix in a shared writer is pinned with the full matrix for every consumer the harness lists
+
+- **Trigger:** a faithfulness fix sits in a seam several commands share, the interop harness already lists those consumers, and the design recommends the full matrix only for the commands the brief names, with one row or none for the others.
+- **Rule:** run every row of the matrix for every consumer the harness lists; never thin the pin for a consumer because the brief did not name it.
+- **Evidence:** R-1404
+- **Counter-cases:** none
+
+## D-11 — A divergence the change's own pin rows expose is folded, even in a seam the change does not edit
+
+- **Trigger:** an interop row the change adds mismatches git for a cause outside the seam the change edits (another command's path), the mismatch is confirmed on main without the change, and the design recommends narrowing the row's comparison and recording the gap in the ledger; or the design shapes the row's fixture so the divergence does not show, and lists it as out of scope; or the change's probes meet again a divergence already recorded in `docs/known-divergences.md`.
+- **Rule:** fold the fix in the current change with its own git pins and a ruling; never narrow a row's comparison or shape its fixture to step around a confirmed divergence; bring the tally to the user when folds start spawning new edges.
+- **Evidence:** R-1409, R-1413, R-1428
+- **Counter-cases:** none
+
+## D-12 — An invariant git holds by construction is kept by construction
+
+- **Trigger:** git's behaviour guarantees a property through its mechanism (two temporary files never share a name, for one), and the design reproduces it with a method that only makes a violation improbable.
+- **Rule:** reproduce the guarantee itself; never accept a probabilistic stand-in for a property git cannot violate.
+- **Evidence:** R-1440
+- **Counter-cases:** none
+
+## D-13 — A destructive edge git itself has is copied, not fixed
+
+- **Trigger:** git's own behaviour is destructive or unsafe at an edge (it follows a symlink out of the work tree, or deletes more than a user may expect), and a design proposes that tsgit diverge for safety.
+- **Rule:** copy git; a destructive edge git itself has is not a reason to diverge, and the PR states the edge.
+- **Evidence:** R-1485
 - **Counter-cases:** none

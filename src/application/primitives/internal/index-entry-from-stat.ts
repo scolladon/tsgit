@@ -1,4 +1,5 @@
 import { type IndexEntry, STAGE0_FLAGS } from '../../../domain/git-index/index.js';
+import type { StageZeroEntry } from '../../../domain/git-index/stage-zero-rewrite.js';
 import type { FileMode, FilePath, ObjectId } from '../../../domain/objects/index.js';
 import type { FileStat } from '../../../ports/file-system.js';
 
@@ -15,7 +16,7 @@ const nanosecondsOf = (ns: bigint | undefined): number =>
  * The entry with its stat-cache fields (ctime/mtime/dev/ino/uid/gid/size)
  * replaced by those of `stat`; identity (id, mode, flags, path) is kept.
  */
-export const withStatData = (entry: IndexEntry, stat: FileStat): IndexEntry => ({
+export const withStatData = <E extends IndexEntry>(entry: E, stat: FileStat): E => ({
   ...entry,
   ctimeSeconds: Math.floor(stat.ctimeMs / 1000),
   ctimeNanoseconds: nanosecondsOf(stat.ctimeNs),
@@ -40,7 +41,7 @@ export const indexEntryFromStat = (
   mode: FileMode,
   id: ObjectId,
   path: FilePath,
-): IndexEntry =>
+): StageZeroEntry =>
   withStatData(
     {
       ctimeSeconds: 0,

@@ -25,10 +25,10 @@
  *   unique:         the revert todo verb and the Revert message embedding the reverted oid survive a handover between the two tools
  *   interopSurface: sequencer
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cp, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
@@ -60,6 +60,14 @@ import {
   twinState,
   withRest,
 } from './merge-twin-fixtures.js';
+import {
+  buildNoCommitSeed,
+  copyTwins,
+  makeScratchRoot,
+  noCommitState,
+  runGitSteps,
+  withFixedClock,
+} from './no-commit-state-fixtures.js';
 
 const AUTHOR = {
   name: 'Ada',
@@ -418,20 +426,63 @@ const revertTwins = async ({ peer, ours }: PeerPair): Promise<TwinRuns> => {
   return { exitCode, stderr, outcome };
 };
 
-/**
- * The stop state without the commit ids, which carry the committer's clock. An empty revert leaves
- * git's message behind and none of tsgit's, so only a conflict's message counts.
- */
+/** The stop state without the commit ids, which carry the committer's clock. */
 const revertState = (dir: string) => {
-  const { head: _head, stopped: _stopped, message, ...rest } = twinState(dir);
-  const revertHead = existsSync(path.join(dir, '.git', 'REVERT_HEAD'));
+  const { head: _head, stopped: _stopped, ...rest } = twinState(dir);
   return {
     ...rest,
     tree: git(dir, 'rev-parse', 'HEAD^{tree}'),
-    revertHead,
-    message: revertHead ? message : undefined,
+    revertHead: existsSync(path.join(dir, '.git', 'REVERT_HEAD')),
+    sequencer: existsSync(path.join(dir, '.git', 'sequencer')),
   };
 };
+
+describe.skipIf(!GIT_AVAILABLE)('revert interop — a lone revert that ends empty', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('revert-empty');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  describe('Given a commit whose change a later commit already undid', () => {
+    describe('When both tools revert it alone', () => {
+      it("Then both stop with git's message, no REVERT_HEAD and no sequencer", async () => {
+        // Arrange
+        runGit(['init', '-q', '-b', 'main', pair.peer]);
+        configGit(pair.peer);
+        for (const [name, subject] of [
+          ['base', 'base'],
+          ['extra', 'extra'],
+        ] as const) {
+          writeWork(pair.peer, name, `${name}\n`);
+          git(pair.peer, 'add', name);
+          gitCommit(pair.peer, subject);
+        }
+        git(pair.peer, 'rm', '-q', 'extra');
+        gitCommit(pair.peer, 'remove extra');
+        await cp(pair.peer, pair.ours, { recursive: true, verbatimSymlinks: true });
+        const { exitCode } = tryRunGitWithExit(['-C', pair.peer, 'revert', '--no-edit', 'HEAD~1']);
+        const repo = await openRepository({ cwd: pair.ours });
+
+        // Act
+        const result = await repo.revert.run({ commits: ['HEAD~1'] });
+        await repo.dispose();
+
+        // Assert
+        expect(exitCode).toBe(1);
+        expect(result.kind).toBe('empty');
+        expect(readFileSync(path.join(pair.peer, '.git', 'MERGE_MSG'), 'utf8')).toMatch(
+          /^Revert "extra"\n\nThis reverts commit [0-9a-f]{40}\.\n$/,
+        );
+        expect(revertState(pair.ours)).toEqual(revertState(pair.peer));
+      });
+    });
+  });
+});
 
 describe.skipIf(!GIT_AVAILABLE)('revert interop — a side that changes the mode only', () => {
   let pair: PeerPair;
@@ -756,6 +807,234 @@ describe.skipIf(!GIT_AVAILABLE)('revert interop — a later revert that fails to
       expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
       expect(stopOf(pair.peer).files).toBeUndefined();
       expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
+    });
+  });
+});
+
+// ── the no-commit state, against a twin seed ────────────────────────────────
+
+describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, () => {
+  let root: string;
+  let seed: string;
+
+  beforeAll(() => {
+    root = makeScratchRoot('no-commit-revert');
+    seed = buildNoCommitSeed(root);
+  });
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const ROWS = [
+    {
+      label: 'rv1-commit-message',
+      title: 'a revert that did not commit, then a commit with a message',
+      git: [
+        ['revert', '-n', 'HEAD'],
+        ['commit', '-qm', 'given'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD'], noCommit: true });
+        await repo.commit({ message: 'given' });
+      },
+    },
+    {
+      label: 'rvN-abort',
+      title: 'a stopped no-commit revert sequence, aborted',
+      git: [
+        ['revert', '-n', 'HEAD', 'HEAD~2'],
+        ['revert', '--abort'],
+      ],
+      ours: async (repo: Repository) => {
+        const stopped = await repo.revert.run({ commits: ['HEAD', 'HEAD~2'], noCommit: true });
+        expect(stopped.kind).toBe('conflict');
+        await repo.revert.abort();
+      },
+    },
+    {
+      label: 'rvNX-abort',
+      title: 'a no-commit revert sequence stopped on its first revert, aborted',
+      git: [
+        ['revert', '-n', 'HEAD~2', 'HEAD~1'],
+        ['revert', '--abort'],
+      ],
+      ours: async (repo: Repository) => {
+        const stopped = await repo.revert.run({ commits: ['HEAD~2', 'HEAD~1'], noCommit: true });
+        expect(stopped.kind).toBe('conflict');
+        await repo.revert.abort();
+      },
+    },
+    {
+      label: 'rv1',
+      title: 'a clean no-commit revert',
+      git: [['revert', '-n', 'HEAD']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD'], noCommit: true });
+      },
+    },
+    {
+      label: 'rv1-commit',
+      title: 'a clean no-commit revert, then a commit that takes the draft',
+      git: [['revert', '-n', 'HEAD'], ['commit']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD'], noCommit: true });
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'rv1-continue',
+      title: 'a clean no-commit revert, then --continue',
+      git: [
+        ['revert', '-n', 'HEAD'],
+        ['revert', '--continue'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD'], noCommit: true });
+        const resumed = await repo.revert.continue();
+        expect(resumed.kind).toBe('reverted');
+      },
+    },
+    {
+      label: 'rv1-abort',
+      title: 'a clean no-commit revert, then --abort',
+      git: [
+        ['revert', '-n', 'HEAD'],
+        ['revert', '--abort'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD'], noCommit: true });
+        await repo.revert.abort();
+      },
+    },
+    {
+      label: 'rv1-skip',
+      title: 'a clean no-commit revert, then --skip',
+      git: [
+        ['revert', '-n', 'HEAD'],
+        ['revert', '--skip'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD'], noCommit: true });
+        const skipped = await repo.revert.skip();
+        expect(skipped).toMatchObject({ kind: 'reverted', commits: [] });
+      },
+    },
+    {
+      label: 'rvX',
+      title: 'a conflicted no-commit revert',
+      git: [['revert', '-n', 'HEAD~1']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~1'], noCommit: true });
+      },
+    },
+    {
+      label: 'rvX-commit',
+      title: 'a conflicted no-commit revert, resolved, then a commit that takes the draft',
+      git: [['revert', '-n', 'HEAD~1'], ['add', 'c'], ['commit']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~1'], noCommit: true });
+        await repo.add(['c']);
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'rvX-abort',
+      title: 'a conflicted no-commit revert, then --abort',
+      git: [
+        ['revert', '-n', 'HEAD~1'],
+        ['revert', '--abort'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~1'], noCommit: true });
+        await repo.revert.abort();
+      },
+    },
+    {
+      label: 'rvX-continue',
+      title: 'a conflicted no-commit revert, resolved, then --continue',
+      git: [
+        ['revert', '-n', 'HEAD~1'],
+        ['add', 'c'],
+        ['revert', '--continue'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~1'], noCommit: true });
+        await repo.add(['c']);
+        const resumed = await repo.revert.continue();
+        expect(resumed.kind).toBe('reverted');
+      },
+    },
+    {
+      label: 'rvN',
+      title: 'a no-commit revert sequence stopped on its second revert',
+      git: [['revert', '-n', 'HEAD', 'HEAD~2']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD', 'HEAD~2'], noCommit: true });
+      },
+    },
+    {
+      label: 'rvN-commit',
+      title: 'a stopped no-commit revert sequence, then a commit refused over the conflict',
+      git: [['revert', '-n', 'HEAD', 'HEAD~2'], ['commit']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD', 'HEAD~2'], noCommit: true });
+        const refusal = await repo.commit({ message: '' }).catch(errorDataCode);
+        expect(refusal).toBe('MERGE_HAS_CONFLICTS');
+      },
+    },
+    {
+      label: 'rvNX',
+      title: 'a no-commit revert sequence stopped on its first revert',
+      git: [['revert', '-n', 'HEAD~2', 'HEAD~1']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~2', 'HEAD~1'], noCommit: true });
+      },
+    },
+    {
+      label: 'rvNX-cont',
+      title:
+        'a stopped no-commit revert sequence, resolved, then --continue stops on the next revert',
+      git: [
+        ['revert', '-n', 'HEAD~2', 'HEAD~1'],
+        ['add', 'c'],
+        ['revert', '--continue'],
+      ],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~2', 'HEAD~1'], noCommit: true });
+        await repo.add(['c']);
+        const resumed = await repo.revert.continue();
+        expect(resumed.kind).toBe('conflict');
+      },
+    },
+    {
+      label: 'rvNX-commit',
+      title: 'a stopped no-commit revert sequence, resolved, then a commit taking the draft',
+      git: [['revert', '-n', 'HEAD~2', 'HEAD~1'], ['add', 'c'], ['commit']],
+      ours: async (repo: Repository) => {
+        await repo.revert.run({ commits: ['HEAD~2', 'HEAD~1'], noCommit: true });
+        await repo.add(['c']);
+        await repo.commit({ message: '' });
+      },
+    },
+  ].flatMap((row) => [[row.label, row.title, row] as const]);
+
+  describe.each(ROWS)('Given %s, %s', (_label, _title, row) => {
+    describe('When both tools run it', () => {
+      it("Then the state matches git's", async () => {
+        // Arrange
+        const twins = copyTwins(seed, root, row.label);
+        runGitSteps(twins.git, row.git);
+        const repo = await openRepository({ cwd: twins.ours });
+        const sut = () => withFixedClock(() => row.ours(repo));
+
+        // Act
+        await sut();
+        await repo.dispose();
+
+        // Assert
+        expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+      });
     });
   });
 });

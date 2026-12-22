@@ -106,6 +106,7 @@ import {
 } from '../primitives/internal/read-gitattributes.js';
 import { assertRepoSettingsValid } from '../primitives/internal/repo-settings-gate.js';
 import { type HeadState, readHeadRaw, requireWorkTree } from '../primitives/internal/repo-state.js';
+import type { IsVerified } from '../primitives/internal/smudge-racily-clean.js';
 import {
   createLeadingPathScanner,
   type LeadingPathScanner,
@@ -145,7 +146,11 @@ import { acquireIndexLock } from './internal/index-update.js';
 import { refuseIntentToAddInWorkTree } from './internal/intent-to-add-gate.js';
 import { takeMergeAutostash } from './internal/merge-autostash.js';
 import { FILE_FLAG } from './internal/post-checkout.js';
-import { refreshAndWriteIndex, refreshedIndex } from './internal/refresh-index.js';
+import {
+  commitIfRefreshed,
+  refreshAndWriteIndex,
+  refreshedIndex,
+} from './internal/refresh-index.js';
 import { toConflictList } from './internal/replay-sequence.js';
 import { recordResetRefs } from './internal/reset-refs.js';
 import { judgeStagedPatch } from './internal/staged-patch.js';
@@ -300,6 +305,8 @@ interface IndexedEntry {
   readonly kind: 'indexed';
   readonly entry: IndexEntry;
   readonly state: SnapshotState;
+  /** The entry carrying its work file's stat, when only the stat data had drifted. */
+  readonly refreshed?: IndexEntry;
 }
 
 /** A path HEAD holds and the index lost, still standing in the work tree: git snapshots it from disk. */
@@ -360,6 +367,17 @@ const isBeyondSymlink = async (
 ): Promise<boolean> =>
   !isTrusted(entry, comparisonScope) && (await scope.scanner.hasSymlinkedLeadingPath(entry.path));
 
+const measuredEntry = (
+  entry: IndexEntry,
+  indexed: boolean,
+  comparison: RefreshedComparison,
+): IndexedEntry => ({
+  kind: 'indexed',
+  entry,
+  state: snapshotState({ indexed }, comparison),
+  ...(comparison.refreshed === undefined ? {} : { refreshed: comparison.refreshed }),
+});
+
 /** One entry against its work-tree file; a conflicted stage is not a tracked file to compare. */
 const classifyEntry = async (
   ctx: Context,
@@ -380,8 +398,7 @@ const classifyEntry = async (
   if (indexed && (await isBeyondSymlink(entry, scope, comparisonScope))) {
     return { kind: 'indexed', entry, state: 'beyond-symlink' };
   }
-  const comparison = await compareAndRefresh(ctx, entry, comparisonScope);
-  return { kind: 'indexed', entry, state: snapshotState({ indexed }, comparison) };
+  return measuredEntry(entry, indexed, await compareAndRefresh(ctx, entry, comparisonScope));
 };
 
 /** A HEAD path the index lost: recorded from the work tree where a file or link stands, else not at all. */
@@ -597,6 +614,8 @@ interface UntrackedFile {
 /** What `stash push` found to save, before any object is written for it. */
 interface LocalChanges {
   readonly iTree: ObjectId;
+  /** The index as read, which the snapshot writes back refreshed. */
+  readonly index: GitIndex;
   /** Whether the index differs from the base tree anywhere but at gitlinks, which stash ignores. */
   readonly stagedBeyondGitlinks: boolean;
   readonly indexEntries: ReadonlyArray<IndexEntry>;
@@ -658,6 +677,7 @@ const findLocalChanges = async (
   const untracked = await untrackedChanges(ctx, opts, index);
   return {
     iTree,
+    index,
     stagedBeyondGitlinks: staged.some(countsAsLocalChange),
     indexEntries: index.entries,
     stagedPaths: staged.map(changedPathOf),
@@ -702,7 +722,7 @@ const gitlinkPrunedIgnore = (
 const listUntracked = async (ctx: Context, index: GitIndex): Promise<UntrackedListing> => {
   const tracked = new Set(index.entries.map(indexPathKey));
   const fold = (await readConfig(ctx)).core?.ignoreCase === true ? asciiLower : sameCase;
-  const ignore = gitlinkPrunedIgnore(index, await buildRepoIgnorePredicate(ctx), fold);
+  const ignore = gitlinkPrunedIgnore(index, await buildRepoIgnorePredicate(ctx, index), fold);
   const files: UntrackedFile[] = [];
   const emptyDirectories: FilePath[] = [];
   const reportEmpty = (directory: FilePath): void => {
@@ -836,6 +856,22 @@ const snapshotAndReset = async (
   return { kind: 'saved', stash: w.stash, message: w.message, eolNotices };
 };
 
+const refreshedOf = (tracked: ReadonlyArray<TrackedEntry>): ReadonlyArray<IndexEntry> =>
+  tracked.flatMap((one) =>
+    one.kind === 'indexed' && one.refreshed !== undefined ? [one.refreshed] : [],
+  );
+
+/** The paths the snapshot found unchanged, which the index write's racy smudge need not read again. */
+const verifiedOf = (tracked: ReadonlyArray<TrackedEntry>): IsVerified => {
+  const unchanged = new Set(
+    tracked.flatMap((one) =>
+      // Stryker disable next-line ArrayDeclaration: equivalent — no tracked path is named `Stryker was here`, so adding it verifies nothing
+      one.kind === 'indexed' && one.state === 'unchanged' ? [one.entry.path] : [],
+    ),
+  );
+  return (path) => unchanged.has(path);
+};
+
 /**
  * git's `stash create` as a merge runs it: the local changes as an unreachable WIP commit,
  * with no ref written and nothing reset. `undefined` when nothing differs from HEAD.
@@ -849,8 +885,14 @@ export const snapshotLocalChanges = async (
   const lock = await acquireIndexLock(ctx);
   try {
     const found = await findLocalChanges(ctx, {}, base);
-    if (!hasLocalChanges(found)) return undefined;
-    return (await createStashCommits(ctx, workDir, { base, found, opts: {}, identities })).stash;
+    const stash = hasLocalChanges(found)
+      ? (await createStashCommits(ctx, workDir, { base, found, opts: {}, identities })).stash
+      : undefined;
+    await commitIfRefreshed(lock, found.index, {
+      refreshed: refreshedOf(found.tracked),
+      verified: verifiedOf(found.tracked),
+    });
+    return stash;
   } finally {
     await lock.release();
   }
@@ -1137,8 +1179,21 @@ export interface StashApplyConflict {
   readonly untrackedNotRestored?: UntrackedNotRestored;
 }
 
+/** A file a stash apply moved out of the way of a skip-worktree path it checked out, as git's warning names it. */
+export interface StashMovedAside {
+  readonly path: FilePath;
+  /** The path, then `.stash.` and 6 random characters, relative to the work tree. */
+  readonly to: FilePath;
+}
+
 export type StashApplyResult =
-  { readonly kind: 'applied'; readonly stash: ObjectId } | StashApplyConflict;
+  | {
+      readonly kind: 'applied';
+      readonly stash: ObjectId;
+      /** Files git's warning reports as renamed to make room; absent when none. */
+      readonly movedAside?: ReadonlyArray<StashMovedAside>;
+    }
+  | StashApplyConflict;
 
 interface StashParents {
   readonly base: ObjectId;
@@ -1318,7 +1373,11 @@ const unstageOffHead = async (
   return { kind: 'would-overwrite', localChanges: indexOrdered(differing), untracked: [] };
 };
 
-/** git's one-way reset leaves an entry whose id and mode agree with the target exactly as the merge wrote it, flags included. */
+/**
+ * git's one-way reset leaves an entry whose id and mode agree with the target exactly as the merge
+ * wrote it, flags included; a changed entry keeps the merged entry's skip-worktree bit, as git's
+ * `merged_entry` migrates it.
+ */
 const keepingUnchanged = (
   projected: ReadonlyArray<IndexEntry>,
   written: GitIndex,
@@ -1326,7 +1385,9 @@ const keepingUnchanged = (
   const donors = new Map(written.entries.map((e) => [indexPathKey(e), e]));
   return projected.map((entry) => {
     const donor = donors.get(indexPathKey(entry));
-    return donor?.id === entry.id && donor.mode === entry.mode ? donor : entry;
+    if (donor === undefined) return entry;
+    if (donor.id === entry.id && donor.mode === entry.mode) return donor;
+    return { ...entry, flags: { ...entry.flags, skipWorktree: donor.flags.skipWorktree } };
   });
 };
 
@@ -1430,6 +1491,27 @@ const isReported = (restore: UntrackedNotRestored): boolean =>
 const reportOf = (restore: UntrackedNotRestored) =>
   isReported(restore) ? { untrackedNotRestored: restore } : {};
 
+const movedAsideOf = (moved: ReadonlyArray<StashMovedAside>) =>
+  moved.length > 0 ? { movedAside: moved } : {};
+
+/** git's `apply --cached` rebuilds each entry the staged change touches: the skip-worktree bit does not survive it. */
+const withoutSkipOnStaged = async (
+  ctx: Context,
+  app: StashApplication,
+  index: GitIndex,
+): Promise<GitIndex> => {
+  const iTree = await commitTreeOf(ctx, app.parsed.indexParent);
+  const touched = new Set((await pathsDifferingBetween(ctx, app.bTree, iTree)).map(escapedPathOf));
+  const cleared = index.entries.map((entry) =>
+    entry.flags.skipWorktree && touched.has(escapedPathOf(entry))
+      ? { ...entry, flags: { ...entry.flags, skipWorktree: false } }
+      : entry,
+  );
+  return cleared.some((entry, i) => entry !== index.entries[i])
+    ? { ...index, entries: cleared }
+    : index;
+};
+
 /** Merge the stash, settle the index, restore its untracked files, then report the outcome. */
 const applyUnderLock = async (
   ctx: Context,
@@ -1441,13 +1523,16 @@ const applyUnderLock = async (
   const cTree = await synthesizeTreeFromIndex(ctx, currentIndex.entries);
   const { bTree, parsed, uTree } = app;
   const stagedTree = await judgeIndexSide(ctx, app, cTree);
+  const mergeIndex =
+    stagedTree === undefined ? currentIndex : await withoutSkipOnStaged(ctx, app, currentIndex);
   const settled =
     (await unstageOffHead(ctx, lock, { cTree, currentIndex, stagedTree })) ??
     (await mergeAndSettle(ctx, lock, {
       bTree,
       cTree,
       wTree: parsed.wTree,
-      currentIndex,
+      currentIndex: mergeIndex,
+      unflagged: mergeIndex !== currentIndex,
       stagedTree,
     }));
   const restore =
@@ -1456,12 +1541,14 @@ const applyUnderLock = async (
 };
 
 type SettledApply =
-  | { readonly kind: 'clean' }
+  | { readonly kind: 'clean'; readonly movedAside: ReadonlyArray<StashMovedAside> }
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<StashConflict> }
   | (WouldOverwriteClasses & { readonly kind: 'would-overwrite' });
 
 type SettleInputs = {
   readonly currentIndex: GitIndex;
+  /** The merge saw an index whose flags differ from the one on disk: a refusal writes it, as git's reset did. */
+  readonly unflagged: boolean;
   readonly stagedTree: ObjectId | undefined;
 };
 
@@ -1488,13 +1575,16 @@ const settleIndex = async (
 ): Promise<SettledApply> => {
   switch (merged.kind) {
     case 'would-overwrite':
+      if (app.unflagged) await lock.commit(app.currentIndex.entries, 'replace');
       return merged;
     case 'conflict':
       await lock.commit(merged.indexEntries, 'replace');
       return { kind: 'conflict', conflicts: toConflictList(merged.conflicts) };
     case 'clean':
-      await settleCleanIndex(ctx, lock, merged.newIndexEntries, app);
-      return { kind: 'clean' };
+      return {
+        kind: 'clean',
+        movedAside: await settleCleanIndex(ctx, lock, merged.newIndexEntries, app),
+      };
   }
 };
 
@@ -1503,15 +1593,20 @@ const settleCleanIndex = async (
   lock: IndexLock,
   newIndexEntries: ReadonlyArray<IndexEntry>,
   { currentIndex, stagedTree }: SettleInputs,
-): Promise<void> => {
+): Promise<ReadonlyArray<StashMovedAside>> => {
   if (stagedTree !== undefined) {
     const writtenIndex = { ...currentIndex, entries: newIndexEntries };
     await reinstateIndex(ctx, lock, { stagedTree, writtenIndex });
-    return;
+    return [];
   }
-  const checkedOut = await checkOutSkippedChanges(ctx, newIndexEntries, currentIndex.entries);
+  const { entries: checkedOut, movedAside } = await checkOutSkippedChanges(
+    ctx,
+    newIndexEntries,
+    currentIndex.entries,
+  );
   const { entries, restagedPaths } = unstageChangesUnlessNew(checkedOut, currentIndex.entries);
   await lock.commit(entries, 'replace', { restagedPaths });
+  return movedAside;
 };
 
 /** Leaving a stashed path unwritten is a failure: git exits 128 there, 1 being reserved for a conflict. A conflict that also left an untracked path unwritten is returned with `untrackedNotRestored`, which is git's 128 case. */
@@ -1527,7 +1622,7 @@ const reportApply = (
       return { kind: 'conflict', conflicts: settled.conflicts, ...reportOf(restore) };
     case 'clean':
       if (isReported(restore)) throw stashUntrackedNotRestored(restore);
-      return { kind: 'applied', stash };
+      return { kind: 'applied', stash, ...movedAsideOf(settled.movedAside) };
   }
 };
 
@@ -1565,7 +1660,13 @@ const mergeStash = async (
 };
 
 export type StashPopResult =
-  | { readonly kind: 'applied'; readonly stash: ObjectId; readonly dropped: ObjectId }
+  | {
+      readonly kind: 'applied';
+      readonly stash: ObjectId;
+      readonly dropped: ObjectId;
+      /** Files git's warning reports as renamed to make room; absent when none. */
+      readonly movedAside?: ReadonlyArray<StashMovedAside>;
+    }
   | StashApplyConflict;
 
 /** Apply `stash@{index}` then drop it; on conflict the stash is retained. */
@@ -1579,5 +1680,10 @@ export const stashPop = async (
   const applied = await stashApply(ctx, input);
   if (applied.kind === 'conflict') return applied;
   const dropped = await stashDrop(ctx, { index: input.index ?? 0 });
-  return { kind: 'applied', stash: applied.stash, dropped: dropped.dropped };
+  return {
+    kind: 'applied',
+    stash: applied.stash,
+    dropped: dropped.dropped,
+    ...movedAsideOf(applied.movedAside ?? []),
+  };
 };

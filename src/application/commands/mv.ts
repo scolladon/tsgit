@@ -18,6 +18,7 @@ import {
   mvIntoSelf,
   mvMultipleSourcesSameTarget,
   mvOverlappingSources,
+  mvSourceConflicted,
   mvSourceDirectoryEmpty,
   mvSourceNotTracked,
 } from '../../domain/commands/error.js';
@@ -39,6 +40,11 @@ import {
   viewOfEscaped,
 } from '../../domain/git-index/index-path-key.js';
 import { type IndexPathRules, NO_PARSER_OFFSET } from '../../domain/git-index/path-validator.js';
+import {
+  isStageZero,
+  rewriteStageZero,
+  type StageZeroEntry,
+} from '../../domain/git-index/stage-zero-rewrite.js';
 import { emptyPathspec } from '../../domain/index.js';
 import { encode, wellFormed } from '../../domain/objects/encoding.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
@@ -65,11 +71,7 @@ import { readExecutableBitTrust } from '../primitives/read-executable-bit-trust.
 import { readIndex } from '../primitives/read-index.js';
 import { readStatCheck } from '../primitives/read-stat-check.js';
 import { acquireIndexLock } from './internal/index-update.js';
-import {
-  assertNoPendingOperation,
-  assertOperationalRepository,
-  requireWorkTree,
-} from './internal/repo-state.js';
+import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
 import { discardDirectory, renameInWorkingTree, validatePath } from './internal/working-tree.js';
 
 // Same tolerance set as `rm`: a missing-or-unparsable index is treated as
@@ -104,6 +106,7 @@ export type MvSkipReason =
   | 'destination-exists'
   | 'into-self'
   | 'destination-beyond-symlink'
+  | 'conflicted'
   | 'rename-failed'; // the working-tree rename was refused
 
 type PlanSkipReason = Exclude<MvSkipReason, 'rename-failed'>;
@@ -126,15 +129,15 @@ interface PlanItem {
   readonly kind: 'file' | 'directory';
   readonly source: FilePath;
   readonly target: FilePath;
-  readonly entries: ReadonlyArray<IndexEntry>;
-  /** Lossy members left in place, which keep the source directory alive. */
+  readonly entries: ReadonlyArray<StageZeroEntry>;
+  /** Lossy and unmerged members left in place, which keep the source directory alive. */
   readonly retained: ReadonlyArray<IndexEntry>;
 }
 
 type Verdict =
   | {
       readonly kind: 'file' | 'directory';
-      readonly entries: ReadonlyArray<IndexEntry>;
+      readonly entries: ReadonlyArray<StageZeroEntry>;
       readonly retained: ReadonlyArray<IndexEntry>;
       /** Members that stay put because their destination lies beyond a symbolic link. */
       readonly skippedMembers: ReadonlyArray<IndexEntry>;
@@ -160,12 +163,11 @@ export const mv = async (
 ): Promise<MvResult> => {
   await assertOperationalRepository(ctx);
   requireWorkTree(ctx, 'mv');
-  await assertNoPendingOperation(ctx);
   const request = parseRequest(sources, destination);
   const lock = await acquireIndexLock(ctx);
   try {
-    const index = await readIndexMap(ctx);
-    const plan = await planUnderLock(ctx, index.byPath, request, opts);
+    const index = await readIndexForMove(ctx);
+    const plan = await planUnderLock(ctx, index, request, opts);
     if (opts.dryRun === true) return { moved: plannedMoves(plan.planned), skipped: plan.skipped };
     return await executePlan(ctx, lock, index, plan, opts);
   } finally {
@@ -199,7 +201,7 @@ const parseRequest = (sources: ReadonlyArray<string>, destination: string): MvRe
 
 const planUnderLock = async (
   ctx: Context,
-  byPath: ReadonlyMap<IndexPathKey, IndexEntry>,
+  index: MoveIndex,
   { sources, firstSource, destination, destNoSlash }: MvRequest,
   opts: MvOptions,
 ): Promise<Plan> => {
@@ -208,14 +210,14 @@ const planUnderLock = async (
     throw mvDestinationNotDirectory(firstSource, mode.target);
   }
   const policy = await destinationPolicyOf(ctx, opts);
-  const plan = await buildPlan(ctx, byPath, sources, mode, opts, policy);
+  const plan = await buildPlan(ctx, index, sources, mode, opts, policy);
   assertNoTargetCollision(plan.planned);
   return plan;
 };
 
 interface IndexMove {
-  readonly from: IndexEntry;
-  readonly to: IndexEntry;
+  readonly from: StageZeroEntry;
+  readonly to: StageZeroEntry;
 }
 
 interface RepathedItem {
@@ -243,12 +245,16 @@ const executePlan = async (
   const moves = indexed.flatMap((item) => item.moves);
   applyToIndex(byPath, moves);
   const upToDate = await refreshMoved(ctx, index, moves);
-  await removeAbandonedSources(ctx, byPath, executed);
+  await removeAbandonedSources(ctx, index, executed);
   // git's `SKIP_IF_UNCHANGED`: the index is written only when an entry moved.
   if (moves.length > 0) {
-    await lock.commit(Array.from(byPath.values()), 'update', {
-      verified: (path) => upToDate.has(path),
-    });
+    await lock.commit(
+      rewriteStageZero(index.read, () => Array.from(byPath.values())),
+      'update',
+      {
+        verified: (path) => upToDate.has(path),
+      },
+    );
   }
   return {
     moved: plannedMoves(indexed.map(({ item }) => item)),
@@ -259,10 +265,16 @@ const executePlan = async (
 const repathItem = (pathRules: IndexPathRules, item: PlanItem): RepathedItem => ({
   item,
   moves: item.entries.map((from) => {
-    const to = withPath(from, { path: repath(from, item.source, item.target) });
+    const to = repathedEntry(from, repath(from, item.source, item.target));
     pathRules.validateIndexPath(to.path, NO_PARSER_OFFSET, to.mode);
     return { from, to };
   }),
+});
+
+// `withPath` returns a plain entry; the relocated one is merged as its source was.
+const repathedEntry = (from: StageZeroEntry, path: FilePath): StageZeroEntry => ({
+  ...withPath(from, { path }),
+  flags: from.flags,
 });
 
 const renameEach = async (
@@ -319,32 +331,47 @@ const renameSkipsOf = (executed: ReadonlyArray<ExecutedItem>): ReadonlyArray<MvS
 // then names whatever now stands there, which git keeps.
 const removeAbandonedSources = async (
   ctx: Context,
-  byPath: ReadonlyMap<IndexPathKey, IndexEntry>,
+  index: MoveIndex,
   executed: ReadonlyArray<ExecutedItem>,
 ): Promise<void> => {
   for (const { item, outcome } of executed) {
     if (item.kind !== 'directory' || outcome !== 'skipped') continue;
-    if (classifySource(byPath, item.source).kind !== 'untracked') continue;
+    if (classifySource(index, item.source).kind !== 'untracked') continue;
     await discardDirectory(ctx, item.source);
   }
 };
 
-/** The index as read: its entries by path, and its own mtime, the racy test's reference. */
-interface IndexAsRead {
-  readonly byPath: Map<IndexPathKey, IndexEntry>;
+/**
+ * The index as read: its entries, the merged ones by path, the first entry of each unmerged path,
+ * and its own mtime, the racy test's reference.
+ */
+interface IndexAsRead extends MoveIndex {
+  readonly read: ReadonlyArray<IndexEntry>;
+  readonly byPath: Map<IndexPathKey, StageZeroEntry>;
   readonly indexMtime: GitIndex['indexMtime'];
+}
+
+/** What a move is planned against: the merged entries and the unmerged paths. */
+interface MoveIndex {
+  readonly byPath: ReadonlyMap<IndexPathKey, StageZeroEntry>;
+  readonly unmerged: ReadonlyMap<IndexPathKey, IndexEntry>;
 }
 
 const NO_INDEX: Pick<GitIndex, 'entries' | 'indexMtime'> = { entries: [] };
 
-const readIndexMap = async (ctx: Context): Promise<IndexAsRead> => {
+const readIndexForMove = async (ctx: Context): Promise<IndexAsRead> => {
   const index = await readIndex(ctx).catch((err: unknown) => {
     if (err instanceof TsgitError && isIndexMissingCode(err.data.code)) return NO_INDEX;
     throw err;
   });
-  const byPath = new Map<IndexPathKey, IndexEntry>();
-  for (const entry of index.entries) byPath.set(indexPathKey(entry), entry);
-  return { byPath, indexMtime: index.indexMtime };
+  const byPath = new Map<IndexPathKey, StageZeroEntry>();
+  const unmerged = new Map<IndexPathKey, IndexEntry>();
+  for (const entry of index.entries) {
+    const key = indexPathKey(entry);
+    if (isStageZero(entry)) byPath.set(key, entry);
+    else if (!unmerged.has(key)) unmerged.set(key, entry);
+  }
+  return { read: index.entries, byPath, unmerged, indexMtime: index.indexMtime };
 };
 
 const refreshScope = async (ctx: Context, indexMtime: GitIndex['indexMtime']) => ({
@@ -360,9 +387,9 @@ const refreshScope = async (ctx: Context, indexMtime: GitIndex['indexMtime']) =>
  */
 const settleMoved = async (
   ctx: Context,
-  to: IndexEntry,
+  to: StageZeroEntry,
   scope: () => Promise<ComparisonScope>,
-): Promise<IndexEntry | undefined> => {
+): Promise<StageZeroEntry | undefined> => {
   if (to.flags.skipWorktree) return to;
   const { delta, refreshed } = await compareAndRefresh(ctx, to, await scope());
   if (delta.status !== 'unchanged') return undefined;
@@ -418,7 +445,7 @@ interface Plan {
 
 const buildPlan = async (
   ctx: Context,
-  byPath: ReadonlyMap<IndexPathKey, IndexEntry>,
+  index: MoveIndex,
   sources: ReadonlyArray<FilePath>,
   mode: DestinationMode,
   opts: MvOptions,
@@ -428,7 +455,7 @@ const buildPlan = async (
   const skipped: MvSkipped[] = [];
   for (const source of sources) {
     const target = targetOf(mode, source);
-    const verdict = await validateMove(ctx, byPath, source, target, opts, policy);
+    const verdict = await validateMove(ctx, index, source, target, opts, policy);
     if (!('skip' in verdict)) {
       skipped.push(...skippedMembersOf(verdict));
       const { kind, entries, retained } = verdict;
@@ -456,21 +483,23 @@ const skippedMembersOf = ({
 
 const validateMove = async (
   ctx: Context,
-  byPath: ReadonlyMap<IndexPathKey, IndexEntry>,
+  index: MoveIndex,
   source: FilePath,
   target: FilePath,
   opts: MvOptions,
   policy: DestinationPolicy,
 ): Promise<Verdict> => {
-  const classified = classifySource(byPath, source);
+  const classified = classifySource(index, source);
   if (classified.kind === 'untracked') return { skip: await untrackedVerdictOf(ctx, source) };
   if (!(await sourceExistsOnDisk(ctx, source, classified.kind))) return { skip: 'bad-source' };
   const unmovable = unmovableMembers(classified.entries, source, target, opts);
   if (unmovable !== undefined) return unmovable;
-  const entries = classified.entries.filter((entry) => !isLossy(entry));
-  const retained = classified.entries.filter(isLossy);
   if (target === source || target.startsWith(`${source}/`)) return { skip: 'into-self' };
-  const refused = await refuseDestination(ctx, byPath, {
+  const conflicted = conflictedMember(classified, source, target, opts);
+  if (conflicted !== undefined) return conflicted;
+  const entries = classified.entries.filter(isMovable);
+  const retained = classified.entries.filter((entry) => !isMovable(entry));
+  const refused = await refuseDestination(ctx, index, {
     source,
     target,
     kind: classified.kind,
@@ -481,6 +510,24 @@ const validateMove = async (
     opts,
   });
   return refused ?? { kind: classified.kind, entries, retained, skippedMembers: [] };
+};
+
+const isMovable = (entry: IndexEntry): entry is StageZeroEntry =>
+  isStageZero(entry) && !isLossy(entry);
+
+// git refuses an unmerged source; for a directory it names the member, and `skipErrors`
+// leaves the unmerged members behind instead.
+const conflictedMember = (
+  { kind, entries }: Exclude<SourceClass, { readonly kind: 'untracked' }>,
+  source: FilePath,
+  target: FilePath,
+  opts: MvOptions,
+): Verdict | undefined => {
+  const member = entries.find((entry) => !isStageZero(entry));
+  if (member === undefined) return undefined;
+  if (kind === 'file') return { skip: 'conflicted' };
+  if (opts.skipErrors === true) return undefined;
+  return { skip: 'conflicted', source: member.path, target: repath(member, source, target) };
 };
 
 const unmovableMembers = (
@@ -511,7 +558,7 @@ interface DestinationCheck {
 
 const refuseDestination = async (
   ctx: Context,
-  byPath: ReadonlyMap<IndexPathKey, IndexEntry>,
+  index: MoveIndex,
   check: DestinationCheck,
 ): Promise<Verdict | undefined> => {
   const { source, target, kind, policy } = check;
@@ -524,7 +571,7 @@ const refuseDestination = async (
   if (parent !== '' && !(await isDirectoryOnDisk(ctx, parent))) {
     throw mvDestinationDirectoryMissing(source, target);
   }
-  if (await destinationFree(ctx, byPath, source, target, kind, policy)) return undefined;
+  if (await destinationFree(ctx, index, source, target, kind, policy)) return undefined;
   return { skip: 'destination-exists' };
 };
 
@@ -573,14 +620,12 @@ type SourceClass =
   | { readonly kind: 'directory'; readonly entries: TrackedEntries }
   | { readonly kind: 'untracked' };
 
-const classifySource = (
-  byPath: ReadonlyMap<IndexPathKey, IndexEntry>,
-  source: FilePath,
-): SourceClass => {
-  const exact = byPath.get(keyOfPath(source));
+const classifySource = ({ byPath, unmerged }: MoveIndex, source: FilePath): SourceClass => {
+  const key = keyOfPath(source);
+  const exact = byPath.get(key) ?? unmerged.get(key);
   if (exact !== undefined) return { kind: 'file', entries: [exact] };
   const prefix = encode(source);
-  const entries = Array.from(byPath.values()).filter((entry) =>
+  const entries = [...byPath.values(), ...unmerged.values()].filter((entry) =>
     hasBytePrefix(pathBytesOf(entry), prefix),
   );
   const [first, ...rest] = entries;
@@ -622,7 +667,7 @@ const destinationPolicyOf = async (ctx: Context, opts: MvOptions): Promise<Desti
 
 const destinationFree = async (
   ctx: Context,
-  byPath: ReadonlyMap<IndexPathKey, IndexEntry>,
+  { byPath, unmerged }: MoveIndex,
   source: FilePath,
   target: FilePath,
   kind: 'file' | 'directory',
@@ -633,7 +678,8 @@ const destinationFree = async (
   const caseVariantOfFile =
     kind === 'file' && policy.ignoreCase && asciiLower(source) === asciiLower(target);
   const onDisk = !caseVariantOfFile && (await lstatOrUndefined(ctx, target)) !== undefined;
-  if (!byPath.has(keyOfPath(target)) && !onDisk) return true;
+  const tracked = byPath.has(keyOfPath(target)) || unmerged.has(keyOfPath(target));
+  if (!tracked && !onDisk) return true;
   // `force` overwrites only a file source; a directory source over an existing
   // path is always refused (verified against git: `mv -f dir present-file` fails).
   return kind === 'file' && policy.force;
@@ -709,6 +755,8 @@ const repath = (entry: IndexEntry, source: FilePath, target: FilePath): FilePath
 
 const refusal = (reason: PlanSkipReason, source: FilePath, target: FilePath): TsgitError => {
   switch (reason) {
+    case 'conflicted':
+      return mvSourceConflicted(source, target);
     case 'source-not-tracked':
       return mvSourceNotTracked(source, target);
     case 'source-directory-empty':

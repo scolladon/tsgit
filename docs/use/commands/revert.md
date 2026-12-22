@@ -70,7 +70,8 @@ type RevertResult =
   write would reach first.
 - **Empty.** `git revert` has no `--allow-empty`. A revert that yields no net
   change stops as `{ kind: 'empty' }` with **no** `REVERT_HEAD`: a single revert
-  writes no state, a multi-revert persists only the sequencer. `skip` and
+  writes only `MERGE_MSG`, holding the `Revert "…"` message as git leaves it, and a
+  multi-revert also persists the sequencer. `skip` and
   `continue` drop the empty and proceed; to keep it, resolve with
   `repo.commit({ allowEmpty: true })`.
 - **Range resume.** A mid-range stop persists `.git/sequencer/{head,todo,
@@ -87,6 +88,7 @@ type RevertResult =
 - **`continue` after a stop with no `REVERT_HEAD`.** It drops the stopped entry
   and runs the rest, as git does, instead of replaying it; a staged change
   refuses.
+- **`--no-commit` runs.** A fresh run writes git's `MERGE_MSG` draft (the pick's message, with the `(cherry picked from commit …)` footer under `-x`, and a `# Conflicts:` block on a stop) and, for `revert`, `REVERT_HEAD`. A multi-pick run that stops on a conflict keeps `sequencer/`, so `--abort` restores the pre-run tree. A `--no-commit` sequence over the `sequencer/` a conflicted no-commit run leaves now throws `OPERATION_IN_PROGRESS` (**breaking**).
 - **`--no-commit` sequences.** One refused by an unmerged index keeps the
   sequencer with its no-commit option. `skip` and `continue` then apply the
   remaining picks to the index and work tree without committing, leave `MERGE_MSG`
@@ -123,8 +125,7 @@ type RevertResult =
   git's own index-entry name rules. Every path the conflict write is about to
   touch is checked in one pass before any of them is written, so a hostile
   path anywhere in the batch refuses the whole write, atomically.
-- `OPERATION_IN_PROGRESS` — another operation (merge / cherry-pick / revert)
-  is already pending.
+- `OPERATION_IN_PROGRESS` — a rebase is in progress, or a `sequencer/todo` is left with no `MERGE_HEAD`, `CHERRY_PICK_HEAD` or `REVERT_HEAD` marker beside it. A leftover marker over a clean index no longer refuses a new run. Over unmerged entries a run throws `WORKING_TREE_DIRTY` (the unmerged paths in `localChanges`, `untracked: []`) whichever marker stands.
 - `NO_OPERATION_IN_PROGRESS` — `continue`/`skip`/`abort` with nothing in progress.
 - `INVALID_OPTION` — an unsupported revision form (`A...B`).
 - `BAD_OBJECT` — a plain argument or a `^X` exclusion names an object that does not read.

@@ -108,25 +108,28 @@ describe('sequencer-state', () => {
   });
 
   describe('Given todo', () => {
-    describe('When full-oid entries are written then read', () => {
-      it('Then writes pick lines and reads them back resolved', async () => {
+    describe('When entries of stored objects are written then read', () => {
+      it('Then writes the 7-character abbreviations and reads back the full ids', async () => {
         // Arrange
         const ctx = createMemoryContext();
+        const idA = await writeObject(ctx, blobOf(1));
+        const idB = await writeObject(ctx, blobOf(2));
         const entries = [
-          { command: 'pick' as const, oid: OID_A, subject: 'c1' },
-          { command: 'pick' as const, oid: OID_B, subject: 'c2' },
+          { command: 'pick' as const, oid: idA, subject: 'c1' },
+          { command: 'pick' as const, oid: idB, subject: 'c2' },
         ];
 
         // Act
         await writeSequencerTodo(ctx, entries);
+        const result = await readSequencerTodo(ctx);
 
         // Assert
         expect(await ctx.fs.readUtf8(seqPath(ctx, 'todo'))).toBe(
-          `pick ${OID_A} c1\npick ${OID_B} c2\n`,
+          `pick ${idA.slice(0, 7)} c1\npick ${idB.slice(0, 7)} c2\n`,
         );
-        expect(await readSequencerTodo(ctx)).toEqual([
-          { command: 'pick', oid: OID_A, subject: 'c1' },
-          { command: 'pick', oid: OID_B, subject: 'c2' },
+        expect(result).toEqual([
+          { command: 'pick', oid: idA, subject: 'c1' },
+          { command: 'pick', oid: idB, subject: 'c2' },
         ]);
       });
     });
@@ -135,22 +138,65 @@ describe('sequencer-state', () => {
       it('Then writes revert lines and reads them back preserving the command', async () => {
         // Arrange
         const ctx = createMemoryContext();
+        const idA = await writeObject(ctx, blobOf(1));
+        const idB = await writeObject(ctx, blobOf(2));
         const entries = [
-          { command: 'revert' as const, oid: OID_A, subject: 'Revert "c1"' },
-          { command: 'revert' as const, oid: OID_B, subject: 'Revert "c2"' },
+          { command: 'revert' as const, oid: idA, subject: 'Revert "c1"' },
+          { command: 'revert' as const, oid: idB, subject: 'Revert "c2"' },
         ];
 
         // Act
         await writeSequencerTodo(ctx, entries);
+        const result = await readSequencerTodo(ctx);
 
         // Assert
         expect(await ctx.fs.readUtf8(seqPath(ctx, 'todo'))).toBe(
-          `revert ${OID_A} Revert "c1"\nrevert ${OID_B} Revert "c2"\n`,
+          `revert ${idA.slice(0, 7)} Revert "c1"\nrevert ${idB.slice(0, 7)} Revert "c2"\n`,
         );
-        expect(await readSequencerTodo(ctx)).toEqual([
-          { command: 'revert', oid: OID_A, subject: 'Revert "c1"' },
-          { command: 'revert', oid: OID_B, subject: 'Revert "c2"' },
+        expect(result).toEqual([
+          { command: 'revert', oid: idA, subject: 'Revert "c1"' },
+          { command: 'revert', oid: idB, subject: 'Revert "c2"' },
         ]);
+      });
+    });
+
+    describe('When the todo is written beside a rival object sharing the first 7 hex digits', () => {
+      it('Then the line is lengthened past the shared prefix', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const id = await writeObject(ctx, blobOf(1));
+        const differing = id[7] === '0' ? '1' : '0';
+        const rival = `${id.slice(2, 7)}${differing}${'0'.repeat(32)}`;
+        await ctx.fs.write(
+          `${ctx.layout.gitDir}/objects/${id.slice(0, 2)}/${rival}`,
+          new Uint8Array([1]),
+        );
+
+        // Act
+        await writeSequencerTodo(ctx, [{ command: 'pick', oid: id, subject: 's' }]);
+        const sut = await ctx.fs.readUtf8(seqPath(ctx, 'todo'));
+
+        // Assert
+        expect(sut).toBe(`pick ${id.slice(0, 8)} s\n`);
+      });
+    });
+
+    describe.each([
+      ['12', 12],
+      ['no', 40],
+    ])('When the todo is written under core.abbrev = %s', (raw, length) => {
+      it(`Then each line holds ${length} characters`, async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const id = await writeObject(ctx, blobOf(1));
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, `[core]\n\tabbrev = ${raw}\n`);
+
+        // Act
+        await writeSequencerTodo(ctx, [{ command: 'pick', oid: id, subject: 's' }]);
+        const sut = await ctx.fs.readUtf8(seqPath(ctx, 'todo'));
+
+        // Assert
+        expect(sut).toBe(`pick ${id.slice(0, length)} s\n`);
       });
     });
 

@@ -122,6 +122,43 @@ describe.skipIf(!GIT_AVAILABLE)('hook coverage interop', () => {
     }
   };
 
+  describe.each([
+    ['no marker', undefined],
+    ['a MERGE_HEAD', 'MERGE_HEAD'],
+    ['a CHERRY_PICK_HEAD', 'CHERRY_PICK_HEAD'],
+    ['a REVERT_HEAD', 'REVERT_HEAD'],
+  ] as const)('Given a prepare-commit-msg recorder hook, %s and no MERGE_MSG', (_label, marker) => {
+    describe('When committing with no message under git and tsgit', () => {
+      it('Then both pass the same arguments after the message path', async () => {
+        // Arrange
+        await buildBranches();
+        for (const repo of [pair.peer, pair.ours]) {
+          await installRecorder(gitDirOf(repo), 'prepare-commit-msg');
+          if (marker !== undefined) {
+            await writeIn(repo, `.git/${marker}`, `${git(repo, 'rev-parse', 'feature').trim()}\n`);
+          }
+        }
+
+        // Act
+        runGit(['-C', pair.peer, 'commit', '-q', '--allow-empty', '--allow-empty-message'], {
+          env: { ...pinnedEnv(), GIT_EDITOR: 'true' },
+        });
+        await commit(createNodeContext({ workDir: pair.ours }), {
+          message: '',
+          author: AUTHOR,
+          allowEmpty: true,
+          allowEmptyMessage: true,
+        });
+
+        // Assert
+        const afterPath = (args: string | undefined) => args?.split(' ').slice(1);
+        expect(afterPath(await readArgs(gitDirOf(pair.ours)))).toEqual(
+          afterPath(await readArgs(gitDirOf(pair.peer))),
+        );
+      });
+    });
+  });
+
   describe('Given a post-checkout recorder hook', () => {
     describe('When switching to feature under git and tsgit', () => {
       it('Then both record identical <old> <new> 1', async () => {

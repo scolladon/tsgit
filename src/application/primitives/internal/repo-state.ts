@@ -21,6 +21,7 @@ import {
 } from '../../../domain/repository/error.js';
 import { isRefsLinkText, isValidHeadContent } from '../../../domain/repository/head-ref.js';
 import {
+  AM,
   CHERRY_PICK,
   MERGE,
   type PendingOperation,
@@ -689,6 +690,35 @@ const PENDING_MARKERS: ReadonlyArray<{
   { present: markerProbe(REVERT_HEAD), operation: REVERT },
   { present: rebaseStateExists, operation: REBASE },
 ];
+
+/** A command that refuses to start under some in-progress operation markers. */
+export type MarkerGuardedCommand = 'merge' | 'pull' | 'rebase' | 'replay';
+
+const MARKER_PRESENT: Readonly<Record<PendingOperation, (ctx: Context) => Promise<boolean>>> = {
+  [MERGE]: markerProbe(MERGE_HEAD),
+  [CHERRY_PICK]: markerProbe(CHERRY_PICK_HEAD),
+  [REVERT]: markerProbe(REVERT_HEAD),
+  [REBASE]: rebaseStateExists,
+  [AM]: amInProgress,
+};
+
+/** git's per-command marker checks, in git's order. */
+const REFUSING_MARKERS: Readonly<Record<MarkerGuardedCommand, ReadonlyArray<PendingOperation>>> = {
+  merge: [MERGE, CHERRY_PICK],
+  pull: [MERGE],
+  rebase: [AM, REBASE],
+  replay: [REBASE],
+};
+
+export const assertNoRefusingMarker = async (
+  ctx: Context,
+  command: MarkerGuardedCommand,
+): Promise<void> => {
+  const row = REFUSING_MARKERS[command];
+  const present = await Promise.all(row.map((operation) => MARKER_PRESENT[operation](ctx)));
+  const found = row.find((_, at) => present[at] === true);
+  if (found !== undefined) throw operationInProgress(found);
+};
 
 /**
  * Reject mutations when an in-progress operation has left a marker file behind.

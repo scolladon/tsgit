@@ -1,0 +1,44 @@
+---
+subjects:
+  - src/application/**
+  - .claude/workflow/mutation.md
+phases: [validation]
+kind: gotcha
+trigger: a surviving mutant drops a sort, or changes which value a branch hands to a hook, a result field or a file
+evidence:
+  - test/integration/sparse-checkout-kept-directory-order-interop.test.ts
+  - test/integration/hooks-coverage-interop.test.ts
+  - src/application/commands/internal/apply-sparse-checkout.ts
+source: { run: merge-conflict-over-ignored-directory, phase: validation, date: 2026-12-21 }
+status: active
+supersedes: []
+last-verified: 2026-12-21
+---
+# 088 — A survivor on a git-visible choice is probed against git before its kill test
+
+## Context
+
+Two of the run's survivors were not test gaps. Dropping `.sort()` from the cone cleanup's kept
+directories survived: the code sorted `a` before `a-b`, while git warns about `a-b/` first,
+in the byte order of `<dir>/`. The mutant was closer to git than the code. Rewriting
+`draftSourceOf` to always pass `merge` survived as well. git passes `commit CHERRY_PICK_HEAD`
+for a cherry-pick stop with no `MERGE_MSG`, and the message path alone for a revert. A kill
+test written from the code would have pinned both defects.
+
+## Lesson
+
+A survivor shows that a choice is unpinned. It does not show that the code's choice is git's.
+
+## How to apply
+
+When a survivor changes an order, or what a hook, a result field or a state file receives,
+probe git (2.56, scrubbed env) on input that tells the two choices apart, before writing the test.
+When git disagrees with the code, fold the fix with an interop row that is red first; the kill follows.
+When git agrees, write the unit kill test as usual.
+
+## Evidence
+
+`test/integration/sparse-checkout-kept-directory-order-interop.test.ts`: the `a`/`a-b` and
+`a`/`a.b` rows, red on the UTF-16 sort in `src/application/commands/internal/apply-sparse-checkout.ts`.
+`test/integration/hooks-coverage-interop.test.ts`: the prepare-commit-msg rows for each marker
+standing with no `MERGE_MSG`, red on the old `draftSourceOf`.

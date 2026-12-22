@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { invalidateConfigCache } from '../../../../../src/application/primitives/config-read.js';
 import { requireWorkTree } from '../../../../../src/application/primitives/internal/repo-state.js';
 import {
+  createUptodateJudge,
   notUptodatePaths,
   type TargetLeaf,
   uptodateCandidates,
@@ -526,4 +527,85 @@ describe('notUptodatePaths', () => {
       expect((caught as TsgitError).data).toEqual({ code: 'PERMISSION_DENIED', path: 'a' });
     });
   });
+});
+
+describe('createUptodateJudge', () => {
+  const judgeFile = async (
+    mtime: typeof RACY_INDEX_MTIME,
+    shape: { readonly blob: string; readonly config?: string; readonly executable?: boolean },
+    change: (e: IndexEntry) => Partial<IndexEntry> = () => ({}),
+  ): Promise<boolean> => {
+    const ctx = await buildSeededContext();
+    const id = await writeBlob(ctx, shape.blob);
+    await writeWork(ctx, 'a', 'indexed');
+    const recorded = await statEntryOf(ctx, 'a', id);
+    await writeConfig(ctx, shape.config ?? '');
+    if (shape.executable === true) withExecutableWorkFile(ctx);
+    const sut = createUptodateJudge(ctx, mtime);
+    const absPath = `${workDirOf(ctx)}/a`;
+    return sut({ ...recorded, ...change(recorded) }, absPath, await ctx.fs.lstat(absPath));
+  };
+
+  describe('Given a settled entry whose stat matches and whose blob holds other bytes of the same size', () => {
+    describe('When judged', () => {
+      it('Then the file is up to date, with no content read', async () => {
+        // Arrange & Act
+        const result = await judgeFile(SETTLED_INDEX_MTIME, { blob: 'INDEXED' });
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a settled entry recorded a second before the file mtime', () => {
+    describe('When judged', () => {
+      it('Then the file is not up to date', async () => {
+        // Arrange & Act
+        const result = await judgeFile(SETTLED_INDEX_MTIME, { blob: 'indexed' }, (e) => ({
+          mtimeSeconds: e.mtimeSeconds - 1,
+        }));
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'the same bytes', blob: 'indexed', expected: false },
+    { label: 'other bytes', blob: 'INDEXED', expected: true },
+  ])('Given a racy entry whose blob holds $label', ({ blob, expected }) => {
+    describe('When judged', () => {
+      it('Then the content read decides', async () => {
+        // Arrange & Act
+        const result = await judgeFile(RACY_INDEX_MTIME, { blob });
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'trusted', config: '', expected: true },
+    { label: 'untrusted', config: '[core]\n\tfilemode = false\n', expected: false },
+  ])(
+    'Given a settled entry whose file has the exec bit set and the bit $label',
+    ({ config, expected }) => {
+      describe('When judged', () => {
+        it('Then the verdict follows the trust', async () => {
+          // Arrange & Act
+          const result = await judgeFile(SETTLED_INDEX_MTIME, {
+            blob: 'indexed',
+            config,
+            executable: true,
+          });
+
+          // Assert
+          expect(result).toBe(expected);
+        });
+      });
+    },
+  );
 });

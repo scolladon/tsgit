@@ -6,7 +6,11 @@
  * which trees play base and theirs, the conflict labels, the todo verb, the
  * stop-head file and the refusals.
  */
-import { noOperationInProgress, workingTreeDirty } from '../../../domain/commands/error.js';
+import {
+  noOperationInProgress,
+  operationInProgress,
+  workingTreeDirty,
+} from '../../../domain/commands/error.js';
 import { type TsgitError, unsupportedOperation } from '../../../domain/error.js';
 import type { GitIndex } from '../../../domain/git-index/index.js';
 import { viewOfEscaped } from '../../../domain/git-index/index-path-key.js';
@@ -14,8 +18,12 @@ import type { ConflictType, MergeConflict, MergeLabels } from '../../../domain/m
 import type { CommitData } from '../../../domain/objects/commit.js';
 import { subjectLine } from '../../../domain/objects/commit-message.js';
 import type { AuthorIdentity, FilePath, ObjectId, RefName } from '../../../domain/objects/index.js';
-import type { TodoCommand, TodoEntry } from '../../../domain/sequencer/index.js';
-import type { PendingOperation } from '../../../domain/sequencer/operation-labels.js';
+import type { TodoCommand } from '../../../domain/sequencer/index.js';
+import {
+  CHERRY_PICK,
+  type PendingOperation,
+  REVERT,
+} from '../../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../../ports/context.js';
 import {
   type ApplyMergeInput,
@@ -27,7 +35,7 @@ import { removeAutoMerge } from '../../primitives/internal/auto-merge-ref.js';
 import { assertDiffConfigValid } from '../../primitives/internal/diff-config-gate.js';
 import { acquireIndexLock, type IndexLock } from '../../primitives/internal/index-lock.js';
 import {
-  assertNoPendingOperation,
+  assertNoRefusingMarker,
   readHeadRaw,
   requireWorkTree,
 } from '../../primitives/internal/repo-state.js';
@@ -38,6 +46,7 @@ import { resolveRef } from '../../primitives/resolve-ref.js';
 import { synthesizeTreeFromIndex } from '../../primitives/synthesize-tree-from-index.js';
 import { updateRef } from '../../primitives/update-ref.js';
 import { abortSequencerReset } from './abort-sequencer-reset.js';
+import { clearCherryPickHead } from './cherry-pick-state.js';
 import { assertCleanIndex, assertNoUnmergedEntries } from './clean-work-tree.js';
 import { sanitizeMessage, stripComments } from './commit-message.js';
 import { resolveCurrentIdentity } from './current-identity.js';
@@ -48,7 +57,12 @@ import {
   treeOf,
 } from './history-rewrite.js';
 import { clearMergeMsg, readMergeMsg } from './merge-state.js';
-import { resolveSequencerRevisions, type SequencerRevisions } from './sequencer-revisions.js';
+import { refreshIndexIfChanged } from './refresh-index.js';
+import {
+  isSequence,
+  resolveSequencerRevisions,
+  type SequencerRevisions,
+} from './sequencer-revisions.js';
 import {
   clearSequencer,
   type ResolvedTodoEntry,
@@ -87,12 +101,14 @@ export interface ReplayCommand {
   readonly labels: (source: ObjectId, subject: string) => MergeLabels;
   /**
    * What a `--no-commit` replay leaves for the next command: the draft message (with
-   * the conflicted paths when it stopped) and, for a revert, the stop marker.
+   * the conflicted paths when it stopped) and, for a revert, the stop marker. The opts
+   * carry `-x` into the draft.
    */
   readonly writeNoCommitMarkers: (
     ctx: Context,
     replayed: Replayed,
     conflicts: ReadonlyArray<MergeConflict> | undefined,
+    opts: SequencerOpts,
   ) => Promise<void>;
 }
 
@@ -130,8 +146,8 @@ export const toConflictList = (
 
 /**
  * A fresh run's pre-flight (after the caller's operational-tier check): a work
- * tree, no pending operation, every source loadable and an attached HEAD on a born branch.
- * Returns HEAD's commit and the resolved revisions.
+ * tree, no rebase in progress, every source loadable, an attached HEAD on a born
+ * branch, and no sequencer for a sequence. Returns HEAD's commit and the resolved revisions.
  */
 export const openReplayRun = async (
   ctx: Context,
@@ -139,14 +155,44 @@ export const openReplayRun = async (
   commits: ReadonlyArray<string>,
 ): Promise<{ readonly ourId: ObjectId; readonly revisions: SequencerRevisions }> => {
   requireWorkTree(ctx, command.operation);
-  await assertNoPendingOperation(ctx);
+  await assertNoRefusingMarker(ctx, 'replay');
   await assertEverySourceLoadable(ctx);
   const head = await readHeadRaw(ctx);
   if (head.kind !== 'symbolic')
     throw unsupportedOperation(command.operation, command.detachedRefusal);
   const ourId = await resolveHeadCommit(ctx, head.target);
   const revisions = await resolveSequencerRevisions(ctx, commits);
+  await refreshIndexIfChanged(ctx);
+  if (isSequence(commits, revisions)) await assertNoSequenceInProgress(ctx);
   return { ourId, revisions };
+};
+
+/** git's committed pick removes a leftover CHERRY_PICK_HEAD and MERGE_MSG, whichever command left them. */
+export const clearPickStopState = async (ctx: Context): Promise<void> => {
+  await clearCherryPickHead(ctx);
+  await clearMergeMsg(ctx);
+};
+
+/** git's `update_abort_safety_file`: HEAD goes to abort-safety when a sequencer directory exists, else nothing. */
+export const touchAbortSafety = async (ctx: Context, head: ObjectId): Promise<void> => {
+  if (await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)) await writeAbortSafety(ctx, head);
+};
+
+/** git moves a sequencer's abort-safety to each commit a single run makes beside a sequencer it did not write. */
+export const advanceAbortSafety = async (
+  ctx: Context,
+  seq: SequenceState,
+  head: ObjectId,
+): Promise<void> => {
+  if (seq.multiPick) return;
+  await touchAbortSafety(ctx, head);
+};
+
+/** git's `create_seq_dir`: a new sequence refuses while `sequencer/todo` names a command. */
+const assertNoSequenceInProgress = async (ctx: Context): Promise<void> => {
+  const first = (await readSequencerTodo(ctx))?.[0];
+  if (first !== undefined)
+    throw operationInProgress(first.command === 'revert' ? REVERT : CHERRY_PICK);
 };
 
 /**
@@ -273,26 +319,49 @@ const readReplayed = async (
 };
 
 /**
- * `-n` / `--no-commit`: apply each replay to the index + working tree,
- * accumulating across the list, without creating any commit. Unlike git, a fresh
- * run writes no `MERGE_MSG` / `REVERT_HEAD`, and a conflict in a multi-pick run
- * leaves no `sequencer/` to resume.
+ * One no-commit pass over `todo`: the replays accumulate in the index and work tree without a
+ * commit. Like git, the last replay leaves its message (and a revert its stop marker); a conflict
+ * leaves the stopped replay's, and keeps the sequencer from there on to resume from.
  */
-export const runNoCommitReplay = async (
+const applyNoCommit = async (
   ctx: Context,
   command: ReplayCommand,
   todo: ReadonlyArray<ObjectId>,
+  resume: NoCommitResume,
 ): Promise<NoCommitResult> => {
   const lock = await acquireIndexLock(ctx);
   try {
     const replayed = await accumulateReplays(ctx, lock, command, todo);
-    if (replayed.kind === 'conflict') return noCommitConflict(replayed, todo.length);
+    if (replayed.kind === 'conflict')
+      return await stopNoCommit(ctx, command, todo, resume, replayed);
     await lock.commit(replayed.index.entries, 'replace');
+    if (replayed.last !== undefined)
+      await command.writeNoCommitMarkers(ctx, replayed.last, undefined, resume.opts);
     return { kind: 'no-commit', sources: todo };
   } finally {
     await lock.release();
   }
 };
+
+const stopNoCommit = async (
+  ctx: Context,
+  command: ReplayCommand,
+  todo: ReadonlyArray<ObjectId>,
+  resume: NoCommitResume,
+  stopped: Extract<AccumulatedReplays, { readonly kind: 'conflict' }>,
+): Promise<NoCommitResult> => {
+  await command.writeNoCommitMarkers(ctx, stopped.replayed, stopped.conflicts, resume.opts);
+  await stopSequence(ctx, command, { ...resume, remaining: todo.slice(stopped.at) }, resume.opts);
+  return noCommitConflict(stopped, todo.length);
+};
+
+/** `-n` / `--no-commit`: a fresh run's pass, leaving the state a no-commit run leaves. */
+export const runNoCommitReplay = (
+  ctx: Context,
+  command: ReplayCommand,
+  todo: ReadonlyArray<ObjectId>,
+  resume: NoCommitResume,
+): Promise<NoCommitResult> => applyNoCommit(ctx, command, todo, resume);
 
 /** The sequence a resumed `--no-commit` run belongs to, for the stop it may leave behind. */
 export interface NoCommitResume {
@@ -302,10 +371,8 @@ export interface NoCommitResume {
 }
 
 /**
- * `--continue` / `--skip` of a `--no-commit` sequence: the remaining replays
- * accumulate in the index and work tree without a commit. Like git, the last
- * replay leaves its message (and a revert its marker) and ends the sequencer;
- * a conflict leaves them too, and keeps the sequencer to resume from.
+ * `--continue` / `--skip` of a `--no-commit` sequence: the same pass over what remains; once it
+ * runs to the end the sequencer is done.
  */
 export const resumeNoCommitReplay = async (
   ctx: Context,
@@ -313,23 +380,9 @@ export const resumeNoCommitReplay = async (
   rest: ReadonlyArray<ObjectId>,
   resume: NoCommitResume,
 ): Promise<NoCommitResult> => {
-  const lock = await acquireIndexLock(ctx);
-  try {
-    const replayed = await accumulateReplays(ctx, lock, command, rest);
-    if (replayed.kind === 'conflict') {
-      await command.writeNoCommitMarkers(ctx, replayed.replayed, replayed.conflicts);
-      const remaining = rest.slice(replayed.at);
-      await stopSequence(ctx, command, { ...resume, remaining }, resume.opts);
-      return noCommitConflict(replayed, rest.length);
-    }
-    await lock.commit(replayed.index.entries, 'replace');
-    if (replayed.last !== undefined)
-      await command.writeNoCommitMarkers(ctx, replayed.last, undefined);
-    await clearSequencer(ctx);
-    return { kind: 'no-commit', sources: rest };
-  } finally {
-    await lock.release();
-  }
+  const result = await applyNoCommit(ctx, command, rest, resume);
+  if (result.kind === 'no-commit') await clearSequencer(ctx);
+  return result;
 };
 
 type AccumulatedReplays =
@@ -380,8 +433,8 @@ const buildTodoEntries = async (
   ctx: Context,
   command: TodoCommand,
   oids: ReadonlyArray<ObjectId>,
-): Promise<ReadonlyArray<TodoEntry>> => {
-  const entries: TodoEntry[] = [];
+): Promise<ReadonlyArray<ResolvedTodoEntry>> => {
+  const entries: ResolvedTodoEntry[] = [];
   for (const oid of oids) {
     const cData = await readCommitData(ctx, oid);
     entries.push({ command, oid, subject: subjectLine(cData.message) });
@@ -460,6 +513,44 @@ export const stopThenRethrow = async (
   throw failure;
 };
 
+/**
+ * A lone run that fails once it started still moves a leftover sequencer's abort-safety to HEAD, as
+ * git's `do_pick_commit` does on its way out. A write that fails too does not hide the failure:
+ * the failure is thrown, the write's its `cause`.
+ */
+const touchBesideFailure = (
+  ctx: Context,
+  failure: unknown,
+  seq: SequenceState,
+  head: ObjectId,
+): Promise<void> =>
+  advanceAbortSafety(ctx, seq, head).catch((writeFailure: unknown) => {
+    throw withCause(failure, writeFailure);
+  });
+
+/** A lone run that fails once it started: abort-safety moves, then the failure is thrown as is. */
+export const touchAbortSafetyThenRethrow = async (
+  ctx: Context,
+  failure: unknown,
+  seq: SequenceState,
+  head: ObjectId,
+): Promise<never> => {
+  await touchBesideFailure(ctx, failure, seq, head);
+  throw failure;
+};
+
+/** A pick that fails once it started: abort-safety moves, then the sequence stops as `stopThenRethrow`. */
+export const refusePickThenRethrow = async (
+  ctx: Context,
+  command: ReplayCommand,
+  failure: unknown,
+  stop: Pick<StopContext, 'seq' | 'remaining' | 'currentHead'>,
+  opts: SequencerOpts,
+): Promise<never> => {
+  await touchBesideFailure(ctx, failure, stop.seq, stop.currentHead);
+  return stopThenRethrow(ctx, command, failure, stop, opts);
+};
+
 /** How a replayed commit stops a sequence: on a conflict, or changing nothing. */
 export type StopOutcome =
   | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
@@ -478,6 +569,7 @@ export const finishReplayStop = async (
   opts: SequencerOpts,
 ): Promise<void> => {
   await stopSequence(ctx, command, stop, opts);
+  await advanceAbortSafety(ctx, stop.seq, stop.currentHead);
   if (outcome.kind === 'empty') await assertDiffConfigValid(ctx, 'status');
 };
 

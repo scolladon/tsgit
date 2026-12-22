@@ -116,7 +116,7 @@ export const commit = async (ctx: Context, opts: CommitOptions): Promise<CommitR
   // git commits on top of it and `rebase --continue` picks up from the new HEAD.
   // A cherry-pick / revert resolution stays single-parent (no MERGE_HEAD).
   const markers = await readPendingMarkers(ctx);
-  const { mergeHead, cherryPickHead, revertHead } = markers;
+  const { mergeHead, cherryPickHead } = markers;
   await assertNoPendingOperation(ctx, { except: allowedPendingOf(markers) });
   const noVerify = opts.noVerify ?? false;
   // git's order: the index is updated and written (prepare_index) before the message, identity and
@@ -125,14 +125,15 @@ export const commit = async (ctx: Context, opts: CommitOptions): Promise<CommitR
   // folds into the commit tree in memory without a second index write.
   let treeId = await writeIndexCacheTree(ctx);
   if (await runPreCommitHook(ctx, noVerify)) treeId = await indexTreeAfterHook(ctx);
-  // A resolution commit for a pending merge / cherry-pick / revert reuses MERGE_MSG as its draft.
-  const resolvingPending =
-    mergeHead !== undefined || cherryPickHead !== undefined || revertHead !== undefined;
+  // git reuses MERGE_MSG as the draft whenever it exists, whatever marker stands.
   // A given message never reads the drafts, as git's `-m` does not.
-  const squashDraft = opts.message.length > 0 ? undefined : await readSquashMsg(ctx);
-  const draftSource: DraftSource = resolvingPending ? 'merge' : 'message';
-  const messageSource = messageSourceOf(opts.message, draftSource, squashDraft);
-  const resolved = await resolveCommitMessage(ctx, opts, resolvingPending, squashDraft);
+  const drafts = opts.message.length > 0 ? NO_DRAFTS : await readDrafts(ctx);
+  const messageSource = messageSourceOf(
+    opts.message,
+    draftSourceOf(markers, drafts),
+    drafts.squash,
+  );
+  const resolved = resolveCommitMessage(opts, drafts);
   const config = await readConfig(ctx);
   const configUser = toAuthor(config.user);
   if (opts.author === undefined && configUser === undefined) {
@@ -269,22 +270,37 @@ const allowedPendingOf = (m: PendingMarkers): ReadonlyArray<PendingOperation> =>
   return resolved !== undefined ? [REBASE, resolved] : [REBASE];
 };
 
-const resolveCommitMessage = async (
-  ctx: Context,
-  opts: CommitOptions,
-  usePendingDraft: boolean,
-  squashDraft: string | undefined,
-): Promise<string> => {
-  const allowEmpty = opts.allowEmptyMessage ?? false;
-  if (opts.message.length > 0) return sanitizeMessage(opts.message, { allowEmpty });
-  // An empty user message falls back to git's draft — SQUASH_MSG, then MERGE_MSG
-  // when resolving — stripping comment lines as git's editor cleanup does.
-  const pending = usePendingDraft ? ((await readMergeMsg(ctx)) ?? '') : '';
-  return sanitizeMessage(stripComments(`${squashDraft ?? ''}${pending}`), { allowEmpty });
+/** git's two drafts: `SQUASH_MSG`, then `MERGE_MSG` whenever it exists. */
+interface CommitDrafts {
+  readonly squash: string | undefined;
+  readonly merge: string | undefined;
+}
+
+const NO_DRAFTS: CommitDrafts = { squash: undefined, merge: undefined };
+
+const readDrafts = async (ctx: Context): Promise<CommitDrafts> => ({
+  squash: await readSquashMsg(ctx),
+  merge: await readMergeMsg(ctx),
+});
+
+/** git's source past the drafts: `merge` over a `MERGE_MSG` or a merge, else what the stop concludes. */
+const draftSourceOf = (markers: PendingMarkers, drafts: CommitDrafts): DraftSource => {
+  if (drafts.merge !== undefined || markers.mergeHead !== undefined) return 'merge';
+  return markers.cherryPickHead === undefined ? 'none' : 'cherry-pick';
 };
 
-/** The source an empty message without a squash draft falls back to: `merge` while resolving a pending operation. */
-type DraftSource = Extract<PrepareCommitMsgSource, 'merge' | 'message'>;
+const resolveCommitMessage = (opts: CommitOptions, drafts: CommitDrafts): string => {
+  const allowEmpty = opts.allowEmptyMessage ?? false;
+  if (opts.message.length > 0) return sanitizeMessage(opts.message, { allowEmpty });
+  // An empty user message falls back to git's draft — SQUASH_MSG, then MERGE_MSG — stripping
+  // comment lines as git's editor cleanup does.
+  return sanitizeMessage(stripComments(`${drafts.squash ?? ''}${drafts.merge ?? ''}`), {
+    allowEmpty,
+  });
+};
+
+/** The source an empty message without a squash draft falls back to. */
+type DraftSource = Extract<PrepareCommitMsgSource, 'merge' | 'cherry-pick' | 'none'>;
 
 /**
  * git's `prepare-commit-msg` source: `message` for a given message (`-m`),

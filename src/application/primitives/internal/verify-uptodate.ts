@@ -79,6 +79,14 @@ interface Judgement {
   readonly indexMtime: IndexMtime | undefined;
 }
 
+const judgementOf = (ctx: Context, indexMtime: IndexMtime | undefined): Judgement => ({
+  ctx,
+  executableBit: lazily(() => readExecutableBitTrust(ctx)),
+  statCheck: lazily(() => readStatCheck(ctx)),
+  racy: racyContentMatcher(ctx),
+  indexMtime,
+});
+
 const isNotUptodate = async (
   { executableBit, statCheck, racy, indexMtime }: Judgement,
   entry: IndexEntry,
@@ -92,6 +100,15 @@ const isNotUptodate = async (
     statCheck: await statCheck(),
   };
   return !(await matchesCachedStat(cached, absPath, stat, racy));
+};
+
+/** git's verify_uptodate for one present file: its cached stat settles it; a racy entry, its content. */
+export const createUptodateJudge = (
+  ctx: Context,
+  indexMtime: IndexMtime | undefined,
+): ((entry: IndexEntry, absPath: string, stat: FileStat) => Promise<boolean>) => {
+  const judgement = judgementOf(ctx, indexMtime);
+  return (entry, absPath, stat) => isNotUptodate(judgement, entry, absPath, stat);
 };
 
 const offendsUptodate = async (
@@ -113,13 +130,7 @@ export const notUptodatePaths = async (
   candidates: ReadonlyArray<IndexEntry>,
   indexMtime: IndexMtime | undefined,
 ): Promise<ReadonlyArray<FilePath>> => {
-  const judgement: Judgement = {
-    ctx,
-    executableBit: lazily(() => readExecutableBitTrust(ctx)),
-    statCheck: lazily(() => readStatCheck(ctx)),
-    racy: racyContentMatcher(ctx),
-    indexMtime,
-  };
+  const judgement = judgementOf(ctx, indexMtime);
   const offends = await boundedMapFor(ctx, 'ioBound', candidates, (entry) =>
     offendsUptodate(judgement, entry, joinPath(workdir, escapedPathOf(entry))),
   );

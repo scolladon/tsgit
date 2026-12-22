@@ -34,7 +34,7 @@ interface StashNamespace {
   }>;
 
   apply(input?: { index?: number; restoreIndex?: boolean }): Promise<
-    | { kind: 'applied'; stash: ObjectId }
+    | { kind: 'applied'; stash: ObjectId; movedAside?: ReadonlyArray<{ path: FilePath; to: FilePath }> }
     | {
         kind: 'conflict';
         conflicts: ReadonlyArray<{ path: FilePath; type: ConflictType }>;
@@ -43,7 +43,7 @@ interface StashNamespace {
   >;
 
   pop(input?: { index?: number; restoreIndex?: boolean }): Promise<
-    | { kind: 'applied'; stash: ObjectId; dropped: ObjectId }
+    | { kind: 'applied'; stash: ObjectId; dropped: ObjectId; movedAside?: ReadonlyArray<{ path: FilePath; to: FilePath }> }
     | {
         kind: 'conflict';
         conflicts: ReadonlyArray<{ path: FilePath; type: ConflictType }>;
@@ -106,6 +106,7 @@ The entry selector is a numeric stack `index` (default `0`, the newest); the
   disk. A missing stash refuses `STASH_NOT_FOUND` and leaves the index untouched.
 - **Apply runs during a pending operation.** `apply`/`pop` do not refuse while a
   merge, cherry-pick, revert or rebase is pending; its state files and markers stay.
+- **Side copy of a flagged file.** With sparse checkout off, an `apply`/`pop` that checks out a path whose skip-worktree bit was set by hand, over a present file, first moves that file to `<path>.stash.<6 random characters>` (git's `WARNING: Untracked file in way of tracked file!`), then writes the stashed bytes (through the checkout conversion, the index's attributes first). The `movedAside` field of the `applied` result lists each move as `{ path, to }` (`to` relative to the work tree) and is absent when nothing moved. The autostash of `merge`, `rebase` and `pull` makes the same side copy and reports nothing, as git does. A conflicted apply keeps the skip-worktree bit of paths it did not write, and `apply --index` clears it on a path whose staged change it restores, as git does.
 - **Sparse checkout.** Under an active sparse checkout, a clean `apply`/`pop` without `restoreIndex` checks out a path the merge changed but left skip-worktree, through the checkout conversion, and clears its skip-worktree bit, as git's `unstage_changes_unless_new` does. With `restoreIndex` the entry the merge wrote is kept, flags included, for a path whose id and mode already agree with the staged tree; a changed entry meets the sparse patterns. `push` applies the sparse patterns in its reset: a clean out-of-pattern file is retired from the work tree and marked skip-worktree, as git does, instead of being rewritten. `apply`/`pop` run after the index refresh, so a clean out-of-pattern file whose bit the read cleared is judged as git judges it: a stashed change to it is not kept on disk, and the entry returns to its pre-apply blob.
 - **Apply leaves changes unstaged.** A clean `apply` materialises the merged
   result onto the working tree and writes the index as git's

@@ -136,6 +136,7 @@ Codes are grouped by domain. Within each group, alphabetical.
 | `TREE_DEPTH_EXCEEDED` | `depth` | Tree recursion exceeded `core.maxTreeDepth` — read from the repository-local config only (never `~/.gitconfig` or any other scope), defaulting to 2048 when unset, and honoured unclamped at any configured value. |
 | `TREE_ENTRY_LIMIT_EXCEEDED` | `path, limit` | Tree had more than the configured entry cap. |
 | `WORKING_TREE_DIRTY` | `localChanges`, `untracked` | Operation requires a clean working tree (and no `force`), or a conflicting merge whose materialisation would overwrite a tracked-and-modified or untracked path. `localChanges` holds the tracked-dirty paths, `untracked` the untracked-clash paths. |
+| `MV_SOURCE_CONFLICTED` | `source, destination` | `mv` of an unmerged source, or of a directory holding one. Under `skipErrors` it is collected as the skip reason `'conflicted'`. |
 | `WORKING_TREE_FILE_TOO_LARGE` | `path, size, limit` | File exceeds `MAX_WORKING_TREE_BLOB_BYTES` (256 MiB). |
 | `WORKTREE_FILE_ABSENT` | `path` | Working-tree blame (`worktree: true`) of a tracked path whose file is missing from disk. |
 | `CHECKOUT_NON_COMMIT` | `revision` | `checkout` switch mode where `rev` names a tree. |

@@ -27,11 +27,11 @@
  *   unique:         a pick sequencer either tool starts is resumable and abortable by the other, with the original author preserved
  *   interopSurface: sequencer, reflog
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cp, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { TsgitError } from '../../src/domain/error.js';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { TsgitError } from '../../src/domain/error.js';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
@@ -76,6 +76,14 @@ import {
   twinState,
   withRest,
 } from './merge-twin-fixtures.js';
+import {
+  buildNoCommitSeed,
+  copyTwins,
+  makeScratchRoot,
+  noCommitState,
+  runGitSteps,
+  withFixedClock,
+} from './no-commit-state-fixtures.js';
 import {
   buildHistory,
   indexState,
@@ -946,6 +954,419 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick interop — a later pick that fails
       expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
       expect(stopOf(pair.peer).files).toBeUndefined();
       expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
+    });
+  });
+});
+
+// ── the no-commit state, against a twin seed ────────────────────────────────
+
+const FOLLOWERS = [
+  { name: 'continue', run: (ns: Repository['cherryPick']) => ns.continue() },
+  { name: 'abort', run: (ns: Repository['cherryPick']) => ns.abort() },
+  { name: 'skip', run: (ns: Repository['cherryPick']) => ns.skip() },
+] as const;
+
+const expectNoOperation = async (run: () => Promise<unknown>): Promise<void> => {
+  try {
+    await run();
+    expect.unreachable('git refuses: no cherry-pick or revert in progress');
+  } catch (error) {
+    expect(error).toBeInstanceOf(TsgitError);
+    if (error instanceof TsgitError)
+      expect(error.data).toMatchObject({
+        code: 'NO_OPERATION_IN_PROGRESS',
+        operation: 'cherry-pick',
+      });
+  }
+};
+
+const ABBREV_SETTINGS = ['12', '4', 'no'] as const;
+
+const expectDirtyContinue = async (repo: Repository): Promise<void> => {
+  try {
+    await repo.cherryPick.continue();
+    expect.unreachable('git refuses: the index holds changes beyond the pick');
+  } catch (error) {
+    expect(error).toBeInstanceOf(TsgitError);
+    if (error instanceof TsgitError)
+      expect(error.data).toMatchObject({
+        code: 'WORKING_TREE_DIRTY',
+        localChanges: ['c', 'n'],
+        untracked: [],
+      });
+  }
+};
+
+type GitStep = ReadonlyArray<string> | ((dir: string) => void);
+
+/** Runs argv steps through git and file-writing steps in place, in order. */
+const runSteps = (dir: string, steps: ReadonlyArray<GitStep>): void => {
+  for (const step of steps) {
+    if (typeof step === 'function') step(dir);
+    else runGitSteps(dir, [step]);
+  }
+};
+
+const writeIn =
+  (file: string, text: string) =>
+  (dir: string): void =>
+    writeFileSync(path.join(dir, file), text);
+
+const HAND_DRAFT = 'hand\n\n# comment\n';
+const handDraftSteps = (): ReadonlyArray<GitStep> => [
+  writeIn('.git/MERGE_MSG', HAND_DRAFT),
+  writeIn('z', 'z\n'),
+  ['add', 'z'],
+];
+const writeHandDraft = async (repo: Repository, dir: string): Promise<void> => {
+  writeIn('.git/MERGE_MSG', HAND_DRAFT)(dir);
+  writeIn('z', 'z\n')(dir);
+  await repo.add(['z']);
+};
+const squashSteps = (): ReadonlyArray<GitStep> => [
+  ['merge', '--squash', 'x'],
+  writeIn('c', 'r\n'),
+  ['add', 'c'],
+];
+const squashConflict = async (repo: Repository, dir: string): Promise<void> => {
+  await repo.merge.run({ rev: 'x', squash: true });
+  writeIn('c', 'r\n')(dir);
+  await repo.add(['c']);
+};
+
+describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, () => {
+  let root: string;
+  let seed: string;
+
+  beforeAll(() => {
+    root = makeScratchRoot('no-commit-pick');
+    seed = buildNoCommitSeed(root);
+  });
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const ROWS = [
+    {
+      label: 'cp1-commit-message',
+      title: 'a pick that did not commit, then a commit with a message',
+      git: [
+        ['cherry-pick', '-n', 'u3'],
+        ['commit', '-qm', 'given'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3'], noCommit: true });
+        await repo.commit({ message: 'given' });
+      },
+    },
+    {
+      label: 'cp1-commit',
+      title: 'a pick that did not commit, then a commit taking the draft',
+      git: [
+        ['cherry-pick', '-n', 'u3'],
+        ['commit', '-q'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3'], noCommit: true });
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'cpN-commit',
+      title: 'a no-commit sequence, then a commit taking the draft',
+      git: [
+        ['cherry-pick', '-n', 'u3', 'u4'],
+        ['commit', '-q'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3', 'u4'], noCommit: true });
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'cpX-commit',
+      title: 'a conflicted no-commit pick, resolved, then a commit taking the draft',
+      git: [
+        ['cherry-pick', '-n', 'x'],
+        ['add', 'c'],
+        ['commit', '-q'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['x'], noCommit: true });
+        await repo.add(['c']);
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'hand-draft',
+      title: 'a hand-written MERGE_MSG, then a commit taking the draft',
+      git: [...handDraftSteps(), ['commit', '-q']],
+      ours: async (repo: Repository, dir: string) => {
+        await writeHandDraft(repo, dir);
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'hand-given',
+      title: 'a hand-written MERGE_MSG, then a commit with a message',
+      git: [...handDraftSteps(), ['commit', '-qm', 'given']],
+      ours: async (repo: Repository, dir: string) => {
+        await writeHandDraft(repo, dir);
+        await repo.commit({ message: 'given' });
+      },
+    },
+    {
+      label: 'squash-draft',
+      title: 'a conflicted squash, resolved, then a commit taking the drafts',
+      git: [...squashSteps(), ['commit', '-q']],
+      ours: async (repo: Repository, dir: string) => {
+        await squashConflict(repo, dir);
+        await repo.commit({ message: '' });
+      },
+    },
+    {
+      label: 'squash-given',
+      title: 'a conflicted squash, resolved, then a commit with a message',
+      git: [...squashSteps(), ['commit', '-qm', 'given']],
+      ours: async (repo: Repository, dir: string) => {
+        await squashConflict(repo, dir);
+        await repo.commit({ message: 'given' });
+      },
+    },
+    {
+      label: 'cp2-origin-resume',
+      title: 'a refused -x sequence, its entry restored, then continued',
+      git: [
+        ['cherry-pick', '-n', 'x'],
+        ['cherry-pick', '-n', '-x', 'u3', 'u4'],
+        ['checkout', 'HEAD', '--', 'c'],
+        ['cherry-pick', '--continue'],
+      ],
+      ours: async (repo: Repository, dir: string) => {
+        runGitSteps(dir, [['cherry-pick', '-n', 'x']]);
+        try {
+          await repo.cherryPick.run({ commits: ['u3', 'u4'], noCommit: true, recordOrigin: true });
+          expect.unreachable('the unmerged index refuses the run');
+        } catch (error) {
+          expect(error).toBeInstanceOf(TsgitError);
+          if (error instanceof TsgitError)
+            expect(error.data).toMatchObject({
+              code: 'WORKING_TREE_DIRTY',
+              localChanges: ['c'],
+              untracked: [],
+            });
+        }
+        runGitSteps(dir, [['checkout', 'HEAD', '--', 'c']]);
+        const resumed = await repo.cherryPick.continue();
+        expect(resumed.kind).toBe('no-commit');
+      },
+    },
+    {
+      label: 'cpNX-abort',
+      title: 'a stopped no-commit sequence, aborted',
+      git: [
+        ['cherry-pick', '-n', 'u3', 'x', 'u4'],
+        ['cherry-pick', '--abort'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        const stopped = await repo.cherryPick.run({ commits: ['u3', 'x', 'u4'], noCommit: true });
+        expect(stopped.kind).toBe('conflict');
+        await repo.cherryPick.abort();
+      },
+    },
+    {
+      label: 'cpNX-skip',
+      title: 'a stopped no-commit sequence, skipped',
+      git: [
+        ['cherry-pick', '-n', 'u3', 'x', 'u4'],
+        ['cherry-pick', '--skip'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        const stopped = await repo.cherryPick.run({ commits: ['u3', 'x', 'u4'], noCommit: true });
+        expect(stopped.kind).toBe('conflict');
+        const skipped = await repo.cherryPick.skip();
+        expect(skipped.kind).toBe('no-commit');
+      },
+    },
+    {
+      label: 'cp1',
+      title: 'a clean no-commit pick',
+      git: [['cherry-pick', '-n', 'u3']],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3'], noCommit: true });
+      },
+    },
+    {
+      label: 'cp1x',
+      title: 'a clean no-commit pick that records its origin',
+      git: [['cherry-pick', '-n', '-x', 'u3']],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3'], noCommit: true, recordOrigin: true });
+      },
+    },
+    ...FOLLOWERS.map((follower) => ({
+      label: `cp1-${follower.name}`,
+      title: `a clean no-commit pick, then --${follower.name}`,
+      git: [
+        ['cherry-pick', '-n', 'u3'],
+        ['cherry-pick', `--${follower.name}`],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3'], noCommit: true });
+        await expectNoOperation(() => follower.run(repo.cherryPick));
+      },
+    })),
+    {
+      label: 'cpN',
+      title: 'a clean no-commit sequence',
+      git: [['cherry-pick', '-n', 'u3', 'u4']],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3', 'u4'], noCommit: true });
+      },
+    },
+    ...FOLLOWERS.filter((follower) => follower.name !== 'skip').map((follower) => ({
+      label: `cpN-${follower.name}`,
+      title: `a clean no-commit sequence, then --${follower.name}`,
+      git: [
+        ['cherry-pick', '-n', 'u3', 'u4'],
+        ['cherry-pick', `--${follower.name}`],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3', 'u4'], noCommit: true });
+        await expectNoOperation(() => follower.run(repo.cherryPick));
+      },
+    })),
+    {
+      label: 'cpX',
+      title: 'a conflicted no-commit pick',
+      git: [['cherry-pick', '-n', 'x']],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['x'], noCommit: true });
+      },
+    },
+    ...FOLLOWERS.map((follower) => ({
+      label: `cpX-${follower.name}`,
+      title: `a conflicted no-commit pick, resolved, then --${follower.name}`,
+      git: [
+        ['cherry-pick', '-n', 'x'],
+        ...(follower.name === 'continue' ? [['add', 'c']] : []),
+        ['cherry-pick', `--${follower.name}`],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['x'], noCommit: true });
+        if (follower.name === 'continue') await repo.add(['c']);
+        await expectNoOperation(() => follower.run(repo.cherryPick));
+      },
+    })),
+    {
+      label: 'cpNX',
+      title: 'a no-commit sequence stopped on its second pick',
+      git: [['cherry-pick', '-n', 'u3', 'x', 'u4']],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3', 'x', 'u4'], noCommit: true });
+      },
+    },
+    {
+      label: 'cpNX-cont',
+      title: 'a stopped no-commit sequence, resolved, then --continue refused',
+      git: [
+        ['cherry-pick', '-n', 'u3', 'x', 'u4'],
+        ['add', 'c'],
+        ['cherry-pick', '--continue'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3', 'x', 'u4'], noCommit: true });
+        await repo.add(['c']);
+        await expectDirtyContinue(repo);
+      },
+    },
+    {
+      label: 'cpNXx',
+      title: 'a no-commit sequence recording its origin, stopped on its second pick',
+      git: [['cherry-pick', '-n', '-x', 'u3', 'x', 'u4']],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({
+          commits: ['u3', 'x', 'u4'],
+          noCommit: true,
+          recordOrigin: true,
+        });
+      },
+    },
+    {
+      label: 'cpNXx-cont',
+      title: 'a stopped origin-recording sequence, resolved, then --continue refused',
+      git: [
+        ['cherry-pick', '-n', '-x', 'u3', 'x', 'u4'],
+        ['add', 'c'],
+        ['cherry-pick', '--continue'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({
+          commits: ['u3', 'x', 'u4'],
+          noCommit: true,
+          recordOrigin: true,
+        });
+        await repo.add(['c']);
+        await expectDirtyContinue(repo);
+      },
+    },
+    {
+      label: 'cpNX-commit',
+      title: 'a stopped no-commit sequence, resolved, then a commit taking the draft',
+      git: [
+        ['cherry-pick', '-n', 'u3', 'x', 'u4'],
+        ['add', 'c'],
+        ['commit', '-q'],
+      ],
+      ours: async (repo: Repository, _dir: string) => {
+        await repo.cherryPick.run({ commits: ['u3', 'x', 'u4'], noCommit: true });
+        await repo.add(['c']);
+        await repo.commit({ message: '' });
+      },
+    },
+  ].flatMap((row) => [[row.label, row.title, row] as const]);
+
+  describe.each(ROWS)('Given %s, %s', (_label, _title, row) => {
+    describe('When both tools run it', () => {
+      it("Then the state matches git's", async () => {
+        // Arrange
+        const twins = copyTwins(seed, root, row.label);
+        runSteps(twins.git, row.git);
+        const repo = await openRepository({ cwd: twins.ours });
+        const sut = () => withFixedClock(() => row.ours(repo, twins.ours));
+
+        // Act
+        await sut();
+        await repo.dispose();
+
+        // Assert
+        expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+      });
+    });
+  });
+
+  describe.each(ABBREV_SETTINGS)('Given core.abbrev = %s and a sequence that stops', (setting) => {
+    describe('When both tools pick x then u3', () => {
+      it("Then the sequencer todo holds git's abbreviations", async () => {
+        // Arrange
+        const twins = copyTwins(seed, root, `abbrev-${setting}`);
+        runGitSteps(twins.git, [
+          ['config', 'core.abbrev', setting],
+          ['cherry-pick', 'x', 'u3'],
+        ]);
+        runGitSteps(twins.ours, [['config', 'core.abbrev', setting]]);
+        const repo = await openRepository({ cwd: twins.ours });
+
+        // Act
+        const stopped = await withFixedClock(() => repo.cherryPick.run({ commits: ['x', 'u3'] }));
+        await repo.dispose();
+        const result = noCommitState(twins.ours).state['sequencer/todo'];
+
+        // Assert
+        expect(stopped.kind).toBe('conflict');
+        expect(result).toBe(noCommitState(twins.git).state['sequencer/todo']);
+      });
     });
   });
 });

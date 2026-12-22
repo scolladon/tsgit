@@ -66,6 +66,7 @@ import {
 } from '../primitives/internal/merge-rename-config.js';
 import { mergedBlobEntries } from '../primitives/internal/merged-blob-entries.js';
 import { type PeelOutcome, peelChain, tagHop } from '../primitives/internal/peel-chain.js';
+import { assertNoRefusingMarker } from '../primitives/internal/repo-state.js';
 import { resolveMaxTreeDepth } from '../primitives/internal/resolve-max-tree-depth.js';
 import type { SparseRetirement } from '../primitives/internal/sparse-movers.js';
 import { stagingSplitRenames } from '../primitives/internal/split-rename-blobs.js';
@@ -87,7 +88,7 @@ import { branchMarkRef } from './internal/branch-mark.js';
 import { branchMergeOptions } from './internal/branch-merge-options.js';
 import { removeMergeBranchState } from './internal/branch-state.js';
 import { conflictsHint } from './internal/cherry-pick-state.js';
-import { indexDifferences } from './internal/clean-work-tree.js';
+import { assertNoUnmergedEntries, indexDifferences } from './internal/clean-work-tree.js';
 import { refusingObjectReadFault } from './internal/commit-ish.js';
 import { resolveAuthor, resolveCommitter, sanitizeMessage } from './internal/commit-message.js';
 import { configuredMergeFastForward } from './internal/fast-forward-config.js';
@@ -123,9 +124,11 @@ import {
   type ConflictStopKinds,
   failedWrite,
   findOverwriteRefusal,
+  type IndexBasis,
   keepingLeftDirty,
   loadConflictStopKinds,
   retireOnConflictStop,
+  withConflictStopStatData,
   withHandSetFlags,
   writeConflictingWorkingTree,
 } from './internal/merge-worktree-write.js';
@@ -138,12 +141,7 @@ import {
 import { workTreeTakes, writeOctopusConflict } from './internal/octopus-worktree.js';
 import { expandPriorCheckout } from './internal/prior-checkout.js';
 import { toConflictList } from './internal/replay-sequence.js';
-import {
-  assertNoPendingOperation,
-  branchRefFromHead,
-  readHeadRaw,
-  requireWorkTree,
-} from './internal/repo-state.js';
+import { branchRefFromHead, readHeadRaw, requireWorkTree } from './internal/repo-state.js';
 import { hardResetWorktreeToCommit, type WorktreeRefusal } from './internal/reset-worktree.js';
 import { resolveRevisionExpression } from './internal/revision-expression.js';
 import { signCommitData } from './internal/sign-request.js';
@@ -522,8 +520,9 @@ const computeMerge = async (
   const head = await readHeadRaw(ctx);
   const branch = branchRefFromHead(head);
   const input = overBranchOptions(await branchMergeOptions(ctx, branch), given);
+  await assertNoUnmergedEntries(ctx);
   await assertSquashCompatible(ctx, input);
-  await assertNoPendingOperation(ctx);
+  await assertNoRefusingMarker(ctx, 'merge');
   const ourId = head.kind === 'symbolic' ? await resolveRef(ctx, head.target) : head.id;
   const named = await resolveRemotes(ctx, mergeArguments(input.rev));
   return named.length === 1
@@ -732,7 +731,7 @@ const fastForwardOrSquash = (
     opts.squash === true
       ? squashInto(
           ctx,
-          { target: await getTree(ctx, heads.theirId), hidden: 'remove' },
+          { target: await getTree(ctx, heads.theirId), hidden: 'remove', basis: 'refreshed' },
           heads.ourId,
           [heads.theirId],
         )
@@ -1165,7 +1164,12 @@ const fastForward = async (
 ): Promise<MergeEnding> =>
   materialiseAndApply(
     ctx,
-    { target: await getTree(ctx, theirId), head: await getTree(ctx, ourId), hidden: 'remove' },
+    {
+      target: await getTree(ctx, theirId),
+      head: await getTree(ctx, ourId),
+      hidden: 'remove',
+      basis: 'refreshed',
+    },
     async () => {
       // Written through the literal `HEAD`: the branch it names, or HEAD itself when detached.
       await updateRef(ctx, HEAD, theirId, {
@@ -1185,10 +1189,11 @@ interface MergeWrite {
   readonly target: ObjectId;
   readonly head: ObjectId;
   readonly hidden: HiddenDeletions;
+  readonly basis?: IndexBasis;
 }
 
 /** What a clean merge leaves in the work tree: its tree, and the fate of a hidden file it deletes. */
-type MergeProduct = Pick<MergeWrite, 'target' | 'hidden'>;
+type MergeProduct = Pick<MergeWrite, 'target' | 'hidden' | 'basis'>;
 
 /**
  * Materialise a non-conflict merge result (`target`) to the working tree +
@@ -1202,9 +1207,13 @@ const attemptMaterialiseAndApply = async <T extends MergeEnding>(
 ): Promise<T | WorktreeRefusal> => {
   const lock = await acquireIndexLock(ctx);
   try {
-    const written = await attemptNonConflictTree(ctx, trees.target, trees.head, trees.hidden).catch(
-      (cause: unknown) => failedWrite(ctx, cause),
-    );
+    const written = await attemptNonConflictTree(
+      ctx,
+      trees.target,
+      trees.head,
+      trees.hidden,
+      trees.basis,
+    ).catch((cause: unknown) => failedWrite(ctx, cause));
     if (written.kind === 'refused') return written;
     await lock.commit(written.entries, 'replace');
     return await apply();
@@ -1791,7 +1800,8 @@ const writeConflictState = async (
     const written = await attemptConflictWorkTree(ctx, stop, autoMerge);
     if (written.kind === 'refused') return written;
     const kept = keepingLeftDirty(stop.kinds.matcher, written.leftDirty);
-    const entries = buildConflictIndexEntries(outcomes, conflicts, kept, merged);
+    const built = buildConflictIndexEntries(outcomes, conflicts, kept, merged);
+    const entries = await withConflictStopStatData(ctx, built, await readIndex(ctx), written.paths);
     await lock.commit(await withHandSetFlags(ctx, entries, kept), 'replace');
     return undefined;
   } finally {
@@ -1808,12 +1818,17 @@ const attemptConflictWorkTree = async (
   stop: ConflictStop,
   autoMerge: ObjectId,
 ): Promise<
-  { readonly kind: 'written'; readonly leftDirty: SparseRetirement['leftDirty'] } | WorktreeRefusal
+  | {
+      readonly kind: 'written';
+      readonly leftDirty: SparseRetirement['leftDirty'];
+      readonly paths: ReadonlySet<FilePath>;
+    }
+  | WorktreeRefusal
 > => {
   // Recorded before the first write: a broken AUTO_MERGE fails the merge as git's does.
   const putBack = await recordAutoMerge(ctx, autoMerge);
   try {
-    return { kind: 'written', leftDirty: await writeConflictWorkTree(ctx, stop) };
+    return { kind: 'written', ...(await writeConflictWorkTree(ctx, stop)) };
   } catch (cause) {
     const failed = failedWrite(ctx, cause);
     await putBack();
@@ -1825,13 +1840,24 @@ const attemptConflictWorkTree = async (
 const writeConflictWorkTree = async (
   ctx: Context,
   { result: { outcomes, conflicts }, kinds, changed, unmoved }: ConflictStop,
-): Promise<SparseRetirement['leftDirty']> => {
+): Promise<{
+  readonly leftDirty: SparseRetirement['leftDirty'];
+  readonly paths: ReadonlySet<FilePath>;
+}> => {
   const { matcher } = kinds;
   const index = lazily(() => readIndex(ctx));
   const leftAlone = await pathsLeftAlone(ctx, { conflicts, kept: unmoved, index, sparse: matcher });
   await removeHiddenDirectories(ctx, { conflicts, leftAlone, index });
-  await writeConflictingWorkingTree(ctx, outcomes, conflicts, changed, matcher, leftAlone);
-  return (await retireOnConflictStop(ctx, conflicts, kinds, leftAlone)).leftDirty;
+  const paths = await writeConflictingWorkingTree(
+    ctx,
+    outcomes,
+    conflicts,
+    changed,
+    matcher,
+    leftAlone,
+  );
+  const { leftDirty } = await retireOnConflictStop(ctx, conflicts, kinds, leftAlone);
+  return { leftDirty, paths };
 };
 
 const conflictOutcome = (

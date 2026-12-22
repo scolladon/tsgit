@@ -507,11 +507,34 @@ describe('withRetiredSkipped', () => {
       };
 
       // Act
-      const result = sut([retired, kept, staged], retirement);
+      const result = sut([retired, kept, staged], retirement, indexOf([retired, kept, staged]));
 
       // Assert
       expect(result.map((entry) => entry.flags.skipWorktree)).toEqual([true, false, false]);
       expect(result.map((entry) => entry.id)).toEqual([id, id, id]);
+    });
+  });
+
+  describe('Given a retired path whose held entry carries assume-unchanged and stat data, When the entries are marked against the index that holds it', () => {
+    it('Then that entry keeps its stat data and assume-unchanged bit and gains the skip-worktree bit', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const id = await writeBlob(ctx, 'g1\n');
+      const held = entryOf('a/g', id, {
+        mtimeSeconds: 1_700_000_000,
+        fileSize: 3,
+        flags: { ...STAGE0_FLAGS, assumeValid: true },
+      });
+      const retirement = {
+        retired: new Set([indexPathKey(held)]),
+        leftDirty: new Set<IndexPathKey>(),
+      };
+
+      // Act
+      const result = sut([held], retirement, indexOf([held]));
+
+      // Assert
+      expect(result).toEqual([{ ...held, flags: { ...held.flags, skipWorktree: true } }]);
     });
   });
 });

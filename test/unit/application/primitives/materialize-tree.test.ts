@@ -1442,6 +1442,35 @@ describe('materializeTree', () => {
     });
   });
 
+  describe('Given a sparse matcher excluding docs/b.txt and an index entry for it with the same blob, assume-unchanged and stat data', () => {
+    describe('When materializeTree runs', () => {
+      it('Then that entry keeps both and is skip-worktree', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const idB = await writeBlob(ctx, 'B');
+        const treeId = await writeNestedTree(ctx, [{ dir: 'docs', name: 'b.txt', id: idB }]);
+        const held: IndexEntry = {
+          ...makeIndexEntry('docs/b.txt', idB),
+          mtimeSeconds: 1_700_000_000,
+          fileSize: 1,
+          flags: { ...STAGE0_FLAGS, assumeValid: true },
+        };
+
+        // Act
+        const result = await materializeTree(ctx, {
+          targetTree: treeId,
+          currentIndex: { ...EMPTY_INDEX, entries: [held] },
+          sparse: (path) => path.startsWith('src/'),
+        });
+
+        // Assert
+        expect(result.newIndexEntries).toEqual([
+          { ...held, flags: { ...held.flags, skipWorktree: true } },
+        ]);
+      });
+    });
+  });
+
   describe('Given a sparse matcher excluding a path git would refuse to add', () => {
     const refusalOf = async (run: () => Promise<unknown>): Promise<TsgitError['data']> => {
       try {
@@ -2155,6 +2184,70 @@ describe('materializeTree carrying staged changes (headTree)', () => {
     }
     return expect.unreachable('expected a refusal');
   };
+
+  describe('Given HEAD, the target and the index hold the same .gitattributes and the target adds f.txt', () => {
+    const carriedRules = async (indexRules: string, workRules: string | undefined) => {
+      const ctx = await buildSeededContext();
+      const rules = await writeBlob(ctx, indexRules);
+      const fileBlob = await writeBlob(ctx, 'a\nb\n');
+      const headTree = await flatTree(ctx, { '.gitattributes': rules });
+      const targetTree = await flatTree(ctx, { '.gitattributes': rules, 'f.txt': fileBlob });
+      const currentIndex = indexOf([makeIndexEntry('.gitattributes', rules)]);
+      if (workRules !== undefined) await writeWork(ctx, '.gitattributes', workRules);
+      return { ctx, headTree, targetTree, currentIndex };
+    };
+
+    describe('When the work tree copy says eol=lf and the branch switch materialises', () => {
+      it('Then f.txt is CRLF, the index copy governing', async () => {
+        // Arrange
+        const { ctx, headTree, targetTree, currentIndex } = await carriedRules(
+          '*.txt eol=crlf\n',
+          '*.txt eol=lf\n',
+        );
+        const sut = materializeTree;
+
+        // Act
+        await sut(ctx, { targetTree, currentIndex, headTree });
+
+        // Assert
+        expect(await readWork(ctx, 'f.txt')).toBe('a\r\nb\r\n');
+      });
+    });
+
+    describe('When the work tree copy is absent and the branch switch materialises', () => {
+      it('Then f.txt is CRLF, the index copy governing', async () => {
+        // Arrange
+        const { ctx, headTree, targetTree, currentIndex } = await carriedRules(
+          '*.txt eol=crlf\n',
+          undefined,
+        );
+        const sut = materializeTree;
+
+        // Act
+        await sut(ctx, { targetTree, currentIndex, headTree });
+
+        // Assert
+        expect(await readWork(ctx, 'f.txt')).toBe('a\r\nb\r\n');
+      });
+    });
+
+    describe('When the index copy says nothing and the work tree copy says eol=crlf', () => {
+      it('Then f.txt is LF, the index copy governing', async () => {
+        // Arrange
+        const { ctx, headTree, targetTree, currentIndex } = await carriedRules(
+          '# none\n',
+          '*.txt eol=crlf\n',
+        );
+        const sut = materializeTree;
+
+        // Act
+        await sut(ctx, { targetTree, currentIndex, headTree });
+
+        // Assert
+        expect(await readWork(ctx, 'f.txt')).toBe('a\nb\n');
+      });
+    });
+  });
 
   describe('Given c staged to a blob and unchanged between head and target', () => {
     describe('When the branch switch materialises', () => {

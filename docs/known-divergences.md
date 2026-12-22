@@ -218,18 +218,6 @@ Exit codes and data match git; only the wording or the named path differs.
   tsgit checkout({ source: 'b', paths: ['p/leaf'] })    -> ok, changedPaths 1; status D p / A p/leaf
   ```
 
-- **(merge -s resolve)** A baseless add/add conflict under `-s resolve` labels its markers `HEAD` / `<rev>`, where git's `git-merge-one-file` labels them with the names of the temp files it merged, which differ on every run. Exit code, stages and the rest of the content match. Locus: `src/application/commands/internal/octopus-merge.ts`. Not folded: out of scope; git's labels cannot be matched byte for byte.
-  ```
-  git:   <<<<<<< .merge_file_ajcSkZ … >>>>>>> .merge_file_K9tj9K
-  tsgit: <<<<<<< HEAD … >>>>>>> dev
-  ```
-
-- **(sequencer)** `sequencer/todo` names each commit by its full id, where git writes its abbreviated id — pinned against git 2.56.1. Both tools read either form and replay the same commits. Locus: `src/application/commands/internal/sequencer-state.ts` (`writeSequencerTodo`). Not folded: out of scope.
-  ```
-  git:   pick 257da08 c1
-  tsgit: pick 257da08391c89af0705c648af24ab026373b7adb c1
-  ```
-
 - **(diff textconv)** When a textconv driver converts both sides of a modify to the same bytes, `renderPatch` still emits the file's `diff --git` / `index` / `---` / `+++` header with no hunk, where git prints nothing for that file — pinned against git 2.56.1, `*.txt diff=x`, `diff.x.textconv=': x'`. The structured diff matches git's raw diff. Locus: `src/domain/diff/patch-serializer.ts`. Not folded: out of scope.
 
 ## Rare configuration and edge input
@@ -267,13 +255,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
 - **32.16** (push) — `:.have` / `main:.have` (git `fatal: invalid refspec`, exit 128; tsgit accepts `main:.have`, rejected as `refs/heads/.have`, and answers `PUSH_REFSPEC_UNMATCHED` for `:.have`). Pinned against git 2.55.
 
 - **32.104** (push) — a short source naming only a one-level ref (`refs/dup`, nothing else called `dup`) is sent where git refuses — pre-existing, pinned against git 2.56.1. `push origin dup`: git `fatal: dup cannot be resolved to branch`, exit 128; tsgit sends `refs/dup`, which the remote rejects (`funny refname`). `push origin dup:x`: git `The destination you provided is not a full refname`, exit 1, nothing sent; tsgit pushes `refs/heads/x`. The fallback that resolves a zero-candidate source (`src/application/commands/internal/push-explicit-match.ts`) keeps its pre-existing result. Not folded: out of scope.
-
-- **32.61** `sparseCheckout.set` refuses during a merge where git runs it — pre-existing, pinned against git 2.56.0. With a conflicted merge in progress (`c` at stages 1–3), git `sparse-checkout set dir` exits 0, warns `The following paths are unmerged and were left despite sparse patterns: c`, and writes `extensions.worktreeConfig = true`, `.git/config.worktree` and `.git/info/sparse-checkout`; tsgit `sparseCheckout.set({ patterns: ['dir'] })` throws `OPERATION_IN_PROGRESS { operation: 'merge' }` (`assertNoPendingOperation` in `assertSparseReady`, `src/application/commands/sparse-checkout.ts`) and writes nothing. Not folded: needs a probe of which pending operations git tolerates per verb.
-  ```
-  git merge side                 # exit 1 (conflict on c)
-  git sparse-checkout set dir    # exit 0, warning above; config + pattern file written
-  tsgit THROW {"code":"OPERATION_IN_PROGRESS","operation":"merge"}; nothing written
-  ```
 
 - **32.62** `readConfig` ignores every key in `config.worktree` but the sparse, `core.fileMode`, `core.trustctime` and `core.checkstat` ones — pre-existing, pinned against git 2.56.0. With `extensions.worktreeConfig = true`, git reads `config.worktree` for every key; tsgit reads it for the sparse keys, `core.fileMode`, `core.trustctime` and `core.checkstat` only, `readConfig` stays local-only (`src/application/primitives/config-read.ts`). A bad `core.fileMode`, `core.trustctime` or `core.checkstat` in `config.worktree` is refused, as git does. Every other key in `config.worktree` is still ignored. Corrupt case: `core.ignorecase = bogus` in `config.worktree` — git `fatal: bad boolean config value 'bogus' for 'core.ignorecase'`, tsgit `status()` succeeds. Not folded: out of scope (every reader's config layer, outside the sparse keys).
   ```
@@ -340,10 +321,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
   sparse    tsgit: {"code":"CHECKOUT_OVERWRITE_DIRTY","localChanges":[],"untracked":["dir"]}; disk ./dir : untracked
   no sparse git: exit 1 (would be overwritten: dir) | tsgit: same refusal
   ```
-
-- **32.83** An octopus content conflict labels its markers `HEAD` / `<branch>` where git writes random `.merge_file_XXXXXX` temp names — pinned against git 2.56.0. `main` edits `f`, `last` edits `f`, `first` edits `top`; `git merge --no-edit first last` vs `repo.merge.run({ rev: ['first', 'last'] })` (`src/application/commands/merge.ts`). Both stop on the conflict with the same marker body; only the label lines differ, and git's labels are random per run (octopus merges through temp files), so byte parity is impossible. Not folded: out of scope.
-
-- **32.85** Spike — `stash apply --index` of a stash holding a staged change to an excluded path leaves git's entry `H` with the file absent; tsgit leaves it `S` — pinned against git 2.56.0. Cone sparse on `b`, `a/f` staged `f2` through `update-index --no-skip-worktree` with work file `f1`, `git stash`, then `git stash apply --index` vs `repo.stash.apply({ restoreIndex: true })` (`src/application/commands/stash.ts`): both stage blob `9de77c1` and leave `a/` absent; git's `status` reports `MD a/f`, tsgit's `M  a/f`. Question: which step of git's `do_apply_stash` index restore clears the bit without writing the file, and does every `--index` restore of a skip-worktree path do it? Not folded: needs a probe.
 
 - **32.86** A forced `mv` onto an existing file through an untracked symbolic link to a directory outside the work tree refuses `PERMISSION_DENIED` where git writes outside — pinned against git 2.56.0. Tracked `file`, an outside directory holding `full/o`, and an untracked link `link -> ../out/full`: git `mv -f file link/o` exits 0, overwrites the outside `o` and stages `link/o`; tsgit `mv(['file'], 'link/o', { force: true })` throws `PERMISSION_DENIED { path: 'link/o' }` from the working-tree rename (`src/application/commands/internal/working-tree.ts`), index and work tree unchanged. The refusal is R-625's write-side leading-path containment, kept on purpose; the in-tree case (R-1227) renames through the link as git does. Lifting the guard would need an ADR and a security review. Not folded: needs its own decision.
 
@@ -487,16 +464,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit status(): hangs (8 s watchdog), returns only once `echo > new` releases the open   (main: same)
   ```
 
-- **32.95** Spike — an empty revert stop writes no `MERGE_MSG` where git 2.56.1 writes one — `revert side`, `revert --no-edit side` and `revert side master` (`side`'s change absent from HEAD) all exit 1 in git with `.git/MERGE_MSG` = `Revert "<subject>"\n\nThis reverts commit <oid>.`; tsgit returns `{ kind: 'empty' }` and writes no `MERGE_MSG` (the multi-commit case persists `sequencer/` in both). R-223 chose "no MERGE_MSG" from a git 2.54 probe, so this needs a decision. At the filing bar (data integrity) but over the net-zero cap of the run that found it. Pre-existing on main. Locus: `src/application/commands/revert.ts`.
-  Not folded: needs its own decision.
-  Question: did git change between 2.54 and 2.56, and should R-223 be amended so an empty revert stop writes git's MERGE_MSG?
-  ```
-  git revert side        rc=1 files: MERGE_MSG ("Revert \"<subject>\"\n\nThis reverts commit c2b3640c….")
-  tsgit                  {"kind":"empty","commit":"c2b3640c…","remaining":0} files: (none)
-  git revert side master rc=1 files: MERGE_MSG sequencer/abort-safety sequencer/head sequencer/todo
-  tsgit                  {"kind":"empty","remaining":1} files: sequencer/abort-safety sequencer/head sequencer/todo
-  ```
-
 - **32.96** `cherryPick({ allowEmpty: true })` commits a redundant pick where `git cherry-pick --allow-empty` stops — git's `--allow-empty` keeps only commits empty by origin; a pick made empty because the target already has the change stops (exit 1, "The previous cherry-pick is now empty"), and keeping it needs `--keep-redundant-commits`. tsgit reports `picked` and advances HEAD to a new empty commit. At the filing bar (data integrity) but over the net-zero cap of the run that found it; ranks below 32.93. Pre-existing on main. Locus: `src/application/commands/cherry-pick.ts`.
   Not folded: out of scope.
   ```
@@ -534,9 +501,8 @@ A well-formed repository, but a configuration, layout or argument shape few call
   git merge --abort: rc=0, f/ kept    tsgit: WORKING_TREE_DIRTY {"untracked":["f"]}, merge still in progress
   ```
 
-- **(merge -s resolve)** The `resolve` strategy content-merges what git's `merge-one-file` leaves alone — pre-existing, pinned against git 2.56.1. Three shapes: an add/add and two symlinks, where git keeps our version and tsgit writes conflict markers (into the symlink's target, for the latter), and a gitlink against a file, where tsgit looks the gitlink's commit up as a blob. `-s octopus` with one head and the default strategy match (`src/application/commands/internal/octopus-merge.ts`, `octopus-entry.ts`). Not folded: out of scope.
+- **(merge -s resolve)** The `resolve` strategy content-merges what git's `merge-one-file` leaves alone — pre-existing, pinned against git 2.56.1. Two shapes: two symlinks, where git keeps our version and tsgit writes conflict markers into the symlink's target, and a gitlink against a file, where tsgit looks the gitlink's commit up as a blob. `-s octopus` with one head and the default strategy match (`src/application/commands/internal/octopus-merge.ts`, `octopus-entry.ts`). Not folded: out of scope.
   ```
-  add/add z:        git rc=1, z='o'                tsgit: conflict, z='<<<<<<< HEAD|o|=======|t|>>>>>>> side'
   links b and c:    git rc=1, f -> b               tsgit: conflict, f -> '<<<<<<< HEAD…'
   gitlink and file: git rc=1, f at stages 2 and 3  tsgit: OBJECT_NOT_FOUND 2222222…
   ```
@@ -619,16 +585,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
 - **(diff textconv)** A textconv command always runs through `sh -c '<command> "$@"'`, where git execs a command holding no shell metacharacter directly — pinned against git 2.56.1. Only a command `sh` resolves but a direct exec cannot (a shell builtin such as `:`) differs; a script with no `#!` line runs through `sh` in both. Locus: `src/application/primitives/apply-textconv.ts`. Not folded: needs its own decision.
 
-- **(cherry-pick, revert)** A fresh `--no-commit` run writes no `MERGE_MSG` (and no `REVERT_HEAD` for revert), and a multi-pick `--no-commit` run that stops on a conflict leaves no `sequencer/`, so `--abort` refuses where git restores the pre-run tree — pinned against git 2.56.1, default config. At the filing bar, over the virtual-merge-base run's net-zero cap. Locus: `src/application/commands/internal/replay-sequence.ts` (`runNoCommitReplay`). Not folded: out of scope.
-  ```
-  git   cherry-pick -n c1 c2 c3 (c2 conflicts) -> UU g; sequencer abort-safety head opts todo; MERGE_MSG
-  tsgit cherryPick.run noCommit                -> conflict, UU g; no sequencer, no MERGE_MSG
-  git   cherry-pick --abort  -> rc 0, tree restored;   tsgit cherryPick.abort -> NO_OPERATION_IN_PROGRESS
-  ```
-
 - **(cherry-pick, revert)** `--skip` writes no `reset: moving to <oid>` HEAD reflog line where git writes one before replaying the rest — pinned against git 2.56.1. At the filing bar, over the virtual-merge-base run's net-zero cap. Locus: `src/application/commands/cherry-pick.ts`, `src/application/commands/revert.ts`. Not folded: out of scope.
-
-- **(cherry-pick)** A resumed `--no-commit` sequence run with `-x` writes `MERGE_MSG` without the `(cherry picked from commit <oid>)` footer git appends — pinned against git 2.56.1; reachable only through a `-x -n` sequence first refused on an unmerged index. Locus: `src/application/commands/cherry-pick.ts`, `src/application/commands/internal/replay-sequence.ts`. Not folded: needs a probe.
 
 - **(revert)** `revert --continue` that commits a resolved stop of a `--no-commit` sequence, then applies the rest without committing, returns `{ kind: 'no-commit', sources }` without the commit it created; HEAD, index, `MERGE_MSG` and `REVERT_HEAD` match git — pinned against git 2.56.1. Locus: `src/application/commands/revert.ts`. Not folded: needs a probe.
 
@@ -636,12 +593,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
   ```
   git:   rc=128  error: Entry 's/a' not uptodate. Cannot merge.
   tsgit: PERMISSION_DENIED  path: <repo>/s/a
-  ```
-
-- **(stash)** `stash apply` over a present, clean, hand-set skip-worktree file writes the stashed bytes without first renaming the occupant, where git moves it to `f.stash.<random>` (`WARNING: Untracked file in way of tracked file!`). Pre-existing, pinned against git 2.56.1. Seed: `f` gets `update-index --skip-worktree`, is edited to `local` and stashed with `stash push -q`, then `git stash apply` vs `stashApply(ctx)` (`src/application/commands/stash.ts`). Both exit 0 with the same index bits, `f`, HEAD and `refs/stash`; only git leaves `f.stash.<random>`, holding the bytes both tools write to `f`, so nothing is lost. The random suffix cannot be pinned byte for byte. Repro: a `stash apply over a flagged clean file` consumer row in `test/integration/skip-worktree-uptodate-interop.test.ts` (seed `STASHED`, no mutation, `gitExit: 0`).
-  ```
-  -       "f.stash.THG0fz": "file:local
-  - ",
   ```
 
 - **(merge)** A symlink renamed on one side, turned into a gitlink on the other, which also adds a symlink at the new path, stops on a distinct-types conflict where git aborts — pinned against git 2.56.1. Deliberate (R-1392): git dies on an assertion in `handle_content_merge`, so there is no outcome to copy.
@@ -814,3 +765,20 @@ git supports a form that tsgit does not offer, and no caller has asked for it.
   not checked out:           git rc=1  s at stages 1 2 3
   tsgit, both:               UNSUPPORTED_OPERATION "conflict type 'gitlink' not supported in v1"
   ```
+
+- **(local transport)** `pull`, `fetch`, `clone` and `push` refuse a remote whose URL is an absolute local path, where git fetches from it — pre-existing, pinned against git 2.56.1. `parseRemoteUrl` accepts only `http(s)://`, `ssh://` and the scp-like form; a path with no `:` ends at `invalidUrl('unrecognised remote URL')` (`src/application/commands/internal/remote-url.ts:93`), reached from `openGitSession` (`src/application/commands/internal/git-service-session.ts:70`).
+  ```
+  git clone <scratch>/up down; commit in up; git -C down pull -q --no-rebase
+    git:   rc=0, log: b a          (remote.origin.url = <scratch>/up)
+    tsgit: INVALID_URL { reason: 'unrecognised remote URL' }
+  ```
+  Not folded: adds feature behaviour.
+
+- **(url rewrite)** `fetch`, `pull`, `clone` and `push` never apply `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` — pre-existing, pinned against git 2.56.1. git contacts the rewritten URL and names it in `FETCH_HEAD` and the merge message; tsgit parses the configured URL as written (`src/application/commands/internal/git-service-session.ts:70`). The only reader of the keys, `src/application/commands/internal/remote-branch-guess.ts`, checks only that they hold a value. The common form lives in the global config, which tsgit reads once 32.7 lands: re-judge it then.
+  ```
+  remote.origin.url=https://example.com/pulled; url.<scratch>/up.insteadOf=https://example.com/pulled
+  git -C down pull -q --no-rebase --no-edit origin main
+    git:   rc=0; "Merge branch 'main' of <scratch>/up"; FETCH_HEAD "branch 'main' of <scratch>/up"
+    tsgit: contacts https://example.com/pulled and names it (from code; the start-refresh-interop twin recorded "Merge branch 'u3' of https://example.com/pulled")
+  ```
+  Not folded: needs a probe.

@@ -35,6 +35,7 @@ export {
   mvIntoSelf,
   mvMultipleSourcesSameTarget,
   mvOverlappingSources,
+  mvSourceConflicted,
   mvSourceDirectoryEmpty,
   mvSourceNotTracked,
   nonFastForward,

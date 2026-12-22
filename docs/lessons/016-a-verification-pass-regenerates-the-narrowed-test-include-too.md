@@ -4,15 +4,16 @@ subjects:
   - test/unit/application/commands/merge-worktree-gate.test.ts
 phases: [validation]
 kind: gotcha
-trigger: re-running narrowed Stryker buckets after triage added new test files
+trigger: generating or re-running a narrowed Stryker bucket's test include
 evidence:
   - .claude/workflow/mutation.md
   - test/unit/application/commands/merge-worktree-gate.test.ts
   - test/unit/application/commands/merge-submodule-type-change.test.ts
+  - test/unit/application/commands/internal/read-gitignore.test.ts
 source: { run: forced-checkout-displace-occupant, phase: validation, date: 2026-10-26 }
 status: active
 supersedes: []
-last-verified: 2026-10-27
+last-verified: 2026-12-21
 ---
 # 016 — A verification pass regenerates the narrowed test include too
 
@@ -28,11 +29,12 @@ the full unit include, every one of them was killed.
 
 A narrowed include is a snapshot of the suites that existed when it was generated. Re-scoring
 kill claims with it re-scores them against a corpus that omits the tests making those claims.
+The same holds for the first include when it is built from mirror paths only.
 
 ## How to apply
 
-Before the verification pass, regenerate the include as well as the mutate ranges, and add
-every test file the triage commits created or touched (`git diff --name-only <pre-triage>..HEAD -- test`).
+Build the include from every `<stem>*.test.ts` under `test/unit`, wherever it sits, not only the mirror path.
+Before the verification pass, regenerate it and the ranges with every test file triage touched (`git diff --name-only <pre-triage>..HEAD -- test`).
 When hand-verifying a survivor in a copy, run it with a config that includes the files you
 pass: a narrowed include silently filters them out, and vitest's "no test files" exit reads as a kill.
 List test suites only in the include: a helper file in it stops the dry run (`No test suite found`).
@@ -43,5 +45,9 @@ Delete the generated configs from the tree root before the phase gate, or the wh
 `.claude/workflow/mutation.md` — the run and triage procedure.
 `test/unit/application/commands/merge-worktree-gate.test.ts`, `test/unit/application/commands/merge-submodule-type-change.test.ts` —
 the triage suites the stale include missed.
+`test/unit/application/commands/internal/read-gitignore.test.ts` (it tests `src/application/primitives/internal/read-gitignore.ts`),
+`test/unit/application/commands/internal/build-ignore-evaluator.test.ts` and
+`test/unit/application/commands/add-ignored-report.test.ts` — suites a mirror-path include
+missed in the merge-conflict-over-ignored-directory run; they killed 21 reported survivors.
 `.claude/workflow/mutation.md` — the bucket procedure the stash-apply run followed when a helper
 file in the generated include stopped the dry run and the leftover configs turned the gate red.

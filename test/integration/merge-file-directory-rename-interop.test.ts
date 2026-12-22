@@ -33,6 +33,7 @@ import {
   edited,
   exec,
   gitlink,
+  ignoredInside,
   type Local,
   lines,
   link,
@@ -776,14 +777,6 @@ const ON_DIRECTORIES: ReadonlyArray<RenameCase> = [
     stages: { 'n~HEAD_0': '2', w: '0', y: '0' },
   },
 ];
-
-/** An ignored file where the moved-aside name would land: git leaves it alone. */
-const ignoredInside =
-  (name: string) =>
-  (dir: string): void => {
-    put(join(name, 'secret'))(dir);
-    put('.git/info/exclude', 'secret\n')(dir);
-  };
 
 const beside = (given: RenameCase): ReadonlyArray<Local> => [
   { state: 'n edited', given, who: 'we rename', change: put('n'), refuses: edited('n') },

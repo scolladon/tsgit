@@ -735,6 +735,8 @@ function extractDetail(data: TsgitErrorData): string {
       return `not under version control, source=${data.source}, destination=${data.destination}`;
     case 'MV_BAD_SOURCE':
       return `bad source, source=${data.source}, destination=${data.destination}`;
+    case 'MV_SOURCE_CONFLICTED':
+      return `conflicted, source=${data.source}, destination=${data.destination}`;
     case 'MV_DESTINATION_EXISTS':
       return `destination exists, source=${data.source}, destination=${data.destination}`;
     case 'MV_INTO_SELF':

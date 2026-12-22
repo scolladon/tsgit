@@ -1,15 +1,29 @@
 import { gitignoreFileTooLarge } from '../../../domain/commands/error.js';
+import { TsgitError } from '../../../domain/error.js';
+import type { IndexEntry } from '../../../domain/git-index/index-entry.js';
 import { type IgnoreRuleset, parseGitignore } from '../../../domain/ignore/index.js';
-import type { FilePath } from '../../../domain/objects/object-id.js';
+import { decode } from '../../../domain/objects/encoding.js';
+import { FILE_MODE } from '../../../domain/objects/file-mode.js';
+import type { FilePath, ObjectId } from '../../../domain/objects/object-id.js';
 import type { Context } from '../../../ports/context.js';
 import { readConfig } from '../config-read.js';
 import { commonGitDir } from '../path-layout.js';
+import { readBlob } from '../read-blob.js';
+import { readRawIndex } from '../read-index.js';
+import { readDeclaredObjectHeader } from '../read-object.js';
 import { MAX_GITIGNORE_BYTES } from '../types.js';
+import { undefinedWhenBlobAbsent } from './absent-blob.js';
 import { joinPath } from './join-working-tree-path.js';
-import { expandUserPath, loadCappedUtf8 } from './read-capped-file.js';
+import { expandUserPath, loadCappedUtf8, sanitizedErrorPath } from './read-capped-file.js';
 import { requireWorkTree } from './repo-state.js';
 
-type IgnoreParseOptions = { readonly caseFold?: boolean };
+export type IgnoreParseOptions = { readonly caseFold?: boolean };
+
+const GITIGNORE_FILE = '.gitignore';
+
+/** The `.gitignore` path of a directory relative to the working tree; `''` is the root. */
+export const gitignorePathOf = (dir: FilePath | ''): string =>
+  dir === '' ? GITIGNORE_FILE : `${dir}/${GITIGNORE_FILE}`;
 
 /**
  * Load and parse the `.gitignore` file in a directory relative to the
@@ -21,10 +35,7 @@ export const readGitignore = async (
   dir: FilePath | '',
   options: IgnoreParseOptions = {},
 ): Promise<IgnoreRuleset | undefined> => {
-  const path = joinPath(
-    requireWorkTree(ctx, 'readGitignore'),
-    dir === '' ? '.gitignore' : `${dir}/.gitignore`,
-  );
+  const path = joinPath(requireWorkTree(ctx, 'readGitignore'), gitignorePathOf(dir));
   return loadAndParse(ctx, path, options);
 };
 
@@ -63,3 +74,58 @@ const loadAndParse = async (
   const text = await loadCappedUtf8(ctx, path, MAX_GITIGNORE_BYTES, gitignoreFileTooLarge);
   return text === undefined ? undefined : parseGitignore(text, options);
 };
+
+const INDEX_MISSING_CODES = new Set([
+  'FILE_NOT_FOUND',
+  'INVALID_INDEX_HEADER',
+  'INVALID_INDEX_ENTRY',
+]);
+
+const isGitignorePath = (path: string): boolean =>
+  path === GITIGNORE_FILE || path.endsWith(`/${GITIGNORE_FILE}`);
+
+/** The ids of the stage-0 .gitignore entries that carry the skip-worktree bit, by path. */
+export const skippedGitignoreIds = (
+  entries: ReadonlyArray<IndexEntry>,
+): ReadonlyMap<string, ObjectId> =>
+  new Map(
+    entries
+      .filter(
+        (e) =>
+          e.flags.stage === 0 &&
+          e.flags.skipWorktree &&
+          e.mode !== FILE_MODE.GITLINK &&
+          isGitignorePath(e.path),
+      )
+      .map((e) => [e.path, e.id]),
+  );
+
+/** The same, from the index on disk; no index yet gives none. */
+export const readSkippedGitignoreIds = async (
+  ctx: Context,
+): Promise<ReadonlyMap<string, ObjectId>> => {
+  try {
+    return skippedGitignoreIds((await readRawIndex(ctx)).entries);
+  } catch (err) {
+    if (err instanceof TsgitError && INDEX_MISSING_CODES.has(err.data.code)) return new Map();
+    throw err;
+  }
+};
+
+/** A .gitignore blob read from the object store, capped as the file is, parsed as the file is. */
+export const readGitignoreBlob = (
+  ctx: Context,
+  id: ObjectId,
+  options: IgnoreParseOptions,
+): Promise<IgnoreRuleset | undefined> =>
+  undefinedWhenBlobAbsent(async () => {
+    const { declaredSize } = await readDeclaredObjectHeader(ctx, id);
+    if (declaredSize > MAX_GITIGNORE_BYTES) {
+      throw gitignoreFileTooLarge(
+        sanitizedErrorPath(GITIGNORE_FILE),
+        declaredSize,
+        MAX_GITIGNORE_BYTES,
+      );
+    }
+    return parseGitignore(decode((await readBlob(ctx, id)).content), options);
+  });

@@ -115,6 +115,19 @@ export const coneMatcher = (spec: ConeSpec, options: SparseMatchOptions = {}): S
   return (path: FilePath): boolean => inCone(parents, recursive, asciiLower(dirname(path)));
 };
 
+/** Whether the cone holds a directory: the rule `coneMatcher` applies to a file's parent directory. */
+export const coneDirectoryMatcher = (
+  spec: ConeSpec,
+  options: SparseMatchOptions = {},
+): ((directory: string) => boolean) => {
+  if (options.ignoreCase !== true) {
+    return (directory) => inCone(spec.parents, spec.recursive, directory);
+  }
+  const parents = foldAll(spec.parents);
+  const recursive = foldAll(spec.recursive);
+  return (directory) => inCone(parents, recursive, asciiLower(directory));
+};
+
 const CONE_HEADER = '/*\n!/*/\n';
 
 /**

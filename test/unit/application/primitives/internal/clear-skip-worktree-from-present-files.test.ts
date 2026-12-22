@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { __resetConfigCacheForTests } from '../../../../../src/application/primitives/config-read.js';
 import { __resetSectionsCacheForTests } from '../../../../../src/application/primitives/config-scoped-read.js';
-import { clearSkipWorktreeFromPresentFiles } from '../../../../../src/application/primitives/internal/clear-skip-worktree-from-present-files.js';
+import {
+  clearSkipWorktreeFromPresentFiles,
+  clearSkipWorktreeFromPresentFilesUnder,
+} from '../../../../../src/application/primitives/internal/clear-skip-worktree-from-present-files.js';
 import { commonGitDir } from '../../../../../src/application/primitives/path-layout.js';
 import { permissionDenied } from '../../../../../src/domain/error.js';
 import {
@@ -657,6 +660,90 @@ describe('clearSkipWorktreeFromPresentFiles', () => {
         // Assert
         expect(first).toBe(index);
         expect(flagsOf(result)).toEqual([false]);
+      });
+    });
+  });
+});
+
+describe('clearSkipWorktreeFromPresentFilesUnder', () => {
+  const sut = clearSkipWorktreeFromPresentFilesUnder;
+
+  beforeEach(() => {
+    __resetConfigCacheForTests();
+    __resetSectionsCacheForTests();
+  });
+
+  describe('Given a present flagged file and sparse checkout on in the config', () => {
+    describe('When the clear runs under a disabled sparse config', () => {
+      it('Then the same index object is returned', async () => {
+        // Arrange
+        const ctx = await withConfig(SPARSE_ON);
+        await place(ctx, 'a');
+        const index = indexOf(rowOf('a'));
+
+        // Act
+        const result = await sut(ctx, index, {
+          enabled: false,
+          expectFilesOutsideOfPatterns: false,
+        });
+
+        // Assert
+        expect(result).toBe(index);
+      });
+    });
+
+    describe('When the clear runs under a config that expects files outside the patterns', () => {
+      it('Then the same index object is returned', async () => {
+        // Arrange
+        const ctx = await withConfig(SPARSE_ON);
+        await place(ctx, 'a');
+        const index = indexOf(rowOf('a'));
+
+        // Act
+        const result = await sut(ctx, index, { enabled: true, expectFilesOutsideOfPatterns: true });
+
+        // Assert
+        expect(result).toBe(index);
+      });
+    });
+  });
+
+  describe('Given a present flagged file and sparse checkout off in the config', () => {
+    describe('When the clear runs under an enabled sparse config', () => {
+      it('Then the bit is cleared', async () => {
+        // Arrange
+        const ctx = await withConfig('');
+        await place(ctx, 'a');
+        const index = indexOf(rowOf('a'));
+
+        // Act
+        const result = await sut(ctx, index, {
+          enabled: true,
+          expectFilesOutsideOfPatterns: false,
+        });
+
+        // Assert
+        expect(flagsOf(result)).toEqual([false]);
+      });
+    });
+  });
+
+  describe('Given a present file with no flagged entry', () => {
+    describe('When the clear runs under an enabled sparse config', () => {
+      it('Then the same index object is returned', async () => {
+        // Arrange
+        const ctx = await withConfig(SPARSE_ON);
+        await place(ctx, 'a');
+        const index = indexOf(rowOf('a', false));
+
+        // Act
+        const result = await sut(ctx, index, {
+          enabled: true,
+          expectFilesOutsideOfPatterns: false,
+        });
+
+        // Assert
+        expect(result).toBe(index);
       });
     });
   });

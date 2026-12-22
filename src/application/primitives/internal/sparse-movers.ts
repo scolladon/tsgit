@@ -1,9 +1,5 @@
 import { conflictedPaths } from '../../../domain/diff/index-diff.js';
-import {
-  type GitIndex,
-  type IndexEntry,
-  skipWorktreeEntry,
-} from '../../../domain/git-index/index.js';
+import type { GitIndex, IndexEntry } from '../../../domain/git-index/index.js';
 import {
   escapedPathOf,
   type IndexPathKey,
@@ -16,6 +12,7 @@ import { FILE_MODE, type FilePath } from '../../../domain/objects/index.js';
 import type { SparseMatcher } from '../../../domain/sparse/index.js';
 import type { Context } from '../../../ports/context.js';
 import { removeGitlinkDirectory } from '../apply-changeset.js';
+import { flagOutAgainst } from './flag-out.js';
 import { joinPath } from './join-working-tree-path.js';
 import { pruneEmptiedDirectories, type SurvivingDirectories } from './prune-emptied-directories.js';
 import { requireWorkTree } from './repo-state.js';
@@ -141,9 +138,10 @@ export const retireSparseMovers = async (
 export const withRetiredSkipped = (
   entries: ReadonlyArray<IndexEntry>,
   retirement: SparseRetirement,
-): ReadonlyArray<IndexEntry> =>
-  entries.map((entry) =>
-    entry.flags.stage === 0 && retirement.retired.has(indexPathKey(entry))
-      ? skipWorktreeEntry(entry)
-      : entry,
+  currentIndex: GitIndex,
+): ReadonlyArray<IndexEntry> => {
+  const flagOut = flagOutAgainst(currentIndex);
+  return entries.map((entry) =>
+    entry.flags.stage === 0 && retirement.retired.has(indexPathKey(entry)) ? flagOut(entry) : entry,
   );
+};

@@ -3808,6 +3808,154 @@ describe('Given a conflicting merge that deletes the last file of a directory wh
   });
 });
 
+const treeOf = async (
+  ctx: Context,
+  files: Readonly<Record<string, string>>,
+): Promise<{ readonly tree: ObjectId; readonly ids: Readonly<Record<string, ObjectId>> }> => {
+  const ids: Record<string, ObjectId> = {};
+  const dirs = new Map<string, TreeEntry[]>();
+  for (const [path, content] of Object.entries(files)) {
+    const [dir = '', name = ''] = path.split('/');
+    const id = await writeBlob(ctx, content);
+    ids[path] = id;
+    dirs.set(dir, [...(dirs.get(dir) ?? []), treeEntry(FILE_MODE.REGULAR, name as FilePath, id)]);
+  }
+  const roots: TreeEntry[] = [];
+  for (const [dir, entries] of dirs) {
+    roots.push(treeEntry(FILE_MODE.DIRECTORY, dir as FilePath, await treeWith(ctx, entries)));
+  }
+  return { tree: await treeWith(ctx, roots), ids };
+};
+
+const skipped = (path: string, id: ObjectId): IndexEntry => ({
+  ...indexEntry(path, id),
+  flags: { ...STAGE0_FLAGS, skipWorktree: true },
+});
+
+describe('Given a skip-worktree entry at a conflict stop', () => {
+  const BASE = { 'a/keep': 'k\n', 'a/p': 'x\n', 'a/q': 'x\n' };
+  const OURS: Readonly<Record<string, string>> = {
+    'a/keep': 'k ours\n',
+    'a/p': 'x\n',
+    'a/q': 'x\n',
+  };
+  const THEIRS = { 'a/keep': 'k theirs\n', 'a/p': 'y\n', 'a/q': 'x\n' };
+  const SPARSE_CONFIG = '[core]\n\tsparseCheckout = true\n\tsparseCheckoutCone = true\n';
+  const BOTH_DIRS = '/*\n!/*/\n/a/\n/b/\n';
+
+  const configure = async (ctx: Context, config: string, patterns: string): Promise<void> => {
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, patterns);
+    invalidateConfigCache(ctx);
+  };
+
+  const stopWith = async (
+    flagged: ReadonlyArray<string>,
+    prepare?: (ctx: Context) => Promise<void>,
+  ) => {
+    const ctx = await buildSeededContext();
+    await prepare?.(ctx);
+    const base = await treeOf(ctx, BASE);
+    const ours = await treeOf(ctx, OURS);
+    const theirs = await treeOf(ctx, THEIRS);
+    if (!flagged.includes('a/keep')) {
+      await ctx.fs.write(`${ctx.layout.workDir}/a/keep`, new TextEncoder().encode('k ours\n'));
+    }
+    await ctx.fs.write(`${ctx.layout.workDir}/a/q`, new TextEncoder().encode('x\n'));
+    const held = (path: string): IndexEntry => {
+      const entry = indexEntry(path, ours.ids[path] as ObjectId);
+      return flagged.includes(path)
+        ? { ...entry, fileSize: OURS[path]?.length ?? 0, flags: skipped(path, entry.id).flags }
+        : entry;
+    };
+    const sut = applyMergeToWorktree;
+    const result = await sut(ctx, {
+      baseTree: base.tree,
+      oursTree: ours.tree,
+      theirsTree: theirs.tree,
+      currentIndex: index(['a/keep', 'a/p', 'a/q'].map(held)),
+    });
+    if (result.kind !== 'conflict') throw new Error(`expected a conflict, got ${result.kind}`);
+    return result.indexEntries;
+  };
+
+  const stageZero = (entries: ReadonlyArray<IndexEntry>, path: string): IndexEntry | undefined =>
+    entries.find((entry) => entry.path === path && entry.flags.stage === 0);
+
+  describe('When a flagged path the incoming side changes is written at a stop, sparse checkout off', () => {
+    it('Then the stage-0 entry keeps the bit and takes the stat of the file written', async () => {
+      // Arrange
+      const flagged = ['a/p'];
+
+      // Act
+      const result = await stopWith(flagged);
+
+      // Assert
+      expect(stageZero(result, 'a/p')?.flags.skipWorktree).toBe(true);
+      expect(stageZero(result, 'a/p')?.fileSize).toBe(2);
+    });
+  });
+
+  describe('When a flagged path the merge leaves alone is at a stop', () => {
+    it('Then it is the prior entry, stat and bit included', async () => {
+      // Arrange
+      const flagged = ['a/q'];
+
+      // Act
+      const result = await stopWith(flagged);
+
+      // Assert
+      expect(stageZero(result, 'a/q')?.flags.skipWorktree).toBe(true);
+      expect(stageZero(result, 'a/q')?.fileSize).toBe(2);
+    });
+  });
+
+  describe('When the conflicted path itself is flagged', () => {
+    it('Then its stages 1 to 3 carry no bit', async () => {
+      // Arrange
+      const flagged = ['a/keep'];
+
+      // Act
+      const result = await stopWith(flagged);
+
+      // Assert
+      const staged = result.filter((entry) => entry.path === 'a/keep' && entry.flags.stage > 0);
+      expect(staged.map((entry) => entry.flags.stage)).toEqual([1, 2, 3]);
+      expect(staged.map((entry) => entry.flags.skipWorktree)).toEqual([false, false, false]);
+    });
+  });
+
+  describe('When sparse checkout is on and the bit was set by hand inside the patterns', () => {
+    it('Then the written path has no bit', async () => {
+      // Arrange
+      const flagged = ['a/p'];
+      const configured = (ctx: Context) => configure(ctx, SPARSE_CONFIG, BOTH_DIRS);
+
+      // Act
+      const result = await stopWith(flagged, configured);
+
+      // Assert
+      expect(stageZero(result, 'a/p')?.flags.skipWorktree).toBe(false);
+    });
+  });
+
+  describe('When no entry is flagged', () => {
+    it('Then the entries match the flagged stop apart from the bit', async () => {
+      // Arrange
+      const flagged = await stopWith(['a/p']);
+
+      // Act
+      const result = await stopWith([]);
+
+      // Assert
+      const shape = (entries: ReadonlyArray<IndexEntry>) =>
+        entries.map(({ path, id, flags }) => [path, id, flags.stage]);
+      expect(shape(result)).toEqual(shape(flagged));
+      expect(result.map((entry) => entry.flags.skipWorktree)).toEqual(result.map(() => false));
+    });
+  });
+});
+
 describe('Given sparse checkout selects b only', () => {
   const CONE_CONFIG = '[core]\n\tsparseCheckout = true\n\tsparseCheckoutCone = true\n';
   const B_ONLY = '/*\n!/*/\n/b/\n';
@@ -3818,30 +3966,6 @@ describe('Given sparse checkout selects b only', () => {
     await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, patterns);
     invalidateConfigCache(ctx);
   };
-
-  const treeOf = async (
-    ctx: Context,
-    files: Readonly<Record<string, string>>,
-  ): Promise<{ readonly tree: ObjectId; readonly ids: Readonly<Record<string, ObjectId>> }> => {
-    const ids: Record<string, ObjectId> = {};
-    const dirs = new Map<string, TreeEntry[]>();
-    for (const [path, content] of Object.entries(files)) {
-      const [dir = '', name = ''] = path.split('/');
-      const id = await writeBlob(ctx, content);
-      ids[path] = id;
-      dirs.set(dir, [...(dirs.get(dir) ?? []), treeEntry(FILE_MODE.REGULAR, name as FilePath, id)]);
-    }
-    const roots: TreeEntry[] = [];
-    for (const [dir, entries] of dirs) {
-      roots.push(treeEntry(FILE_MODE.DIRECTORY, dir as FilePath, await treeWith(ctx, entries)));
-    }
-    return { tree: await treeWith(ctx, roots), ids };
-  };
-
-  const skipped = (path: string, id: ObjectId): IndexEntry => ({
-    ...indexEntry(path, id),
-    flags: { ...STAGE0_FLAGS, skipWorktree: true },
-  });
 
   const exists = (ctx: Context, path: string): Promise<boolean> =>
     ctx.fs.exists(`${ctx.layout.workDir}/${path}`);
@@ -4472,6 +4596,40 @@ describe('Given sparse checkout selects b only', () => {
     });
   });
 
+  describe("When b/f conflicts and a/f's clean entry outside the cone carries assume-unchanged and stat data", () => {
+    it("Then a/f's entry keeps its stat data and assume-unchanged bit and is skip-worktree", async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      await configure(ctx, CONE_CONFIG, B_ONLY);
+      const base = await treeOf(ctx, { 'a/f': 'f1\n', 'b/f': 'f1\n' });
+      const ours = await treeOf(ctx, { 'a/f': 'f1\n', 'b/f': 'o1\n' });
+      const theirs = await treeOf(ctx, { 'a/f': 'f1\n', 'b/f': 'f2\n' });
+      await ctx.fs.write(`${ctx.layout.workDir}/a/f`, new TextEncoder().encode('f1\n'));
+      await ctx.fs.write(`${ctx.layout.workDir}/b/f`, new TextEncoder().encode('o1\n'));
+      const held: IndexEntry = {
+        ...indexEntry('a/f', ours.ids['a/f'] as ObjectId),
+        mtimeSeconds: 1_700_000_000,
+        fileSize: 3,
+        flags: { ...STAGE0_FLAGS, assumeValid: true },
+      };
+      const sut = applyMergeToWorktree;
+
+      // Act
+      const result = await sut(ctx, {
+        baseTree: base.tree,
+        oursTree: ours.tree,
+        theirsTree: theirs.tree,
+        currentIndex: index([held, indexEntry('b/f', ours.ids['b/f'] as ObjectId)]),
+      });
+
+      // Assert
+      expect(result.kind).toBe('conflict');
+      if (result.kind !== 'conflict') return;
+      const entry = result.indexEntries.find((candidate) => candidate.path === 'a/f');
+      expect(entry).toEqual({ ...held, flags: { ...held.flags, skipWorktree: true } });
+    });
+  });
+
   describe('When b/f conflicts and a present out-of-pattern file a/g holds local changes', () => {
     it('Then a/g stays with its entry unmarked and one warning names it', async () => {
       // Arrange
@@ -4592,4 +4750,186 @@ describe('Given a skip-worktree gitlink whose directory is absent and a rule exc
       });
     },
   );
+});
+
+describe('applyMergeToWorktree over an ignored-only directory', () => {
+  const REGULAR = FILE_MODE.REGULAR;
+  const eightLines = (edits: Readonly<Record<number, string>> = {}): string =>
+    Array.from({ length: 8 }, (_, i) => `${edits[i + 1] ?? `line ${i + 1}`}\n`).join('');
+
+  const seedIgnored = async (ctx: Context): Promise<void> => {
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/exclude`, 'secret\n');
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/q/secret`, 'hidden\n');
+  };
+
+  const fileEntry = (name: string, id: ObjectId) => treeEntry(REGULAR, name as FilePath, id);
+
+  const fileInDirectory = async (ctx: Context, id: ObjectId, mode: FileMode = REGULAR) =>
+    treeEntry(
+      FILE_MODE.DIRECTORY,
+      'q' as FilePath,
+      await treeWith(ctx, [treeEntry(mode, 'f' as FilePath, id)]),
+    );
+
+  describe('Given each side renames q/f apart and an ignored file fills q', () => {
+    describe('When the merge is applied', () => {
+      it('Then it stops on the conflict, q holds the merged bytes and the ignored file is gone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const original = await writeBlob(ctx, eightLines());
+        const renamed = await writeBlob(ctx, eightLines({ 1: 'edited 1' }));
+        const edited = await writeBlob(ctx, eightLines({ 8: 'edited 8' }));
+        const baseTree = await treeWith(ctx, [await fileInDirectory(ctx, original)]);
+        const oursTree = await treeWith(ctx, [fileEntry('w', renamed)]);
+        const theirsTree = await treeWith(ctx, [fileEntry('q', edited)]);
+        await ctx.fs.write(
+          `${ctx.layout.workDir}/w`,
+          new TextEncoder().encode(eightLines({ 1: 'edited 1' })),
+        );
+        await seedIgnored(ctx);
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree,
+          oursTree,
+          theirsTree,
+          currentIndex: index([indexEntry('w', renamed)]),
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect((await ctx.fs.lstat(`${ctx.layout.workDir}/q`)).isDirectory).toBe(false);
+        const merged = await readWork(ctx, 'q');
+        expect(merged).toContain('edited 1');
+        expect(merged).toContain('edited 8');
+      });
+    });
+  });
+
+  describe('Given core.autocrlf, a rename that meets a delete and an ignored file in q', () => {
+    describe('When the merge is applied', () => {
+      it('Then it stops on the conflict, q reads their bytes with CRLF line ends and the ignored file is gone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tautocrlf = true\n');
+        invalidateConfigCache(ctx);
+        const keep = await writeBlob(ctx, 'keep\n');
+        const original = await writeBlob(ctx, eightLines());
+        const edited = await writeBlob(ctx, eightLines({ 8: 'edited 8' }));
+        const baseTree = await treeWith(ctx, [
+          await fileInDirectory(ctx, original),
+          fileEntry('keep', keep),
+        ]);
+        const oursTree = await treeWith(ctx, [fileEntry('keep', keep)]);
+        const theirsTree = await treeWith(ctx, [fileEntry('keep', keep), fileEntry('q', edited)]);
+        await ctx.fs.write(`${ctx.layout.workDir}/keep`, new TextEncoder().encode('keep\r\n'));
+        await seedIgnored(ctx);
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree,
+          oursTree,
+          theirsTree,
+          currentIndex: index([indexEntry('keep', keep)]),
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect((await ctx.fs.lstat(`${ctx.layout.workDir}/q`)).isDirectory).toBe(false);
+        expect(await readWork(ctx, 'q')).toBe(
+          eightLines({ 8: 'edited 8' }).replaceAll('\n', '\r\n'),
+        );
+      });
+    });
+  });
+
+  describe('Given a symlink rename that meets a delete and an ignored file fills q', () => {
+    describe('When the merge is applied', () => {
+      it('Then it stops on the conflict, q is the link and the ignored file is gone', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const keep = await writeBlob(ctx, 'keep\n');
+        const target = await writeBlob(ctx, 'target');
+        const symlink = FILE_MODE.SYMLINK;
+        const baseTree = await treeWith(ctx, [
+          await fileInDirectory(ctx, target, symlink),
+          fileEntry('keep', keep),
+        ]);
+        const oursTree = await treeWith(ctx, [fileEntry('keep', keep)]);
+        const theirsTree = await treeWith(ctx, [
+          fileEntry('keep', keep),
+          treeEntry(symlink, 'q' as FilePath, target),
+        ]);
+        await ctx.fs.write(`${ctx.layout.workDir}/keep`, new TextEncoder().encode('keep\n'));
+        await seedIgnored(ctx);
+        const sut = applyMergeToWorktree;
+
+        // Act
+        const result = await sut(ctx, {
+          baseTree,
+          oursTree,
+          theirsTree,
+          currentIndex: index([indexEntry('keep', keep)]),
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect((await ctx.fs.lstat(`${ctx.layout.workDir}/q`)).isDirectory).toBe(false);
+        expect(await ctx.fs.readlink(`${ctx.layout.workDir}/q`)).toBe('target');
+      });
+    });
+  });
+});
+
+describe('Given non-cone patterns excluding sub/, an unchanged lossy-named sub/<0xff> whose entry carries assume-unchanged and stat data, and a conflict on a path in the patterns', () => {
+  const NON_CONE_CONFIG = '[core]\n\tsparseCheckout = true\n\tsparseCheckoutCone = false\n';
+
+  describe('When the merge is applied', () => {
+    it('Then that entry keeps its stat data and assume-unchanged bit and is skip-worktree', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, NON_CONE_CONFIG);
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, '*\n!sub/*\n');
+      invalidateConfigCache(ctx);
+      const reg = FILE_MODE.REGULAR;
+      const [lossy, cBase, cOurs, cTheirs] = [
+        await writeBlob(ctx, 'l\n'),
+        await writeBlob(ctx, 'base\n'),
+        await writeBlob(ctx, 'ours\n'),
+        await writeBlob(ctx, 'theirs\n'),
+      ];
+      const sub = await treeWith(ctx, [treeEntry(reg, Uint8Array.of(0xff), lossy)]);
+      const side = (c: ObjectId) =>
+        treeWith(ctx, [
+          treeEntry(reg, 'c.txt' as FilePath, c),
+          treeEntry(FILE_MODE.DIRECTORY, 'sub' as FilePath, sub),
+        ]);
+      const [base, ours, theirs] = [await side(cBase), await side(cOurs), await side(cTheirs)];
+      await ctx.fs.write(`${ctx.layout.workDir}/c.txt`, new TextEncoder().encode('ours\n'));
+      const held: IndexEntry = {
+        ...indexEntry('sub/\uFFFD', lossy),
+        pathBytes: Uint8Array.of(...new TextEncoder().encode('sub/'), 0xff),
+        mtimeSeconds: 1_700_000_000,
+        fileSize: 2,
+        flags: { ...STAGE0_FLAGS, assumeValid: true },
+      };
+      const sut = applyMergeToWorktree;
+
+      // Act
+      const result = await sut(ctx, {
+        baseTree: base,
+        oursTree: ours,
+        theirsTree: theirs,
+        currentIndex: index([indexEntry('c.txt', cOurs), held]),
+      });
+
+      // Assert
+      expect(result.kind).toBe('conflict');
+      if (result.kind !== 'conflict') return;
+      const entry = result.indexEntries.find((candidate) => candidate.path === 'sub/\uFFFD');
+      expect(entry).toEqual({ ...held, flags: { ...held.flags, skipWorktree: true } });
+    });
+  });
 });

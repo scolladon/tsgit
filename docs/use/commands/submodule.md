@@ -69,6 +69,8 @@ await repo.submodule.list({ ref: 'main', recursive: true, maxDepth: 2 });
 
 ## Network verbs (`add` / `update`)
 
+`add` rewrites only the stage-0 entry it records: the conflict stages of other paths in the index are kept, as git keeps them.
+
 `add` and `update` clone a submodule over smart-HTTP into the absorbed gitdir
 `.git/modules/<name>`, write the `.git` gitfile + `core.worktree`, and materialise
 its working tree. **Structured data only** — git's stdout (`Cloning into …`,

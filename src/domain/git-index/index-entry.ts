@@ -1,5 +1,6 @@
 import type { FileMode, FilePath, ObjectId } from '../objects/index.js';
 import type { IndexPath } from './index-path-key.js';
+import type { StageZeroEntry } from './stage-zero-rewrite.js';
 
 export interface IndexEntryFlags {
   readonly assumeValid: boolean;
@@ -11,7 +12,7 @@ export interface IndexEntryFlags {
 }
 
 /** The common case — a freshly staged, materialised, stage-0 entry. */
-export const STAGE0_FLAGS: IndexEntryFlags = {
+export const STAGE0_FLAGS: IndexEntryFlags & { readonly stage: 0 } = {
   assumeValid: false,
   stage: 0,
   skipWorktree: false,
@@ -133,6 +134,9 @@ export function isStatClean(entry: IndexEntry, stat: StatData): boolean {
   );
 }
 
+/** A tree path a writer flags out: where it lives, its blob and its mode. */
+export type SkipWorktreeTarget = IndexPath & { readonly id: ObjectId; readonly mode: FileMode };
+
 /**
  * Build a stage-0 index entry for a tree path that is absent from the working
  * tree: every stat field zeroed, the `skipWorktree` flag set. `status` skips
@@ -141,9 +145,7 @@ export function isStatClean(entry: IndexEntry, stat: StatData): boolean {
  * Shared by the sparse-aware primitives (`materializeTree`,
  * `buildIndexFromTree`) so the synthesised-entry shape lives in one place.
  */
-export const skipWorktreeEntry = (
-  entry: IndexPath & { readonly id: ObjectId; readonly mode: FileMode },
-): IndexEntry => ({
+export const skipWorktreeEntry = (entry: SkipWorktreeTarget): StageZeroEntry => ({
   ctimeSeconds: 0,
   ctimeNanoseconds: 0,
   mtimeSeconds: 0,
@@ -159,6 +161,19 @@ export const skipWorktreeEntry = (
   path: entry.path,
   ...(entry.pathBytes === undefined ? {} : { pathBytes: entry.pathBytes }),
 });
+
+/** The entry with the skip-worktree bit set; every other bit and the stat data stay, as git's apply_sparse_checkout keeps them. */
+export const withSkipWorktree = <E extends IndexEntry>(entry: E): E =>
+  entry.flags.skipWorktree ? entry : { ...entry, flags: { ...entry.flags, skipWorktree: true } };
+
+/** git keeps the cache entry of a path the operation leaves unchanged and sets its bit; a changed path gets a fresh one. */
+export const flaggedOutEntry = (
+  held: IndexEntry | undefined,
+  target: SkipWorktreeTarget,
+): IndexEntry =>
+  held !== undefined && held.id === target.id && held.mode === target.mode
+    ? withSkipWorktree(held)
+    : skipWorktreeEntry(target);
 
 /**
  * The entry relocated to `to`. Built field by field so the previous raw path

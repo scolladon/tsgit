@@ -59,6 +59,7 @@ import {
   retireSparseMovers,
   type SparseRetirement,
 } from '../../primitives/internal/sparse-movers.js';
+import { conflictStopStatOf } from '../../primitives/internal/stat-conflict-index.js';
 import {
   createLeadingPathScanner,
   type LeadingPathScanner,
@@ -68,8 +69,12 @@ import { type HiddenDeletions, materializeTreeJudging } from '../../primitives/m
 import { readIndex } from '../../primitives/read-index.js';
 import { loadSparseMatcher } from '../../primitives/read-sparse-checkout.js';
 import { acquireIndexLock } from './index-update.js';
+import { refreshedIndex } from './refresh-index.js';
 import { requireWorkTree } from './repo-state.js';
 import type { WorktreeRefusal } from './reset-worktree.js';
+
+/** git's `checkout_fast_forward` refreshes the index in memory before its two-way write. */
+export type IndexBasis = 'as-written' | 'refreshed';
 
 /**
  * Materialise a non-conflict merge result (clean true-merge or fast-forward) to
@@ -84,10 +89,13 @@ export const attemptNonConflictTree = async (
   targetTree: ObjectId,
   headTree: ObjectId,
   hidden: HiddenDeletions = 'leave',
+  basis: IndexBasis = 'as-written',
 ): Promise<
   { readonly kind: 'written'; readonly entries: ReadonlyArray<IndexEntry> } | WorktreeRefusal
 > => {
-  const currentIndex = await readIndex(ctx);
+  const read = await readIndex(ctx);
+  const currentIndex =
+    basis === 'refreshed' ? (await refreshedIndex(ctx, read)).currentIndex : read;
   const matcher = await loadSparseMatcher(ctx);
   try {
     // git's two-way rule: a path HEAD and the target agree on keeps its index entry and work file.
@@ -262,6 +270,7 @@ const displaceIgnoredLeadingFiles = async (
   }
 };
 
+/** The paths of the stage-0 entries the wave wrote: a write the patterns keep and the writer can name. */
 export const writeConflictingWorkingTree = async (
   ctx: Context,
   outcomes: ReadonlyArray<MergeOutcome>,
@@ -269,7 +278,7 @@ export const writeConflictingWorkingTree = async (
   changed: ReadonlySet<FilePath>,
   matcher: SparseMatcher | undefined,
   leftAlone: ReadonlySet<FilePath> = NOTHING_LEFT_ALONE,
-): Promise<void> => {
+): Promise<ReadonlySet<FilePath>> => {
   // Only outcomes the merge actually changes reach the working tree; an
   // outcome the merge leaves alone (e.g. `unchanged` on both sides) must
   // not be rewritten from its committed blob, or it would clobber bytes the
@@ -317,7 +326,19 @@ export const writeConflictingWorkingTree = async (
     ],
     scanner,
   );
+  return writtenPaths(touched, matcher);
 };
+
+const writtenPaths = (
+  touched: ReadonlyArray<ChangedOutcome>,
+  matcher: SparseMatcher | undefined,
+): ReadonlySet<FilePath> =>
+  new Set(
+    touched
+      .filter(isWrite)
+      .filter((outcome) => isWritablePath(outcome.path) && isMaterialised(outcome, matcher))
+      .map((outcome) => outcome.path),
+  );
 
 /** The writer skips a path holding escaped bytes, so no leading directory is made for it on any route. */
 const isWritablePath = (path: FilePath): boolean => !hasEscapedBytes(path);
@@ -401,6 +422,19 @@ export const writeOutcomeToTree = async (
     return;
   }
   await writer.writeBlob(outcome.path, outcome.id, outcome.mode, scanner);
+};
+
+/** git's merge conflict stop: the stat of each file it wrote, the prior entry's elsewhere; the stop's own flags stay. */
+export const withConflictStopStatData = async (
+  ctx: Context,
+  entries: ReadonlyArray<IndexEntry>,
+  currentIndex: GitIndex,
+  written: ReadonlySet<FilePath>,
+): Promise<ReadonlyArray<IndexEntry>> => {
+  const statOf = conflictStopStatOf(ctx, currentIndex, written);
+  return Promise.all(
+    entries.map(async (built) => ({ ...(await statOf(built)), flags: built.flags })),
+  );
 };
 
 /** No path: no strategy but octopus and resolve stages an entry afresh. */

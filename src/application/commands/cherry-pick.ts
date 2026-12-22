@@ -40,7 +40,9 @@ import { readCommitData, requireSymbolicHead, treeOf } from './internal/history-
 import { writeMergeMsg } from './internal/merge-state.js';
 import {
   abortReplay,
+  advanceAbortSafety,
   assertIndexAcceptsRun,
+  clearPickStopState,
   commitResolvedReplay,
   commitsAfterStop,
   type Finalised,
@@ -52,6 +54,7 @@ import {
   openReplayRun,
   type ReplayCommand,
   readReplayCommit,
+  refusePickThenRethrow,
   replayOntoHead,
   requireContinuableHead,
   resumeNoCommitReplay,
@@ -59,9 +62,9 @@ import {
   type SequenceState,
   type StopContext,
   stopSequence,
-  stopThenRethrow,
   toConflictList,
   todoOidsOf,
+  touchAbortSafetyThenRethrow,
 } from './internal/replay-sequence.js';
 import { isSequence, type SequencerRevisions } from './internal/sequencer-revisions.js';
 import {
@@ -131,8 +134,11 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
     return { baseTree, theirsTree: cData.tree };
   },
   labels: replayLabels,
-  writeNoCommitMarkers: (ctx, { cData }, conflicts) =>
-    writeMergeMsg(ctx, withConflictBlock(cData.message, conflicts)),
+  writeNoCommitMarkers: (ctx, { source, cData }, conflicts, opts) =>
+    writeMergeMsg(
+      ctx,
+      withConflictBlock(noCommitDraft(cData.message, source, opts.recordOrigin), conflicts),
+    ),
 };
 
 /** The draft, with git's `# Conflicts:` block when the replay stopped on some. */
@@ -184,7 +190,7 @@ const runSequence = async (
     }
     const { cData } = read;
     const outcome = await applyOnePick(ctx, source, cData, ourId, opts).catch((failure: unknown) =>
-      stopThenRethrow(
+      refusePickThenRethrow(
         ctx,
         CHERRY_PICK_COMMAND,
         failure,
@@ -193,6 +199,8 @@ const runSequence = async (
       ),
     );
     if (outcome.kind === 'committed') {
+      await clearPickStopState(ctx);
+      await advanceAbortSafety(ctx, seq, outcome.id);
       applied.push({ source, created: outcome.id });
       ourId = outcome.id;
       continue;
@@ -204,7 +212,7 @@ const runSequence = async (
       opts,
     );
   }
-  await clearSequencer(ctx);
+  if (seq.multiPick) await clearSequencer(ctx);
   return { kind: 'picked', commits: applied };
 };
 
@@ -241,6 +249,10 @@ const appendCherryPickOrigin = (message: string, source: ObjectId): string =>
 /** The message a pick will commit: the source message, optionally `-x`-stamped. */
 const messageDraft = (message: string, source: ObjectId, recordOrigin: boolean): string =>
   recordOrigin ? appendCherryPickOrigin(message, source) : message;
+
+/** git's no-commit MERGE_MSG: the source message, `-x`-stamped and ending in a newline. */
+const noCommitDraft = (message: string, source: ObjectId, recordOrigin: boolean): string =>
+  recordOrigin ? `${appendCherryPickOrigin(message, source)}\n` : message;
 
 /** Build the new commit: preserved author + message, current committer, single parent. */
 const createPickCommit = async (
@@ -327,7 +339,12 @@ export const cherryPickRun = async (
     { ourId, todo, seq },
     { ...sequencerOptsOf(opts), noCommit },
   );
-  if (noCommit) return runNoCommitReplay(ctx, CHERRY_PICK_COMMAND, todo);
+  if (noCommit)
+    return runNoCommitReplay(ctx, CHERRY_PICK_COMMAND, todo, {
+      seq,
+      opts: { ...sequencerOptsOf(opts), noCommit },
+      currentHead: ourId,
+    }).catch((failure: unknown) => touchAbortSafetyThenRethrow(ctx, failure, seq, ourId));
   return runSequence(ctx, todo, ourId, opts, seq);
 };
 

@@ -14,12 +14,16 @@ import {
   pathspecNoMatch,
   workingTreeFileTooLarge,
 } from '../../domain/commands/error.js';
-import type { IndexEntry } from '../../domain/git-index/index.js';
 import {
   type IndexPathKey,
   indexPathKey,
   keyOfPath,
 } from '../../domain/git-index/index-path-key.js';
+import {
+  isStageZero,
+  rewriteStageZero,
+  type StageZeroEntry,
+} from '../../domain/git-index/stage-zero-rewrite.js';
 import {
   FILE_MODE,
   type FilePath,
@@ -654,8 +658,8 @@ const stageSubmodule = async (
   const lock = await acquireIndexLock(ctx);
   try {
     const index = await readIndex(ctx);
-    const entries = new Map<IndexPathKey, IndexEntry>(
-      index.entries.map((e) => [indexPathKey(e), e]),
+    const entries = new Map<IndexPathKey, StageZeroEntry>(
+      index.entries.filter(isStageZero).map((e) => [indexPathKey(e), e]),
     );
     const gitlinkStat = await ctx.fs.lstat(joinPath(workDir, path));
     entries.set(
@@ -672,7 +676,10 @@ const stageSubmodule = async (
         GITMODULES_FILE as FilePath,
       ),
     );
-    await lock.commit([...entries.values()], 'update');
+    await lock.commit(
+      rewriteStageZero(index.entries, () => [...entries.values()]),
+      'update',
+    );
     // Stryker disable next-line BlockStatement: equivalent — after `commit` sets `committed = true`, `release()` is a documented no-op, and stageSubmodule's try never throws in any reachable path (all fs ops succeed once the submodule is cloned+materialised), so the finally body is behaviorally inert.
   } finally {
     await lock.release();

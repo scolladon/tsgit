@@ -10,7 +10,12 @@ import {
   readStandardExcludes,
 } from '../../../../../src/application/primitives/internal/ignore-evaluator.js';
 import { MAX_GITIGNORE_BYTES } from '../../../../../src/application/primitives/types.js';
-import type { FilePath } from '../../../../../src/domain/objects/object-id.js';
+import { writeObject } from '../../../../../src/application/primitives/write-object.js';
+import { type IndexEntry, skipWorktreeEntry } from '../../../../../src/domain/git-index/index.js';
+import { FILE_MODE } from '../../../../../src/domain/objects/file-mode.js';
+import type { FilePath, ObjectId } from '../../../../../src/domain/objects/object-id.js';
+import type { Context } from '../../../../../src/ports/context.js';
+import { serializeIndexFixtureAsync } from '../../primitives/fixtures.js';
 
 afterEach(() => __resetConfigCacheForTests());
 
@@ -535,6 +540,187 @@ describe('buildRepoIgnorePredicate', () => {
         // Assert
         expect(file).toBe(true);
         expect(directory).toBe(true);
+      });
+    });
+  });
+});
+
+const blobOf = (ctx: Context, text: string): Promise<ObjectId> =>
+  writeObject(ctx, { type: 'blob', id: '' as ObjectId, content: new TextEncoder().encode(text) });
+
+const flaggedEntry = (path: string, id: ObjectId): IndexEntry =>
+  skipWorktreeEntry({ path: path as FilePath, id, mode: FILE_MODE.REGULAR });
+
+const indexBytesOf = (ctx: Context, entries: ReadonlyArray<IndexEntry>): Promise<Uint8Array> =>
+  serializeIndexFixtureAsync(
+    { version: 2, entries: [...entries], extensions: [], trailerSha: new Uint8Array(0) },
+    ctx,
+  );
+
+const writeIndexOf = async (ctx: Context, entries: ReadonlyArray<IndexEntry>): Promise<void> => {
+  await ctx.fs.write(`${ctx.layout.gitDir}/index`, await indexBytesOf(ctx, entries));
+};
+
+const patternsOf = (
+  rules: Awaited<ReturnType<typeof buildIgnoreEvaluator>>['base'][number]['rules'] | undefined,
+) => rules?.map((r) => r.pattern);
+
+describe('buildIgnoreEvaluator over a skip-worktree .gitignore', () => {
+  describe('Given a flagged sub/.gitignore absent from the work tree', () => {
+    describe('When loadDirRules loads sub', () => {
+      it('Then it yields the rules of the indexed blob', async () => {
+        // Arrange
+        const ctx = await seed();
+        await writeIndexOf(ctx, [flaggedEntry('sub/.gitignore', await blobOf(ctx, '*.tmp\n'))]);
+        const sut = await buildIgnoreEvaluator(ctx);
+
+        // Act
+        const result = await sut.loadDirRules('sub' as FilePath);
+
+        // Assert
+        expect(patternsOf(result)).toEqual(['*.tmp']);
+      });
+    });
+  });
+
+  describe('Given a flagged sub/.gitignore absent from the work tree and case-folding excludes', () => {
+    describe('When its rule meets a path differing by case', () => {
+      it('Then the indexed rule folds case', async () => {
+        // Arrange
+        const ctx = await seed();
+        await writeIndexOf(ctx, [flaggedEntry('sub/.gitignore', await blobOf(ctx, '*.LOG\n'))]);
+        const evaluator = await buildIgnoreEvaluator(ctx, { caseFold: true, levels: [] });
+        const rules = await evaluator.loadDirRules('sub' as FilePath);
+        const sut = rules?.[0]?.compiled;
+
+        // Act
+        const result = sut?.test('x.log');
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a flagged sub/.gitignore present on disk', () => {
+    describe('When loadDirRules loads sub', () => {
+      it('Then the file on disk wins', async () => {
+        // Arrange
+        const ctx = await seed();
+        await writeIndexOf(ctx, [flaggedEntry('sub/.gitignore', await blobOf(ctx, '*.tmp\n'))]);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/sub/.gitignore`, '*.log\n');
+        const sut = await buildIgnoreEvaluator(ctx);
+
+        // Act
+        const result = await sut.loadDirRules('sub' as FilePath);
+
+        // Assert
+        expect(patternsOf(result)).toEqual(['*.log']);
+      });
+    });
+  });
+
+  describe('Given an unflagged sub/.gitignore absent from the work tree', () => {
+    describe('When loadDirRules loads sub', () => {
+      it('Then it yields nothing', async () => {
+        // Arrange
+        const ctx = await seed();
+        const entry = flaggedEntry('sub/.gitignore', await blobOf(ctx, '*.tmp\n'));
+        await writeIndexOf(ctx, [{ ...entry, flags: { ...entry.flags, skipWorktree: false } }]);
+        const sut = await buildIgnoreEvaluator(ctx);
+
+        // Act
+        const result = await sut.loadDirRules('sub' as FilePath);
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a flagged root .gitignore absent from the work tree', () => {
+    describe('When built', () => {
+      it('Then base ends with a gitignore level holding the blob rule', async () => {
+        // Arrange
+        const ctx = await seed();
+        await writeIndexOf(ctx, [flaggedEntry('.gitignore', await blobOf(ctx, '*.tmp\n'))]);
+
+        // Act
+        const sut = await buildIgnoreEvaluator(ctx);
+
+        // Assert
+        const last = sut.base.at(-1);
+        expect(last?.kind).toBe('gitignore');
+        expect(last?.basedir).toBe('');
+        expect(patternsOf(last?.rules)).toEqual(['*.tmp']);
+      });
+    });
+  });
+
+  describe('Given an index handed in that the disk lacks', () => {
+    describe('When loadDirRules loads sub', () => {
+      it('Then it yields the rules of the handed-in entry', async () => {
+        // Arrange
+        const ctx = await seed();
+        const held = [flaggedEntry('sub/.gitignore', await blobOf(ctx, '*.tmp\n'))];
+        const sut = await buildIgnoreEvaluator(ctx, undefined, { entries: held });
+
+        // Act
+        const result = await sut.loadDirRules('sub' as FilePath);
+
+        // Assert
+        expect(patternsOf(result)).toEqual(['*.tmp']);
+      });
+    });
+  });
+
+  describe('Given no index file', () => {
+    describe('When loadDirRules loads sub', () => {
+      it('Then it yields nothing', async () => {
+        // Arrange
+        const ctx = await seed();
+        const sut = await buildIgnoreEvaluator(ctx);
+
+        // Act
+        const result = await sut.loadDirRules('sub' as FilePath);
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a corrupt index file', () => {
+    describe('When loadDirRules loads sub', () => {
+      it('Then it yields nothing', async () => {
+        // Arrange
+        const ctx = await seed();
+        await ctx.fs.write(`${ctx.layout.gitDir}/index`, new TextEncoder().encode('XXXX'));
+        const sut = await buildIgnoreEvaluator(ctx);
+
+        // Act
+        const result = await sut.loadDirRules('sub' as FilePath);
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a session over a flagged sub/.gitignore absent from the work tree', () => {
+    describe('When it matches sub/z.tmp', () => {
+      it('Then the verdict is ignored', async () => {
+        // Arrange
+        const ctx = await seed();
+        await writeIndexOf(ctx, [flaggedEntry('sub/.gitignore', await blobOf(ctx, '*.tmp\n'))]);
+        const sut = createIgnoreSession;
+
+        // Act
+        const session = await sut(ctx);
+        const result = await session.match('sub/z.tmp' as FilePath, false);
+
+        // Assert
+        expect(result.verdict).toBe('ignored');
       });
     });
   });

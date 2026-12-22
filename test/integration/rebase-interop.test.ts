@@ -2607,6 +2607,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive interop', () => {
     ])('When $row and the conflicted member is skipped', ({ lines, groupBack, continues }) => {
       it('Then the re-committed group holds git message, tree, reflog subjects and post-rewrite maps', async () => {
         // Arrange
+        pinTsgitClock();
         await startBoth(T4, lines);
         const sut = tsgitStep;
 

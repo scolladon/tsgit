@@ -39,6 +39,7 @@ import { MAX_WORKING_TREE_BLOB_BYTES } from '../../../../src/application/primiti
 import { updateConfigEntries } from '../../../../src/application/primitives/update-config.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { TsgitError } from '../../../../src/domain/error.js';
+import { carriedCacheTreeOf } from '../../../../src/domain/git-index/cache-tree-update.js';
 import type { IndexEntry } from '../../../../src/domain/git-index/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type {
@@ -5030,6 +5031,33 @@ describe('snapshotLocalChanges', () => {
     });
   });
 
+  describe('Given a racy tracked file rewritten to other bytes of the same size', () => {
+    describe('When the snapshot is taken', () => {
+      it('Then the index write smudges the modified entry, as git does', async () => {
+        // Arrange — a.txt is as new as the index file; b.txt, rewritten later with the same
+        // bytes, is refreshed, so the index is written.
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+          vi.setSystemTime(1_700_000_000_000);
+          const ctx = await setupRepo();
+          await commitFile(ctx, 'b.txt', 'b\n', 'add b');
+          await write(ctx, 'a.txt', 'COMMITTED\n');
+          vi.setSystemTime(1_700_000_010_000);
+          await write(ctx, 'b.txt', 'b\n');
+
+          // Act
+          await snapshotLocalChanges(ctx, workDirOf(ctx), { author, committer });
+
+          // Assert
+          const entry = (await readIndex(ctx)).entries.find((e) => e.path === 'a.txt');
+          expect(entry?.fileSize).toBe(0);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+  });
+
   describe('Given a clean tree', () => {
     describe('When the snapshot is taken', () => {
       it('Then it returns undefined and writes no object', async () => {
@@ -6163,6 +6191,325 @@ describe('a snapshot of local changes beside a missing blob', () => {
 
         // Assert
         expect(data).toEqual({ code: 'OBJECT_NOT_FOUND', id: missing });
+      });
+    });
+  });
+});
+
+describe('stash apply over a hand-flagged skip-worktree path', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const flaggedAndRemoved = async (
+    staged = false,
+    ctx: Context = createMemoryContext(),
+  ): Promise<Context> => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.999);
+    await init(ctx);
+    await commitFile(ctx, 'p', 'x\n', 'base');
+    await write(ctx, 'p', 'y\n');
+    if (staged) await add(ctx, ['p']);
+    await stashPush(ctx, {});
+    await skipWorktree(ctx, 'p');
+    await ctx.fs.rm(`${ctx.layout.workDir}/p`);
+    return ctx;
+  };
+
+  const stashOf = async (ctx: Context): Promise<ObjectId> => {
+    const [top] = await readStashStack(ctx);
+    if (top === undefined) throw new Error('no stash');
+    return top.stash;
+  };
+
+  describe('Given a stash that changes a path the work tree hides', () => {
+    describe('When stash apply runs', () => {
+      it('Then the result names the file moved aside', async () => {
+        // Arrange
+        const ctx = await flaggedAndRemoved();
+        const stash = await stashOf(ctx);
+        const sut = stashApply;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        expect(result).toEqual({
+          kind: 'applied',
+          stash,
+          movedAside: [{ path: 'p', to: 'p.stash.999999' }],
+        });
+      });
+    });
+
+    describe('When stash pop runs', () => {
+      it('Then the result passes the moved-aside file through beside dropped', async () => {
+        // Arrange
+        const ctx = await flaggedAndRemoved();
+        const stash = await stashOf(ctx);
+        const sut = stashPop;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        expect(result).toEqual({
+          kind: 'applied',
+          stash,
+          dropped: stash,
+          movedAside: [{ path: 'p', to: 'p.stash.999999' }],
+        });
+      });
+    });
+  });
+
+  describe('Given a stash that changes no hidden path', () => {
+    describe('When stash apply runs', () => {
+      it('Then the result carries no moved-aside key', async () => {
+        // Arrange
+        const ctx = await setupRepo();
+        await write(ctx, 'a.txt', 'edited\n');
+        await stashPush(ctx, {});
+        const sut = stashApply;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        expect(Object.keys(result)).toEqual(['kind', 'stash']);
+      });
+    });
+  });
+
+  describe('Given a stash with a staged change to a hidden path', () => {
+    describe('When stash apply restores the index', () => {
+      it('Then the result carries no moved-aside key', async () => {
+        // Arrange
+        const ctx = await flaggedAndRemoved(true);
+        const sut = stashApply;
+
+        // Act
+        const result = await sut(ctx, { restoreIndex: true });
+
+        // Assert
+        expect(Object.keys(result)).toEqual(['kind', 'stash']);
+      });
+    });
+  });
+
+  describe('Given the same stash applied as an autostash', () => {
+    describe('When the autostash is applied', () => {
+      it('Then it reports nothing and the side copy is on disk', async () => {
+        // Arrange
+        const logger = { info: vi.fn(), warn: vi.fn() };
+        const ctx = await flaggedAndRemoved(false, { ...createMemoryContext(), logger });
+        const w = await stashOf(ctx);
+        const sut = applyAutostash;
+
+        // Act
+        const result = await sut(ctx, w);
+
+        // Assert
+        expect(result).toBeUndefined();
+        expect(logger.info).toHaveBeenCalledWith('Applied autostash.');
+        expect(logger.warn).not.toHaveBeenCalled();
+        expect(await read(ctx, 'p.stash.999999')).toBe('y\n');
+      });
+    });
+  });
+});
+
+const flagOf = async (ctx: Context, path: string): Promise<boolean | undefined> =>
+  (await readIndex(ctx)).entries.find((e) => e.path === path)?.flags.skipWorktree;
+
+/** `p` committed as `x`, staged as `y` and stashed; the base is then flagged, `p` removed. */
+const stagedFlaggedAndRemoved = async (): Promise<Context> => {
+  const ctx = await setupRepo();
+  await commitFile(ctx, 'p', 'x\n', 'add p');
+  await write(ctx, 'p', 'y\n');
+  await add(ctx, ['p']);
+  await stashPush(ctx, {});
+  await skipWorktree(ctx, 'p');
+  await ctx.fs.rm(`${ctx.layout.workDir}/p`);
+  return ctx;
+};
+
+describe('stash apply — flags of a staged path', () => {
+  describe('Given a staged path flagged skip-worktree and absent', () => {
+    describe('When stashApply runs with restoreIndex', () => {
+      it('Then the path loses the bit and holds the staged bytes', async () => {
+        // Arrange
+        const ctx = await stagedFlaggedAndRemoved();
+        const sut = stashApply;
+
+        // Act
+        await sut(ctx, { restoreIndex: true });
+
+        // Assert
+        expect(await flagOf(ctx, 'p')).toBe(false);
+        expect(await read(ctx, 'p')).toBe('y\n');
+      });
+    });
+  });
+
+  describe('Given a path changed only in the stash work tree and flagged', () => {
+    describe('When stashApply runs with restoreIndex', () => {
+      it('Then the path keeps the bit and holds the work tree bytes', async () => {
+        // Arrange
+        const ctx = await setupRepo();
+        await commitFile(ctx, 'p', 'x\n', 'add p');
+        await write(ctx, 'a.txt', 'k2\n');
+        await add(ctx, ['a.txt']);
+        await write(ctx, 'p', 'y\n');
+        await stashPush(ctx, {});
+        await skipWorktree(ctx, 'p');
+        await ctx.fs.rm(`${ctx.layout.workDir}/p`);
+        const sut = stashApply;
+
+        // Act
+        await sut(ctx, { restoreIndex: true });
+
+        // Assert
+        expect(await flagOf(ctx, 'p')).toBe(true);
+        expect(await read(ctx, 'p')).toBe('y\n');
+      });
+    });
+  });
+
+  describe('Given a staged path flagged skip-worktree and present with other content', () => {
+    describe('When stashApply runs with restoreIndex', () => {
+      it('Then it refuses and the index on disk holds the path without the bit', async () => {
+        // Arrange
+        const ctx = await stagedFlaggedAndRemoved();
+        await write(ctx, 'p', 'local\n');
+        const sut = stashApply;
+
+        // Act
+        const data = await refusalDataOf(() => sut(ctx, { restoreIndex: true }));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'STASH_APPLY_WOULD_OVERWRITE', paths: ['p'] });
+        expect(await flagOf(ctx, 'p')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a staged path and a flagged path the stash leaves alone', () => {
+    describe('When stashApply runs with restoreIndex', () => {
+      it('Then the other path keeps the bit', async () => {
+        // Arrange
+        const ctx = await setupRepo();
+        await commitFile(ctx, 'q', 'x\n', 'add q');
+        await commitFile(ctx, 'p', 'x\n', 'add p');
+        await write(ctx, 'p', 'y\n');
+        await add(ctx, ['p']);
+        await stashPush(ctx, {});
+        await skipWorktree(ctx, 'q');
+        await ctx.fs.rm(`${ctx.layout.workDir}/q`);
+        const sut = stashApply;
+
+        // Act
+        await sut(ctx, { restoreIndex: true });
+
+        // Assert
+        expect(await flagOf(ctx, 'q')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a refusal with no flagged entry', () => {
+    describe('When stashApply runs with restoreIndex', () => {
+      it('Then the index file bytes are unchanged', async () => {
+        // Arrange
+        const ctx = await setupRepo();
+        await commitFile(ctx, 'p', 'x\n', 'add p');
+        await write(ctx, 'p', 'y\n');
+        await add(ctx, ['p']);
+        await stashPush(ctx, {});
+        await write(ctx, 'p', 'local\n');
+        const before = await ctx.fs.read(`${ctx.layout.gitDir}/index`);
+        const sut = stashApply;
+
+        // Act
+        const data = await refusalDataOf(() => sut(ctx, { restoreIndex: true }));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'STASH_APPLY_WOULD_OVERWRITE', paths: ['p'] });
+        expect(await ctx.fs.read(`${ctx.layout.gitDir}/index`)).toEqual(before);
+      });
+    });
+  });
+});
+
+describe('stash apply — index writes', () => {
+  describe.each([
+    ['without restoreIndex', {}],
+    ['with restoreIndex', { restoreIndex: true }],
+  ] as const)(
+    'Given a refusal with no flagged entry and a cache tree a staged-then-unstaged path invalidated',
+    (label, input) => {
+      describe(`When stashApply runs ${label}`, () => {
+        it('Then the cache tree root stays invalid, the index left as the refresh wrote it', async () => {
+          // Arrange
+          const ctx = await setupRepo();
+          await commitFile(ctx, 'p', 'x\n', 'add p');
+          await write(ctx, 'p', 'y\n');
+          await add(ctx, ['p']);
+          await stashPush(ctx, {});
+          await write(ctx, 'q', 'q\n');
+          await add(ctx, ['q']);
+          await rm(ctx, ['q'], { cached: true });
+          await write(ctx, 'p', 'local\n');
+          const sut = stashApply;
+
+          // Act
+          const data = await refusalDataOf(() => sut(ctx, input));
+
+          // Assert
+          expect(data).toMatchObject({ code: 'STASH_APPLY_WOULD_OVERWRITE', paths: ['p'] });
+          const { extensions } = await readIndex(ctx);
+          expect(carriedCacheTreeOf(extensions, 20)?.entryCount).toBe(-1);
+        });
+      });
+    },
+  );
+
+  describe('Given a path changed only on the stash index side and flagged', () => {
+    describe('When stashApply runs without restoreIndex', () => {
+      it('Then the path keeps the bit', async () => {
+        // Arrange — p staged as y, then worked back to x: only the stash index differs at p
+        const ctx = await setupRepo();
+        await commitFile(ctx, 'p', 'x\n', 'add p');
+        await write(ctx, 'a.txt', 'k2\n');
+        await stageAndStash(ctx, { p: 'y\n' }, { p: 'x\n' });
+        await skipWorktree(ctx, 'p');
+        await ctx.fs.rm(`${ctx.layout.workDir}/p`);
+        const sut = stashApply;
+
+        // Act
+        await sut(ctx, {});
+
+        // Assert
+        expect(await flagOf(ctx, 'p')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a stash holding a staged change', () => {
+    describe('When stashApply takes it back off the index', () => {
+      it('Then the root of the cache tree is invalid, as git leaves it', async () => {
+        // Arrange
+        const ctx = await setupRepo();
+        await commitFile(ctx, 'p', 'x\n', 'add p');
+        await stageAndStash(ctx, { p: 'y\n' }, {});
+        const sut = stashApply;
+
+        // Act
+        await sut(ctx, {});
+
+        // Assert
+        const { extensions } = await readIndex(ctx);
+        expect(carriedCacheTreeOf(extensions, 20)?.entryCount).toBe(-1);
       });
     });
   });

@@ -15,10 +15,21 @@ export const runPreCommitHook = async (ctx: Context, noVerify: boolean): Promise
 };
 
 /** git's `prepare-commit-msg` message source (the hook's 2nd argument): `message`
- *  (a supplied message), `squash` (a `SQUASH_MSG` draft), `merge` (a merge /
- *  cherry-pick / revert resolution's `MERGE_MSG` draft) or `commit` (an amend
- *  reusing a commit, which also passes `HEAD` as the 3rd argument). */
-export type PrepareCommitMsgSource = 'message' | 'merge' | 'squash' | 'commit';
+ *  (a supplied message), `squash` (a `SQUASH_MSG` draft), `merge` (a `MERGE_MSG` draft
+ *  or a merge resolution), `commit` (an amend reusing a commit, which also passes `HEAD`
+ *  as the 3rd argument), `cherry-pick` (git's `commit CHERRY_PICK_HEAD` for a cherry-pick
+ *  resolution with no draft) or `none` (no draft: git passes the message path alone). */
+export type PrepareCommitMsgSource =
+  'message' | 'merge' | 'squash' | 'commit' | 'cherry-pick' | 'none';
+
+const SOURCE_ARGS: Readonly<Record<PrepareCommitMsgSource, readonly string[]>> = {
+  message: ['message'],
+  merge: ['merge'],
+  squash: ['squash'],
+  commit: ['commit', 'HEAD'],
+  'cherry-pick': ['commit', 'CHERRY_PICK_HEAD'],
+  none: [],
+};
 
 type MessageFile = 'COMMIT_EDITMSG' | 'MERGE_MSG';
 type MessageCleanup = 'whitespace' | 'strip';
@@ -35,8 +46,10 @@ interface CommitMessageHookOptions {
   readonly cleanup?: MessageCleanup;
 }
 
-const messageArgs = (path: string, source: PrepareCommitMsgSource): readonly string[] =>
-  source === 'commit' ? [path, source, 'HEAD'] : [path, source];
+const messageArgs = (path: string, source: PrepareCommitMsgSource): readonly string[] => [
+  path,
+  ...SOURCE_ARGS[source],
+];
 
 const cleaned = (text: string, options: CommitMessageHookOptions): string =>
   sanitizeMessage(options.cleanup === 'strip' ? stripComments(text) : text, {

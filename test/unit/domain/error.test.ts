@@ -64,6 +64,7 @@ import {
   mvIntoSelf,
   mvMultipleSourcesSameTarget,
   mvOverlappingSources,
+  mvSourceConflicted,
   mvSourceDirectoryEmpty,
   mvSourceNotTracked,
   networkError,
@@ -1001,6 +1002,23 @@ describe('domain error — AdapterError', () => {
             destination: 'z.txt',
           });
           expect(result.message).toBe('MV_BAD_SOURCE: bad source, source=a.txt, destination=z.txt');
+        });
+      });
+    });
+
+    describe("Given mvSourceConflicted('c', 'c2')", () => {
+      describe('When checking data and message', () => {
+        it('Then code/source/destination and the faithful message render', () => {
+          // Arrange & Act
+          const result = mvSourceConflicted('c' as FilePath, 'c2' as FilePath);
+
+          // Assert
+          expect(result.data).toEqual({
+            code: 'MV_SOURCE_CONFLICTED',
+            source: 'c',
+            destination: 'c2',
+          });
+          expect(result.message).toBe('MV_SOURCE_CONFLICTED: conflicted, source=c, destination=c2');
         });
       });
     });

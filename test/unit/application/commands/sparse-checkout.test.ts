@@ -9,6 +9,7 @@ import {
   sparseCheckoutSet,
 } from '../../../../src/application/commands/sparse-checkout.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
+import { readRawIndex } from '../../../../src/application/primitives/read-index.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { TsgitError } from '../../../../src/domain/error.js';
 import {
@@ -20,6 +21,7 @@ import {
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type { FilePath, ObjectId } from '../../../../src/domain/objects/object-id.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { recordedStatOf } from '../primitives/fixtures.js';
 import { asBareContext } from './fixtures.js';
 
 const encoder = new TextEncoder();
@@ -43,6 +45,12 @@ const makeEntry = (path: string, id: ObjectId): IndexEntry => ({
   id,
   flags: STAGE0_FLAGS,
   path: path as FilePath,
+});
+
+/** A clean entry: the stat data its seeded work file has recorded. */
+const cleanEntry = async (ctx: Context, path: string, id: ObjectId): Promise<IndexEntry> => ({
+  ...makeEntry(path, id),
+  ...recordedStatOf(await ctx.fs.lstat(`${ctx.layout.workDir}/${path}`)),
 });
 
 /** Seed `.git/index` with a SHA-1 trailer so `readIndex` accepts it. */
@@ -121,15 +129,25 @@ const seedRepoWithTree = async (): Promise<Context> => {
   const srcId = await writeBlob(ctx, 'aaa');
   const appId = await writeBlob(ctx, 'bbb');
   const docId = await writeBlob(ctx, 'ccc');
-  await seedIndex(ctx, [
-    makeEntry('src/app/main.ts', appId),
-    makeEntry('src/util.ts', srcId),
-    makeEntry('docs/guide.md', docId),
-  ]);
   await seedWorkFile(ctx, 'src/app/main.ts', 'bbb');
   await seedWorkFile(ctx, 'src/util.ts', 'aaa');
   await seedWorkFile(ctx, 'docs/guide.md', 'ccc');
+  await seedIndex(ctx, [
+    await cleanEntry(ctx, 'src/app/main.ts', appId),
+    await cleanEntry(ctx, 'src/util.ts', srcId),
+    await cleanEntry(ctx, 'docs/guide.md', docId),
+  ]);
   return ctx;
+};
+
+/** Set the skip-worktree bit on `path` by hand, as `git update-index --skip-worktree` does. */
+const flagByHand = async (ctx: Context, path: string): Promise<ReadonlyArray<IndexEntry>> => {
+  const { entries } = await readRawIndex(ctx);
+  const flagged = entries.map((entry) =>
+    entry.path === path ? { ...entry, flags: { ...entry.flags, skipWorktree: true } } : entry,
+  );
+  await seedIndex(ctx, flagged);
+  return flagged;
 };
 
 /** Run a thunk, return the `TsgitError` it threw. Fails the test if none. */
@@ -198,16 +216,17 @@ describe('sparseCheckout command', () => {
 
     describe('Given a pending merge', () => {
       describe('When sparseCheckout list', () => {
-        it('Then throws OPERATION_IN_PROGRESS', async () => {
+        it('Then it lists', async () => {
           // Arrange
           const ctx = await seedRepoWithTree();
+          await sparseCheckoutSet(ctx, { patterns: ['src/app', 'docs'], cone: true });
           await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`, `${'a'.repeat(40)}\n`);
 
           // Act
-          const err = await expectError(() => sparseCheckoutList(ctx));
+          const result = await sparseCheckoutList(ctx);
 
           // Assert
-          expect(err.data).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'merge' });
+          expect(result).toEqual({ cone: true, patterns: ['docs', 'src/app'] });
         });
       });
     });
@@ -772,23 +791,23 @@ describe('sparseCheckout command', () => {
 
     describe('Given a cone repo with a re-created excluded file', () => {
       describe('When reapply', () => {
-        it('Then the on-disk patterns are re-enforced', async () => {
+        it('Then the file whose stat data drifted is left in place and listed in retained', async () => {
           // Arrange — set the cone, then a user re-creates an excluded file.
           const ctx = await seedRepoWithTree();
           await sparseCheckoutSet(ctx, { patterns: ['src/app'], cone: true });
-          await seedWorkFile(ctx, 'docs/guide.md', 'ccc');
+          await seedWorkFile(ctx, 'docs/guide.md', 'cccc');
 
           // Act
           const result = await sparseCheckoutReapply(ctx);
 
-          // Assert — the stray excluded file is removed again; cone flag preserved.
+          // Assert — the recorded stat data no longer match the re-created file; cone flag preserved.
           expect(result).toEqual({
             cone: true,
             materialized: 0,
-            removed: 1,
-            retained: [],
+            removed: 0,
+            retained: ['docs/guide.md'],
           });
-          expect(await fileExists(ctx, 'docs/guide.md')).toBe(false);
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(true);
         });
       });
     });
@@ -970,6 +989,238 @@ describe('sparseCheckout command', () => {
     });
   });
 
+  describe('directories outside the cone', () => {
+    const ignoreLogs = (ctx: Context): Promise<void> =>
+      ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/exclude`, '*.log\n');
+
+    describe('Given a full repo and docs/x.log ignored', () => {
+      describe('When set runs in cone mode on src', () => {
+        it('Then docs is removed', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutSet;
+
+          // Act
+          await sut(ctx, { patterns: ['src'], cone: true });
+
+          // Assert
+          expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+      });
+
+      describe('When set runs with cone off on /src/', () => {
+        it('Then docs/x.log stays', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutSet;
+
+          // Act
+          await sut(ctx, { patterns: ['/src/'], cone: false });
+
+          // Assert
+          expect(await fileExists(ctx, 'docs/x.log')).toBe(true);
+        });
+      });
+
+      describe('When disable runs', () => {
+        it('Then docs/x.log stays', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutDisable;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'docs/x.log')).toBe(true);
+        });
+      });
+    });
+
+    describe('Given a cone repo on src/app and docs/x.log ignored', () => {
+      describe('When add runs with src', () => {
+        it('Then docs is removed', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await sparseCheckoutSet(ctx, { patterns: ['src/app'], cone: true });
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutAdd;
+
+          // Act
+          await sut(ctx, { patterns: ['src'] });
+
+          // Assert
+          expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+      });
+    });
+
+    describe('Given a cone repo on src and docs/x.log ignored', () => {
+      describe('When reapply runs', () => {
+        it('Then docs is removed', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, true);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, CONE_SRC_FILE);
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+      });
+    });
+
+    describe('Given a cone config and a pattern file that is not cone-shaped', () => {
+      describe('When reapply runs', () => {
+        it('Then docs/x.log stays', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, true);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, '/src/\n!/src/b\n');
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'docs/x.log')).toBe(true);
+        });
+      });
+    });
+
+    describe('Given sparse on in cone mode and no pattern file', () => {
+      describe('When reapply runs', () => {
+        it('Then every directory is outside the cone and docs is removed', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, true);
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+      });
+    });
+
+    describe('Given a cone set on src and an untracked docs/u', () => {
+      describe('When set runs', () => {
+        it('Then the result names docs as kept', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await seedWorkFile(ctx, 'docs/u', 'u');
+          const sut = sparseCheckoutSet;
+
+          // Act
+          const result = await sut(ctx, { patterns: ['src'], cone: true });
+
+          // Assert
+          expect(result).toEqual({
+            cone: true,
+            materialized: 0,
+            removed: 1,
+            retained: [],
+            untrackedDirectories: ['docs'],
+          });
+        });
+      });
+    });
+
+    describe('Given a cone set with nothing kept', () => {
+      describe('When set runs', () => {
+        it('Then the result has no untrackedDirectories key', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          const sut = sparseCheckoutSet;
+
+          // Act
+          const result = await sut(ctx, { patterns: ['src'], cone: true });
+
+          // Assert
+          expect(Object.keys(result)).not.toContain('untrackedDirectories');
+        });
+      });
+    });
+  });
+
+  describe('the index read under the start config', () => {
+    describe('Given sparse checkout off and a present clean file flagged by hand outside the new patterns', () => {
+      describe('When set runs non-cone', () => {
+        it('Then the file stays, nothing is retained and the stored entry keeps the bit', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          const flagged = await flagByHand(ctx, 'docs/guide.md');
+          const sut = sparseCheckoutSet;
+
+          // Act
+          const result = await sut(ctx, { patterns: ['/src/'], cone: false });
+
+          // Assert
+          expect(result.retained).toEqual([]);
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(true);
+          const stored = (await readRawIndex(ctx)).entries.find((e) => e.path === 'docs/guide.md');
+          expect(stored).toEqual(flagged.find((e) => e.path === 'docs/guide.md'));
+        });
+      });
+    });
+
+    describe('Given sparse checkout already on, non-cone, and the same flagged clean file', () => {
+      describe('When set runs non-cone', () => {
+        it('Then the read clears the bit and the clean file is removed', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, false);
+          await flagByHand(ctx, 'docs/guide.md');
+          const sut = sparseCheckoutSet;
+
+          // Act
+          const result = await sut(ctx, { patterns: ['/src/'], cone: false });
+
+          // Assert
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(false);
+          expect(result.retained).toEqual([]);
+        });
+      });
+    });
+
+    describe('Given sparse checkout off and a modified file flagged by hand, alone in its directory', () => {
+      describe('When set runs in cone mode', () => {
+        it('Then the directory is removed with the file, as git does', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await flagByHand(ctx, 'docs/guide.md');
+          await seedWorkFile(ctx, 'docs/guide.md', 'edited');
+          const sut = sparseCheckoutSet;
+
+          // Act
+          const result = await sut(ctx, { patterns: ['src'] });
+
+          // Assert
+          expect(result.retained).toEqual([]);
+          expect(result.untrackedDirectories).toBeUndefined();
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(false);
+          expect(await ctx.fs.exists(`${ctx.layout.workDir}/docs`)).toBe(false);
+        });
+      });
+    });
+  });
+
   describe('worktree layer and mode rules', () => {
     describe('Given sparse keys held only in the worktree layer', () => {
       describe('When list', () => {
@@ -1095,6 +1346,51 @@ describe('sparseCheckout command', () => {
           // Assert
           expect(await readSparseFile(ctx)).toBe('/src/\n/x/\n/docs/\n');
         });
+      });
+    });
+  });
+
+  describe('unmerged paths', () => {
+    const seedUnmerged = async (): Promise<Context> => {
+      const ctx = await seedRepoWithTree();
+      const entries: IndexEntry[] = [];
+      for (const stage of [1, 2, 3] as const) {
+        const id = await writeBlob(ctx, `conflict-${stage}`);
+        entries.push({ ...makeEntry('c', id), flags: { ...STAGE0_FLAGS, stage } });
+      }
+      await seedIndex(ctx, entries);
+      return ctx;
+    };
+
+    describe.each([
+      { title: 'set', run: (ctx: Context) => sparseCheckoutSet(ctx, { patterns: ['docs'] }) },
+      { title: 'disable', run: (ctx: Context) => sparseCheckoutDisable(ctx) },
+    ])('Given an unmerged path, When $title', ({ run }) => {
+      it('Then unmerged names it', async () => {
+        // Arrange
+        const ctx = await seedUnmerged();
+
+        // Act
+        const result = await run(ctx);
+
+        // Assert
+        expect(result.unmerged).toEqual(['c']);
+      });
+    });
+
+    describe.each([
+      { title: 'set', run: (ctx: Context) => sparseCheckoutSet(ctx, { patterns: ['docs'] }) },
+      { title: 'disable', run: (ctx: Context) => sparseCheckoutDisable(ctx) },
+    ])('Given no unmerged path, When $title', ({ run }) => {
+      it('Then the result has no unmerged key', async () => {
+        // Arrange
+        const ctx = await seedRepoWithTree();
+
+        // Act
+        const result = await run(ctx);
+
+        // Assert
+        expect('unmerged' in result).toBe(false);
       });
     });
   });

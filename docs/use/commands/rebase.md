@@ -304,6 +304,7 @@ A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never ru
   follows. A last `squash` whose hook empties the message throws
   `EMPTY_COMMIT_MESSAGE`; a pick, a `merge -C` or another meld commits an empty
   message. A failing `post-commit` is ignored.
+- **`SQUASH_MSG` at a squash-group stop.** When the stopping member is the **last** line of a group that holds a `squash`, the stop writes git's `SQUASH_MSG` draft, the combined message beginning `# This is a combination of <n> commits.`. It is written at each stop of that member: a conflict, a refusing `prepare-commit-msg` hook and an empty meld. A member followed by another `squash` or `fixup` leaves none. `continue` removes it.
 - **A staged change from `pre-merge-commit`.** The octopus is committed with the
   tree from before the hook; the change stays staged, and the next pick or real
   two-parent merge refuses with `WORKING_TREE_DIRTY` and is rescheduled. A next
@@ -354,8 +355,7 @@ A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never ru
   git's own index-entry name rules. Every path the conflict write is about to
   touch is checked in one pass before any of them is written, so a hostile
   path anywhere in the batch refuses the whole write, atomically.
-- `OPERATION_IN_PROGRESS` — another operation (merge / cherry-pick / revert /
-  rebase) is already pending. A rebase is detected by its state directory, not
+- `OPERATION_IN_PROGRESS` — a rebase is already in progress, or an `am` is. A leftover `MERGE_HEAD`, `CHERRY_PICK_HEAD` or `REVERT_HEAD` no longer refuses `run`, as in git; with unmerged entries it throws `WORKING_TREE_DIRTY`. A rebase is detected by its state directory, not
   by `REBASE_HEAD`; `run` reports `rebase` first when that directory exists,
   and `am` while `rebase-apply/applying` exists.
 - `NO_INITIAL_COMMIT` — `run` on an unborn branch.

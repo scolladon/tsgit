@@ -11,11 +11,13 @@
 import { invalidOption } from '../../domain/commands/error.js';
 import { stripTrailingSpaces } from '../../domain/ignore/parse-gitignore.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
+import { coneDirectoryMatcher } from '../../domain/sparse/cone.js';
 import {
   buildConeSpec,
   buildSparseMatcher,
   parseSparseCheckout,
   type SparseMatcher,
+  type SparseMatchOptions,
   type SparseSpec,
   serializeCone,
 } from '../../domain/sparse/index.js';
@@ -27,7 +29,7 @@ import {
   readSparseMatchOptions,
   readSparsePatternText,
 } from '../primitives/read-sparse-checkout.js';
-import { readSparseConfig } from '../primitives/read-sparse-config.js';
+import { readSparseConfig, type SparseConfig } from '../primitives/read-sparse-config.js';
 import { updateScopedConfigEntries } from '../primitives/update-config.js';
 import { writeSparsePatternText } from '../primitives/write-sparse-checkout.js';
 import {
@@ -35,11 +37,7 @@ import {
   type ApplySparseCheckoutResult,
   applySparseCheckout,
 } from './internal/apply-sparse-checkout.js';
-import {
-  assertNoPendingOperation,
-  assertOperationalRepository,
-  requireWorkTree,
-} from './internal/repo-state.js';
+import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
 
 export interface SparseCheckoutListResult {
   readonly cone: boolean;
@@ -51,6 +49,10 @@ export interface SparseCheckoutAppliedResult {
   readonly materialized: number;
   readonly removed: number;
   readonly retained: ReadonlyArray<FilePath>;
+  /** The unmerged paths left despite the patterns; absent when none. */
+  readonly unmerged?: ReadonlyArray<FilePath>;
+  /** Directories outside the cone a cone verb kept because they hold untracked content, in git's raw-byte order of `<dir>/` (`a-b` before `a`); present only when non-empty. */
+  readonly untrackedDirectories?: ReadonlyArray<FilePath>;
 }
 
 export interface SparseCheckoutSetInput {
@@ -83,7 +85,6 @@ const assertSparseReady = async (ctx: Context): Promise<void> => {
   await assertOperationalRepository(ctx);
   await assertRepoSettingsValid(ctx);
   requireWorkTree(ctx, 'sparse-checkout');
-  await assertNoPendingOperation(ctx);
 };
 
 const COMMENT_MARK = '#';
@@ -127,9 +128,18 @@ const applyOpts = (
   force: boolean | undefined,
 ): ApplySparseCheckoutOpts => (force === undefined ? { matcher } : { matcher, force });
 
+/** A cone verb hands the engine the cone's directory test, so it can clean what the cone leaves. */
+const coneOpts = (
+  spec: SparseSpec,
+  options: SparseMatchOptions,
+): Pick<ApplySparseCheckoutOpts, 'inConeDirectory'> =>
+  spec.mode === 'cone' ? { inConeDirectory: coneDirectoryMatcher(spec, options) } : {};
+
 interface PersistOptions {
   readonly force: boolean | undefined;
   readonly recordMode: boolean;
+  /** The sparse config read before the mode was recorded: the apply reads the index under it, as git does. */
+  readonly startConfig: SparseConfig;
 }
 
 const DISABLE_ENTRIES = [
@@ -150,7 +160,8 @@ const recordSparseMode = async (ctx: Context, cone: boolean): Promise<void> => {
 /**
  * When asked, record the mode first — git's `set` writes its config before it
  * touches the work tree, so a refused update leaves the config written — then
- * apply `spec` and persist the pattern file.
+ * apply `spec` and persist the pattern file. The apply reads the index under
+ * the config read before the mode was recorded.
  */
 const applyAndPersist = async (
   ctx: Context,
@@ -161,10 +172,12 @@ const applyAndPersist = async (
   if (options.recordMode) {
     await recordSparseMode(ctx, spec.mode === 'cone');
   }
-  const applied = await applySparseCheckout(
-    ctx,
-    applyOpts(buildSparseMatcher(spec, await readSparseMatchOptions(ctx)), options.force),
-  );
+  const matchOptions = await readSparseMatchOptions(ctx);
+  const applied = await applySparseCheckout(ctx, {
+    ...applyOpts(buildSparseMatcher(spec, matchOptions), options.force),
+    ...coneOpts(spec, matchOptions),
+    startConfig: options.startConfig,
+  });
   await writeSparsePatternText(ctx, text);
   return toApplied(spec.mode === 'cone', applied);
 };
@@ -181,7 +194,11 @@ export const sparseCheckoutSet = async (
   const useCone = input.cone ?? (sparse.enabled ? sparse.cone : true);
   const { spec, text } = buildSpecAndText(useCone, input.patterns);
   const recordMode = input.cone !== undefined || !sparse.enabled;
-  return applyAndPersist(ctx, spec, text, { force: input.force, recordMode });
+  return applyAndPersist(ctx, spec, text, {
+    force: input.force,
+    recordMode,
+    startConfig: sparse,
+  });
 };
 
 export const sparseCheckoutAdd = async (
@@ -198,7 +215,11 @@ export const sparseCheckoutAdd = async (
   }
   const existing = (await readSparsePatternText(ctx)) ?? '';
   const { spec, text } = combineSpecAndText(sparse.cone, existing, input.patterns);
-  return applyAndPersist(ctx, spec, text, { force: input.force, recordMode: false });
+  return applyAndPersist(ctx, spec, text, {
+    force: input.force,
+    recordMode: false,
+    startConfig: sparse,
+  });
 };
 
 export const sparseCheckoutReapply = async (
@@ -211,7 +232,12 @@ export const sparseCheckoutReapply = async (
     throw invalidOption('action', 'reapply requires sparse checkout to be enabled');
   }
   const sparse = await readSparseConfig(ctx);
-  const applied = await applySparseCheckout(ctx, applyOpts(matcher, input?.force));
+  // Stryker disable next-line StringLiteral: equivalent — an absent file and the seeded text both parse as a degraded non-cone spec, so the cone options are empty either way
+  const { spec } = parseSparseCheckout((await readSparsePatternText(ctx)) ?? '', sparse.cone);
+  const applied = await applySparseCheckout(ctx, {
+    ...applyOpts(matcher, input?.force),
+    ...coneOpts(spec, await readSparseMatchOptions(ctx)),
+  });
   return toApplied(sparse.cone, applied);
 };
 
@@ -273,4 +299,8 @@ const toApplied = (
   materialized: applied.materialized,
   removed: applied.removed,
   retained: applied.retained,
+  ...(applied.unmerged === undefined ? {} : { unmerged: applied.unmerged }),
+  ...(applied.untrackedDirectories === undefined
+    ? {}
+    : { untrackedDirectories: applied.untrackedDirectories }),
 });

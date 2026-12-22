@@ -8,7 +8,6 @@ import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
 import { mv } from '../../../../src/application/commands/mv.js';
-import { pull } from '../../../../src/application/commands/pull.js';
 import { rebaseRun } from '../../../../src/application/commands/rebase.js';
 import { revertRun } from '../../../../src/application/commands/revert.js';
 import { sparseCheckoutSet } from '../../../../src/application/commands/sparse-checkout.js';
@@ -61,10 +60,6 @@ const CONSUMERS: ReadonlyArray<{
   readonly name: string;
   readonly run: (ctx: Context) => Promise<unknown>;
 }> = [
-  { name: 'mergeRun', run: (ctx) => mergeRun(ctx, { rev: 'main' }) },
-  { name: 'pull', run: (ctx) => pull(ctx) },
-  { name: 'mv', run: (ctx) => mv(ctx, ['t1.txt'], 'moved.txt') },
-  { name: 'sparseCheckoutSet', run: (ctx) => sparseCheckoutSet(ctx, { patterns: ['t1.txt'] }) },
   { name: 'cherryPickRun', run: (ctx) => cherryPickRun(ctx, { commits: ['main'] }) },
   { name: 'revertRun', run: (ctx) => revertRun(ctx, { commits: ['HEAD'] }) },
   { name: 'rebaseRun', run: (ctx) => rebaseRun(ctx, { upstream: 'main' }) },
@@ -133,6 +128,45 @@ describe('pending rebase marker', () => {
           expect(result).toBe('rebase');
         },
       );
+    });
+  });
+
+  describe('Given a rebase state directory and a merge', () => {
+    describe('When mergeRun runs', () => {
+      it('Then it merges', async () => {
+        // Arrange
+        const { ctx } = await seedDivergent();
+        await plantRebaseDirectory(ctx);
+        const sut = mergeRun;
+
+        // Act
+        const result = await refusalOf(() => sut(ctx, { rev: 'main' }));
+
+        // Assert
+        expect(result).toBe('resolved');
+      });
+    });
+  });
+
+  describe('Given a rebase state directory and no refusing marker', () => {
+    describe.each([
+      { name: 'mv', run: (ctx: Context) => mv(ctx, ['t1.txt'], 'moved.txt') },
+      {
+        name: 'sparseCheckoutSet',
+        run: (ctx: Context) => sparseCheckoutSet(ctx, { patterns: ['t1.txt'] }),
+      },
+    ])('When $name runs', ({ run }) => {
+      it('Then it runs', async () => {
+        // Arrange
+        const { ctx } = await seedDivergent();
+        await plantRebaseDirectory(ctx);
+
+        // Act
+        const result = await refusalOf(() => run(ctx));
+
+        // Assert
+        expect(result).toBe('resolved');
+      });
     });
   });
 

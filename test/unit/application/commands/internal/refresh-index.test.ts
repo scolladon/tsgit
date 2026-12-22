@@ -4,8 +4,11 @@ import { add } from '../../../../../src/application/commands/add.js';
 import { commit } from '../../../../../src/application/commands/commit.js';
 import { init } from '../../../../../src/application/commands/init.js';
 import {
+  commitIfRefreshed,
   refreshAndWriteIndex,
   refreshedIndex,
+  refreshIndexIfChanged,
+  updateIndexIfAble,
 } from '../../../../../src/application/commands/internal/refresh-index.js';
 import { acquireIndexLock } from '../../../../../src/application/primitives/internal/index-lock.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
@@ -175,6 +178,247 @@ describe('Given a tracked file whose stat stays stale in the refreshed index', (
       // Assert
       expect(entryFIn(result.currentIndex)).toEqual(entryFIn(read));
       expect(result.refreshed).toEqual([]);
+    });
+  });
+});
+
+const indexMtimeMs = async (ctx: Context): Promise<number> =>
+  (await ctx.fs.lstat(`${ctx.layout.gitDir}/index`)).mtimeMs;
+
+const lockExists = (ctx: Context): Promise<boolean> =>
+  ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`);
+
+describe('Given f rewritten with the same bytes later', () => {
+  describe('When the index is written if able with the lock and the refreshed entries', () => {
+    it('Then f carries its new mtime and the lock is gone', async () => {
+      // Arrange
+      const ctx = await committedRepo();
+      const before = await entryF(ctx);
+      await touchF(ctx);
+      const index = await readIndex(ctx);
+      const { refreshed, verified } = await refreshedIndex(ctx, index);
+      const lock = await acquireIndexLock(ctx);
+
+      // Act
+      const sut = updateIndexIfAble;
+      await sut(lock, index, refreshed, verified);
+
+      // Assert
+      expect((await entryF(ctx)).mtimeSeconds).toBeGreaterThan(before.mtimeSeconds);
+      expect(await lockExists(ctx)).toBe(false);
+    });
+  });
+});
+
+describe('Given f rewritten with the same bytes later and no racy entry', () => {
+  describe('When the index is written if able with the lock and the refreshed entries', () => {
+    it('Then f carries its new mtime', async () => {
+      // Arrange — an index written after f leaves no entry racy
+      const ctx = await committedRepo();
+      vi.setSystemTime(T0 + 5_000);
+      await flagF(ctx, {});
+      const before = await entryF(ctx);
+      await touchF(ctx);
+      const index = await readIndex(ctx);
+      const { refreshed, verified } = await refreshedIndex(ctx, index);
+      const lock = await acquireIndexLock(ctx);
+
+      // Act
+      const sut = updateIndexIfAble;
+      await sut(lock, index, refreshed, verified);
+
+      // Assert
+      expect((await entryF(ctx)).mtimeSeconds).toBeGreaterThan(before.mtimeSeconds);
+    });
+  });
+});
+
+describe('Given an entry racy against the index mtime and nothing refreshed', () => {
+  describe('When the index is written if able', () => {
+    it('Then the index file is rewritten', async () => {
+      // Arrange
+      vi.useFakeTimers(CLOCK);
+      vi.setSystemTime(T0);
+      const ctx = createMemoryContext();
+      await init(ctx);
+      await write(ctx, 'f', 'v1\n');
+      await add(ctx, ['f']);
+      const index = await readIndex(ctx);
+      const { verified } = await refreshedIndex(ctx, index);
+      const lock = await acquireIndexLock(ctx);
+      vi.setSystemTime(T0 + 3_000);
+
+      // Act
+      const sut = updateIndexIfAble;
+      await sut(lock, index, [], verified);
+
+      // Assert
+      expect(await indexMtimeMs(ctx)).toBe(T0 + 3_000);
+      expect(await lockExists(ctx)).toBe(false);
+    });
+  });
+});
+
+describe('Given nothing drifted and no racy entry', () => {
+  describe('When the index is written if able', () => {
+    it('Then the index file keeps its mtime and the lock is gone', async () => {
+      // Arrange
+      const ctx = await committedRepo();
+      vi.setSystemTime(T0 + 5_000);
+      await flagF(ctx, {});
+      const before = await indexMtimeMs(ctx);
+      const index = await readIndex(ctx);
+      const { verified } = await refreshedIndex(ctx, index);
+      const lock = await acquireIndexLock(ctx);
+      vi.setSystemTime(T0 + 9_000);
+
+      // Act
+      const sut = updateIndexIfAble;
+      await sut(lock, index, [], verified);
+
+      // Assert
+      expect(await indexMtimeMs(ctx)).toBe(before);
+      expect(await lockExists(ctx)).toBe(false);
+    });
+  });
+});
+
+describe('Given no lock and a refreshed entry', () => {
+  describe('When the index is written if able', () => {
+    it('Then the index is unchanged', async () => {
+      // Arrange
+      const ctx = await committedRepo();
+      await touchF(ctx);
+      const before = await entryF(ctx);
+      const mtimeBefore = await indexMtimeMs(ctx);
+      const index = await readIndex(ctx);
+      const { refreshed, verified } = await refreshedIndex(ctx, index);
+
+      // Act
+      const sut = updateIndexIfAble;
+      await sut(undefined, index, refreshed, verified);
+
+      // Assert
+      expect(refreshed).not.toHaveLength(0);
+      expect(await entryF(ctx)).toEqual(before);
+      expect(await indexMtimeMs(ctx)).toBe(mtimeBefore);
+    });
+  });
+});
+
+const INDEX_FILE = (ctx: Context): string => `${ctx.layout.gitDir}/index`;
+
+describe('Given f drifted by a rewrite with the same bytes', () => {
+  describe('When the index is refreshed if changed', () => {
+    it('Then the index on disk carries the new mtime of f', async () => {
+      // Arrange
+      const ctx = await committedRepo();
+      const before = await entryF(ctx);
+      await touchF(ctx);
+
+      // Act
+      const sut = refreshIndexIfChanged;
+      await sut(ctx);
+
+      // Assert
+      expect((await entryF(ctx)).mtimeSeconds).toBeGreaterThan(before.mtimeSeconds);
+      expect(await lockExists(ctx)).toBe(false);
+    });
+  });
+});
+
+describe('Given nothing drifted but an entry racy against the index mtime', () => {
+  describe('When the index is refreshed if changed', () => {
+    it('Then the index file is not rewritten', async () => {
+      // Arrange
+      vi.useFakeTimers(CLOCK);
+      vi.setSystemTime(T0);
+      const ctx = createMemoryContext();
+      await init(ctx);
+      await write(ctx, 'f2', 'v1\n');
+      await add(ctx, ['f2']);
+      const bytes = await ctx.fs.read(INDEX_FILE(ctx));
+      const mtime = await indexMtimeMs(ctx);
+      vi.setSystemTime(T0 + 3_000);
+
+      // Act
+      const sut = refreshIndexIfChanged;
+      await sut(ctx);
+
+      // Assert
+      expect(await ctx.fs.read(INDEX_FILE(ctx))).toEqual(bytes);
+      expect(await indexMtimeMs(ctx)).toBe(mtime);
+    });
+  });
+});
+
+describe('Given the index lock held and f drifted', () => {
+  describe('When the index is refreshed if changed', () => {
+    it('Then it resolves, the index bytes are unchanged and the lock still exists', async () => {
+      // Arrange
+      const ctx = await committedRepo();
+      await touchF(ctx);
+      const bytes = await ctx.fs.read(INDEX_FILE(ctx));
+      await ctx.fs.writeExclusive(`${ctx.layout.gitDir}/index.lock`, new Uint8Array());
+
+      // Act
+      const sut = refreshIndexIfChanged;
+      await sut(ctx);
+
+      // Assert
+      expect(await ctx.fs.read(INDEX_FILE(ctx))).toEqual(bytes);
+      expect(await lockExists(ctx)).toBe(true);
+    });
+  });
+});
+
+describe('Given an unmerged index and f drifted', () => {
+  describe('When the index is refreshed if changed', () => {
+    it('Then f carries its new stat and x keeps its three stages', async () => {
+      // Arrange
+      const ctx = await committedRepo();
+      const base = await entryF(ctx);
+      const lock = await acquireIndexLock(ctx);
+      const stages = ([1, 2, 3] as const).map(
+        (stage): IndexEntry => ({
+          ...base,
+          path: 'x' as FilePath,
+          flags: { ...base.flags, stage },
+        }),
+      );
+      await lock.commit([...(await readIndex(ctx)).entries, ...stages], 'update');
+      await lock.release();
+      await touchF(ctx);
+
+      // Act
+      const sut = refreshIndexIfChanged;
+      await sut(ctx);
+
+      // Assert
+      const entries = (await readIndex(ctx)).entries;
+      expect((await entryF(ctx)).mtimeSeconds).toBeGreaterThan(base.mtimeSeconds);
+      expect(entries.filter((e) => e.path === 'x').map((e) => e.flags.stage)).toEqual([1, 2, 3]);
+    });
+  });
+});
+
+describe('Given an empty refreshed list', () => {
+  describe('When committed if refreshed with a held lock', () => {
+    it('Then index.lock still exists until the caller releases it', async () => {
+      // Arrange
+      const ctx = await committedRepo();
+      const index = await readIndex(ctx);
+      const { verified } = await refreshedIndex(ctx, index);
+      const lock = await acquireIndexLock(ctx);
+
+      // Act
+      const sut = commitIfRefreshed;
+      await sut(lock, index, { refreshed: [], verified });
+
+      // Assert
+      expect(await lockExists(ctx)).toBe(true);
+      await lock.release();
+      expect(await lockExists(ctx)).toBe(false);
     });
   });
 });

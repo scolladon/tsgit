@@ -44,6 +44,7 @@ import {
   buildUploadPackResponseBody,
 } from '../../../fixtures/transport/builders.js';
 import { buildSyntheticPack } from '../primitives/pack-fixture.js';
+import { seedIndex } from './add-index-fixtures.js';
 import { asBareContext } from './fixtures.js';
 
 const REMOTE_URL = 'https://remote.example/r.git';
@@ -1152,6 +1153,67 @@ describe('pull', () => {
     });
   });
 
+  describe('Given an unmerged entry', () => {
+    const UNMERGED_ROWS = [
+      { path: 'a.txt', text: 'a' },
+      { path: 'c', text: 'base', stage: 1 },
+      { path: 'c', text: 'ours', stage: 2 },
+      { path: 'c', text: 'theirs', stage: 3 },
+    ] as const;
+
+    const refusalOf = async (run: () => Promise<unknown>): Promise<unknown> => {
+      try {
+        await run();
+      } catch (err) {
+        return (err as { data?: unknown }).data;
+      }
+      return 'returned';
+    };
+
+    describe('When pull', () => {
+      it('Then it throws WORKING_TREE_DIRTY naming it before any fetch: no request, no FETCH_HEAD, no remote-tracking ref', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        const a = await commitFile(ctx, 'a.txt', 'a', 'A');
+        await seedIndex(ctx, UNMERGED_ROWS);
+        await seedConfig(ctx, { url: REMOTE_URL, upstream: true });
+        const { transport, requests } = buildPullRemote(
+          [{ name: 'refs/heads/main', id: a }],
+          await emptyPack(ctx),
+        );
+
+        // Act
+        const caught = await refusalOf(() => pull(withTransport(ctx, transport)));
+
+        // Assert
+        expect(caught).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: ['c'], untracked: [] });
+        expect(requests).toHaveLength(0);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/FETCH_HEAD`)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/refs/remotes/origin/main`)).toBe(false);
+      });
+    });
+
+    describe('When pull runs with MERGE_HEAD present', () => {
+      it('Then it throws WORKING_TREE_DIRTY, not OPERATION_IN_PROGRESS', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        const a = await commitFile(ctx, 'a.txt', 'a', 'A');
+        await seedIndex(ctx, UNMERGED_ROWS);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/MERGE_HEAD`, `${a}\n`);
+        await seedConfig(ctx, { url: REMOTE_URL, upstream: true });
+        const { transport } = buildPullRemote([], await emptyPack(ctx));
+
+        // Act
+        const caught = await refusalOf(() => pull(withTransport(ctx, transport)));
+
+        // Assert
+        expect(caught).toEqual({ code: 'WORKING_TREE_DIRTY', localChanges: ['c'], untracked: [] });
+      });
+    });
+  });
+
   describe('Given the remote does not advertise the requested branch', () => {
     describe('When pull', () => {
       it('Then the fetch refuses the missing remote ref', async () => {
@@ -2240,6 +2302,33 @@ describe('pull', () => {
 
           // Assert
           expect(result).toEqual(expected);
+          expect(await ctx.fs.exists(`${ctx.layout.gitDir}/FETCH_HEAD`)).toBe(true);
+        });
+      });
+    });
+
+    describe('Given CHERRY_PICK_HEAD', () => {
+      describe('When pull merges', () => {
+        it('Then it fetches, then throws OPERATION_IN_PROGRESS for cherry-pick and FETCH_HEAD is written', async () => {
+          // Arrange
+          const { ctx, b } = await divergedRepo();
+          await updateConfigEntries(ctx, remoteEntries(ORIGIN_FETCH));
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`, `${b}\n`);
+          const { transport } = buildPullRemote(
+            [{ name: 'refs/heads/side', id: b }],
+            await emptyPack(ctx),
+          );
+          const sut = refusal;
+
+          // Act
+          const result = await sut(withTransport(ctx, transport), {
+            rebase: false,
+            ref: 'side',
+            author,
+          });
+
+          // Assert
+          expect(result).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'cherry-pick' });
           expect(await ctx.fs.exists(`${ctx.layout.gitDir}/FETCH_HEAD`)).toBe(true);
         });
       });
