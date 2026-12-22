@@ -52,6 +52,7 @@ import {
   type PeerPair,
   runGit,
   runGitEnv,
+  runGitEnvWithoutGlobalConfig,
   topReflogSubject,
   tryRunGit,
   tryRunGitWithExit,
@@ -1383,7 +1384,7 @@ describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, 
 describe.skipIf(!GIT_AVAILABLE)('cherry-pick and revert abbreviate before the first pick', () => {
   const ROW_TIMEOUT = 60_000;
   const ENV = {
-    ...runGitEnv(),
+    ...runGitEnvWithoutGlobalConfig(),
     GIT_AUTHOR_DATE: FIXED_DATE,
     GIT_COMMITTER_DATE: FIXED_DATE,
     GIT_EDITOR: 'true',
@@ -2248,6 +2249,104 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick and revert abbreviate before the fi
             expect(peer.exitCode).toBe(128);
             expect(ours).toBeInstanceOf(TsgitError);
             expect(sequenceStateOf(pair.ours)).toEqual(sequenceStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  const withoutIdentity = (dir: string): void => {
+    git(dir, 'config', '--unset', 'user.name');
+    git(dir, 'config', '--unset', 'user.email');
+    git(dir, 'config', 'user.useConfigOnly', 'true');
+  };
+  const withoutParent = (dir: string): void => {
+    const parent = git(dir, 'rev-parse', 'own~1').trim();
+    rmSync(path.join(dir, '.git/objects', parent.slice(0, 2), parent.slice(2)));
+  };
+  const withHeldBranch = (dir: string): void =>
+    writeFileSync(path.join(dir, '.git/refs/heads/main.lock'), '');
+
+  describe.each([
+    { command: 'cherry-pick', cause: 'no identity', break: withoutIdentity, safety: 'main' },
+    { command: 'cherry-pick', cause: 'a missing parent', break: withoutParent, safety: 'main' },
+    {
+      command: 'cherry-pick',
+      cause: 'a held branch',
+      break: withHeldBranch,
+      safety: 'user commit',
+    },
+    { command: 'revert', cause: 'no identity', break: withoutIdentity, safety: 'all' },
+    { command: 'revert', cause: 'a held branch', break: withHeldBranch, safety: 'user commit' },
+  ] as const)(
+    'Given a $command stopped on a merge, a commit made by hand, and $cause',
+    ({ command, break: breakIt, safety }) => {
+      describe.each(['--continue', 'a lone run'] as const)(
+        'When %s fails on a clean commit',
+        (how) => {
+          it(
+            'Then both leave the same abort-safety',
+            async () => {
+              // Arrange
+              seedWithMerges(command);
+              inBoth((dir) => git(dir, 'tag', 'own', command === 'revert' ? 'HEAD~1' : 'last'));
+              await runInBoth(command, ['m1', 'own']);
+              inBoth(commitByHand);
+              inBoth(breakIt);
+              const sut = {
+                '--continue': () => stepInBoth(command, 'continue'),
+                'a lone run': () => runInBoth(command, ['own']),
+              };
+
+              // Act
+              await sut[how]();
+
+              // Assert
+              expect(subjectIn(pair.peer, 'sequencer/abort-safety')?.trim()).toBe(safety);
+              expect(subjectIn(pair.ours, 'sequencer/abort-safety')?.trim()).toBe(safety);
+              expect(git(pair.ours, 'log', '-1', '--format=%s')).toBe('user commit\n');
+            },
+            ROW_TIMEOUT,
+          );
+        },
+      );
+    },
+  );
+
+  describe.each([
+    { command: 'cherry-pick', steps: ['abort'] },
+    { command: 'revert', steps: ['skip', 'abort'] },
+  ] as const)(
+    'Given a stopped $command, a commit made by hand, and a --continue that failed for want of an identity',
+    ({ command, steps }) => {
+      describe.each(steps)('When both tools run --%s', (step) => {
+        it(
+          'Then both keep the commit and the staged work',
+          async () => {
+            // Arrange
+            seedWithMerges(command);
+            inBoth((dir) => git(dir, 'tag', 'own', command === 'revert' ? 'HEAD~1' : 'last'));
+            await runInBoth(command, ['m1', 'own']);
+            inBoth(commitByHand);
+            inBoth(withoutIdentity);
+            await stepInBoth(command, 'continue');
+            inBoth((dir) => {
+              git(dir, 'config', 'user.name', 'Ada');
+              git(dir, 'config', 'user.email', 'ada@example.com');
+            });
+            inBoth(stageWork);
+            const sut = stepInBoth;
+
+            // Act
+            await sut(command, step);
+
+            // Assert
+            const kept = sequenceStateOf(pair.ours);
+            expect(kept.log.startsWith('user commit\n')).toBe(true);
+            expect(kept.status).toContain('A  staged\n');
+            expect(kept.safety).toEqual(sequenceStateOf(pair.peer).safety);
+            expect(kept.todo).toEqual(sequenceStateOf(pair.peer).todo);
           },
           ROW_TIMEOUT,
         );

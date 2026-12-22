@@ -12,7 +12,7 @@ import {
   operationInProgress,
   workingTreeDirty,
 } from '../../../domain/commands/error.js';
-import { type TsgitError, unsupportedOperation } from '../../../domain/error.js';
+import { TsgitError, type TsgitErrorData, unsupportedOperation } from '../../../domain/error.js';
 import type { GitIndex } from '../../../domain/git-index/index.js';
 import { viewOfEscaped } from '../../../domain/git-index/index-path-key.js';
 import type { ConflictType, MergeConflict, MergeLabels } from '../../../domain/merge/index.js';
@@ -385,16 +385,16 @@ const keepRefusedNoCommit = async (
   command: ReplayCommand,
   { todo, resume, refused }: NoCommitRefusal,
 ): Promise<void> => {
-  const { at, last, index, hasStarted } = refused;
+  const { at, last, index, isMoving } = refused;
   if (last !== undefined) {
     await lock.commit(index.entries, 'replace');
     await command.writeNoCommitMarkers(ctx, last, undefined, resume.opts);
   }
   const { seq, currentHead } = resume;
-  const safeHead = hasStarted ? currentHead : headBeforeRefusal(seq, at, currentHead);
+  const safeHead = isMoving ? currentHead : headBeforeRefusal(seq, at, currentHead);
   const stop = { seq, remaining: todo.slice(at), currentHead: safeHead };
   await stopSequence(ctx, command, stop, resume.opts);
-  if (hasStarted) await advanceAbortSafety(ctx, seq, currentHead);
+  if (isMoving) await advanceAbortSafety(ctx, seq, currentHead);
 };
 
 /** A write that fails too does not hide the refusal: the refusal is thrown, the write's its `cause`. */
@@ -452,8 +452,8 @@ type AccumulatedReplays =
       readonly kind: 'refused';
       readonly at: number;
       readonly failure: unknown;
-      /** Whether the replay began: git refuses a merge commit before it does. */
-      readonly hasStarted: boolean;
+      /** Whether git moves abort-safety to HEAD for this failure: never for a refused merge commit. */
+      readonly isMoving: boolean;
       readonly index: GitIndex;
       readonly last: Replayed | undefined;
     }
@@ -461,11 +461,27 @@ type AccumulatedReplays =
 
 type ReplayStep =
   | { readonly kind: 'merged'; readonly replayed: Replayed; readonly merge: ReplayMerge }
-  | { readonly kind: 'refused'; readonly failure: unknown; readonly hasStarted: boolean };
+  | { readonly kind: 'refused'; readonly failure: unknown; readonly isMoving: boolean };
 
-const refusedStep =
-  (hasStarted: boolean) =>
-  (failure: unknown): ReplayStep => ({ kind: 'refused', failure, hasStarted });
+/**
+ * The failures git's `do_pick_commit` returns from, moving abort-safety to HEAD on its way out.
+ * Any other one ends the process before that: the file keeps the HEAD of the stop, so that an
+ * abort still sees the commits made since.
+ */
+const RETURNED_FAILURES: ReadonlySet<TsgitErrorData['code']> = new Set([
+  'WORKING_TREE_DIRTY',
+  'RESOURCE_LOCKED',
+  'REF_LOCKED',
+  'OBJECT_NOT_FOUND',
+] as const);
+
+/** git reads the replayed commit's parent before it starts: a missing one is no failure of the replay. */
+const movesAbortSafety = (failure: unknown, { parents }: CommitData): boolean => {
+  if (!(failure instanceof TsgitError)) return false;
+  const { data } = failure;
+  if (data.code === 'OBJECT_NOT_FOUND' && data.id === parents[0]) return false;
+  return RETURNED_FAILURES.has(data.code);
+};
 
 /** One replay of a no-commit pass; a failure comes back as data, for the pass to keep what precedes it. */
 const replayStep = (
@@ -479,9 +495,13 @@ const replayStep = (
     (replayed) =>
       replayOntoIndex(ctx, lock, command, replayed, currentIndex).then(
         (merge): ReplayStep => ({ kind: 'merged', replayed, merge }),
-        refusedStep(true),
+        (failure: unknown): ReplayStep => ({
+          kind: 'refused',
+          failure,
+          isMoving: movesAbortSafety(failure, replayed.cData),
+        }),
       ),
-    refusedStep(false),
+    (failure: unknown): ReplayStep => ({ kind: 'refused', failure, isMoving: false }),
   );
 
 const noCommitConflict = (
@@ -648,7 +668,7 @@ export const stopThenRethrow = async (
   ctx: Context,
   command: ReplayCommand,
   failure: unknown,
-  stop: Pick<StopContext, 'seq' | 'remaining' | 'currentHead'>,
+  stop: SequenceStop,
   opts: SequencerOpts,
 ): Promise<never> => {
   await stopSequence(ctx, command, stop, opts).catch((writeFailure: unknown) => {
@@ -672,15 +692,23 @@ const touchBesideFailure = (
     throw withCause(failure, writeFailure);
   });
 
-/** A pick that fails once it started: abort-safety moves, then the sequence stops as `stopThenRethrow`. */
+/**
+ * A pick that fails once it started stops the sequence as `stopThenRethrow`, abort-safety moving to
+ * HEAD only for the failures git moves it for.
+ */
 export const refusePickThenRethrow = async (
   ctx: Context,
   command: ReplayCommand,
   failure: unknown,
-  stop: Pick<StopContext, 'seq' | 'remaining' | 'currentHead'>,
+  stop: Pick<StopContext, 'seq' | 'cData' | 'remaining' | 'currentHead'> & { readonly at: number },
   opts: SequencerOpts,
 ): Promise<never> => {
-  await touchBesideFailure(ctx, failure, stop.seq, stop.currentHead);
+  const { seq, cData, remaining, at, currentHead } = stop;
+  if (!movesAbortSafety(failure, cData)) {
+    const safeHead = headBeforeRefusal(seq, at, currentHead);
+    return stopThenRethrow(ctx, command, failure, { seq, remaining, currentHead: safeHead }, opts);
+  }
+  await touchBesideFailure(ctx, failure, seq, currentHead);
   return stopThenRethrow(ctx, command, failure, stop, opts);
 };
 
@@ -737,13 +765,14 @@ type CommittingStep = { readonly kind: 'committed'; readonly commit: ReplayedCom
 const applyStep = async (
   ctx: Context,
   command: ReplayCommand,
-  { opts, applyOne }: ReplayRun,
+  { todo, opts, applyOne }: ReplayRun,
   stop: StopContext,
 ): Promise<StepOutcome> => {
   const { seq, source, cData, currentHead } = stop;
   const replayed = { source, cData, abbrev: await abbreviationOf(ctx, seq.known, source) };
+  const at = todo.length - stop.remaining.length;
   return applyOne(replayed, currentHead).catch((failure: unknown) =>
-    refusePickThenRethrow(ctx, command, failure, stop, opts),
+    refusePickThenRethrow(ctx, command, failure, { ...stop, at }, opts),
   );
 };
 

@@ -3251,4 +3251,118 @@ describe('cherryPick over merge commits — the state a refusal leaves', () => {
       );
     });
   });
+
+  describe('Given a stopped sequence, a commit made by hand, and a clean pick left', () => {
+    const FAILURES = [
+      {
+        cause: 'no identity',
+        moves: false,
+        breakIt: async (ctx: Context) => {
+          const config = `${ctx.layout.gitDir}/config`;
+          const text = await ctx.fs.readUtf8(config);
+          await ctx.fs.writeUtf8(config, text.slice(0, text.indexOf('[user]')));
+        },
+      },
+      {
+        cause: 'an error that is not ours',
+        moves: false,
+        breakIt: async (ctx: Context) => {
+          const write = ctx.fs.write.bind(ctx.fs);
+          vi.spyOn(ctx.fs, 'write').mockImplementation((path, ...rest) =>
+            path.endsWith('/f2.txt')
+              ? Promise.reject(new Error('disk full'))
+              : write(path, ...rest),
+          );
+        },
+      },
+      {
+        cause: 'a held branch lock',
+        moves: true,
+        breakIt: (ctx: Context) =>
+          ctx.fs.writeUtf8(`${ctx.layout.gitDir}/refs/heads/main.lock`, ''),
+      },
+      {
+        cause: 'a held index lock',
+        moves: true,
+        breakIt: (ctx: Context) => ctx.fs.writeUtf8(`${ctx.layout.gitDir}/index.lock`, ''),
+      },
+    ] as const;
+
+    describe.each(FAILURES)('When the pick fails for $cause', ({ moves, breakIt }) => {
+      it.each([
+        { how: '--continue', pick: (ctx: Context) => cherryPickContinue(ctx) },
+        {
+          how: 'a lone run',
+          pick: (ctx: Context, commits: ReadonlyArray<ObjectId>) => cherryPickRun(ctx, { commits }),
+        },
+      ])(`Then abort-safety moves to HEAD ($how): ${moves}`, async ({ pick }) => {
+        // Arrange
+        const { ctx, base, otherMerge, feature } = await seedTwoMerges();
+        await dataOf(() => cherryPickRun(ctx, { commits: [otherMerge, feature] }));
+        const head = await commitByHand(ctx);
+        await breakIt(ctx);
+        const sut = pick;
+
+        // Act
+        const failure = await sut(ctx, [feature]).catch((error: unknown) => error);
+
+        // Assert
+        expect(failure).toBeInstanceOf(Error);
+        expect(await readAbortSafety(ctx)).toBe(moves ? head : base);
+      });
+    });
+  });
+
+  describe('Given a fresh run of several commits and no identity', () => {
+    describe('When it stops', () => {
+      it('Then abort-safety is the HEAD it started from', async () => {
+        // Arrange
+        const { ctx, base, mergeId, feature } = await seedTwoMerges();
+        const config = `${ctx.layout.gitDir}/config`;
+        const text = await ctx.fs.readUtf8(config);
+        await ctx.fs.writeUtf8(config, text.slice(0, text.indexOf('[user]')));
+        const sut = cherryPickRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: [feature, mergeId] }));
+
+        // Assert
+        expect(data).toEqual({ code: 'AUTHOR_UNCONFIGURED' });
+        expect(await readAbortSafety(ctx)).toBe(base);
+      });
+    });
+  });
+
+  describe('Given a stopped sequence, a commit made by hand, and an unreadable object', () => {
+    describe('When a pick that needs it runs', () => {
+      it.each([
+        { object: 'parent commit', noCommit: false, moves: false },
+        { object: 'parent commit', noCommit: true, moves: false },
+        { object: 'tree', noCommit: false, moves: true },
+        { object: 'tree', noCommit: true, moves: true },
+      ] as const)(
+        'Then abort-safety moves to HEAD for a missing $object (noCommit $noCommit): $moves',
+        async ({ object, noCommit, moves }) => {
+          // Arrange
+          const { ctx, base, otherMerge, feature } = await seedTwoMerges();
+          const picked = await readCommit(ctx, feature);
+          const missing = 'd'.repeat(40) as ObjectId;
+          const broken = await createCommit(ctx, {
+            ...picked,
+            ...(object === 'tree' ? { tree: missing } : { parents: [missing] }),
+          });
+          await dataOf(() => cherryPickRun(ctx, { commits: [otherMerge, feature] }));
+          const head = await commitByHand(ctx);
+          const sut = cherryPickRun;
+
+          // Act
+          const data = await dataOf(() => sut(ctx, { commits: [broken], noCommit }));
+
+          // Assert
+          expect(data).toEqual({ code: 'OBJECT_NOT_FOUND', id: missing });
+          expect(await readAbortSafety(ctx)).toBe(moves ? head : base);
+        },
+      );
+    });
+  });
 });

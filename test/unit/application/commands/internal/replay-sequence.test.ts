@@ -25,10 +25,11 @@ import {
 import { acquireIndexLock } from '../../../../../src/application/primitives/internal/index-lock.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
-import type { TsgitError } from '../../../../../src/domain/error.js';
+import { TsgitError } from '../../../../../src/domain/error.js';
 import type { MergeConflict } from '../../../../../src/domain/merge/index.js';
 import type {
   AuthorIdentity,
+  CommitData,
   FilePath,
   ObjectId,
   RefName,
@@ -139,13 +140,15 @@ describe('refusePickThenRethrow', () => {
         const ctx = createMemoryContext();
         await init(ctx);
         await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/sequencer/head`, `${OID}\n`);
-        const refusal = new Error('refused');
+        const refusal = new TsgitError({ code: 'RESOURCE_LOCKED', resource: 'index', path: 'l' });
         const writeFailure = new Error('disk full');
         vi.spyOn(ctx.fs, 'writeUtf8').mockRejectedValue(writeFailure);
         const sut = refusePickThenRethrow;
         const stop = {
           seq: { multiPick: false, sequenceHead: OID, known: new Map(), todoOnDisk: undefined },
           remaining: [OID],
+          at: 0,
+          cData: { parents: [OID] } as unknown as CommitData,
           currentHead: OID,
         };
 
