@@ -75,9 +75,9 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 ## D-11 — A divergence the change's own pin rows expose is folded, even in a seam the change does not edit
 
-- **Trigger:** an interop row the change adds mismatches git for a cause outside the seam the change edits (another command's path), the mismatch is confirmed on main without the change, and the design recommends narrowing the row's comparison and recording the gap in the ledger; or the design shapes the row's fixture so the divergence does not show, and lists it as out of scope; or the change's probes meet again a divergence already recorded in `docs/known-divergences.md`.
-- **Rule:** fold the fix in the current change with its own git pins and a ruling; never narrow a row's comparison or shape its fixture to step around a confirmed divergence; bring the tally to the user when folds start spawning new edges.
-- **Evidence:** R-1409, R-1413, R-1428
+- **Trigger:** an interop row the change adds mismatches git for a cause outside the seam the change edits (another command's path), the mismatch is confirmed on main without the change, and the design recommends narrowing the row's comparison and recording the gap in the ledger; or the design shapes the row's fixture so the divergence does not show, and lists it as out of scope; or the change's probes meet again a divergence already recorded in `docs/known-divergences.md`; or the design proposes to match a file git writes for the common shapes and to record in the ledger the shapes that need a rare key or attribute.
+- **Rule:** fold the fix in the current change with its own git pins and a ruling; never narrow a row's comparison or shape its fixture to step around a confirmed divergence; a file git writes is matched in every shape the pins expose, and a rare key or attribute, or the size of the fix, is not a reason to leave a shape out; bring the tally to the user when folds start spawning new edges.
+- **Evidence:** R-1409, R-1413, R-1428, R-1494
 - **Counter-cases:** none
 
 ## D-12 — An invariant git holds by construction is kept by construction
