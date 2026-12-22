@@ -63,7 +63,6 @@ import {
   skipStoppedReplay,
   toConflictList,
   todoOidsOf,
-  touchAbortSafetyThenRethrow,
 } from './internal/replay-sequence.js';
 import {
   clearRevertHead,
@@ -80,7 +79,7 @@ export interface RevertRunInput {
   /** Revisions to revert, in argument order — a commit-ish each. */
   readonly commits: ReadonlyArray<string>;
   /** -n / --no-commit: apply each reverse change to the index + working tree
-   *  only; never commit, never persist REVERT_HEAD / sequencer state. */
+   *  only; never commit. Several reverts that stop keep their sequencer. */
   readonly noCommit?: boolean;
 }
 
@@ -256,7 +255,7 @@ export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<Re
       seq,
       opts: { ...REVERT_SEQUENCER_OPTS, noCommit },
       currentHead: ourId,
-    }).catch((failure: unknown) => touchAbortSafetyThenRethrow(ctx, failure, seq, ourId));
+    });
   return runSequence(ctx, todo, ourId, seq);
 };
 
@@ -345,7 +344,8 @@ export const revertSkip = async (ctx: Context): Promise<RevertResult> => {
  * Abort the revert: hard-reset the working tree, index, and branch to the
  * pre-sequence HEAD (sequencer `head`, or the current HEAD for a lone revert),
  * and clear all state. The branch update records git's faithful
- * `reset: moving to <oid>` reflog. Refuses when nothing is in progress.
+ * `reset: moving to <oid>` reflog. Refuses when nothing is in progress. A sequence
+ * whose HEAD moved since it stopped is dropped, not rewound (`rewound: false`).
  */
 export const revertAbort = async (ctx: Context): Promise<RevertAbortResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT_ABORT });

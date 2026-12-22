@@ -2187,6 +2187,74 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick and revert abbreviate before the fi
     },
   );
 
+  describe.each([
+    { command: 'cherry-pick', lone: 'm2' },
+    { command: 'cherry-pick', lone: 'last' },
+    { command: 'cherry-pick', lone: 'cf' },
+    { command: 'revert', lone: 'm2' },
+    { command: 'revert', lone: 'last' },
+  ] as const)(
+    'Given a stopped $command, a commit made by hand, then a lone $command -n $lone',
+    ({ command, lone }) => {
+      describe.each(['skip', 'abort'] as const)('When both tools run --%s', (step) => {
+        it(
+          'Then both leave the same state',
+          async () => {
+            // Arrange
+            seedWithMerges(command);
+            await runInBoth(command, ['one', 'm1', 'last']);
+            inBoth(commitByHand);
+            await runInBoth(command, [lone], true);
+            const beside = sequenceStateOf(pair.ours);
+            const besidePeer = sequenceStateOf(pair.peer);
+            const sut = stepInBoth;
+
+            // Act
+            const { peer, ours } = await sut(command, step);
+
+            // Assert
+            expect(beside).toEqual(besidePeer);
+            expect(ours instanceof TsgitError).toBe(peer.exitCode === 128);
+            expect(sequenceStateOf(pair.ours)).toEqual(sequenceStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each([
+    { commits: ['m1', 'm2'], inTheWay: undefined, noCommit: true },
+    { commits: ['m1', 'one', 'last'], inTheWay: 'one', noCommit: true },
+    { commits: ['m1', 'one', 'm2'], inTheWay: undefined, noCommit: false },
+  ] as const)(
+    'Given a cherry-pick of $commits stopped on its merge (no commit: $noCommit), and a commit made by hand',
+    ({ commits, inTheWay, noCommit }) => {
+      describe('When both tools go on', () => {
+        it(
+          'Then both are refused with the same state',
+          async () => {
+            // Arrange
+            seedWithMerges('cherry-pick');
+            await runInBoth('cherry-pick', commits, noCommit);
+            inBoth(commitByHand);
+            if (inTheWay !== undefined) inBoth((dir) => writeWork(dir, inTheWay, 'untracked\n'));
+            const sut = stepInBoth;
+
+            // Act
+            const { peer, ours } = await sut('cherry-pick', 'continue');
+
+            // Assert
+            expect(peer.exitCode).toBe(128);
+            expect(ours).toBeInstanceOf(TsgitError);
+            expect(sequenceStateOf(pair.ours)).toEqual(sequenceStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
   describe('Given core.abbrev=4 and a staged change', () => {
     describe('When both tools pick two commits', () => {
       it(

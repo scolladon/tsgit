@@ -352,6 +352,7 @@ const applyNoCommit = async (
     await lock.commit(replayed.index.entries, 'replace');
     if (replayed.last !== undefined)
       await command.writeNoCommitMarkers(ctx, replayed.last, undefined, resume.opts);
+    await advanceAbortSafety(ctx, resume.seq, resume.currentHead);
     return { kind: 'no-commit', sources: todo };
   } finally {
     await lock.release();
@@ -367,6 +368,7 @@ const stopNoCommit = async (
 ): Promise<NoCommitResult> => {
   await command.writeNoCommitMarkers(ctx, stopped.replayed, stopped.conflicts, resume.opts);
   await stopSequence(ctx, command, { ...resume, remaining: todo.slice(stopped.at) }, resume.opts);
+  await advanceAbortSafety(ctx, resume.seq, resume.currentHead);
   return noCommitConflict(stopped, todo.length);
 };
 
@@ -392,6 +394,7 @@ const keepRefusedNoCommit = async (
   const safeHead = hasStarted ? currentHead : headBeforeRefusal(seq, at, currentHead);
   const stop = { seq, remaining: todo.slice(at), currentHead: safeHead };
   await stopSequence(ctx, command, stop, resume.opts);
+  if (hasStarted) await advanceAbortSafety(ctx, seq, currentHead);
 };
 
 /** A write that fails too does not hide the refusal: the refusal is thrown, the write's its `cause`. */
@@ -668,17 +671,6 @@ const touchBesideFailure = (
   advanceAbortSafety(ctx, seq, head).catch((writeFailure: unknown) => {
     throw withCause(failure, writeFailure);
   });
-
-/** A lone run that fails once it started: abort-safety moves, then the failure is thrown as is. */
-export const touchAbortSafetyThenRethrow = async (
-  ctx: Context,
-  failure: unknown,
-  seq: SequenceState,
-  head: ObjectId,
-): Promise<never> => {
-  await touchBesideFailure(ctx, failure, seq, head);
-  throw failure;
-};
 
 /** A pick that fails once it started: abort-safety moves, then the sequence stops as `stopThenRethrow`. */
 export const refusePickThenRethrow = async (

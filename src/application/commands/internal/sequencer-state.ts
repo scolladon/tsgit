@@ -50,7 +50,9 @@ export const writeSequencerHead = (ctx: Context, headId: ObjectId): Promise<void
 
 /** An id file of the sequencer; git refuses to go on with one it cannot read, an empty one included. */
 const readSequencerOid = async (ctx: Context, path: string): Promise<ObjectId | undefined> =>
-  (await ctx.fs.exists(path)) ? ObjectId.from((await ctx.fs.readUtf8(path)).trim()) : undefined;
+  (await ctx.fs.exists(path))
+    ? ObjectId.from((await ctx.fs.readUtf8(path)).trim().toLowerCase())
+    : undefined;
 
 export const readSequencerHead = (ctx: Context): Promise<ObjectId | undefined> =>
   readSequencerOid(ctx, headPath(ctx));

@@ -2975,3 +2975,280 @@ describe('cherryPick --skip — what it drops and what it refuses', () => {
     });
   });
 });
+
+describe('cherryPick over merge commits — the state a refusal leaves', () => {
+  /** On main: `feature` applies cleanly, `mergeId` and `otherMerge` are merges a pick refuses. */
+  const seedTwoMerges = async () => {
+    const seed = await seedMerge();
+    const { ctx, mergeId } = seed;
+    const feature = await resolveRef(ctx, 'refs/heads/feature' as RefName);
+    const otherMerge = await createCommit(ctx, {
+      ...(await readCommit(ctx, mergeId)),
+      message: 'other merge\n',
+    });
+    const refusal = { code: 'CHERRY_PICK_MERGE_NO_MAINLINE', commit: mergeId };
+    return { ...seed, feature, otherMerge, refusal };
+  };
+
+  const readState = async (ctx: Context, name: string): Promise<string | undefined> => {
+    const path = `${ctx.layout.gitDir}/${name}`;
+    return (await ctx.fs.exists(path)) ? ctx.fs.readUtf8(path) : undefined;
+  };
+
+  const commitByHand = async (ctx: Context): Promise<ObjectId> => {
+    await ctx.fs.writeUtf8(work(ctx, 'user.txt'), 'user\n');
+    await add(ctx, ['user.txt']);
+    return (await commit(ctx, { message: 'user', author: MAIN_AUTHOR })).id;
+  };
+
+  const headOf = (ctx: Context): Promise<ObjectId> => resolveRef(ctx, 'HEAD' as RefName);
+
+  describe('Given a no-commit run whose second commit is a merge', () => {
+    describe('When it runs with recordOrigin', () => {
+      it('Then the first pick stays applied and the sequence stops at the merge', async () => {
+        // Arrange
+        const { ctx, base, mergeId, feature, refusal } = await seedTwoMerges();
+        const sut = cherryPickRun;
+
+        // Act
+        const data = await dataOf(() =>
+          sut(ctx, { commits: [feature, mergeId], noCommit: true, recordOrigin: true }),
+        );
+
+        // Assert
+        expect(data).toEqual(refusal);
+        expect((await readIndex(ctx)).entries.map((entry) => entry.path)).toEqual([
+          'base.txt',
+          'f2.txt',
+        ]);
+        expect(await readState(ctx, 'MERGE_MSG')).toBe(
+          `c2 post-merge\n\n(cherry picked from commit ${feature})\n`,
+        );
+        expect((await readSequencerTodo(ctx))?.map((entry) => entry.oid)).toEqual([mergeId]);
+        expect(await readAbortSafety(ctx)).toBe(base);
+        expect(await readState(ctx, 'sequencer/opts')).toBe(
+          '[options]\n\tno-commit = true\n\trecord-origin = true\n',
+        );
+      });
+    });
+  });
+
+  describe('Given a no-commit run whose first commit is a merge', () => {
+    describe('When it runs', () => {
+      it('Then nothing is applied and the sequence stops at the merge', async () => {
+        // Arrange
+        const { ctx, base, mergeId, feature, refusal } = await seedTwoMerges();
+        const before = await ctx.fs.read(`${ctx.layout.gitDir}/index`);
+        const sut = cherryPickRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: [mergeId, feature], noCommit: true }));
+
+        // Assert
+        expect(data).toEqual(refusal);
+        expect(await ctx.fs.read(`${ctx.layout.gitDir}/index`)).toEqual(before);
+        expect(await readState(ctx, 'MERGE_MSG')).toBeUndefined();
+        expect(await readAbortSafety(ctx)).toBe(base);
+      });
+    });
+  });
+
+  describe('Given a run stopped on a merge, a commit made by hand, and another merge next', () => {
+    describe('When --continue is refused on it', () => {
+      it.each([{ noCommit: false }, { noCommit: true }])(
+        'Then abort-safety keeps the HEAD of the stop (noCommit $noCommit)',
+        async ({ noCommit }) => {
+          // Arrange
+          const { ctx, base, mergeId, otherMerge, refusal } = await seedTwoMerges();
+          await dataOf(() => cherryPickRun(ctx, { commits: [otherMerge, mergeId], noCommit }));
+          await commitByHand(ctx);
+          const sut = cherryPickContinue;
+
+          // Act
+          const data = await dataOf(() => sut(ctx));
+
+          // Assert
+          expect(data).toEqual(refusal);
+          expect(await readAbortSafety(ctx)).toBe(base);
+        },
+      );
+    });
+  });
+
+  describe('Given a no-commit run stopped on a merge, a commit made by hand, and a file in the way of the next pick', () => {
+    describe('When --continue is refused on that pick', () => {
+      it('Then abort-safety moves to HEAD, since the pick had started', async () => {
+        // Arrange
+        const { ctx, mergeId, feature } = await seedTwoMerges();
+        await dataOf(() => cherryPickRun(ctx, { commits: [mergeId, feature], noCommit: true }));
+        const head = await commitByHand(ctx);
+        await ctx.fs.writeUtf8(work(ctx, 'f2.txt'), 'untracked\n');
+        const sut = cherryPickContinue;
+
+        // Act
+        const data = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+        expect(await readAbortSafety(ctx)).toBe(head);
+      });
+    });
+  });
+
+  describe('Given a run stopped on a merge, with a clean pick and another merge left', () => {
+    describe('When --skip commits the pick and is refused on the merge', () => {
+      it('Then abort-safety is the new commit and the options are kept', async () => {
+        // Arrange
+        const { ctx, base, mergeId, otherMerge, feature, refusal } = await seedTwoMerges();
+        await dataOf(() =>
+          cherryPickRun(ctx, { commits: [otherMerge, feature, mergeId], recordOrigin: true }),
+        );
+        const sut = cherryPickSkip;
+
+        // Act
+        const data = await dataOf(() => sut(ctx));
+
+        // Assert
+        const head = await headOf(ctx);
+        expect(data).toEqual(refusal);
+        expect(head).not.toBe(base);
+        expect(await readAbortSafety(ctx)).toBe(head);
+        expect(await readState(ctx, 'sequencer/opts')).toBe('[options]\n\trecord-origin = true\n');
+      });
+    });
+  });
+
+  describe('Given a no-commit run refused on a merge, whose stop cannot be written', () => {
+    describe('When it runs', () => {
+      it('Then the refusal is thrown with the failed write as its cause', async () => {
+        // Arrange
+        const { ctx, mergeId, feature, refusal } = await seedTwoMerges();
+        const writeFailure = new Error('disk full');
+        const write = ctx.fs.writeUtf8.bind(ctx.fs);
+        vi.spyOn(ctx.fs, 'writeUtf8').mockImplementation((path, content) =>
+          path.includes('/sequencer/') ? Promise.reject(writeFailure) : write(path, content),
+        );
+        const sut = cherryPickRun;
+
+        // Act
+        const thrown = await sut(ctx, { commits: [mergeId, feature], noCommit: true }).catch(
+          (error: unknown) => error,
+        );
+
+        // Assert
+        expect((thrown as TsgitError).data).toEqual(refusal);
+        expect((thrown as Error).cause).toBe(writeFailure);
+      });
+    });
+  });
+
+  describe('Given a run that committed a pick and stopped on a merge, then a commit made by hand', () => {
+    describe('When --abort runs', () => {
+      it('Then HEAD stays on that commit and only the sequence goes', async () => {
+        // Arrange
+        const { ctx, mergeId, feature } = await seedTwoMerges();
+        await dataOf(() => cherryPickRun(ctx, { commits: [feature, mergeId] }));
+        const head = await commitByHand(ctx);
+        const sut = cherryPickAbort;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual({ head, branch: 'refs/heads/main', rewound: false });
+        expect(await headOf(ctx)).toBe(head);
+        expect(await readState(ctx, 'sequencer/todo')).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a run that committed a pick and stopped on a merge, its abort-safety lost', () => {
+    describe('When --abort runs', () => {
+      it('Then the pick stays', async () => {
+        // Arrange
+        const { ctx, mergeId, feature } = await seedTwoMerges();
+        await dataOf(() => cherryPickRun(ctx, { commits: [feature, mergeId] }));
+        const head = await headOf(ctx);
+        await ctx.fs.rm(`${ctx.layout.gitDir}/sequencer/abort-safety`);
+        const sut = cherryPickAbort;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual({ head, branch: 'refs/heads/main', rewound: false });
+      });
+    });
+  });
+
+  describe('Given a run that committed a pick and stopped on a merge', () => {
+    describe('When --abort runs', () => {
+      it.each([
+        { spelling: 'as written', respell: (text: string) => text },
+        { spelling: 'in upper case', respell: (text: string) => text.toUpperCase() },
+      ])('Then it rewinds to where the run started (ids $spelling)', async ({ respell }) => {
+        // Arrange
+        const { ctx, base, mergeId, feature } = await seedTwoMerges();
+        await dataOf(() => cherryPickRun(ctx, { commits: [feature, mergeId] }));
+        for (const file of ['head', 'abort-safety']) {
+          const path = `${ctx.layout.gitDir}/sequencer/${file}`;
+          await ctx.fs.writeUtf8(path, respell(await ctx.fs.readUtf8(path)));
+        }
+        const sut = cherryPickAbort;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual({ head: base, branch: 'refs/heads/main', rewound: true });
+      });
+    });
+  });
+
+  describe('Given a file in the way of the first of several picks', () => {
+    describe('When the run with recordOrigin is refused', () => {
+      it('Then the stop keeps the option', async () => {
+        // Arrange
+        const { ctx, mergeId, feature } = await seedTwoMerges();
+        await ctx.fs.writeUtf8(work(ctx, 'f2.txt'), 'untracked\n');
+        const sut = cherryPickRun;
+
+        // Act
+        const data = await dataOf(() =>
+          sut(ctx, { commits: [feature, mergeId], recordOrigin: true }),
+        );
+
+        // Assert
+        expect(data).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+        expect(await readState(ctx, 'sequencer/opts')).toBe('[options]\n\trecord-origin = true\n');
+      });
+    });
+  });
+
+  describe('Given a stopped sequence and a commit made by hand', () => {
+    describe('When a lone no-commit pick runs beside it', () => {
+      it.each([
+        { pick: 'a merge', chosen: 'mergeId', moves: false },
+        { pick: 'a clean commit', chosen: 'feature', moves: true },
+        { pick: 'a conflicting commit', chosen: 'conflicting', moves: true },
+      ] as const)(
+        'Then abort-safety moves to HEAD for $pick: $moves',
+        async ({ chosen, moves }) => {
+          // Arrange
+          const { ctx, base, mergeId, otherMerge, feature } = await seedTwoMerges();
+          const conflicting = await makeCleanRootPick(ctx, 'base.txt', 'conflicting\n');
+          await dataOf(() => cherryPickRun(ctx, { commits: [otherMerge, feature] }));
+          const head = await commitByHand(ctx);
+          const commits = [{ mergeId, feature, conflicting }[chosen]];
+          const sut = cherryPickRun;
+
+          // Act
+          await sut(ctx, { commits, noCommit: true }).catch(() => undefined);
+
+          // Assert
+          expect(await readAbortSafety(ctx)).toBe(moves ? head : base);
+        },
+      );
+    });
+  });
+});

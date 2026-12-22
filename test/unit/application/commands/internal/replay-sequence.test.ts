@@ -10,6 +10,7 @@ import {
   openReplayRun,
   type ReplayCommand,
   refusePickThenRethrow,
+  replaySequence,
   resumeNoCommitReplay,
   stopSequence,
   stopThenRethrow,
@@ -537,6 +538,41 @@ describe('stopSequence', () => {
         expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`)).toBe(
           `pick ${first.slice(0, 4)} a\npick ${second.slice(0, 4)} b\n`,
         );
+      });
+    });
+  });
+});
+
+describe('replaySequence', () => {
+  describe('Given a commit whose abbreviation the run read up front', () => {
+    describe('When the commit is applied', () => {
+      it('Then it is named by that abbreviation, and its stop comes back unpersisted', async () => {
+        // Arrange
+        const { ctx, first, second } = await twoCommitRepo();
+        const applyOne = vi.fn(() => Promise.resolve({ kind: 'empty' as const }));
+        const sut = replaySequence;
+
+        // Act
+        const result = await sut(ctx, { todoCommand: 'pick' } as ReplayCommand, {
+          todo: [second],
+          startOurId: first,
+          seq: {
+            multiPick: true,
+            sequenceHead: first,
+            known: new Map([[second, 'abcd']]),
+            todoOnDisk: undefined,
+          },
+          opts: { recordOrigin: false, allowEmpty: false, noCommit: false },
+          applyOne,
+        });
+
+        // Assert
+        expect(applyOne).toHaveBeenCalledWith(
+          expect.objectContaining({ source: second, abbrev: 'abcd' }),
+          first,
+        );
+        expect(result).toMatchObject({ kind: 'stopped', outcome: { kind: 'empty' } });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
       });
     });
   });

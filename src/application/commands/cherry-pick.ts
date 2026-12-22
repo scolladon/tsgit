@@ -66,7 +66,6 @@ import {
   skipStoppedReplay,
   toConflictList,
   todoOidsOf,
-  touchAbortSafetyThenRethrow,
 } from './internal/replay-sequence.js';
 import { isSequence, type SequencerRevisions } from './internal/sequencer-revisions.js';
 import {
@@ -85,7 +84,7 @@ export interface CherryPickRunInput {
   /** --allow-empty: a redundant pick creates an empty commit instead of stopping. */
   readonly allowEmpty?: boolean;
   /** -n / --no-commit: apply each pick to the index + working tree only; never
-   *  commit, never persist CHERRY_PICK_HEAD / sequencer state. */
+   *  commit, never write CHERRY_PICK_HEAD. Several picks that stop keep their sequencer. */
   readonly noCommit?: boolean;
 }
 
@@ -302,7 +301,7 @@ export const cherryPickRun = async (
       seq,
       opts: { ...sequencerOptsOf(opts), noCommit },
       currentHead: ourId,
-    }).catch((failure: unknown) => touchAbortSafetyThenRethrow(ctx, failure, seq, ourId));
+    });
   return runSequence(ctx, todo, ourId, opts, seq);
 };
 
@@ -442,7 +441,8 @@ export const cherryPickSkip = async (
  * Abort the cherry-pick: hard-reset the working tree, index, and branch to the
  * pre-sequence HEAD (sequencer `head`, or the current HEAD for a lone pick), and
  * clear all state. The branch update records git's faithful
- * `reset: moving to <oid>` reflog. Refuses when nothing is in progress.
+ * `reset: moving to <oid>` reflog. Refuses when nothing is in progress. A sequence
+ * whose HEAD moved since it stopped is dropped, not rewound (`rewound: false`).
  */
 export const cherryPickAbort = async (ctx: Context): Promise<CherryPickAbortResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, {
