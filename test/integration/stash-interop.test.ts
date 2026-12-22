@@ -50,6 +50,7 @@ import {
   lsStage,
   makePeerPair,
   type PeerPair,
+  packEverythingAgain,
   packTinyBlobs,
   runGit,
   runGitBytes,
@@ -1345,6 +1346,8 @@ describe.skipIf(!GIT_AVAILABLE)('stash interop — local changes to a conflicted
 
 const ROW_TIMEOUT = 60_000;
 const PACKED_BLOBS = 16_384;
+/** Under 2^14 once, over it twice. */
+const BLOBS_PACKED_TWICE = 10_000;
 
 const datedEnv = (): NodeJS.ProcessEnv => ({
   ...runGitEnv(),
@@ -1462,6 +1465,32 @@ const PUSH_ROWS: ReadonlyArray<PushRow> = [
     branch: 'main',
     arrange: (twins) => {
       inTwins(twins, (dir) => packTinyBlobs(dir, PACKED_BLOBS));
+      dirty(twins, 'staged\n');
+    },
+  },
+  {
+    state: 'core.abbrev unset and 10000 blobs, all in two packs under one multi-pack-index',
+    length: 7,
+    branch: 'main',
+    arrange: (twins) => {
+      inTwins(twins, (dir) => {
+        packTinyBlobs(dir, BLOBS_PACKED_TWICE);
+        packEverythingAgain(dir);
+        git(dir, 'multi-pack-index', 'write');
+      });
+      dirty(twins, 'staged\n');
+    },
+  },
+  {
+    state: 'core.abbrev unset and 10000 blobs, all in two packs, one under a multi-pack-index',
+    length: 8,
+    branch: 'main',
+    arrange: (twins) => {
+      inTwins(twins, (dir) => {
+        packTinyBlobs(dir, BLOBS_PACKED_TWICE);
+        git(dir, 'multi-pack-index', 'write');
+        packEverythingAgain(dir);
+      });
       dirty(twins, 'staged\n');
     },
   },

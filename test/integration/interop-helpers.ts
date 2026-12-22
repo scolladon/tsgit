@@ -667,6 +667,14 @@ export const packTinyBlobs = (dir: string, count: number): void => {
   runGit(['-C', dir, 'fast-import', '--quiet'], { input: blobs.join('') });
 };
 
+/** Packs every object a second time: one pack more, no object more. */
+export const packEverythingAgain = (dir: string): void => {
+  const ids = runGit(['-C', dir, 'cat-file', '--batch-all-objects', '--batch-check=%(objectname)']);
+  runGit(['-C', dir, 'pack-objects', '-q', path.join(dir, '.git/objects/pack/pack')], {
+    input: ids,
+  });
+};
+
 export interface ObjectBody<Body extends string | Uint8Array = string | Uint8Array> {
   readonly type: 'blob' | 'tree' | 'commit' | 'tag';
   readonly body: Body;

@@ -22,12 +22,20 @@ const autoLength = (packedCount: number): number => {
   return Math.max(AUTO_ABBREV_FLOOR, Math.ceil(bits / HEX_DIGIT_BITS));
 };
 
+/** A multi-pack-index counts for the packs it covers: git does not open their own indexes. */
+const countPackedIn = async ({ registry }: ObjectSource): Promise<number> => {
+  const covered = new Set((await registry.midxPacks()).map((pack) => pack.name));
+  let total = await registry.midxObjectCount();
+  for (const pack of await registry.all()) {
+    if (!covered.has(pack.name)) total += (await pack.index()).objectCount;
+  }
+  return total;
+};
+
 /** Packed-object total over every source: git's approximation ignores loose objects. */
 const countPackedObjects = async (sources: ReadonlyArray<ObjectSource>): Promise<number> => {
   let total = 0;
-  for (const source of sources) {
-    for (const pack of await source.registry.all()) total += (await pack.index()).objectCount;
-  }
+  for (const source of sources) total += await countPackedIn(source);
   return total;
 };
 
