@@ -172,7 +172,7 @@ infer it from `DOCTRINE.md` and the code.
 - R-166 [] Patch serializer lives in the domain.
 - R-167 [] `diff` API surface — `format` discriminator + `PatchResult` shape.
 - R-168 [] Canonical headers for binary, mode, rename, type-change.
-- R-169 [] OID abbreviation = 7 chars, default context = 3 lines.
+- R-169 [] OID abbreviation = 7 chars, default context = 3 lines. Superseded by R-1489: ids written to disk.
 - R-170 [] `abortMerge` uses hard-reset semantics.
 - R-171 [] `NO_OPERATION_IN_PROGRESS` error shape.
 - R-172 [] Flat `abortMerge`/`continueMerge` methods on the Repository surface.
@@ -1492,3 +1492,4 @@ infer it from `DOCTRINE.md` and the code.
 - R-1486 [src/application/commands/internal/apply-sparse-checkout.ts] One more gap is folded into this change: a tracked path whose leading component is a symlink to a file is not absent to a sparse-checkout verb leaving it; git's up-to-date check reports it not up to date and keeps the entry, as tsgit now does. Refused: Defer it to impact triage · Stop and regroup.
 - R-1487 [src/application/commands/rebase.ts] One more gap is folded into this change: an interactive rebase whose `squash` step stops on a conflict writes git's `SQUASH_MSG` draft, the combined message beginning `# This is a combination of <n> commits.`, as git 2.56.1 does; a `fixup` stop already matches. Refused: Defer it to impact triage · Record it in known-divergences.
 - R-1488 [src/application/commands/rebase.ts] The `SQUASH_MSG` draft of R-1487 is written only when the stopping member is the last line of a group that holds a `squash`, as git 2.56.1's final-fixup path does, and at every stop of that member: a conflict, a refusing `prepare-commit-msg` hook, and an empty meld; a member followed by another squash or fixup leaves none. Refused: Fix the non-last regression only and defer the hook and empty stops · Stop and regroup.
+- R-1489 [src/domain/merge/merge-labels.ts, src/application/primitives/virtual-merge-base.ts, src/application/commands/stash.ts, src/application/commands/rebase.ts, src/application/commands/internal/replay-sequence.ts] An abbreviated id tsgit writes to disk has the length git gives it: conflict labels, a merge driver's `%S` `%X` `%Y`, stash commit messages and the rebase todo backup header follow `core.abbrev`, or the packed object count when it is unset; display abbreviation stays with the caller. Refused: Conflict labels only · Keep the fixed 7 and record a divergence.
