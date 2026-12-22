@@ -4468,6 +4468,54 @@ describe.skipIf(!GIT_AVAILABLE)('rebase abbreviates its todo before the first pi
     },
   );
 
+  describe("Given core.abbrev=4 and y1's merged blob sharing 4 digits with the last step", () => {
+    describe.each(['edit', 'reword', 'squash', 'fixup'] as const)(
+      'When both tools rebase with a todo whose last step is a %s',
+      (action) => {
+        it(
+          'Then both label that step with the 4 characters read before y1',
+          async () => {
+            // Arrange
+            const rivalId = seedColliding('topic', false);
+            const [first = '', last = ''] = ['topic~1', 'topic'].map((rev) =>
+              oidAt(pair.ours, rev),
+            );
+            const todoFile = `${pair.peer}.todo`;
+            writeFileSync(todoFile, `pick ${first}\n${action} ${last}\n`);
+            const sut = withRepo;
+
+            // Act
+            tryRunGitWithExit(['-C', pair.peer, 'rebase', '-i', 'main'], {
+              env: { ...ENV, GIT_SEQUENCE_EDITOR: `cp ${todoFile}` },
+            });
+            const result = await sut((repo) =>
+              repo.rebase.run({
+                upstream: 'main',
+                interactive: [
+                  { action: 'pick', oid: first },
+                  action === 'reword'
+                    ? { action, oid: last, message: 'y2' }
+                    : { action, oid: last },
+                ],
+              }),
+            );
+            rmSync(todoFile);
+
+            // Assert
+            expect(result.kind).toBe('conflict');
+            expectRivalInBoth(rivalId, 'topic');
+            expect(labelLength(pair.peer)).toBe(4);
+            expect(readFileSync(path.join(pair.ours, 'f'), 'utf8')).toBe(
+              readFileSync(path.join(pair.peer, 'f'), 'utf8'),
+            );
+            expect(readGitDir(pair.ours, 'AUTO_MERGE')).toBe(readGitDir(pair.peer, 'AUTO_MERGE'));
+          },
+          ROW_TIMEOUT,
+        );
+      },
+    );
+  });
+
   describe.each(['--continue', '--skip'] as const)(
     'Given y1 stopped, its resolution writing a blob that shares 4 digits with y2',
     (step) => {
