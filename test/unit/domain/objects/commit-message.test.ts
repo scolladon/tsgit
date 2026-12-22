@@ -377,7 +377,14 @@ describe('skipLeadingBlankLines', () => {
     it.each([
       { message: 's\n\nbody\n', expected: 's\n\nbody\n', label: 'no blank line opens it' },
       { message: '\n\ns\n', expected: 's\n', label: 'two empty lines go' },
-      { message: ' \t\v\f\r\ns\n', expected: 's\n', label: 'a line of ASCII whitespace goes' },
+      { message: ' \t\r\ns\n', expected: 's\n', label: 'a line of space, TAB and CR goes' },
+      { message: '\n\v\ns\n', expected: '\v\ns\n', label: 'a vertical tab is text' },
+      { message: '\n\f\ns\n', expected: '\f\ns\n', label: 'a form feed is text' },
+      {
+        message: `${'\n'.repeat(5_000_000)}s\n`,
+        expected: 's\n',
+        label: 'millions of empty lines go',
+      },
       { message: '\n  s\n', expected: '  s\n', label: 'the indent of the first text line stays' },
       { message: 's  \n\n', expected: 's  \n\n', label: 'trailing whitespace stays' },
       { message: '\u00a0\ns\n', expected: '\u00a0\ns\n', label: 'a no-break space is text' },

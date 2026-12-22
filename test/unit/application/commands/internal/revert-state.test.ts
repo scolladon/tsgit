@@ -85,6 +85,11 @@ describe('revert-state', () => {
           label: 'a source message with a body uses only the subject (first line)',
         },
         {
+          message: '\n \ns\n',
+          expected: `Revert "s"\n\nThis reverts commit ${OID}.\n`,
+          label: 'a source message that opens with blank lines uses its first line of text',
+        },
+        {
           message: 'Revert "x"',
           expected: `Revert "Revert \\"x\\""\n\nThis reverts commit ${OID}.\n`,
           label: 'a source that is itself a revert nests the quoted subject',

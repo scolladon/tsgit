@@ -26,11 +26,23 @@ export const subjectLine = (message: string): string => {
   return newline === -1 ? message : message.slice(0, newline);
 };
 
-const LEADING_BLANK_LINES = /^(?:[ \t\v\f\r]*\n)*(?:[ \t\v\f\r]+$)?/;
+/** git's `isspace`: a vertical tab and a form feed are text. */
+const GIT_WHITESPACE = ' \t\r\n';
 
-/** The message from its first line that holds more than ASCII whitespace: git's `skip_blank_lines`. */
-export const skipLeadingBlankLines = (message: string): string =>
-  message.replace(LEADING_BLANK_LINES, '');
+/**
+ * The message from its first line that holds more than whitespace: git's
+ * `skip_blank_lines`. A scan, since a regex over millions of blank lines
+ * overflows the stack.
+ */
+export const skipLeadingBlankLines = (message: string): string => {
+  let lineStart = 0;
+  for (let at = 0; at < message.length; at++) {
+    const char = message.charAt(at);
+    if (!GIT_WHITESPACE.includes(char)) return message.slice(lineStart);
+    if (char === '\n') lineStart = at + 1;
+  }
+  return '';
+};
 
 /** The subject git names a replayed commit by (`find_commit_subject`): its first line that is not blank. */
 export const replaySubject = (message: string): string =>
