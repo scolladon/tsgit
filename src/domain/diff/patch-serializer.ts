@@ -1,3 +1,4 @@
+import { decodeEscapingInvalid } from '../objects/encoding.js';
 import { sideIsBinary } from './binary-decision.js';
 import type {
   AddChange,
@@ -61,9 +62,6 @@ const DEFAULT_CONTEXT_LINES = 3;
 const NO_NEWLINE_MARKER = '\\ No newline at end of file';
 const NEWLINE_CODE = 0x0a;
 
-// Stryker disable next-line ObjectLiteral: equivalent — TextDecoder's default `fatal` option is already `false`, so `{}` behaves identically to `{ fatal: false }`.
-const decoder = new TextDecoder('utf-8', { fatal: false });
-
 /**
  * Reject paths and path-prefixes that would break the unified-diff grammar.
  * Tree-object parsers accept any non-`/` byte sequence as an entry name, so
@@ -120,7 +118,7 @@ function stripTrailingLf(bytes: Uint8Array): string {
   const end =
     // Stryker disable next-line EqualityOperator: equivalent — `bytes.length` is never negative, so `>= 0` is always true; when `bytes.length === 0` the right operand `bytes[-1] === NEWLINE_CODE` is `undefined === 10`, always false, so `end` still resolves to `bytes.length` exactly as the `> 0` guard gives.
     bytes.length > 0 && bytes[bytes.length - 1] === NEWLINE_CODE ? bytes.length - 1 : bytes.length;
-  return decoder.decode(bytes.subarray(0, end));
+  return decodeEscapingInvalid(bytes.subarray(0, end));
 }
 
 function shortOid(oid: string): string {

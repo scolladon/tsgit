@@ -5,7 +5,7 @@ import { computePatchId } from '../../../../src/application/primitives/patch-id.
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import { MAX_LINE_BYTES } from '../../../../src/domain/diff/index.js';
-import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
+import { FILE_MODE, type FileMode } from '../../../../src/domain/objects/file-mode.js';
 import type { AuthorIdentity, ObjectId } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../src/ports/context.js';
@@ -36,18 +36,30 @@ const commitGitlink = async (
   });
 };
 
-/** Build a commit whose single file `f` holds `content`, on `parents`. */
-const commitFile = async (
+interface FileSpec {
+  readonly content: string | Uint8Array;
+  readonly mode?: FileMode;
+  /** A string is encoded as UTF-8; bytes name the tree entry as they are. */
+  readonly path?: string | Uint8Array;
+}
+
+/** Build a commit whose tree holds `files`, each at `f` unless told otherwise. */
+const commitEntries = async (
   ctx: Context,
-  content: string,
+  files: ReadonlyArray<FileSpec>,
   parents: ReadonlyArray<ObjectId>,
 ): Promise<ObjectId> => {
-  const blob = await writeObject(ctx, {
-    type: 'blob',
-    id: '' as ObjectId,
-    content: encoder.encode(content),
-  });
-  const tree = await writeTree(ctx, [treeEntry(FILE_MODE.REGULAR, 'f', blob)]);
+  const entries = await Promise.all(
+    files.map(async ({ content, mode = FILE_MODE.REGULAR, path = 'f' }) => {
+      const blob = await writeObject(ctx, {
+        type: 'blob',
+        id: '' as ObjectId,
+        content: typeof content === 'string' ? encoder.encode(content) : content,
+      });
+      return treeEntry(mode, path, blob);
+    }),
+  );
+  const tree = await writeTree(ctx, entries);
   return createCommit(ctx, {
     tree,
     parents: [...parents],
@@ -56,6 +68,33 @@ const commitFile = async (
     message: 'c',
   });
 };
+
+const commitEntry = (
+  ctx: Context,
+  file: FileSpec,
+  parents: ReadonlyArray<ObjectId>,
+): Promise<ObjectId> => commitEntries(ctx, [file], parents);
+
+/** Build a commit whose single file `f` holds `content`, on `parents`. */
+const commitFile = (
+  ctx: Context,
+  content: string,
+  parents: ReadonlyArray<ObjectId>,
+): Promise<ObjectId> => commitEntry(ctx, { content }, parents);
+
+/** The patch-ids of two changes made to the same base, `x\n`. */
+const idsOfSiblings = async (
+  ctx: Context,
+  one: FileSpec,
+  other: FileSpec,
+): Promise<readonly [string, string]> => {
+  const base = await commitFile(ctx, 'x\n', []);
+  const first = await commitEntry(ctx, one, [base]);
+  const second = await commitEntry(ctx, other, [base]);
+  return [await computePatchId(ctx, first), await computePatchId(ctx, second)];
+};
+
+const latin1 = (text: string): Uint8Array => Uint8Array.from(text, (c) => c.charCodeAt(0));
 
 /** Build a commit whose single file lives at `dir/f` (one level of nesting). */
 const commitNestedFile = async (
@@ -416,6 +455,231 @@ describe('computePatchId', () => {
 
       // Assert
       expect(result).toBe(other);
+    });
+  });
+
+  describe('Given edits that differ by one byte that is not UTF-8', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids differ', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = idsOfSiblings;
+
+        // Act
+        const [result, other] = await sut(
+          ctx,
+          { content: latin1('\xe9\n') },
+          { content: latin1('\xe8\n') },
+        );
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe('Given equal content at two paths that differ by one byte that is not UTF-8', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids differ', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = idsOfSiblings;
+
+        // Act
+        const [result, other] = await sut(
+          ctx,
+          { content: 'y\n', path: latin1('\xe9') },
+          { content: 'y\n', path: latin1('\xe8') },
+        );
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe('Given two commits making the same Latin-1 edit', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids are equal', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = idsOfSiblings;
+
+        // Act
+        const [result, other] = await sut(
+          ctx,
+          { content: latin1('\xe9\n') },
+          { content: latin1('\xe9\n') },
+        );
+
+        // Assert
+        expect(result).toBe(other);
+      });
+    });
+  });
+
+  describe('Given a character git does not count as whitespace on one side only', () => {
+    describe('When patch-ids are computed', () => {
+      it.each([
+        { label: 'a no-break space', character: '\u00a0' },
+        { label: 'a byte order mark', character: '\ufeff' },
+        { label: 'a vertical tab', character: '\v' },
+        { label: 'a form feed', character: '\f' },
+        { label: 'a line separator', character: '\u2028' },
+      ])('Then $label makes the patch-ids differ', async ({ character }) => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = idsOfSiblings;
+
+        // Act
+        const [result, other] = await sut(ctx, { content: 'y\n' }, { content: `${character}y\n` });
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe('Given a character git counts as whitespace on one side only', () => {
+    describe('When patch-ids are computed', () => {
+      it.each([
+        { label: 'a space', character: ' ' },
+        { label: 'a TAB', character: '\t' },
+        { label: 'a CR', character: '\r' },
+      ])('Then $label leaves the patch-ids equal', async ({ character }) => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = idsOfSiblings;
+
+        // Act
+        const [result, other] = await sut(ctx, { content: 'y\n' }, { content: `y${character}\n` });
+
+        // Assert
+        expect(result).toBe(other);
+      });
+    });
+  });
+
+  describe('Given the same edit with and without the final newline', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids are equal (the no-newline marker is not hashed)', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = idsOfSiblings;
+
+        // Act
+        const [result, other] = await sut(ctx, { content: 'y\n' }, { content: 'y' });
+
+        // Assert
+        expect(result).toBe(other);
+      });
+    });
+  });
+
+  describe('Given the same edit, one of them also setting the executable bit', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids differ (the mode lines are hashed)', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = idsOfSiblings;
+
+        // Act
+        const [result, other] = await sut(
+          ctx,
+          { content: 'y\n' },
+          { content: 'y\n', mode: FILE_MODE.EXECUTABLE },
+        );
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe('Given root commits adding equal content at two paths that are not UTF-8', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids differ', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const first = await commitEntry(ctx, { content: 'y\n', path: latin1('\xe9') }, []);
+        const second = await commitEntry(ctx, { content: 'y\n', path: latin1('\xe8') }, []);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, first);
+        const other = await sut(ctx, second);
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe('Given commits each removing one of two equal files whose paths are not UTF-8', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids differ', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const one = { content: 'y\n', path: latin1('\xe9') };
+        const two = { content: 'y\n', path: latin1('\xe8') };
+        const base = await commitEntries(ctx, [one, two], []);
+        const withoutOne = await commitEntries(ctx, [two], [base]);
+        const withoutTwo = await commitEntries(ctx, [one], [base]);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, withoutOne);
+        const other = await sut(ctx, withoutTwo);
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe('Given commits each making one of two equal files whose paths are not UTF-8 executable', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids differ', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const one = { content: 'y\n', path: latin1('\xe9') };
+        const two = { content: 'y\n', path: latin1('\xe8') };
+        const base = await commitEntries(ctx, [one, two], []);
+        const executable = FILE_MODE.EXECUTABLE;
+        const oneSet = await commitEntries(ctx, [{ ...one, mode: executable }, two], [base]);
+        const twoSet = await commitEntries(ctx, [one, { ...two, mode: executable }], [base]);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, oneSet);
+        const other = await sut(ctx, twoSet);
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe('Given the same edit of a path that is not UTF-8 on bases that differ elsewhere', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids are equal (only the changed paths are hashed)', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const path = latin1('\xe9');
+        const beside = { content: 'z\n', path: 'g' };
+        const bare = await commitEntries(ctx, [{ content: 'x\n', path }], []);
+        const crowded = await commitEntries(ctx, [{ content: 'x\n', path }, beside], []);
+        const onBare = await commitEntries(ctx, [{ content: 'y\n', path }], [bare]);
+        const onCrowded = await commitEntries(ctx, [{ content: 'y\n', path }, beside], [crowded]);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, onBare);
+        const other = await sut(ctx, onCrowded);
+
+        // Assert
+        expect(result).toBe(other);
+      });
     });
   });
 });
