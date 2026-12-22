@@ -25,6 +25,7 @@ import {
   REVERT,
 } from '../../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../../ports/context.js';
+import { abbreviateObjectId } from '../../primitives/abbreviate-object-id.js';
 import {
   type ApplyMergeInput,
   type ApplyMergeResult,
@@ -98,7 +99,7 @@ export interface ReplayCommand {
   /** Refusal for a merge commit, which needs a chosen mainline (`-m`). */
   readonly refuseMerge: (source: ObjectId) => TsgitError;
   readonly mergeSides: (ctx: Context, cData: CommitData) => Promise<MergeSides>;
-  readonly labels: (source: ObjectId, subject: string) => MergeLabels;
+  readonly labels: (abbrev: string, subject: string) => MergeLabels;
   /**
    * What a `--no-commit` replay leaves for the next command: the draft message (with
    * the conflicted paths when it stopped) and, for a revert, the stop marker. The opts
@@ -258,7 +259,8 @@ const replayMerge = async (
   { source, cData }: Replayed,
   trees: Omit<ApplyMergeInput, 'labels'>,
 ): Promise<ReplayMerge> => {
-  const labels = command.labels(source, subjectLine(cData.message));
+  const abbrev = await abbreviateObjectId(ctx, source);
+  const labels = command.labels(abbrev, subjectLine(cData.message));
   const res = await applyMergeToWorktree(ctx, { ...trees, labels });
   if (res.kind === 'would-overwrite')
     throw workingTreeDirty({ localChanges: res.localChanges, untracked: res.untracked });

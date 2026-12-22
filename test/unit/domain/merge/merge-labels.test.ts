@@ -29,20 +29,20 @@ describe('abbreviateOid', () => {
 });
 
 describe('replayLabels', () => {
-  describe('Given a commit oid and subject', () => {
+  describe('Given an abbreviated commit id and subject', () => {
     describe('When building the cherry-pick / rebase labels', () => {
-      it('Then ours is HEAD, theirs is the commit label, base is its parent', () => {
+      it('Then ours is HEAD, theirs carries the whole id, base is its parent', () => {
         // Arrange
-        const oid = ObjectId.from('2c77705abcdef0123456789abcdef0123456789a');
+        const sut = replayLabels;
 
         // Act
-        const result = replayLabels(oid, 'feat subject');
+        const result = sut('abc123456789', 'feat subject');
 
         // Assert
         expect(result).toEqual({
           ours: 'HEAD',
-          theirs: '2c77705 (feat subject)',
-          base: 'parent of 2c77705 (feat subject)',
+          theirs: 'abc123456789 (feat subject)',
+          base: 'parent of abc123456789 (feat subject)',
         });
       });
     });
@@ -50,20 +50,20 @@ describe('replayLabels', () => {
 });
 
 describe('revertLabels', () => {
-  describe('Given a commit oid and subject', () => {
+  describe('Given an abbreviated commit id and subject', () => {
     describe('When building the revert labels', () => {
-      it('Then theirs is the parent and base is the commit (the inverse of replay)', () => {
+      it('Then theirs is the parent and base carries the whole id', () => {
         // Arrange
-        const oid = ObjectId.from('2c77705abcdef0123456789abcdef0123456789a');
+        const sut = revertLabels;
 
         // Act
-        const result = revertLabels(oid, 'change to X');
+        const result = sut('abc123456789', 'change to X');
 
         // Assert
         expect(result).toEqual({
           ours: 'HEAD',
-          theirs: 'parent of 2c77705 (change to X)',
-          base: '2c77705 (change to X)',
+          theirs: 'parent of abc123456789 (change to X)',
+          base: 'abc123456789 (change to X)',
         });
       });
     });

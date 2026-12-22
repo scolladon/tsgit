@@ -443,11 +443,12 @@ const mergeUnderLock = async (
   ourId: ObjectId,
 ) => {
   const parentId = cData.parents[0];
+  const abbrev = await abbreviateObjectId(ctx, source);
   return mergeTreesUnderLock(ctx, {
     baseTree: parentId !== undefined ? await treeOf(ctx, parentId) : undefined,
     ours: ourId,
     theirsTree: cData.tree,
-    labels: replayLabels(source, subjectLine(cData.message)),
+    labels: replayLabels(abbrev, subjectLine(cData.message)),
     indexAs: 'on-disk',
   });
 };

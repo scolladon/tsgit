@@ -1,6 +1,11 @@
 import type { ObjectId } from '../objects/object-id.js';
 
 /**
+ * Conflict labels. The domain takes a replayed commit's abbreviated id as text:
+ * its length depends on the object database, so the application sizes it.
+ */
+
+/**
  * The three conflict labels for a content merge, shared by the built-in markers
  * (`ours` on `<<<<<<<`, `theirs` on `>>>>>>>`) and an external merge driver
  * (`%X` = ours, `%Y` = theirs, `%S` = base). The base label also names the
@@ -19,8 +24,7 @@ const ABBREV_LENGTH = 7;
 export const abbreviateOid = (oid: ObjectId): string => oid.slice(0, ABBREV_LENGTH);
 
 /** git's `<abbrev> (<subject>)` — `find_commit_subject` joined to the short oid. */
-const commitLabel = (oid: ObjectId, subject: string): string =>
-  `${abbreviateOid(oid)} (${subject})`;
+const commitLabel = (abbrev: string, subject: string): string => `${abbrev} (${subject})`;
 
 const parentOf = (label: string): string => `parent of ${label}`;
 
@@ -28,8 +32,8 @@ const parentOf = (label: string): string => `parent of ${label}`;
  * Labels for replaying a commit forward (cherry-pick, rebase): theirs is the
  * replayed commit, base is its parent.
  */
-export const replayLabels = (oid: ObjectId, subject: string): MergeLabels => {
-  const label = commitLabel(oid, subject);
+export const replayLabels = (abbrev: string, subject: string): MergeLabels => {
+  const label = commitLabel(abbrev, subject);
   return { ours: HEAD, theirs: label, base: parentOf(label) };
 };
 
@@ -37,8 +41,8 @@ export const replayLabels = (oid: ObjectId, subject: string): MergeLabels => {
  * Labels for reverting a commit (the inverse of {@link replayLabels}): theirs is
  * the parent, base is the commit being undone.
  */
-export const revertLabels = (oid: ObjectId, subject: string): MergeLabels => {
-  const label = commitLabel(oid, subject);
+export const revertLabels = (abbrev: string, subject: string): MergeLabels => {
+  const label = commitLabel(abbrev, subject);
   return { ours: HEAD, theirs: parentOf(label), base: label };
 };
 

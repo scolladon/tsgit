@@ -67008,15 +67008,13 @@
 							"parameters": [
 								{
 									"id": 9280,
-									"name": "oid",
+									"name": "abbrev",
 									"variant": "param",
 									"kind": 32768,
 									"flags": {},
 									"type": {
-										"type": "reference",
-										"target": 700,
-										"name": "ObjectId",
-										"package": "@scolladon/tsgit"
+										"type": "intrinsic",
+										"name": "string"
 									}
 								},
 								{
@@ -67074,15 +67072,13 @@
 							"parameters": [
 								{
 									"id": 9284,
-									"name": "oid",
+									"name": "abbrev",
 									"variant": "param",
 									"kind": 32768,
 									"flags": {},
 									"type": {
-										"type": "reference",
-										"target": 700,
-										"name": "ObjectId",
-										"package": "@scolladon/tsgit"
+										"type": "intrinsic",
+										"name": "string"
 									}
 								},
 								{
@@ -241678,7 +241674,7 @@
 		"9280": {
 			"packageName": "@scolladon/tsgit",
 			"packagePath": "src/domain/merge/merge-labels.ts",
-			"qualifiedName": "oid"
+			"qualifiedName": "abbrev"
 		},
 		"9281": {
 			"packageName": "@scolladon/tsgit",
@@ -241698,7 +241694,7 @@
 		"9284": {
 			"packageName": "@scolladon/tsgit",
 			"packagePath": "src/domain/merge/merge-labels.ts",
-			"qualifiedName": "oid"
+			"qualifiedName": "abbrev"
 		},
 		"9285": {
 			"packageName": "@scolladon/tsgit",
