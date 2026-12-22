@@ -285,13 +285,18 @@ const filesUnder = (dir: string): Record<string, string> =>
       )
     : {};
 
+/** The stop files; one that names HEAD says so, since the id of a commit just made holds its second. */
 const stateFiles = (dir: string): Record<string, string> => {
   const gitDir = join(dir, '.git');
+  const head = git(dir, 'rev-parse', 'HEAD').trim();
   const present = STATE_FILES.filter((name) => existsSync(join(gitDir, name)));
   return {
     ...Object.fromEntries(present.map((name) => [name, readFileSync(join(gitDir, name), 'utf8')])),
     ...Object.fromEntries(
-      Object.entries(filesUnder(join(gitDir, 'sequencer'))).map(([k, v]) => [`sequencer/${k}`, v]),
+      Object.entries(filesUnder(join(gitDir, 'sequencer'))).map(([k, v]) => [
+        `sequencer/${k}`,
+        v.replace(head, 'HEAD'),
+      ]),
     ),
   };
 };
