@@ -2428,6 +2428,10 @@ const meldGroupFrom = async (ctx: Context, base: ObjectId): Promise<MeldGroup> =
   inline: undefined,
 });
 
+/** git finds nothing to do in a todo of drops, and never reaches the lines that unlink AUTO_MERGE. */
+const isDropsOnly = (todo: InteractiveContext['todo']): boolean =>
+  todo.every((inst) => inst.action === 'drop');
+
 /** Replay todo line `index`: the stop's result when it stops, else the replay's next state. */
 const replayInstruction = async (
   ctx: Context,
@@ -2436,8 +2440,8 @@ const replayInstruction = async (
   replay: InteractiveReplay,
 ): Promise<InteractiveLineOutcome> => {
   const inst = ic.todo[index]!;
+  if (!isDropsOnly(ic.todo)) await removeAutoMerge(ctx);
   if (inst.action === 'drop') return { next: replay };
-  await removeAutoMerge(ctx);
   const cData = await readCommitData(ctx, inst.oid);
   const line: ReplayedLine = { ic, index, inst, cData, patch: await renderCommitPatch(ctx, cData) };
   if (inst.action === 'squash' || inst.action === 'fixup') return replayMeld(ctx, line, replay);

@@ -288,6 +288,27 @@ const SCENARIOS: ReadonlyArray<Scenario> = [
       }),
   },
   {
+    label: 'an interactive rebase dropping its last line after two reordered picks',
+    prepare: (dir) => {
+      twoCleanPicks(dir);
+      commitFile(dir, 'p3', 'three\n', 'p3');
+    },
+    git: [
+      [
+        '-c',
+        `sequence.editor=perl -0777 -pi -e 's/^(pick.*\\n)(pick.*\\n)pick/$2$1drop/'`,
+        'rebase',
+        '-i',
+        'main',
+      ],
+    ],
+    run: (repo) =>
+      repo.rebase.run({
+        upstream: 'main',
+        interactive: [...picks('topic~1', 'topic~2'), { action: 'drop', oid: 'topic' }],
+      }),
+  },
+  {
     label: 'an interactive rebase stopping on a conflict at its fixup',
     prepare: conflictAtSecondPick,
     git: [meldingRebase('fixup')],
