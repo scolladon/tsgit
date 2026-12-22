@@ -1556,7 +1556,7 @@ describe.skipIf(!GIT_AVAILABLE)('stash interop — the id in stash messages', ()
           // Arrange
           const twins = twinCopies();
           arrange(twins);
-          const subject = `${abbreviatedHead(twins.gitDir, length)} base`;
+          const headline = `${abbreviatedHead(twins.gitDir, length)} base`;
           datedGit(twins.gitDir, 'stash', 'push', '-q', '-u');
           const expected = pushedState(twins.gitDir);
           const sut = withOurs;
@@ -1566,9 +1566,9 @@ describe.skipIf(!GIT_AVAILABLE)('stash interop — the id in stash messages', ()
 
           // Assert
           expect(expected.commits.map((line) => line.slice(41))).toEqual([
-            `WIP on ${branch}: ${subject}`,
-            `index on ${branch}: ${subject}`,
-            `untracked files on ${branch}: ${subject}`,
+            `WIP on ${branch}: ${headline}`,
+            `index on ${branch}: ${headline}`,
+            `untracked files on ${branch}: ${headline}`,
           ]);
           expect(pushedState(twins.ourDir)).toEqual(expected);
         },
@@ -1589,7 +1589,7 @@ describe.skipIf(!GIT_AVAILABLE)('stash interop — the id in stash messages', ()
             inTwins(twins, diverge);
             setAbbrev(twins, '12');
             inTwins(twins, (dir) => writeFileSync(path.join(dir, 'f'), 'local\n'));
-            const subject = `index on main: ${abbreviatedHead(twins.gitDir, 12)} main`;
+            const headline = `index on main: ${abbreviatedHead(twins.gitDir, 12)} main`;
             const autostashOf = (dir: string): string =>
               readFileSync(path.join(dir, '.git', ...stateFile), 'utf8').trim();
             tryRunGitWithExit(['-C', twins.gitDir, ...args], { env: datedEnv() });
@@ -1601,7 +1601,7 @@ describe.skipIf(!GIT_AVAILABLE)('stash interop — the id in stash messages', ()
 
             // Assert
             expect(datedGit(twins.gitDir, 'log', '-1', '--format=%s', `${expected}^2`)).toBe(
-              subject,
+              headline,
             );
             expect(autostashOf(twins.ourDir)).toBe(expected);
           },

@@ -527,13 +527,14 @@ describe.skipIf(!GIT_AVAILABLE)('conflict-marker size + label interop', () => {
         `Then both label the commit with ${row.length} characters`,
         async () => {
           // Arrange
-          const sut = await seed();
+          const replay = await seed();
+          const sut = replay.run;
           await useDiff3(row.abbrev);
-          row.arrange(sut.labelled);
+          row.arrange(replay.labelled);
           await reopen();
 
           // Act
-          await sut.run();
+          await sut();
 
           // Assert
           const theirs = await read(pair.peer, 'data.txt');

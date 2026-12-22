@@ -356,19 +356,20 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
           'Then git finishes and tsgit matches its HEAD and tree',
           async () => {
             // Arrange
-            const sut = await pickBoth(NEWLINE_PATH, 'clean');
+            const fixture = await pickBoth(NEWLINE_PATH, 'clean');
+            const sut = fixture.run;
 
             // Act
-            const result = await sut.run();
+            const result = await sut();
 
             // Assert
-            expect(sut.exitCode).toBe(0);
-            expect(git(sut.theirs, 'ls-tree', '-z', '--name-only', 'HEAD').split('\0')).toContain(
-              NEWLINE_PATH,
-            );
+            expect(fixture.exitCode).toBe(0);
+            expect(
+              git(fixture.theirs, 'ls-tree', '-z', '--name-only', 'HEAD').split('\0'),
+            ).toContain(NEWLINE_PATH);
             expect(result.kind).toBe('rebased');
-            expect(git(sut.ours, 'rev-parse', 'HEAD', 'HEAD^{tree}')).toBe(
-              git(sut.theirs, 'rev-parse', 'HEAD', 'HEAD^{tree}'),
+            expect(git(fixture.ours, 'rev-parse', 'HEAD', 'HEAD^{tree}')).toBe(
+              git(fixture.theirs, 'rev-parse', 'HEAD', 'HEAD^{tree}'),
             );
           },
           ROW_TIMEOUT,
@@ -380,19 +381,20 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
           `Then git stops and tsgit matches its index, conflicted file, messages and todo files ${NOT_COMPARED}`,
           async () => {
             // Arrange
-            const sut = await pickBoth(NEWLINE_PATH, 'conflicting');
+            const fixture = await pickBoth(NEWLINE_PATH, 'conflicting');
+            const sut = fixture.run;
 
             // Act
-            const result = await sut.run();
+            const result = await sut();
 
             // Assert
-            expect(sut.exitCode).toBe(1);
-            expect(stagesOf(sut.theirs)).toEqual(
+            expect(fixture.exitCode).toBe(1);
+            expect(stagesOf(fixture.theirs)).toEqual(
               expect.arrayContaining([`2\t${NEWLINE_PATH}`, `3\t${NEWLINE_PATH}`]),
             );
             expect(result.kind).toBe('conflict');
-            expect(conflictStateOf(sut.ours, NEWLINE_PATH)).toEqual(
-              conflictStateOf(sut.theirs, NEWLINE_PATH),
+            expect(conflictStateOf(fixture.ours, NEWLINE_PATH)).toEqual(
+              conflictStateOf(fixture.theirs, NEWLINE_PATH),
             );
           },
           ROW_TIMEOUT,
@@ -406,15 +408,16 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
           'Then git stops and tsgit matches its patch file',
           async () => {
             // Arrange
-            const sut = await pickBoth('plain', 'conflicting');
+            const fixture = await pickBoth('plain', 'conflicting');
+            const sut = fixture.run;
 
             // Act
-            const result = await sut.run();
+            const result = await sut();
 
             // Assert
-            expect(sut.exitCode).toBe(1);
+            expect(fixture.exitCode).toBe(1);
             expect(result.kind).toBe('conflict');
-            expect(patchOf(sut.ours)).toEqual(patchOf(sut.theirs));
+            expect(patchOf(fixture.ours)).toEqual(patchOf(fixture.theirs));
           },
           ROW_TIMEOUT,
         );
@@ -560,19 +563,20 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
           `Then git stops and tsgit matches its index, conflicted file, messages and todo files ${NOT_COMPARED}`,
           async () => {
             // Arrange
-            const sut = await stopOnNewlinePath(stopping.flags, stopping.optionsFor);
+            const fixture = await stopOnNewlinePath(stopping.flags, stopping.optionsFor);
+            const sut = fixture.run;
 
             // Act
-            const result = await sut.run();
+            const result = await sut();
 
             // Assert
-            expect(sut.exitCode).toBe(1);
-            expect(stagesOf(sut.theirs)).toEqual(
+            expect(fixture.exitCode).toBe(1);
+            expect(stagesOf(fixture.theirs)).toEqual(
               expect.arrayContaining(['1', '2', '3'].map((stage) => `${stage}\t${NEWLINE_PATH}`)),
             );
             expect(result.kind).toBe('conflict');
-            expect(conflictStateOf(sut.ours, NEWLINE_PATH)).toEqual(
-              conflictStateOf(sut.theirs, NEWLINE_PATH),
+            expect(conflictStateOf(fixture.ours, NEWLINE_PATH)).toEqual(
+              conflictStateOf(fixture.theirs, NEWLINE_PATH),
             );
           },
           ROW_TIMEOUT,

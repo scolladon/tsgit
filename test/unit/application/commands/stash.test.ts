@@ -1395,7 +1395,7 @@ describe('stash push', () => {
         invalidateConfigCache(ctx);
         await write(ctx, 'a.txt', 'modified\n');
         await write(ctx, 'untracked.txt', 'new\n');
-        const subject = `${(await headId(ctx)).slice(0, 12)} initial commit`;
+        const headline = `${(await headId(ctx)).slice(0, 12)} initial commit`;
         const sut = stashPush;
 
         // Act
@@ -1404,15 +1404,15 @@ describe('stash push', () => {
         // Assert
         if (result.kind !== 'saved') throw new Error('nothing saved');
         const { parents, message } = await commitOf(ctx, result.stash);
-        expect(message).toBe(`WIP on main: ${subject}`);
+        expect(message).toBe(`WIP on main: ${headline}`);
         expect((await commitOf(ctx, parents[1] as ObjectId)).message).toBe(
-          `index on main: ${subject}\n`,
+          `index on main: ${headline}\n`,
         );
         expect((await commitOf(ctx, parents[2] as ObjectId)).message).toBe(
-          `untracked files on main: ${subject}\n`,
+          `untracked files on main: ${headline}\n`,
         );
         const [entry] = await readReflog(ctx, 'refs/stash' as RefName);
-        expect(entry?.message).toBe(`WIP on main: ${subject}`);
+        expect(entry?.message).toBe(`WIP on main: ${headline}`);
       });
     });
   });
