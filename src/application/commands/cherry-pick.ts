@@ -10,7 +10,7 @@ import { cherryPickMergeNoMainline } from '../../domain/commands/error.js';
 import { sortedRecordedPaths } from '../../domain/diff/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
 import type { CommitData } from '../../domain/objects/commit.js';
-import { subjectLine } from '../../domain/objects/commit-message.js';
+import { skipLeadingBlankLines, subjectLine } from '../../domain/objects/commit-message.js';
 import type { FilePath, ObjectId, RefName } from '../../domain/objects/index.js';
 import { cherryPickReflog, commitCherryPickReflog } from '../../domain/reflog/reflog-messages.js';
 import {
@@ -74,7 +74,6 @@ import {
 import { isSequence, type SequencerRevisions } from './internal/sequencer-revisions.js';
 import {
   clearSequencer,
-  readSequencerHead,
   readSequencerOpts,
   type SequencerOpts,
 } from './internal/sequencer-state.js';
@@ -253,8 +252,10 @@ const appendCherryPickOrigin = (message: string, source: ObjectId): string =>
   `${message.replace(/\s+$/, '')}\n\n(cherry picked from commit ${source})\n`;
 
 /** The message a pick drafts: the source message, optionally `-x`-stamped. */
-const messageDraft = (message: string, source: ObjectId, recordOrigin: boolean): string =>
-  recordOrigin ? appendCherryPickOrigin(message, source) : message;
+const messageDraft = (message: string, source: ObjectId, recordOrigin: boolean): string => {
+  const text = skipLeadingBlankLines(message);
+  return recordOrigin ? appendCherryPickOrigin(text, source) : text;
+};
 
 /** Build the new commit: preserved author + message, current committer, single parent. */
 const createPickCommit = async (
@@ -368,8 +369,9 @@ const commitResolvedPick = async (
 const resolveResumeOpts = async (
   ctx: Context,
   input: CherryPickContinueInput,
+  { todoOnDisk }: ResumeState,
 ): Promise<SequencerOpts> => {
-  if ((await readSequencerHead(ctx)) !== undefined) return readSequencerOpts(ctx);
+  if (todoOnDisk !== undefined) return readSequencerOpts(ctx);
   // equivalent-mutant (`recordOrigin`): this is the lone-pick resume (no sequencer), where
   // the remaining-pick runSequence is unreachable (rest is empty) and commitResolvedPick
   // ignores recordOrigin — its value is never observed. The line stays unsuppressed (a
@@ -385,7 +387,7 @@ const resumePicks = async (
   opts: SequencerOpts,
   resume: ResumeState,
 ): Promise<CherryPickResult> => {
-  const seq = await resumeSequence(ctx, resume, ourId);
+  const seq = resumeSequence(resume);
   if (!opts.noCommit) return runSequence(ctx, rest, ourId, opts, seq);
   return resumeNoCommitReplay(ctx, CHERRY_PICK_COMMAND, rest, { seq, opts, currentHead: ourId });
 };
@@ -419,7 +421,7 @@ export const cherryPickContinue = async (
   // git runs its commit child only for a stop still pending; a resolution committed by hand commits nothing here.
   if (resume.source !== undefined) await assertDiffConfigValid(ctx, 'status');
   const branch = await requireContinuableHead(ctx, CHERRY_PICK_CONTINUE);
-  const opts = await resolveResumeOpts(ctx, input);
+  const opts = await resolveResumeOpts(ctx, input, resume);
   const start = await finaliseStoppedReplay(
     ctx,
     resume,
@@ -459,7 +461,7 @@ export const cherryPickSkip = async (
     workTree: CHERRY_PICK_SKIP,
   });
   const { resume, ourId } = await skipStoppedReplay(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_SKIP);
-  const opts = await resolveResumeOpts(ctx, input);
+  const opts = await resolveResumeOpts(ctx, input, resume);
   // Skip always drops the current instruction (todo[0]) — whether it stopped as a
   // conflict (CHERRY_PICK_HEAD set) or a merge (no head). Resume the rest.
   const rest = todoOidsOf(resume).slice(1);

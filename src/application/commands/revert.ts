@@ -364,7 +364,7 @@ const resumeReverts = async (
   ourId: ObjectId,
   resume: ResumeState,
 ): Promise<RevertResult> => {
-  const seq = await resumeSequence(ctx, resume, ourId);
+  const seq = resumeSequence(resume);
   const opts = await readSequencerOpts(ctx);
   if (!opts.noCommit || rest.length === 0) return runSequence(ctx, rest, ourId, seq);
   return resumeNoCommitReplay(ctx, REVERT_COMMAND, rest, { seq, opts, currentHead: ourId });

@@ -1137,6 +1137,53 @@ describe('revert skip', () => {
     });
   });
 
+  describe('Given a stopped revert whose next todo id names no object', () => {
+    describe('When skip runs', () => {
+      it('Then it refuses the todo after dropping the stopped revert', async () => {
+        // Arrange
+        const { ctx, c3 } = await seedRangeConflictStop();
+        const todo = `revert ${c3} c3 edit f\nrevert deadbeef gone\n`;
+        await ctx.fs.writeUtf8(`${gitDir(ctx)}/sequencer/todo`, todo);
+        const sut = revertSkip;
+
+        // Act
+        const code = await codeOf(() => sut(ctx));
+
+        // Assert
+        expect(code).toBe('INVALID_SEQUENCER_TODO');
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('f4\n');
+        expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
+        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/todo`)).toBe(todo);
+      });
+    });
+  });
+
+  describe('Given a stopped cherry-pick', () => {
+    describe('When a revert skip or continue runs', () => {
+      it.each([
+        { step: 'skip', run: revertSkip, code: 'NO_OPERATION_IN_PROGRESS', operation: 'revert' },
+        {
+          step: 'continue',
+          run: revertContinue,
+          code: 'OPERATION_IN_PROGRESS',
+          operation: 'cherry-pick',
+        },
+      ])('Then $step refuses with $code', async ({ run, code, operation }) => {
+        // Arrange
+        const { ctx, c3 } = await seedRangeConflictStop();
+        await ctx.fs.rm(`${gitDir(ctx)}/REVERT_HEAD`);
+        await ctx.fs.writeUtf8(`${gitDir(ctx)}/sequencer/todo`, `pick ${c3} c3 edit f\n`);
+        const sut = run;
+
+        // Act
+        const data = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(data).toEqual({ code, operation });
+      });
+    });
+  });
+
   describe('Given nothing in progress', () => {
     describe('When skip runs', () => {
       it('Then refuses with NO_OPERATION_IN_PROGRESS', async () => {

@@ -29,6 +29,7 @@ import {
 } from '../../../../src/application/commands/internal/sequencer-state.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
+import * as objectStoreMod from '../../../../src/application/primitives/object-store.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
@@ -1827,9 +1828,10 @@ describe('cherryPickRun', () => {
     });
 
     describe('When the skip runs and the only todo id names no object', () => {
-      it('Then it throws INVALID_SEQUENCER_TODO (only a marked last step ends unread)', async () => {
+      it('Then it throws INVALID_SEQUENCER_TODO', async () => {
         // Arrange
         const { ctx } = await seedRange();
+        await writeAbortSafety(ctx, await resolveRef(ctx, 'HEAD' as RefName));
         await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/sequencer/todo`, 'pick deadbeef gone\n');
         const sut = cherryPickSkip;
 
@@ -2720,17 +2722,161 @@ describe('cherryPick resume — a refused --no-commit sequence', () => {
 
   describe('Given a stopped sequence whose sequencer lost its head file', () => {
     describe('When --skip resumes and the next pick conflicts', () => {
-      it('Then the stop rewrites it from the current HEAD', async () => {
+      it('Then the stop writes none, and keeps the options of the run', async () => {
         // Arrange
         const { ctx } = await refusedNoCommit((seed) => [seed.feature, seed.c1]);
-        const mainHead = await resolveRef(ctx, 'refs/heads/main' as RefName);
         await ctx.fs.rm(`${ctx.layout.gitDir}/sequencer/head`);
+        const sut = cherryPickSkip;
 
         // Act
-        await cherryPickSkip(ctx);
+        const result = await sut(ctx);
 
         // Assert
-        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/head`)).toBe(`${mainHead}\n`);
+        expect(result.kind).toBe('conflict');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer/head`)).toBe(false);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/opts`)).toBe(
+          '[options]\n\tno-commit = true\n',
+        );
+      });
+    });
+  });
+});
+
+describe('cherryPick --skip — what it drops and what it refuses', () => {
+  /** Two picks onto main, stopped on the first, which conflicts in `f.txt`. */
+  const stoppedOnFirst = async () => {
+    const seed = await seedRange();
+    const head = await resolveRef(seed.ctx, 'HEAD' as RefName);
+    await cherryPickRun(seed.ctx, { commits: [seed.c1, seed.feature] });
+    return { ...seed, head, sequencer: `${seed.ctx.layout.gitDir}/sequencer` };
+  };
+
+  describe('Given a stopped pick whose next todo id names no object', () => {
+    describe('When --skip runs', () => {
+      it('Then it refuses the todo after dropping the stopped pick', async () => {
+        // Arrange
+        const { ctx, c1, sequencer } = await stoppedOnFirst();
+        const todo = `pick ${c1} c1 change\npick deadbeef gone\n`;
+        await ctx.fs.writeUtf8(`${sequencer}/todo`, todo);
+        const sut = cherryPickSkip;
+
+        // Act
+        const data = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'INVALID_SEQUENCER_TODO' });
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('l1\nMAIN\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+        expect(await ctx.fs.readUtf8(`${sequencer}/todo`)).toBe(todo);
+      });
+    });
+  });
+
+  describe('Given a stopped pick whose todo goes on with a revert line', () => {
+    const MIXED = 'revert deadbeef other\n';
+
+    describe('When --skip runs', () => {
+      it('Then it refuses the todo as a revert in progress', async () => {
+        // Arrange
+        const { ctx, c1, sequencer } = await stoppedOnFirst();
+        await ctx.fs.writeUtf8(`${sequencer}/todo`, `pick ${c1} c1 change\n${MIXED}`);
+        const sut = cherryPickSkip;
+
+        // Act
+        const data = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(data).toEqual({ code: 'OPERATION_IN_PROGRESS', operation: 'revert' });
+      });
+    });
+  });
+
+  describe('Given the stopped pick was committed by hand and new work is staged', () => {
+    describe('When --skip runs', () => {
+      it('Then it throws NOTHING_TO_SKIP and keeps the staged work', async () => {
+        // Arrange
+        const { ctx } = await stoppedOnFirst();
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'resolved\n');
+        await add(ctx, ['f.txt']);
+        await commit(ctx, { message: 'resolved', author: MAIN_AUTHOR });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'staged\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickSkip;
+
+        // Act
+        const data = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(data).toEqual({ code: 'NOTHING_TO_SKIP', operation: 'cherry-pick' });
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('staged\n');
+      });
+    });
+  });
+
+  describe('Given an object store that cannot be loaded', () => {
+    describe('When --skip runs', () => {
+      it('Then it refuses with the stop left as it was', async () => {
+        // Arrange
+        const { ctx } = await stoppedOnFirst();
+        const conflicted = await ctx.fs.readUtf8(work(ctx, 'f.txt'));
+        const loadError = new Error('damaged multi-pack-index');
+        vi.spyOn(objectStoreMod, 'assertEverySourceLoadable').mockRejectedValue(loadError);
+        const sut = cherryPickSkip;
+
+        // Act
+        const caught = await sut(ctx).catch((error: unknown) => error);
+        vi.restoreAllMocks();
+
+        // Assert
+        expect(caught).toBe(loadError);
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe(conflicted);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a stopped pick whose next todo line was reworded', () => {
+    describe('When --skip runs and that pick conflicts', () => {
+      it('Then the todo keeps the line as it was written', async () => {
+        // Arrange
+        const { ctx, c1, sequencer } = await stoppedOnFirst();
+        const reworded = `pick ${c1.slice(0, 12)} reworded\n`;
+        await ctx.fs.writeUtf8(`${sequencer}/todo`, `pick ${c1} c1 change\n${reworded}`);
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await ctx.fs.readUtf8(`${sequencer}/todo`)).toBe(reworded);
+      });
+    });
+  });
+
+  describe('Given a stopped pick with a conflicting pick after a clean one', () => {
+    describe('When --skip commits the clean one and stops again', () => {
+      it('Then sequencer/head still holds the HEAD the run started at', async () => {
+        // Arrange
+        const seed = await seedRange();
+        await checkout(seed.ctx, { rev: 'feature' });
+        await seed.ctx.fs.writeUtf8(work(seed.ctx, 'f.txt'), 'l1\nFEAT3\n');
+        await add(seed.ctx, ['f.txt']);
+        const third = await commit(seed.ctx, { message: 'c3 again', author: FEAT_AUTHOR });
+        await checkout(seed.ctx, { rev: 'main' });
+        const head = await resolveRef(seed.ctx, 'HEAD' as RefName);
+        await cherryPickRun(seed.ctx, { commits: [seed.c1, seed.feature, third.id] });
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await sut(seed.ctx);
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await resolveRef(seed.ctx, 'HEAD' as RefName)).not.toBe(head);
+        expect(await seed.ctx.fs.readUtf8(`${seed.ctx.layout.gitDir}/sequencer/head`)).toBe(
+          `${head}\n`,
+        );
       });
     });
   });

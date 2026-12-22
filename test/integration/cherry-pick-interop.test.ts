@@ -27,7 +27,14 @@
  *   unique:         a pick sequencer either tool starts is resumable and abortable by the other, with the original author preserved
  *   interopSurface: sequencer, reflog
  */
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { cp, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -1486,6 +1493,7 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick and revert abbreviate before the fi
     f: readFileSync(path.join(dir, 'f'), 'utf8'),
     autoMerge: readGitDir(dir, 'AUTO_MERGE'),
     todo: readGitDir(dir, 'sequencer/todo'),
+    head: readGitDir(dir, 'sequencer/head'),
   });
 
   const labelLength = (dir: string): number =>
@@ -1795,6 +1803,110 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick and revert abbreviate before the fi
       });
     },
   );
+
+  describe.each(AMBIGUOUS_SKIPS)(
+    'Given a $run.label stopped on its last line, now ambiguous, with a comment under it',
+    ({ run, history, startAt }) => {
+      describe(`When both tools run ${run.command} --skip`, () => {
+        it(
+          'Then both look the id up and refuse, the todo kept',
+          async () => {
+            // Arrange
+            const commits = ['y1', 'y2'];
+            seedColliding(history, 'y2');
+            tryRunGitWithExit(['-C', pair.peer, run.command, ...run.flags, ...commits], {
+              env: ENV,
+            });
+            await withRepo(startAt(commits));
+            inBoth((dir) => appendFileSync(path.join(dir, '.git/sequencer/todo'), '# note\n'));
+            const sut = withRepo;
+
+            // Act
+            const peer = tryRunGitWithExit(['-C', pair.peer, run.command, '--skip'], { env: ENV });
+            const caught = await sut<unknown>(run['--skip']).catch((error: unknown) => error);
+
+            // Assert
+            expect(peer.exitCode).toBe(128);
+            expect((caught as TsgitError).data).toMatchObject({ code: 'AMBIGUOUS_OID_PREFIX' });
+            expect(skippedStateOf(pair.peer).left).toEqual(['sequencer/todo']);
+            expect(skippedStateOf(pair.ours)).toEqual(skippedStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each([PICK_RUN, REVERT_RUN])(
+    'Given a stopped $label whose resolution was committed by hand, and staged work',
+    (run) => {
+      describe(`When both tools run ${run.command} --skip`, () => {
+        it(
+          'Then both refuse, the staged work kept',
+          async () => {
+            // Arrange
+            inBoth(run.history.build);
+            inBoth((dir) => run.history.advance(dir, 'nine'));
+            await startBoth(run);
+            resolveInBoth();
+            inBoth((dir) => {
+              git(dir, 'commit', '-q', '-m', 'resolved');
+              writeWork(dir, 'g', 'staged\n');
+              git(dir, 'add', 'g');
+            });
+            const sut = withRepo;
+
+            // Act
+            const peer = tryRunGitWithExit(['-C', pair.peer, run.command, '--skip'], { env: ENV });
+            const caught = await sut<unknown>(run['--skip']).catch((error: unknown) => error);
+
+            // Assert
+            expect(peer.exitCode).toBe(128);
+            expect(peer.stderr).toContain('there is nothing to skip');
+            expect((caught as TsgitError).data).toEqual({
+              code: 'NOTHING_TO_SKIP',
+              operation: run.command,
+            });
+            expect(readFileSync(path.join(pair.peer, 'g'), 'utf8')).toBe('staged\n');
+            expect(skippedStateOf(pair.ours)).toEqual(skippedStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each([
+    { run: PICK_RUN, other: REVERT_RUN, step: '--skip', code: 'NO_OPERATION_IN_PROGRESS' },
+    { run: REVERT_RUN, other: PICK_RUN, step: '--skip', code: 'NO_OPERATION_IN_PROGRESS' },
+    { run: PICK_RUN, other: REVERT_RUN, step: '--continue', code: 'OPERATION_IN_PROGRESS' },
+    { run: REVERT_RUN, other: PICK_RUN, step: '--continue', code: 'OPERATION_IN_PROGRESS' },
+  ] as const)('Given a stopped $run.label', ({ run, other, step, code }) => {
+    describe(`When both tools run ${other.command} ${step}`, () => {
+      it(
+        'Then both refuse and leave the stop as it was',
+        async () => {
+          // Arrange
+          inBoth(run.history.build);
+          inBoth((dir) => run.history.advance(dir, 'nine'));
+          await startBoth(run);
+          const before = skippedStateOf(pair.ours);
+          const sut = withRepo;
+
+          // Act
+          const peer = tryRunGitWithExit(['-C', pair.peer, other.command, step], { env: ENV });
+          const caught = await sut<unknown>(other[step]).catch((error: unknown) => error);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect((caught as TsgitError).data).toMatchObject({ code });
+          expect(skippedStateOf(pair.ours)).toEqual(before);
+          expect(skippedStateOf(pair.peer)).toEqual(before);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 
   describe('Given core.abbrev=4 and a staged change', () => {
     describe('When both tools pick two commits', () => {

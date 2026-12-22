@@ -8,6 +8,7 @@
  */
 import {
   noOperationInProgress,
+  nothingToSkip,
   operationInProgress,
   workingTreeDirty,
 } from '../../../domain/commands/error.js';
@@ -71,6 +72,7 @@ import {
 import {
   clearSequencer,
   type ResolvedTodoEntry,
+  readAbortSafety,
   readSequencerHead,
   readSequencerTodo,
   readTodoLines,
@@ -194,11 +196,13 @@ export const advanceAbortSafety = async (
   await touchAbortSafety(ctx, head);
 };
 
+const operationOf = (command: TodoCommand): PendingOperation =>
+  command === 'revert' ? REVERT : CHERRY_PICK;
+
 /** git's `create_seq_dir`: a new sequence refuses while `sequencer/todo` names a command. */
 const assertNoSequenceInProgress = async (ctx: Context): Promise<void> => {
   const first = (await readTodoLines(ctx))?.[0];
-  if (first !== undefined)
-    throw operationInProgress(first.command === 'revert' ? REVERT : CHERRY_PICK);
+  if (first !== undefined) throw operationInProgress(operationOf(first.command));
 };
 
 /**
@@ -455,7 +459,8 @@ const buildTodoEntries = async (
 /** A pick or revert run's sequence: whether it replays several commits, and the HEAD it started from. */
 export interface SequenceState {
   readonly multiPick: boolean;
-  readonly sequenceHead: ObjectId;
+  /** The HEAD a fresh run started at; a resume has none and leaves `sequencer/head` as it is. */
+  readonly sequenceHead: ObjectId | undefined;
   /** Read before the first replay, as git lists the whole sequence before its first pick. */
   readonly known: KnownAbbreviations;
   /** The todo a resume read, whose lines git writes back as they are; a fresh run has none. */
@@ -473,14 +478,10 @@ export const openSequence = async (
   todoOnDisk: undefined,
 });
 
-/** The sequence a resume goes on with, from the HEAD it started at. */
-export const resumeSequence = async (
-  ctx: Context,
-  { known, todoOnDisk }: ResumeState,
-  ourId: ObjectId,
-): Promise<SequenceState> => ({
+/** The sequence a resume goes on with. */
+export const resumeSequence = ({ known, todoOnDisk }: ResumeState): SequenceState => ({
   multiPick: true,
-  sequenceHead: (await readSequencerHead(ctx)) ?? ourId,
+  sequenceHead: undefined,
   known,
   todoOnDisk,
 });
@@ -511,7 +512,7 @@ export const stopSequence = async (
   opts: SequencerOpts,
 ): Promise<void> => {
   if (!stop.seq.multiPick) return;
-  await writeSequencerHead(ctx, stop.seq.sequenceHead);
+  if (stop.seq.sequenceHead !== undefined) await writeSequencerHead(ctx, stop.seq.sequenceHead);
   await writeSequencerTodo(ctx, await remainingEntries(ctx, command, stop), stop.seq.known);
   await writeAbortSafety(ctx, stop.currentHead);
   await writeSequencerOpts(ctx, opts);
@@ -622,24 +623,42 @@ export const openReplayResume = async (
   command: ReplayCommand,
   label: string,
 ): Promise<ResumeState> => {
-  const source = await requireStoppedReplay(ctx, command, label);
-  const todoOnDisk = await readSequencerTodo(ctx);
+  requireWorkTree(ctx, label);
+  const source = await command.readStopHead(ctx);
+  const todoOnDisk = await readOwnTodo(ctx, command);
+  if (source === undefined && (todoOnDisk ?? []).length === 0) {
+    throw noOperationInProgress(command.operation);
+  }
   await assertEverySourceLoadable(ctx);
   return resumeStateOf(ctx, source, todoOnDisk);
 };
 
-/** The stop marker's commit; refuses when neither it nor a todo line is there to resume. */
-const requireStoppedReplay = async (
+/** The todo on disk; git refuses to go on with one that holds the other command's lines. */
+const readOwnTodo = async (
   ctx: Context,
   command: ReplayCommand,
-  label: string,
+): Promise<ReadonlyArray<ResolvedTodoEntry> | undefined> => {
+  const foreign = (await readTodoLines(ctx))?.find((line) => line.command !== command.todoCommand);
+  if (foreign !== undefined) throw operationInProgress(operationOf(foreign.command));
+  return readSequencerTodo(ctx);
+};
+
+/**
+ * The stop marker's commit. Without a marker there is a replay to skip only when
+ * the todo is this command's and HEAD has not moved since it stopped: the user
+ * who committed the resolution has nothing left to drop.
+ */
+const requireSkippableReplay = async (
+  ctx: Context,
+  command: ReplayCommand,
+  ourId: ObjectId,
 ): Promise<ObjectId | undefined> => {
-  requireWorkTree(ctx, label);
   const source = await command.readStopHead(ctx);
-  if (source === undefined && ((await readTodoLines(ctx)) ?? []).length === 0) {
-    throw noOperationInProgress(command.operation);
-  }
-  return source;
+  if (source !== undefined) return source;
+  const next = (await readTodoLines(ctx))?.[0];
+  if (next?.command !== command.todoCommand) throw noOperationInProgress(command.operation);
+  if ((await readAbortSafety(ctx)) !== ourId) throw nothingToSkip(command.operation);
+  return undefined;
 };
 
 const resumeStateOf = async (
@@ -660,20 +679,19 @@ export interface SkippedReplay {
 
 /**
  * Drop the stopped replay, then read the todo: git resets before it looks the
- * ids up, and never does when the stop was the sequence's last step.
+ * ids up, and the reset itself ends a sequence stopped on its last step.
  */
 export const skipStoppedReplay = async (
   ctx: Context,
   command: ReplayCommand,
   label: string,
 ): Promise<SkippedReplay> => {
-  const source = await requireStoppedReplay(ctx, command, label);
-  await assertEverySourceLoadable(ctx);
+  requireWorkTree(ctx, label);
   const ourId = await resolveRef(ctx, await requireSymbolicHead(ctx, label));
+  const source = await requireSkippableReplay(ctx, command, ourId);
+  await assertEverySourceLoadable(ctx);
   await skipSequencerReset(ctx, ourId);
-  const isLastStep = source !== undefined && ((await readTodoLines(ctx)) ?? []).length <= 1;
-  const todoOnDisk = isLastStep ? undefined : await readSequencerTodo(ctx);
-  return { ourId, resume: await resumeStateOf(ctx, source, todoOnDisk) };
+  return { ourId, resume: await resumeStateOf(ctx, source, await readOwnTodo(ctx, command)) };
 };
 
 /** The branch an attached HEAD names; a `--continue` refuses a detached one. */

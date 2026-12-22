@@ -542,9 +542,49 @@ describe('stopSequence', () => {
   });
 });
 
+describe('stopSequence after a resume', () => {
+  describe('Given a todo on disk whose lines a rebuild would spell otherwise', () => {
+    describe('When the sequence stops on its last commit', () => {
+      it('Then the todo keeps that line, and no sequencer/head is written', async () => {
+        // Arrange
+        const { ctx, first, second } = await twoCommitRepo();
+        const todoOnDisk = [first, second].map((oid) => ({
+          command: 'pick' as const,
+          oid,
+          subject: 'reworded',
+          written: oid.slice(0, 12),
+        }));
+        const stop = {
+          seq: { multiPick: true, sequenceHead: undefined, known: new Map(), todoOnDisk },
+          remaining: [second],
+          currentHead: first,
+        };
+        const sut = stopSequence;
+
+        // Act
+        await sut(ctx, { todoCommand: 'pick' } as ReplayCommand, stop, {
+          recordOrigin: false,
+          allowEmpty: false,
+          noCommit: false,
+        });
+
+        // Assert
+        const sequencer = `${ctx.layout.gitDir}/sequencer`;
+        expect(await ctx.fs.readUtf8(`${sequencer}/todo`)).toBe(
+          `pick ${second.slice(0, 12)} reworded\n`,
+        );
+        expect(await ctx.fs.exists(`${sequencer}/head`)).toBe(false);
+      });
+    });
+  });
+});
+
 describe('openReplayResume', () => {
   const stoppedAt = (source: ObjectId) =>
-    ({ readStopHead: () => Promise.resolve(source) }) as unknown as ReplayCommand;
+    ({
+      todoCommand: 'pick',
+      readStopHead: () => Promise.resolve(source),
+    }) as unknown as ReplayCommand;
 
   describe('Given a todo of two entries', () => {
     describe('When the resume opens', () => {

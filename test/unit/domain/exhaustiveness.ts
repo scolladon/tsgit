@@ -145,6 +145,7 @@ export function assertExhaustiveSwitch(data: TsgitErrorData): void {
     case 'EMPTY_PATHSPEC':
     case 'OPERATION_IN_PROGRESS':
     case 'NO_OPERATION_IN_PROGRESS':
+    case 'NOTHING_TO_SKIP':
     case 'MAX_REFSPECS_EXCEEDED':
     case 'REMOTE_NOT_CONFIGURED':
     case 'NO_UPSTREAM_CONFIGURED':

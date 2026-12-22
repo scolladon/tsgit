@@ -33,6 +33,8 @@ const MESSAGES = [
   { label: 'opens with empty lines', message: '\n\ns\n' },
   { label: 'opens with a line of whitespace', message: ' \t\ns\n\nbody\n' },
   { label: 'ends its lines with CRLF', message: 's\r\n\r\nbody\r\n' },
+  { label: 'opens with a form feed', message: '\f\ns\n' },
+  { label: 'opens with a vertical tab', message: '\v\ns\n' },
   { label: 'holds U+2028 in its subject', message: 's\u2028t\n' },
   { label: 'ends with blank lines', message: 's\n\n\n' },
   { label: 'ends its subject with spaces', message: 's  \n' },
@@ -180,6 +182,48 @@ describe.skipIf(!GIT_AVAILABLE)('raw commit message interop', () => {
             // Assert
             expect(peer.exitCode).toBe(1);
             expect(result.kind).toBe('conflict');
+            expect(textsOf(ours)).toEqual(textsOf(theirs));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each(MESSAGES)(
+    'Given a commit that applies cleanly, whose message $label',
+    ({ message }) => {
+      describe.each([
+        {
+          title: 'cherry-pick -n it',
+          applied: [],
+          args: ['-n', 'side'],
+          run: (repo: Repository) => repo.cherryPick.run({ commits: ['side'], noCommit: true }),
+        },
+        {
+          title: 'cherry-pick it once more, to no effect',
+          applied: ['side'],
+          args: ['side'],
+          run: (repo: Repository) => repo.cherryPick.run({ commits: ['side'] }),
+        },
+      ])('When both tools $title', ({ applied, args, run }) => {
+        it(
+          'Then the draft is the same',
+          async () => {
+            // Arrange
+            const { theirs, ours } = seedTwins(message, 'main');
+            for (const rev of applied) {
+              for (const dir of [theirs, ours])
+                git(dir, 'cherry-pick', '--allow-empty-message', rev);
+            }
+            const sut = withRepo;
+
+            // Act
+            tryRunGitWithExit(['-C', theirs, 'cherry-pick', ...args], { env: ENV });
+            await sut(ours, run);
+
+            // Assert
+            expect(textsOf(theirs).draft).toBeDefined();
             expect(textsOf(ours)).toEqual(textsOf(theirs));
           },
           ROW_TIMEOUT,

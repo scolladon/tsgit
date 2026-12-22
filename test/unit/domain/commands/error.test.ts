@@ -2028,6 +2028,10 @@ describe('domain commands error — extractDetail message formatting', () => {
       'NO_OPERATION_IN_PROGRESS: no rebase in progress',
     ],
     [
+      { code: 'NOTHING_TO_SKIP', operation: 'revert' },
+      'NOTHING_TO_SKIP: there is nothing to skip; the stopped revert step is already committed',
+    ],
+    [
       { code: 'MAX_REFSPECS_EXCEEDED', count: 2000, limit: 1024 },
       'MAX_REFSPECS_EXCEEDED: 2000 refspecs exceeds limit 1024',
     ],
