@@ -366,6 +366,12 @@ const state = (dir: string) => ({
   stop: STOP_FILES.map((f) => readGit(dir, `rebase-merge/${f}`)),
 });
 
+/** The stop state with the todo backup's `# Rebase` range line, ids and all, left out. */
+const stateWithoutTodoHeader = (dir: string) => {
+  const { stop, ...rest } = state(dir);
+  return { ...rest, stop: stop.map((file) => file?.replace(/^# Rebase .*$/m, '')) };
+};
+
 const tsgitAt = (dir: string) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(EPOCH * 1000);
@@ -897,6 +903,31 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
       });
     },
   );
+
+  describe('Given a merge whose recreation conflicts, under diff3 with core.abbrev=12', () => {
+    describe('When both tools rebase it with merges', () => {
+      it('Then both stop with a 12-character base label and the same state, todo header aside', async () => {
+        // Arrange
+        const dirs = setUp('stop-abbrev', (dir) => {
+          dated(dir, 'config', 'core.abbrev', '12');
+          dated(dir, 'config', 'merge.conflictStyle', 'diff3');
+          dated(dir, 'config', 'commit.gpgsign', 'false');
+          forked({ conflict: true })(dir);
+        });
+        const sut = rebaseBoth;
+
+        // Act
+        const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        const theirs = readFileSync(path.join(dirs.theirs, 'y'), 'utf8');
+        expect(theirs).toMatch(/^\|{7} [0-9a-f]{12}$/m);
+        expect(readFileSync(path.join(dirs.ours, 'y'), 'utf8')).toBe(theirs);
+        expect(stateWithoutTodoHeader(dirs.ours)).toEqual(stateWithoutTodoHeader(dirs.theirs));
+      });
+    });
+  });
 
   describe('Given a merge whose branch and HEAD have two merge bases', () => {
     describe('When both tools rebase it with merges and the merge conflicts under diff3', () => {

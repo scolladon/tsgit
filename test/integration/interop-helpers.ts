@@ -657,3 +657,39 @@ export const mvVerboseLines = (
         .map(({ from, to }) => renamingLine(from, to)),
     ),
 ];
+
+/** Writes and packs `count` distinct tiny blobs; an import under 100 objects stays loose. */
+export const packTinyBlobs = (dir: string, count: number): void => {
+  const blobs = Array.from({ length: count }, (_, i) => {
+    const text = String(i);
+    return `blob\ndata ${text.length}\n${text}\n`;
+  });
+  runGit(['-C', dir, 'fast-import', '--quiet'], { input: blobs.join('') });
+};
+
+export interface ObjectBody {
+  readonly type: 'blob' | 'tree' | 'commit' | 'tag';
+  readonly body: string;
+}
+
+const PREFIX_SEARCH_BOUND_MS = 10_000;
+
+const sha1Of = ({ type, body }: ObjectBody): string =>
+  createHash('sha1')
+    .update(`${type} ${Buffer.byteLength(body)}\0${body}`)
+    .digest('hex');
+
+/** The first object `build` yields, counting from 0, whose SHA-1 id starts with `prefix`. */
+export const findObjectWithPrefix = (
+  prefix: string,
+  build: (counter: number) => ObjectBody,
+): ObjectBody => {
+  const deadline = Date.now() + PREFIX_SEARCH_BOUND_MS;
+  let counter = 0;
+  while (Date.now() < deadline) {
+    const candidate = build(counter);
+    if (sha1Of(candidate).startsWith(prefix)) return candidate;
+    counter++;
+  }
+  throw new Error(`no object id starts with ${prefix} after ${counter} tries`);
+};

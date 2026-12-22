@@ -21,14 +21,19 @@ import type { AuthorIdentity } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import {
+  findObjectWithPrefix,
   GIT_AVAILABLE,
   git,
+  hashBlob,
   makePeerPair,
   type PeerPair,
+  packTinyBlobs,
   runGit,
   runGitEnv,
   tryRunGit,
 } from './interop-helpers.js';
+import { autoMergeOf } from './merge-twin-fixtures.js';
+import { buildHistory, EPOCH, mergeBoth, nestedCrissCross } from './virtual-base-fixtures.js';
 
 const AUTHOR: AuthorIdentity = {
   name: 'Ada',
@@ -46,6 +51,18 @@ const COMMIT_ENV: NodeJS.ProcessEnv = {
   GIT_COMMITTER_EMAIL: AUTHOR.email,
   GIT_COMMITTER_DATE: `${AUTHOR.timestamp} ${AUTHOR.timezoneOffset}`,
 };
+
+const ROW_TIMEOUT = 60_000;
+/** The smallest packed count at which git's automatic length leaves 7 for 8. */
+const PACKED_FOR_EIGHT = 16_384;
+/** A diff3 base line of a single commit, nested blocks included. */
+const BASE_LINE = /^\|{7,} ([0-9a-f]+)$/gm;
+
+const baseLabels = (text: string): string[] =>
+  [...text.matchAll(BASE_LINE)].map(([, id = '']) => id);
+
+const packedCount = (dir: string): number =>
+  Number(/^in-pack: (\d+)$/m.exec(git(dir, 'count-objects', '-v'))?.[1]);
 
 describe.skipIf(!GIT_AVAILABLE)('conflict-marker size + label interop', () => {
   let pair: PeerPair;
@@ -146,6 +163,147 @@ describe.skipIf(!GIT_AVAILABLE)('conflict-marker size + label interop', () => {
         const ours = await read(pair.ours, 'ph.txt');
         expect(ours).toBe(await read(pair.peer, 'ph.txt'));
         expect(ours.trim()).toMatch(/^9-[0-9a-f]{7}-HEAD-feature$/);
+      });
+    });
+  });
+
+  const inBoth = (act: (dir: string) => void): void => {
+    act(pair.peer);
+    act(pair.ours);
+  };
+
+  const configureBoth = async (
+    entries: ReadonlyArray<readonly [string, string]>,
+  ): Promise<void> => {
+    inBoth((dir) => {
+      for (const [key, value] of entries) git(dir, 'config', key, value);
+    });
+    await reopen();
+  };
+
+  const useDiff3 = (abbrev?: string): Promise<void> =>
+    configureBoth([
+      ['merge.conflictStyle', 'diff3'],
+      ['commit.gpgsign', 'false'],
+      ...(abbrev === undefined ? [] : [['core.abbrev', abbrev] as const]),
+    ]);
+
+  const packBoth = (count: number): void => {
+    inBoth((dir) => packTinyBlobs(dir, count));
+    expect([packedCount(pair.peer), packedCount(pair.ours)]).toEqual([count, count]);
+  };
+
+  /** A loose blob sharing the first 4 hex digits of the merge base. */
+  const addRivalOfBase = (): void => {
+    const prefix = git(pair.peer, 'merge-base', 'main', 'feature').slice(0, 4);
+    const rival = findObjectWithPrefix(prefix, (counter) => ({
+      type: 'blob',
+      body: `rival ${counter}\n`,
+    }));
+    inBoth((dir) => expect(hashBlob(dir, rival.body).startsWith(prefix)).toBe(true));
+  };
+
+  describe.each([
+    { state: 'core.abbrev=12', abbrev: '12', arrange: () => {}, length: 12 },
+    { state: 'core.abbrev=no', abbrev: 'no', arrange: () => {}, length: 40 },
+    { state: 'core.abbrev=4', abbrev: '4', arrange: () => {}, length: 4 },
+    {
+      state: 'core.abbrev=4 and a loose object sharing 4 digits with the base',
+      abbrev: '4',
+      arrange: addRivalOfBase,
+      length: 5,
+    },
+    {
+      state: 'core.abbrev unset and 16383 packed objects',
+      abbrev: undefined,
+      arrange: () => packBoth(PACKED_FOR_EIGHT - 1),
+      length: 7,
+    },
+    {
+      state: 'core.abbrev unset and 16384 packed objects',
+      abbrev: undefined,
+      arrange: () => packBoth(PACKED_FOR_EIGHT),
+      length: 8,
+    },
+  ])('Given a conflicting merge under diff3 with $state', ({ abbrev, arrange, length }) => {
+    describe('When merging the feature branch on both tools', () => {
+      it(
+        `Then both label the base with ${length} characters`,
+        async () => {
+          // Arrange
+          await divergeBranch('# no attributes\n');
+          await useDiff3(abbrev);
+          arrange();
+
+          // Act
+          tryRunGit(['-C', pair.peer, 'merge', '--no-ff', '-m', 'm', 'feature'], {
+            env: COMMIT_ENV,
+          });
+          const result = await repo.merge.run({ rev: 'feature', message: 'm', author: AUTHOR });
+
+          // Assert
+          expect(result.kind).toBe('conflict');
+          const theirs = await read(pair.peer, 'data.txt');
+          expect(baseLabels(theirs).map((label) => label.length)).toEqual([length]);
+          expect(await read(pair.ours, 'data.txt')).toBe(theirs);
+          expect(autoMergeOf(pair.ours)).toBe(autoMergeOf(pair.peer));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a criss-cross of two rounds with core.abbrev=12 under diff3', () => {
+    describe('When merging dev on both tools', () => {
+      it(
+        'Then the base label of the nested virtual base has 12 characters on both',
+        async () => {
+          // Arrange
+          await buildHistory(pair, {
+            ...nestedCrissCross({
+              b1: EPOCH + 2,
+              a1: EPOCH + 3,
+              a3: EPOCH + 4,
+              b3: EPOCH + 5,
+            }),
+            config: [
+              ['merge.conflictStyle', 'diff3'],
+              ['commit.gpgsign', 'false'],
+              ['core.abbrev', '12'],
+            ],
+          });
+
+          // Act
+          const runs = await mergeBoth(pair, { rev: 'dev' });
+
+          // Assert
+          expect(runs).toEqual({ exitCode: 1, outcome: 'conflict' });
+          const theirs = await read(pair.peer, 'f');
+          expect(baseLabels(theirs).map((label) => label.length)).toEqual([12]);
+          expect(await read(pair.ours, 'f')).toBe(theirs);
+          expect(autoMergeOf(pair.ours)).toBe(autoMergeOf(pair.peer));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a merge driver capturing %S with core.abbrev=12', () => {
+    describe('When merging on both tools', () => {
+      it('Then the driver receives the 12-character base label git passes', async () => {
+        // Arrange
+        inBoth((dir) => git(dir, 'config', 'merge.cap.driver', 'echo %S > ph.txt && false'));
+        await divergeBranch('data.txt merge=cap\n');
+        await configureBoth([['core.abbrev', '12']]);
+
+        // Act
+        tryRunGit(['-C', pair.peer, 'merge', '--no-ff', '-m', 'm', 'feature'], { env: COMMIT_ENV });
+        await repo.merge.run({ rev: 'feature', message: 'm', author: AUTHOR });
+
+        // Assert
+        const theirs = await read(pair.peer, 'ph.txt');
+        expect(theirs.trim()).toMatch(/^[0-9a-f]{12}$/);
+        expect(await read(pair.ours, 'ph.txt')).toBe(theirs);
       });
     });
   });
