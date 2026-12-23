@@ -708,6 +708,22 @@ function addsOrDropsBinary(
   return bytes.length > 0 && (forcesBinary(absent) || sideIsBinary(bytes, own));
 }
 
+/**
+ * Whether git calls the change of `file` binary, in either block of a type change. A patch id asks
+ * this to know which object ids to add, and must answer as the rendered patch does.
+ */
+export function isBinaryChange(file: DrivenPatchFile): boolean {
+  const verdicts = verdictsOf(file);
+  const oldBytes = file.oldContent ?? new Uint8Array(0);
+  const newBytes = file.newContent ?? new Uint8Array(0);
+  const addsBinary = () => addsOrDropsBinary(newBytes, verdicts.new, verdicts.absent);
+  const dropsBinary = () => addsOrDropsBinary(oldBytes, verdicts.old, verdicts.absent);
+  if (file.change.type === 'add') return addsBinary();
+  if (file.change.type === 'delete') return dropsBinary();
+  if (file.change.type === 'type-change') return dropsBinary() || addsBinary();
+  return eitherSideIsBinary(oldBytes, newBytes, verdicts);
+}
+
 function renderTypeChangeBlock(
   change: TypeChangeChange,
   oldBytes: Uint8Array,

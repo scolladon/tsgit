@@ -83,14 +83,16 @@ const driveFile = async (
   };
 };
 
-/**
- * Take git's binary-or-text verdict for each side of each file: the `diff` attribute's driver
- * first, then `core.bigFileThreshold`; a side neither settles is left to the NUL sniff.
- */
-export const drivePatchFiles = (
-  ctx: Context,
-  files: ReadonlyArray<PatchFile>,
-): Promise<ReadonlyArray<DrivenPatchFile>> => {
+export interface DiffDriverReader {
+  /**
+   * Take git's binary-or-text verdict for each side of each file: the `diff` attribute's driver
+   * first, then `core.bigFileThreshold`; a side neither settles is left to the NUL sniff.
+   */
+  readonly drive: (files: ReadonlyArray<PatchFile>) => Promise<ReadonlyArray<DrivenPatchFile>>;
+}
+
+/** One reader of the attribute sources, built at the first file that needs it and then shared. */
+export const diffDriverReader = (ctx: Context): DiffDriverReader => {
   const provider = lazily(() => buildCheckinAttributeProvider(ctx));
-  return Promise.all(files.map((file) => driveFile(ctx, provider, file)));
+  return { drive: (files) => Promise.all(files.map((file) => driveFile(ctx, provider, file))) };
 };

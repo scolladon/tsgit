@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
-import { drivePatchFiles } from '../../../../../src/application/primitives/internal/diff-driver.js';
+import { diffDriverReader } from '../../../../../src/application/primitives/internal/diff-driver.js';
 import type { PatchFile } from '../../../../../src/domain/diff/patch-serializer.js';
 import { MAX_SCORE } from '../../../../../src/domain/diff/similarity.js';
 import type { FileMode, FilePath, ObjectId } from '../../../../../src/domain/objects/index.js';
@@ -141,17 +141,17 @@ const ROWS: ReadonlyArray<VerdictRow> = [
   },
 ];
 
-describe('drivePatchFiles', () => {
+describe('diffDriverReader', () => {
   describe.each(ROWS)('Given $label', (row) => {
     describe('When a modify is driven', () => {
       it('Then both sides take that verdict', async () => {
         // Arrange
         const ctx = await contextWith(row.attributes, row.config);
         const file = modified(row.size ?? 1, row.mode);
-        const sut = drivePatchFiles;
+        const sut = diffDriverReader(ctx);
 
         // Act
-        const [result] = await sut(ctx, [file]);
+        const [result] = await sut.drive([file]);
 
         // Assert
         expect([result?.oldKind, result?.newKind]).toEqual([row.kind, row.kind]);
@@ -170,10 +170,10 @@ describe('drivePatchFiles', () => {
           change: { type: 'add', newPath: 'f' as FilePath, newId: OID_A, newMode: '100644' },
           newContent: utf8.encode('x\n'),
         };
-        const sut = drivePatchFiles;
+        const sut = diffDriverReader(ctx);
 
         // Act
-        const [result] = await sut(ctx, [file]);
+        const [result] = await sut.drive([file]);
 
         // Assert
         expect(result).toEqual({ ...file, newKind: 'text', absentKind: 'binary' });
@@ -188,10 +188,10 @@ describe('drivePatchFiles', () => {
           change: { type: 'delete', oldPath: 'f' as FilePath, oldId: OID_A, oldMode: '100644' },
           oldContent: utf8.encode('x\n'),
         };
-        const sut = drivePatchFiles;
+        const sut = diffDriverReader(ctx);
 
         // Act
-        const [result] = await sut(ctx, [file]);
+        const [result] = await sut.drive([file]);
 
         // Assert
         expect(result).toEqual({ ...file, oldKind: 'text', absentKind: 'binary' });
@@ -218,10 +218,10 @@ describe('drivePatchFiles', () => {
           oldContent: utf8.encode('x\n'),
           newContent: utf8.encode('y\n'),
         };
-        const sut = drivePatchFiles;
+        const sut = diffDriverReader(ctx);
 
         // Act
-        const [result] = await sut(ctx, [file]);
+        const [result] = await sut.drive([file]);
 
         // Assert
         expect([result?.oldKind, result?.newKind]).toEqual(['binary', 'text']);
@@ -246,10 +246,10 @@ describe('drivePatchFiles', () => {
             similarity: { score: MAX_SCORE, maxScore: MAX_SCORE },
           },
         };
-        const sut = drivePatchFiles;
+        const sut = diffDriverReader(ctx);
 
         // Act
-        const [result] = await sut(ctx, [file]);
+        const [result] = await sut.drive([file]);
 
         // Assert
         expect(result).toEqual(file);

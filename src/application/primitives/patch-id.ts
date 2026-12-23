@@ -13,18 +13,21 @@
  *
  * Binary changes carry no textual hunks, so the diff text alone cannot tell two
  * binary patches apart; their blob oids are folded into the key (mirroring git's
- * binary patch-id path) so distinct binary content yields distinct ids.
+ * binary patch-id path) so distinct binary content yields distinct ids. Which
+ * changes are binary is the patch's own verdict: the `diff` attribute, then
+ * `core.bigFileThreshold`, then the NUL sniff.
  */
 import { mapChangePaths } from '../../domain/diff/change-path.js';
-import { type DiffChange, isBinary, type PatchFile, renderPatch } from '../../domain/diff/index.js';
+import { type DiffChange, renderPatch } from '../../domain/diff/index.js';
+import { type DrivenPatchFile, isBinaryChange } from '../../domain/diff/patch-serializer.js';
 import { encodeEscaped } from '../../domain/objects/encoding.js';
 import type { FilePath, ObjectId } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
 import { diffTreesEscaped } from './diff-trees.js';
+import { type DiffDriverReader, diffDriverReader } from './internal/diff-driver.js';
 import { readCommitData } from './internal/read-commit-data.js';
 import { materialisePatchFiles } from './materialise-patch-files.js';
 
-const EMPTY = new Uint8Array();
 /** git ignores these four and no other: any other character is part of the change. */
 const GIT_WHITESPACE = /[ \t\r\n]/g;
 const SKIPPED_PREFIXES = ['@@ ', 'index ', '\\ '];
@@ -66,15 +69,22 @@ const oidsOf = (change: DiffChange): string => {
 const withoutWhitespace = (path: FilePath): FilePath =>
   path.replace(GIT_WHITESPACE, '') as FilePath;
 
-const binaryKeyOf = (files: ReadonlyArray<PatchFile>): string => {
-  const oids = files
-    .filter((f) => isBinary(f.oldContent ?? EMPTY) || isBinary(f.newContent ?? EMPTY))
-    .map((f) => oidsOf(f.change));
+const binaryKeyOf = (files: ReadonlyArray<DrivenPatchFile>): string => {
+  const oids = files.filter(isBinaryChange).map((f) => oidsOf(f.change));
   // Stryker disable next-line StringLiteral: equivalent — the separator only sits between per-file oid strings, and the canonical text already fixes each file's change type (hence every oidsOf length), so any separator re-splits the concatenation identically and the equivalence relation is unchanged.
   return oids.join('');
 };
 
-export const computePatchId = async (ctx: Context, commitId: ObjectId): Promise<string> => {
+/** What a walk computing many patch ids shares between them. */
+export interface PatchIdShared {
+  readonly drivers: DiffDriverReader;
+}
+
+export const computePatchId = async (
+  ctx: Context,
+  commitId: ObjectId,
+  { drivers }: PatchIdShared = { drivers: diffDriverReader(ctx) },
+): Promise<string> => {
   const cData = await readCommitData(ctx, commitId);
   const parentId = cData.parents[0];
   const parentTree =
@@ -82,10 +92,12 @@ export const computePatchId = async (ctx: Context, commitId: ObjectId): Promise<
   // git's patch-id is a recursive diff: a commit touching a nested file must
   // surface per-file hunks, not a tree-oid change that patch hydration rejects.
   const { changes } = await diffTreesEscaped(ctx, parentTree, cData.tree);
-  const files = await materialisePatchFiles(
-    ctx,
-    changes.map((change) => mapChangePaths(change, withoutWhitespace)),
-  );
+  // Attributes match the path as recorded, so whitespace is stripped only once they are read.
+  const driven = await drivers.drive(await materialisePatchFiles(ctx, changes));
+  const files = driven.map((file) => ({
+    ...file,
+    change: mapChangePaths(file.change, withoutWhitespace),
+  }));
   // Stryker disable next-line StringLiteral: equivalent — the `a/`/`b/` prefixes are cosmetic: the `diff --git` header renders both `a/<path>` and `b/<path>`, so dropping either prefix leaves the path recoverable from the other, and the patch-id equivalence relation is unchanged.
   const text = renderPatch(files, { contextLines: 3, pathPrefix: { old: 'a/', new: 'b/' } });
   return ctx.hash.hashHex(encodeEscaped(canonicalise(text) + binaryKeyOf(files)));

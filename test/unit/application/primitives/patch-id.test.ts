@@ -127,7 +127,145 @@ const commitNestedFile = async (
   });
 };
 
+/** A context whose work tree and repository config hold `attributes` and `config`. */
+const contextWith = async (attributes: string, config = ''): Promise<Context> => {
+  const ctx = await buildSeededContext();
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, attributes);
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+  return ctx;
+};
+
+/** The patch ids of one last-line edit, made to two bases that differ far above it. */
+const idsOfOneEdit = async (
+  ctx: Context,
+  head: string,
+  path = 'f',
+): Promise<readonly [string, string]> => {
+  const idOn = async (first: string): Promise<string> => {
+    const content = (last: string): string => `${first}\n${head}\n3\n4\n5\n6\n${last}\n`;
+    const base = await commitEntry(ctx, { content: content('7'), path }, []);
+    const edit = await commitEntry(ctx, { content: content('edit'), path }, [base]);
+    return computePatchId(ctx, edit);
+  };
+  return [await idOn('1'), await idOn('moved')];
+};
+
 describe('computePatchId', () => {
+  describe('Given a file holding a NUL under the attribute `diff`', () => {
+    describe('When one edit is made to two bases', () => {
+      it('Then the patch-ids are equal', async () => {
+        // Arrange
+        const ctx = await contextWith('f diff\n');
+        const sut = idsOfOneEdit;
+
+        // Act
+        const [result, other] = await sut(ctx, 'a\0');
+
+        // Assert
+        expect(result).toBe(other);
+      });
+    });
+  });
+  describe.each([
+    { label: 'the attribute `-diff`', attributes: 'f -diff\n', config: '' },
+    {
+      label: 'a size above core.bigFileThreshold',
+      attributes: '',
+      config: '[core]\n\tbigFileThreshold = 4\n',
+    },
+  ])('Given a text file with $label', ({ attributes, config }) => {
+    describe('When one edit is made to two bases', () => {
+      it('Then the patch-ids differ', async () => {
+        // Arrange
+        const ctx = await contextWith(attributes, config);
+        const sut = idsOfOneEdit;
+
+        // Act
+        const [result, other] = await sut(ctx, '2');
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe('Given an attribute on the real name of a path holding a space', () => {
+    describe('When one edit of a file holding a NUL is made to two bases', () => {
+      it('Then the patch-ids are equal', async () => {
+        // Arrange
+        const ctx = await contextWith('"a b" diff\n');
+        const sut = idsOfOneEdit;
+
+        // Act
+        const [result, other] = await sut(ctx, 'a\0', 'a b');
+
+        // Assert
+        expect(result).toBe(other);
+      });
+    });
+  });
+
+  // Text that differs only in whitespace collides; only the object ids can tell these apart.
+  describe.each(['add', 'delete'] as const)(
+    'Given diff.default.binary and a text driver that knows the path, on the %s of it',
+    (kind) => {
+      describe('When patch-ids of contents differing in whitespace are computed', () => {
+        it('Then the patch-ids differ', async () => {
+          // Arrange
+          const ctx = await contextWith('f diff=python\n', '[diff "default"]\n\tbinary = true\n');
+          const empty = await commitTree(ctx, [], []);
+          const idOf = async (content: string): Promise<string> => {
+            const full = await commitFile(ctx, content, []);
+            const commit =
+              kind === 'add'
+                ? await commitFile(ctx, content, [empty])
+                : await commitTree(ctx, [], [full]);
+            return computePatchId(ctx, commit);
+          };
+          const sut = idOf;
+
+          // Act
+          const result = await sut('a b\n');
+          const other = await sut('a\tb\n');
+
+          // Assert
+          expect(result).not.toBe(other);
+        });
+      });
+    },
+  );
+
+  describe.each([
+    { side: 'old', oldMode: FILE_MODE.REGULAR, newMode: FILE_MODE.SYMLINK },
+    { side: 'new', oldMode: FILE_MODE.SYMLINK, newMode: FILE_MODE.REGULAR },
+  ])(
+    'Given a type change whose $side side alone is binary by the attribute `-diff`',
+    ({ side, oldMode, newMode }) => {
+      describe('When patch-ids of binary contents differing in whitespace are computed', () => {
+        it('Then the patch-ids differ', async () => {
+          // Arrange
+          const ctx = await contextWith('f -diff\n');
+          const idOf = async (content: string): Promise<string> => {
+            const contentOn = (here: string): string => (side === here ? content : 't\n');
+            const base = await commitEntry(ctx, { content: contentOn('old'), mode: oldMode }, []);
+            const change = await commitEntry(ctx, { content: contentOn('new'), mode: newMode }, [
+              base,
+            ]);
+            return computePatchId(ctx, change);
+          };
+          const sut = idOf;
+
+          // Act
+          const result = await sut('a b\n');
+          const other = await sut('a\tb\n');
+
+          // Assert
+          expect(result).not.toBe(other);
+        });
+      });
+    },
+  );
+
   describe('Given the same change with identical context at different line offsets, When patch-ids are computed', () => {
     it('Then the patch-ids are equal (hunk line numbers are ignored)', async () => {
       // Arrange — both change `target` -> CHANGED with the SAME 3-line context
