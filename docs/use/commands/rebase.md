@@ -65,7 +65,11 @@ type RebaseResult =
   replay loop — git's default. It is never reapplied (no `rebase (pick)` reflog).
   The patches are compared over their exact bytes, ignoring only space, TAB, CR,
   LF and the missing-final-newline marker: a commit whose non-UTF-8 edit differs
-  from upstream's is replayed, and a path holding a newline is accepted.
+  from upstream's is replayed, and a path holding a newline is accepted. A change
+  is binary as its [attributes](diff.md#binary-vs-text-decision-diff--binary-attribute)
+  say, an [ignored submodule](#the-patch-file) is left out, and the lines are
+  matched with `myers` and no indent heuristic, whatever a driver or
+  `diff.indentHeuristic` says.
 - **Reflogs.** `HEAD`: `rebase (start): checkout <onto>` · `rebase (pick):
   <subject>` per commit · `rebase (continue): <subject>` (the resolved commit) ·
   `rebase (finish): returning to <branch>`. The branch ref gets a single
@@ -74,6 +78,8 @@ type RebaseResult =
 - **Conflict.** Returns `{ kind: 'conflict', ... }`, leaving HEAD detached at the
   last good pick and writing the full `.git/rebase-merge/` state + `REBASE_HEAD`.
   Resolve with `repo.add(paths)` then `repo.rebase.continue()`.
+- **Patch file.** A stop writes `rebase-merge/patch` as git does: see
+  [The patch file](#the-patch-file).
 - **`REBASE_HEAD` lifetime.** Deleted when each todo line starts and on `abort`,
   never at the finish: a rebase whose last line stopped leaves it after
   finishing, as git does. A `squash`/`fixup` group holding a `squash` that
@@ -141,6 +147,43 @@ type RebaseResult =
   directory before the other pending markers, and refuses with operation `am`
   while `rebase-apply/applying` exists), an unborn branch
   (`NO_INITIAL_COMMIT`), no work tree (`WORK_TREE_REQUIRED`).
+
+## The patch file
+
+`rebase-merge/patch` holds the stopped commit against its parent, byte for byte as
+git writes it. It is empty for a root commit and for a merge commit.
+
+- **Files.** Only top-level files, symlinks and gitlinks are listed; a change
+  inside a directory is absent, and a file turned into a directory shows as a
+  delete. There is no rename or copy detection, whatever `diff.renames` says.
+- **Ids.** `index` lines have [git's length](../primitives/abbreviate-object-id.md#length-rules)
+  (`core.abbrev`, or grown from the packed-object count), measured once the
+  stopped merge has written its blobs.
+- **Names.** Unusual names are quoted as git quotes them, and non-UTF-8 bytes are
+  kept. `core.quotePath = false` leaves high bytes unescaped.
+- **Binary.** The `diff` and `binary` attributes decide first, then
+  `diff.<driver>.binary` (`diff.default.binary` for a path with no known driver),
+  then `core.bigFileThreshold` and the NUL sniff.
+- **Hunk headings.** A driver's `xfuncname` / `funcname` picks the heading; a
+  driver with no configured pattern uses git's built-in one, when it has one.
+  `[diff "default"]` serves a path with no `diff` attribute, an unknown driver
+  name, `diff=default` and the missing side of an add or delete. A known driver
+  never falls back to it. With no pattern, a line starting with a letter, `_` or
+  `$` heads the hunk.
+- **Line matching.** A driver's `algorithm` applies (`diff.default.algorithm`
+  only under `diff=default`; an unknown value is ignored), and so does
+  `diff.indentHeuristic`. `diff.algorithm` is not read.
+- **Blank context.** `diff.suppressBlankEmpty` writes an empty context line with
+  no leading space.
+- **Ignored submodules.** A submodule under `submodule.<name>.ignore = all`
+  (repository config over `.gitmodules`) is left out. `.gitmodules` is read once
+  per run. `diff.ignoreSubmodules` is not applied.
+- **Not applied.** A driver's `textconv`, `command` and `wordRegex`, and the
+  format keys such as `diff.context` and `diff.noprefix`.
+- **Invalid heading pattern.** A pattern that does not compile, or ends on a `!`
+  line, throws `INVALID_HUNK_HEADING_PATTERN` for any file git does not call
+  binary, a mode-only change or an empty file included. The stop is written
+  first, with no `amend` file; `continue`, `skip` and `abort` work from it.
 
 ## Autostash (`--autostash`)
 
@@ -316,7 +359,8 @@ A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never ru
   octopus is not rescheduled: it stops as git's failed merge does
   (`conflict` with no conflicts, `ORIG_HEAD` and `AUTO_MERGE` recorded, `AUTO_MERGE`
   naming the index tree, no `MERGE_HEAD`, no `MERGE_MSG`).
-- **`COMMIT_EDITMSG`.** On the `reword` and squash-chain editor paths it holds the
+- **`COMMIT_EDITMSG`.** On the `reword` and squash-chain editor paths, and on the
+  `continue` commit after a conflict, it holds the
   message only, without git's editor template ([known divergence](../../known-divergences.md)).
   A pick or a meld writes it only when a `prepare-commit-msg` hook exists (a custom
   `HookRunner` without the optional `find` counts as having one); `merge -C` and the
@@ -375,6 +419,9 @@ A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never ru
 - `INVALID_OPTION` — an interactive todo with an empty `oid` or one holding whitespace or a NUL (nothing written), an empty list, a `reword` without a `message`, or a
   `reword`/`squash` whose `message` cleans to empty; a resumed todo holding `label`/`reset`/`merge`, `fixup -C`/`-c`, `exec`, `break` or `update-ref` lines.
 - `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` — the diff config the sequencer loads, read once `run` is past the up-to-date check and before an autostash is made (a dirty tree is left as it was, with no stash, as git's `Cannot autostash`), git's `basic` class: a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`); or a `diff.renameLimit` that is not an integer (`CONFIG_BAD_NUMERIC_VALUE`, `value: ''` when valueless). Raced by config line against the eager `core.*` keys, the lower line refused. `diff.renames`, `diff.algorithm` and `diff.ignoreSubmodules` are not read.
+- `CONFIG_BAD_BOOLEAN_VALUE` — also a `diff.suppressBlankEmpty` or `diff.indentHeuristic` outside git's boolean grammar, raced by config line like the keys above; and a `core.quotePath` outside it, which every command that reads the core config refuses before any write.
+- `CONFIG_INVALID_ENUM_VALUE` / `CONFIG_MISSING_VALUE` — an unknown or valueless `submodule.<name>.ignore` in the repository config, for a submodule the rebase meets; nothing is written.
+- `INVALID_HUNK_HEADING_PATTERN` — a diff driver's heading pattern is invalid when a stop makes [the patch file](#the-patch-file); the stop is already written.
 - `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_BAD_NUMERIC_VALUE` / `CONFIG_UNKNOWN_VALUE` / `CONFIG_INVALID_ENUM_VALUE` — a pick or meld that stops empty (or a `continue` that commits) runs the `status` class check where git's `commit` child would, and a `continue` over a resolution committed by hand does not; see [`status`](status.md#behaviour).
 
 See [`../errors.md`](../errors.md) for the canonical `TsgitError.data.code` list.

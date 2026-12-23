@@ -100,6 +100,9 @@ type BlameLine = CommittedBlameLine | UncommittedBlameLine;
   an inverted range is swapped rather than refused (git's `-L` semantics), and
   `end` past the last line is clamped. A start below 1, a start past the last
   line, or a non-integer bound refuses (`INVALID_OPTION`).
+- **Indent heuristic:** `diff.indentHeuristic` (default on) decides where an
+  ambiguous block of added lines sits, so which lines are attributed to which
+  commit, as in git.
 - **Revision resolution:** `rev` is read as git's `get_oid_basic` reads it: the
   first candidate namespace whose ref resolves wins (`refs/tags/<name>` before
   `refs/heads/<name>`, so a tag `x` shadows a branch `x`), whatever object it
@@ -118,7 +121,7 @@ type BlameLine = CommittedBlameLine | UncommittedBlameLine;
   `REF_NOT_FOUND`, and a path escaping the repository (`..`, absolute, `.git`)
   refuses `PATHSPEC_OUTSIDE_REPO`.
 
-- `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_UNKNOWN_VALUE` — a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`), or a `diff.algorithm` that is valueless (`CONFIG_MISSING_VALUE`) or names no algorithm (`CONFIG_UNKNOWN_VALUE`). Raced by config line against the eager `core.*` keys, the lower line refused. `diff.renameLimit`, `diff.renames` and `diff.ignoreSubmodules` are not read.
+- `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_UNKNOWN_VALUE` — a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`), or a `diff.algorithm` that is valueless (`CONFIG_MISSING_VALUE`) or names no algorithm (`CONFIG_UNKNOWN_VALUE`), or a `diff.indentHeuristic` outside git's boolean grammar (`CONFIG_BAD_BOOLEAN_VALUE`). Raced by config line against the eager `core.*` keys, the lower line refused. `diff.renameLimit`, `diff.renames`, `diff.suppressBlankEmpty` and `diff.ignoreSubmodules` are not read.
 
 ## Examples
 

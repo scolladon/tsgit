@@ -145,16 +145,17 @@ const noBlank = await repo.diff({ from: 'HEAD~1', ignoreBlankLines: true });
   bounded time, never bailing to a whole-file replacement past a fixed edit
   distance however large the true edit distance is — and the resulting
   change groups are then slid by the indent heuristic exactly as
-  `xdl_change_compact` slides them (git's own default; there is no flag to
-  turn it off). Both the `added`/`deleted` counts under `withStat` and the
+  `xdl_change_compact` slides them (git's own default; `diff` has no option
+  to turn it off, while `blame` and the rebase patch file honour
+  `diff.indentHeuristic`). Both the `added`/`deleted` counts under `withStat` and the
   hunk boundaries a caller renders from the `TreeDiff` follow from this
   pipeline.
 - A unified patch reconstructed from the `TreeDiff` matches `git diff
   --no-ext-diff --no-color` byte-for-byte — pinned by the integration suite,
   which reconstructs via the shared `renderPatch` serializer and double-pins
-  against both a live `git` and a frozen golden. (`renderPatch` stays internal:
-  `rebase` writes `.git/rebase-merge/patch` with it and `patch-id` hashes with
-  it.)
+  against both a live `git` and a frozen golden. (`rebase` writes
+  `.git/rebase-merge/patch` with an internal variant of the serializer,
+  `renderPatchAbbreviated`; `patch-id` hashes with `renderPatch`.)
 
 ## Rendering is the caller's job
 
@@ -298,6 +299,10 @@ A few points worth noting:
 
 ### `diff.<driver>.binary`
 
+`[diff "default"].binary` decides for a path with no known driver: no `diff`
+attribute, `diff=default`, or a `diff=<name>` that names neither a built-in driver
+nor a configured one. A `[diff "<name>"]` section with no keys is no driver.
+
 A named driver's own `[diff "<name>"].binary` key is a tristate — `true` / `false` /
 `auto` (case-insensitive) or unset — that overrides the `diff=<name>` row of the table
 above, on **both** surfaces, whether or not a `textconv` is configured for that driver:
@@ -321,7 +326,8 @@ ignore a malformed driver key.
 
 `diff` loads the `ui` class: the driver keys above, `diff.renameLimit` (`CONFIG_BAD_NUMERIC_VALUE`),
 `diff.renames` (`CONFIG_BAD_BOOLEAN_VALUE`; `copy` / `copies` accepted), `diff.algorithm`
-(`CONFIG_UNKNOWN_VALUE`) and `diff.ignoreSubmodules` (`CONFIG_INVALID_ENUM_VALUE`; valueless
+(`CONFIG_UNKNOWN_VALUE`), `diff.suppressBlankEmpty` and `diff.indentHeuristic`
+(`CONFIG_BAD_BOOLEAN_VALUE`) and `diff.ignoreSubmodules` (`CONFIG_INVALID_ENUM_VALUE`; valueless
 keys refuse `CONFIG_MISSING_VALUE`), raced by config line against the eager `core.*` keys.
 
 ## Rename and break similarity scoring (`diff` attribute)
