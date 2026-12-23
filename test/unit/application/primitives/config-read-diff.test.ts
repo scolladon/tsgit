@@ -7,6 +7,7 @@ import {
   findFirstInvalidRenameLimit,
   findFirstInvalidRenames,
   findFirstStatusRenameRefusal,
+  readConfig,
 } from '../../../../src/application/primitives/config-read.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -694,6 +695,59 @@ describe('the rename finders on mixed-case sections and keys', () => {
       expect(result).toEqual({
         kind: 'boolean',
         entry: { key, source, line: 2, value: 'maybe' },
+      });
+    });
+  });
+});
+
+describe('readConfig diff driver sections', () => {
+  describe('Given an empty [diff "emp"] section', () => {
+    describe('When the config is read', () => {
+      it('Then no driver is registered', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[diff "emp"]\n');
+        const sut = readConfig;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.diff).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a [diff "emp"] section with only an unknown key', () => {
+    describe('When the config is read', () => {
+      it('Then the driver is registered with no setting', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[diff "emp"]\n\tnoSuchKey = 1\n');
+        const sut = readConfig;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.diff).toEqual(new Map([['emp', {}]]));
+      });
+    });
+  });
+
+  describe('Given a [diff "a"] section with binary = false, then an empty one', () => {
+    describe('When the config is read', () => {
+      it('Then the driver keeps binary = false', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[diff "a"]\n\tbinary = false\n[diff "a"]\n');
+        const sut = readConfig;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.diff).toEqual(new Map([['a', { binary: false }]]));
       });
     });
   });

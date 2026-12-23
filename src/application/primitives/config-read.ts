@@ -2061,6 +2061,8 @@ const mergeDiffDriver = (
   name: string,
   sec: IniSection,
 ): void => {
+  // git knows a driver only by its keys, so a bare header leaves `diff.default` in charge.
+  if (sec.entries.length === 0) return;
   acc.diff ??= new Map();
   const next: DiffDriverEntry = { ...(acc.diff.get(name) ?? {}) };
   for (const { key, value } of sec.entries) applyDiffDriverEntry(next, key, value);
