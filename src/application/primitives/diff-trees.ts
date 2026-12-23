@@ -37,6 +37,11 @@ import {
   parseTagContent,
   type Tree,
 } from '../../domain/objects/index.js';
+import {
+  type CursorName,
+  cursorEscapedName,
+  cursorName,
+} from '../../domain/objects/tree-cursor.js';
 import type { Context } from '../../ports/context.js';
 import { detectBreakRewrites, detectSimilarityRenames } from './detect-similarity-renames.js';
 import { boundedMapFor, limiterFor } from './internal/concurrency.js';
@@ -176,6 +181,22 @@ async function resolveAndDiff(
   }
   const [treeA, treeB] = await Promise.all([resolveInput(ctx, a), resolveInput(ctx, b)]);
   return domainDiffTrees(treeA, treeB);
+}
+
+/**
+ * The recursive diff with escaped paths: two names that differ only in bytes
+ * that are not UTF-8 stay two paths, where `diffTrees` reads both as U+FFFD.
+ */
+export async function diffTreesEscaped(
+  ctx: Context,
+  a: ObjectId | undefined,
+  b: ObjectId | undefined,
+): Promise<TreeDiff> {
+  const [oldContent, newContent] = await Promise.all([
+    resolveRawInput(ctx, a),
+    resolveRawInput(ctx, b),
+  ]);
+  return diffRecursive(ctx, oldContent, newContent, MAX_FLAT_TREE_ENTRIES, cursorEscapedName);
 }
 
 /** Resolve the stat options for one file: line-key + blank when a mode is active,
@@ -622,6 +643,7 @@ interface DiffWalkState {
    *  of resolving again. */
   readonly maxDepth: number;
   readonly limiter: ConcurrencyLimiter;
+  readonly nameOf: CursorName;
 }
 
 /**
@@ -637,12 +659,14 @@ export async function diffRecursive(
   a: Uint8Array | undefined,
   b: Uint8Array | undefined,
   maxEntries: number = MAX_FLAT_TREE_ENTRIES,
+  nameOf: CursorName = cursorName,
 ): Promise<TreeDiff> {
   const state: DiffWalkState = {
     counter: { value: 0 },
     maxEntries,
     maxDepth: await resolveMaxTreeDepth(ctx),
     limiter: limiterFor(ctx, 'ioBound'),
+    nameOf,
   };
   const changes = await diffRecursiveLevel(ctx, a, b, ROOT_CURSOR, state);
   return { changes };
@@ -668,7 +692,7 @@ async function diffRecursiveLevel(
   cursor: DiffCursor,
   state: DiffWalkState,
 ): Promise<DiffChange[]> {
-  const levelChanges = diffRawTrees(a, b, ctx.hashConfig).changes;
+  const levelChanges = diffRawTrees(a, b, ctx.hashConfig, state.nameOf).changes;
   state.counter.value += levelChanges.length;
   if (exceedsMaxTreeEntries(state.counter.value, state.maxEntries)) {
     // A one-at-a-time increment-then-check loop throws at the FIRST value
@@ -785,6 +809,7 @@ async function expandAddedSubtree(
       changes.push(addLeaf(entry.path, entry));
     },
     state.limiter,
+    state.nameOf,
   );
   return changes;
 }
@@ -806,6 +831,7 @@ async function expandDeletedSubtree(
       changes.push(deleteLeaf(entry.path, entry));
     },
     state.limiter,
+    state.nameOf,
   );
   return changes;
 }

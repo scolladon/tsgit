@@ -1361,7 +1361,7 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.6",
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@cloudflare/vitest-pool-workers": "0.23.0",
     "@cloudflare/workers-types": "5.20261217.1",
     "@commitlint/cli": "21.3.0",
@@ -1385,7 +1385,7 @@
     "jscpd": "5.4.4",
     "knip": "6.57.0",
     "lint-staged": "17.7.1",
-    "minimatch": "11.0.21",
+    "minimatch": "11.0.22",
     "rollup": "4.71.1",
     "rollup-plugin-dts": "6.5.1",
     "rollup-plugin-visualizer": "7.3.0",
@@ -1394,6 +1394,6 @@
     "typescript": "6.0.3",
     "vitest": "4.1.11",
     "wireit": "0.15.0",
-    "wrangler": "4.176.2"
+    "wrangler": "4.177.0"
   }
 }

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   foldSubject,
+  replaySubject,
+  skipLeadingBlankLines,
   stripspace,
   subjectLine,
 } from '../../../../src/domain/objects/commit-message.js';
@@ -366,6 +368,56 @@ describe('foldSubject', () => {
 
       // Assert
       expect(result).toBe(' ');
+    });
+  });
+});
+
+describe('skipLeadingBlankLines', () => {
+  describe('Given a message, When its leading blank lines are skipped', () => {
+    it.each([
+      { message: 's\n\nbody\n', expected: 's\n\nbody\n', label: 'no blank line opens it' },
+      { message: '\n\ns\n', expected: 's\n', label: 'two empty lines go' },
+      { message: ' \t\r\ns\n', expected: 's\n', label: 'a line of space, TAB and CR goes' },
+      { message: '\n\v\ns\n', expected: '\v\ns\n', label: 'a vertical tab is text' },
+      { message: '\n\f\ns\n', expected: '\f\ns\n', label: 'a form feed is text' },
+      {
+        message: `${'\n'.repeat(5_000_000)}s\n`,
+        expected: 's\n',
+        label: 'millions of empty lines go',
+      },
+      { message: '\n  s\n', expected: '  s\n', label: 'the indent of the first text line stays' },
+      { message: 's  \n\n', expected: 's  \n\n', label: 'trailing whitespace stays' },
+      { message: '\u00a0\ns\n', expected: '\u00a0\ns\n', label: 'a no-break space is text' },
+      { message: '\n  ', expected: '', label: 'a last line of whitespace with no LF goes' },
+      { message: '', expected: '', label: 'an empty message stays empty' },
+    ])('Then $label', ({ message, expected }) => {
+      // Arrange
+      const sut = skipLeadingBlankLines;
+
+      // Act
+      const result = sut(message);
+
+      // Assert
+      expect(result).toBe(expected);
+    });
+  });
+});
+
+describe('replaySubject', () => {
+  describe('Given a message, When its replay subject is read', () => {
+    it.each([
+      { message: '\n \ns\nt\n', expected: 's', label: 'it is the first line that is not blank' },
+      { message: 's\r\nbody\r\n', expected: 's\r', label: 'a trailing CR stays' },
+      { message: '\n\n', expected: '', label: 'a blank message has an empty one' },
+    ])('Then $label', ({ message, expected }) => {
+      // Arrange
+      const sut = replaySubject;
+
+      // Act
+      const result = sut(message);
+
+      // Assert
+      expect(result).toBe(expected);
     });
   });
 });

@@ -11,7 +11,7 @@ evidence:
 source: { run: rebase-sequencer-state-octopus, phase: validation, date: 2026-12-03 }
 status: active
 supersedes: []
-last-verified: 2026-12-03
+last-verified: 2026-12-23
 ---
 # 072 — A gate over an always-on git check arms on every writer that can trip it
 

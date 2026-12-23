@@ -3,6 +3,7 @@ import { createMemoryContext } from '../../../../../src/adapters/memory/memory-a
 import {
   clearCherryPickHead,
   conflictMergeMsg,
+  conflictsHint,
   readCherryPickHead,
   writeCherryPickHead,
 } from '../../../../../src/application/commands/internal/cherry-pick-state.js';
@@ -127,30 +128,28 @@ describe('cherry-pick-state', () => {
     describe('When the message and conflicting paths are formatted', () => {
       it.each([
         {
-          draft: 'pick-A subject',
+          draft: 'subject',
           paths: ['f.txt' as FilePath],
-          expected: 'pick-A subject\n\n# Conflicts:\n#\tf.txt\n',
-          label: 'appends a tab-indented Conflicts block to the draft',
+          expected: 'subject\n# Conflicts:\n#\tf.txt\n',
+          label: 'puts no blank line before the block of a draft with no final LF',
         },
         {
-          draft: 'msg',
+          draft: 'msg\n',
           paths: ['a.txt' as FilePath, 'b/c.txt' as FilePath],
           expected: 'msg\n\n# Conflicts:\n#\ta.txt\n#\tb/c.txt\n',
-          label: 'lists every path on its own tab-indented line',
-        },
-        {
-          draft: 'subject\n',
-          paths: ['f.txt' as FilePath],
-          expected: 'subject\n\n# Conflicts:\n#\tf.txt\n',
-          label:
-            'collapses to exactly one blank line before the block when the draft already ends with a trailing newline (git bytes)',
+          label: 'lists every path on its own tab-indented line after one blank line',
         },
         {
           draft: 'subject  \n\n',
           paths: ['f.txt' as FilePath],
+          expected: 'subject  \n\n\n# Conflicts:\n#\tf.txt\n',
+          label: 'keeps the trailing whitespace and blank lines of the draft',
+        },
+        {
+          draft: '\n \t\nsubject\n',
+          paths: ['f.txt' as FilePath],
           expected: 'subject\n\n# Conflicts:\n#\tf.txt\n',
-          label:
-            'strips the whole trailing whitespace run, not just one character (proves the strip is greedy — `\\s+$`, not `\\s$`)',
+          label: 'drops the leading blank lines of the draft',
         },
       ])('Then $label', ({ draft, paths, expected }) => {
         // Arrange + Act
@@ -158,6 +157,46 @@ describe('cherry-pick-state', () => {
 
         // Assert
         expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given conflictsHint', () => {
+    describe('When a conflicted path is listed', () => {
+      it.each([
+        { label: 'a newline', path: 'a\nb', lines: '#\ta\n# b\n' },
+        { label: 'a newline before a TAB', path: 'a\n\tb', lines: '#\ta\n#\tb\n' },
+        { label: 'two newlines', path: 'a\n\nb', lines: '#\ta\n#\n# b\n' },
+        { label: 'a newline before a hash', path: 'a\n#b', lines: '#\ta\n# #b\n' },
+        { label: 'a newline before a space', path: 'a\n b', lines: '#\ta\n#  b\n' },
+        { label: 'a leading newline', path: '\nb', lines: '#\t\n# b\n' },
+        { label: 'a final newline', path: 'a\n', lines: '#\ta\n#\n' },
+        { label: 'a CR before a newline', path: 'a\r\nb', lines: '#\ta\r\n# b\n' },
+      ])('Then every line of a path holding $label is commented', ({ path, lines }) => {
+        // Arrange
+        const sut = conflictsHint;
+
+        // Act
+        const result = sut([path as FilePath]);
+
+        // Assert
+        expect(result).toBe(`\n# Conflicts:\n${lines}`);
+      });
+
+      it.each([
+        { label: 'a TAB', path: 'a\tb' },
+        { label: 'a double quote', path: 'a"b' },
+        { label: 'a CR', path: 'a\rb' },
+        { label: 'a final CR', path: 'a\r' },
+      ])('Then a path holding $label is written as it is, unquoted', ({ path }) => {
+        // Arrange
+        const sut = conflictsHint;
+
+        // Act
+        const result = sut([path as FilePath]);
+
+        // Assert
+        expect(result).toBe(`\n# Conflicts:\n#\t${path}\n`);
       });
     });
   });

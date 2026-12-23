@@ -21,7 +21,6 @@
 import type { FlatTree, FlatTreeEntry } from '../../../domain/diff/flat-tree.js';
 import { MAX_FLAT_TREE_ENTRIES } from '../../../domain/diff/index.js';
 import { operationAborted } from '../../../domain/error.js';
-import { decodeEscapingInvalid, decodesLosslessly } from '../../../domain/objects/encoding.js';
 import {
   treeCycleDetected,
   treeDepthExceeded,
@@ -35,9 +34,9 @@ import {
 } from '../../../domain/objects/index.js';
 import {
   advanceCursor,
+  cursorEscapedName,
   cursorMode,
   cursorName,
-  cursorNameBytes,
   cursorOid,
   openTreeCursor,
   type TreeCursor,
@@ -221,10 +220,7 @@ function flattenEntry(
 }
 
 function keyNameOf(config: FlattenConfig, cursor: TreeCursor): string {
-  const view = cursorName(cursor);
-  if (config.names === 'view') return view;
-  const nameBytes = cursorNameBytes(cursor);
-  return decodesLosslessly(view, nameBytes) ? view : decodeEscapingInvalid(nameBytes);
+  return config.names === 'view' ? cursorName(cursor) : cursorEscapedName(cursor);
 }
 
 async function descendIfTree(

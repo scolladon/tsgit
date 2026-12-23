@@ -258,7 +258,7 @@ export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<v
   if (stop.rewritten.length > 0) {
     await write('rewritten-list', serializeRewritten(stop.rewritten));
   }
-  await write('patch', stop.patch);
+  await ctx.fs.write(file(ctx, 'patch'), encodeEscaped(stop.patch));
   if (stop.redundantCommits === 'drop') await write(REDUNDANT_COMMITS_FILE, '');
   await write('no-reschedule-failed-exec', '');
   await write('stopped-sha', `${stop.stoppedSha}\n`);

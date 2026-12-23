@@ -51,6 +51,7 @@ import {
 } from '../../../domain/objects/index.js';
 import {
   advanceCursor,
+  type CursorName,
   cursorMode,
   cursorName,
   cursorOid,
@@ -98,6 +99,7 @@ interface WalkConfig {
   readonly bounds: FlattenBounds;
   readonly limiter: ConcurrencyLimiter;
   readonly emit: (entry: RawSubtreeEntry) => void;
+  readonly nameOf: CursorName;
 }
 
 /**
@@ -117,9 +119,10 @@ export async function walkRawSubtree(
   counter: Counter,
   emit: (entry: RawSubtreeEntry) => void,
   limiter: ConcurrencyLimiter = limiterFor(ctx, 'ioBound'),
+  nameOf: CursorName = cursorName,
 ): Promise<void> {
   const content = await readRawTreeById(ctx, root);
-  const config: WalkConfig = { ctx, bounds, limiter, emit };
+  const config: WalkConfig = { ctx, bounds, limiter, emit, nameOf };
   await walkLevel(config, counter, content, root, prefix, 0, new Set());
 }
 
@@ -171,7 +174,7 @@ async function emitEntry(
   prefetch: SubtreePrefetch,
 ): Promise<void> {
   if (config.ctx.signal?.aborted) throw operationAborted();
-  const path = joinPath(prefix, cursorName(cursor));
+  const path = joinPath(prefix, config.nameOf(cursor));
   counter.value += 1;
   if (exceedsMaxTreeEntries(counter.value, config.bounds.maxEntries)) {
     throw treeEntryLimitExceeded(counter.value, config.bounds.maxEntries);

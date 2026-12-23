@@ -2,9 +2,10 @@
  * Cross-tool interop — `stash` porcelain. Drives `repo.stash.{push,apply}`
  * through the `openRepository` facade and the same flow via canonical
  * `git stash` on a peer repo seeded identically, then asserts the results
- * agree. The W/I/U *commits* embed a committer timestamp (so their OIDs are not
- * comparable), but the stashed *trees* are content-addressed — equal tree OIDs
- * across the two repos prove the stash captured byte-identical state. Real
+ * agree. The W/I/U *commits* embed a committer timestamp: rows that leave the
+ * clock free compare the stashed *trees*, whose equal OIDs prove the stash
+ * captured byte-identical state, and rows that fix the clock and the identity
+ * on both sides compare the commit ids and the reflog line themselves. Real
  * `git` reads tsgit's `refs/stash`, which also proves the on-disk stack is
  * git-faithful.
  *
@@ -14,10 +15,21 @@
  *   unique:         stash push/apply index+tree state matches canonical git stash
  *   interopSurface: stash
  */
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { EolNotice } from '../../src/domain/eol/crlf-conversion.js';
 import { TsgitError } from '../../src/domain/error.js';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
@@ -31,14 +43,18 @@ import {
   setEolConfig,
 } from './eol-interop-fixtures.js';
 import {
+  findObjectWithPrefix,
   GIT_AVAILABLE,
   git,
   initBothRepos,
   lsStage,
   makePeerPair,
   type PeerPair,
+  packEverythingAgain,
+  packTinyBlobs,
   runGit,
   runGitBytes,
+  runGitEnv,
   tryRunGit,
   tryRunGitWithExit,
 } from './interop-helpers.js';
@@ -61,6 +77,7 @@ import {
   type TwinRuns,
   twinState,
 } from './merge-twin-fixtures.js';
+import { withFixedClock } from './no-commit-state-fixtures.js';
 import {
   buildHistory,
   COMMIT_ENV,
@@ -1323,6 +1340,336 @@ describe.skipIf(!GIT_AVAILABLE)('stash interop — local changes to a conflicted
         expect(onDisk(pair.peer, 'f')).toBe(row.expected);
         expect(stashState(pair.ours)).toEqual(stashState(pair.peer));
       });
+    });
+  });
+});
+
+const ROW_TIMEOUT = 60_000;
+const PACKED_BLOBS = 16_384;
+/** Under 2^14 once, over it twice. */
+const BLOBS_PACKED_TWICE = 10_000;
+
+const datedEnv = (): NodeJS.ProcessEnv => ({
+  ...runGitEnv(),
+  GIT_AUTHOR_DATE: '1700000000 +0000',
+  GIT_COMMITTER_DATE: '1700000000 +0000',
+});
+
+const datedGit = (dir: string, ...args: ReadonlyArray<string>): string =>
+  runGit(['-C', dir, ...args], { env: datedEnv() }).trim();
+
+const commitDated = (dir: string, name: string, content: string, message: string): void => {
+  writeFileSync(path.join(dir, name), content);
+  datedGit(dir, 'add', name);
+  datedGit(dir, 'commit', '-q', '-m', message);
+};
+
+interface Twins {
+  readonly gitDir: string;
+  readonly ourDir: string;
+}
+
+const inTwins = (twins: Twins, arrange: (dir: string) => void): void => {
+  for (const dir of [twins.gitDir, twins.ourDir]) arrange(dir);
+};
+
+const setAbbrev = (twins: Twins, abbrev: string): void =>
+  inTwins(twins, (dir) => {
+    datedGit(dir, 'config', 'core.abbrev', abbrev);
+  });
+
+/** A staged change to `f`, and an untracked file so that the third stash commit exists. */
+const dirty = (twins: Twins, staged: string): void =>
+  inTwins(twins, (dir) => {
+    writeFileSync(path.join(dir, 'f'), staged);
+    datedGit(dir, 'add', 'f');
+    writeFileSync(path.join(dir, 'u'), 'untracked\n');
+  });
+
+const withOurs = async <T>(dir: string, run: (repo: Repository) => Promise<T>): Promise<T> => {
+  const repo = await openRepository({ cwd: dir });
+  try {
+    return await withFixedClock(() => run(repo));
+  } finally {
+    await repo.dispose();
+  }
+};
+
+/** The stash, index and untracked commits with their subjects, and the reflog line. */
+const pushedState = (dir: string) => ({
+  commits: ['stash', 'stash^2', 'stash^3'].map((rev) =>
+    datedGit(dir, 'log', '-1', '--format=%H %s', rev),
+  ),
+  reflog: readFileSync(path.join(dir, '.git', 'logs', 'refs', 'stash'), 'utf8'),
+});
+
+const abbreviatedHead = (dir: string, length: number): string =>
+  datedGit(dir, 'rev-parse', 'HEAD').slice(0, length);
+
+const headPrefix = (dir: string): string => abbreviatedHead(dir, 4);
+
+const blobIdOf = (content: string): Buffer =>
+  createHash('sha1').update(`blob ${content.length}\0${content}`).digest();
+
+/** Staged content whose index tree, not yet written when git abbreviates, shares HEAD's prefix. */
+const contentWithRivalTree = (prefix: string): string => {
+  const contentOf = (counter: number): string => `staged ${counter}\n`;
+  let found = 0;
+  findObjectWithPrefix(prefix, (counter) => {
+    found = counter;
+    const entry = Buffer.from('100644 f\0');
+    return { type: 'tree', body: Buffer.concat([entry, blobIdOf(contentOf(counter))]) };
+  });
+  return contentOf(found);
+};
+
+const writeRivalBlob = (twins: Twins): void => {
+  const prefix = headPrefix(twins.gitDir);
+  const rival = findObjectWithPrefix(prefix, (counter) => ({
+    type: 'blob',
+    body: `rival ${counter}\n`,
+  }));
+  inTwins(twins, (dir) => {
+    const id = runGit(['-C', dir, 'hash-object', '-w', '--stdin'], { input: rival.body });
+    expect(id.startsWith(prefix)).toBe(true);
+  });
+};
+
+interface PushRow {
+  readonly state: string;
+  readonly length: number;
+  readonly branch: string;
+  readonly arrange: (twins: Twins) => void;
+}
+
+const staged = (abbrev: string) => (twins: Twins) => {
+  setAbbrev(twins, abbrev);
+  dirty(twins, 'staged\n');
+};
+
+const PUSH_ROWS: ReadonlyArray<PushRow> = [
+  { state: 'core.abbrev=12', length: 12, branch: 'main', arrange: staged('12') },
+  { state: 'core.abbrev=no', length: 40, branch: 'main', arrange: staged('no') },
+  {
+    state: 'core.abbrev=4 and a loose blob sharing 4 digits with HEAD',
+    length: 5,
+    branch: 'main',
+    arrange: (twins) => {
+      staged('4')(twins);
+      writeRivalBlob(twins);
+    },
+  },
+  {
+    state: 'core.abbrev unset and 16384 packed blobs',
+    length: 8,
+    branch: 'main',
+    arrange: (twins) => {
+      inTwins(twins, (dir) => packTinyBlobs(dir, PACKED_BLOBS));
+      dirty(twins, 'staged\n');
+    },
+  },
+  {
+    state: 'core.abbrev unset and 10000 blobs, all in two packs under one multi-pack-index',
+    length: 7,
+    branch: 'main',
+    arrange: (twins) => {
+      inTwins(twins, (dir) => {
+        packTinyBlobs(dir, BLOBS_PACKED_TWICE);
+        packEverythingAgain(dir);
+        git(dir, 'multi-pack-index', 'write');
+      });
+      dirty(twins, 'staged\n');
+    },
+  },
+  {
+    state: 'core.abbrev unset and 10000 blobs, all in two packs, one under a multi-pack-index',
+    length: 8,
+    branch: 'main',
+    arrange: (twins) => {
+      inTwins(twins, (dir) => {
+        packTinyBlobs(dir, BLOBS_PACKED_TWICE);
+        git(dir, 'multi-pack-index', 'write');
+        packEverythingAgain(dir);
+      });
+      dirty(twins, 'staged\n');
+    },
+  },
+  {
+    state: 'core.abbrev=12 and a detached HEAD',
+    length: 12,
+    branch: '(no branch)',
+    arrange: (twins) => {
+      inTwins(twins, (dir) => {
+        datedGit(dir, 'checkout', '-q', '--detach');
+      });
+      staged('12')(twins);
+    },
+  },
+  {
+    state: 'core.abbrev=4 and an index tree sharing 4 digits with HEAD',
+    length: 4,
+    branch: 'main',
+    arrange: (twins) => {
+      setAbbrev(twins, '4');
+      dirty(twins, contentWithRivalTree(headPrefix(twins.gitDir)));
+    },
+  },
+];
+
+interface AutostashRow {
+  readonly operation: string;
+  readonly args: ReadonlyArray<string>;
+  readonly stateFile: ReadonlyArray<string>;
+  readonly run: (repo: Repository) => Promise<unknown>;
+}
+
+const AUTOSTASH_ROWS: ReadonlyArray<AutostashRow> = [
+  {
+    operation: 'merge --autostash',
+    args: ['merge', '--autostash', 'side'],
+    stateFile: ['MERGE_AUTOSTASH'],
+    run: (repo) => repo.merge.run({ rev: 'side', autostash: true, author: AUTHOR }),
+  },
+  {
+    operation: 'rebase --autostash',
+    args: ['rebase', '--autostash', 'side'],
+    stateFile: ['rebase-merge', 'autostash'],
+    run: (repo) => repo.rebase.run({ upstream: 'side', autostash: true }),
+  },
+];
+
+/** `main` and `side` change `c` differently, so that replaying either one stops. */
+const diverge = (dir: string): void => {
+  commitDated(dir, 'c', 'base\n', 'shared');
+  datedGit(dir, 'checkout', '-q', '-b', 'side');
+  commitDated(dir, 'c', 'side\n', 'side');
+  datedGit(dir, 'checkout', '-q', 'main');
+  commitDated(dir, 'c', 'main\n', 'main');
+};
+
+describe.skipIf(!GIT_AVAILABLE)('stash interop — the id in stash messages', () => {
+  let root: string;
+  let seedDir: string;
+  let copies = 0;
+
+  beforeAll(() => {
+    root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tsgit-interop-stash-abbrev-')));
+    seedDir = path.join(root, 'seed');
+    runGit(['init', '-q', '-b', 'main', seedDir]);
+    datedGit(seedDir, 'config', 'user.name', AUTHOR.name);
+    datedGit(seedDir, 'config', 'user.email', AUTHOR.email);
+    datedGit(seedDir, 'config', 'commit.gpgsign', 'false');
+    datedGit(seedDir, 'config', 'merge.conflictStyle', 'merge');
+    commitDated(seedDir, 'f', 'base\n', 'base');
+  }, ROW_TIMEOUT);
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const twinCopies = (): Twins => {
+    copies += 1;
+    const copy = (side: string): string => {
+      const dir = path.join(root, `${side}-${copies}`);
+      cpSync(seedDir, dir, { recursive: true, verbatimSymlinks: true });
+      return dir;
+    };
+    return { gitDir: copy('git'), ourDir: copy('ours') };
+  };
+
+  describe.each(PUSH_ROWS)('Given $state', ({ length, branch, arrange }) => {
+    describe('When git and tsgit push a stash', () => {
+      it(
+        'Then the three commits and the reflog line equal git’s',
+        async () => {
+          // Arrange
+          const twins = twinCopies();
+          arrange(twins);
+          const headline = `${abbreviatedHead(twins.gitDir, length)} base`;
+          datedGit(twins.gitDir, 'stash', 'push', '-q', '-u');
+          const expected = pushedState(twins.gitDir);
+          const sut = withOurs;
+
+          // Act
+          await sut(twins.ourDir, (repo) => repo.stash.push({ includeUntracked: true }));
+
+          // Assert
+          expect(expected.commits.map((line) => line.slice(41))).toEqual([
+            `WIP on ${branch}: ${headline}`,
+            `index on ${branch}: ${headline}`,
+            `untracked files on ${branch}: ${headline}`,
+          ]);
+          expect(pushedState(twins.ourDir)).toEqual(expected);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(AUTOSTASH_ROWS)(
+    'Given core.abbrev=12, a local change and $operation that stops',
+    ({ args, stateFile, run }) => {
+      describe('When git and tsgit run it', () => {
+        it(
+          'Then both record the same autostash commit',
+          async () => {
+            // Arrange
+            const twins = twinCopies();
+            inTwins(twins, diverge);
+            setAbbrev(twins, '12');
+            inTwins(twins, (dir) => writeFileSync(path.join(dir, 'f'), 'local\n'));
+            const headline = `index on main: ${abbreviatedHead(twins.gitDir, 12)} main`;
+            const autostashOf = (dir: string): string =>
+              readFileSync(path.join(dir, '.git', ...stateFile), 'utf8').trim();
+            tryRunGitWithExit(['-C', twins.gitDir, ...args], { env: datedEnv() });
+            const expected = autostashOf(twins.gitDir);
+            const sut = withOurs;
+
+            // Act
+            await sut(twins.ourDir, run);
+
+            // Assert
+            expect(datedGit(twins.gitDir, 'log', '-1', '--format=%s', `${expected}^2`)).toBe(
+              headline,
+            );
+            expect(autostashOf(twins.ourDir)).toBe(expected);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe('Given a stash git made under core.abbrev=12', () => {
+    describe('When git and tsgit apply it', () => {
+      it(
+        'Then both restore the same files and index',
+        async () => {
+          // Arrange
+          const twins = twinCopies();
+          staged('12')(twins);
+          inTwins(twins, (dir) => {
+            datedGit(dir, 'stash', 'push', '-q', '-u');
+          });
+          datedGit(twins.gitDir, 'stash', 'apply', '-q');
+          const sut = withOurs;
+
+          // Act
+          await sut(twins.ourDir, (repo) => repo.stash.apply());
+
+          // Assert
+          expect(datedGit(twins.ourDir, 'status', '--porcelain')).toBe(
+            datedGit(twins.gitDir, 'status', '--porcelain'),
+          );
+          expect(lsStage(twins.ourDir)).toBe(lsStage(twins.gitDir));
+          for (const name of ['f', 'u']) {
+            expect(await readFile(path.join(twins.ourDir, name), 'utf8')).toBe(
+              await readFile(path.join(twins.gitDir, name), 'utf8'),
+            );
+          }
+        },
+        ROW_TIMEOUT,
+      );
     });
   });
 });

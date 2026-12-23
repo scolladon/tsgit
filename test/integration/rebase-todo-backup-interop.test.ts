@@ -25,7 +25,14 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { openRepository } from '../../src/index.node.js';
-import { GIT_AVAILABLE, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import {
+  findObjectWithPrefix,
+  GIT_AVAILABLE,
+  packTinyBlobs,
+  runGit,
+  runGitEnv,
+  tryRunGitWithExit,
+} from './interop-helpers.js';
 import { readDirBytes } from './rebase-hook-log.js';
 
 const ROW_TIMEOUT = 60_000;
@@ -244,6 +251,75 @@ afterAll(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
+
+const PACKED_FOR_EIGHT = 16_384;
+
+const headerLengths = (dir: string): ReadonlyArray<number> => {
+  const found = /^# Rebase ([0-9a-f]+)\.\.([0-9a-f]+) onto ([0-9a-f]+) /m.exec(backupOf(dir));
+  return (found ?? []).slice(1).map((id) => id.length);
+};
+
+/** A loose blob sharing 4 digits with `other`, in both repositories. */
+const addRivalOfUpstream = (dirs: ReadonlyArray<string>): void => {
+  const [first = ''] = dirs;
+  const prefix = dated(first, 'rev-parse', 'other').slice(0, 4);
+  const rival = findObjectWithPrefix(prefix, (counter) => ({
+    type: 'blob',
+    body: `rival ${counter}\n`,
+  }));
+  for (const dir of dirs) {
+    const id = runGit(['-C', dir, 'hash-object', '-w', '--stdin'], { input: rival.body }).trim();
+    expect(id.slice(0, 4)).toBe(prefix);
+    expect(dated(dir, 'cat-file', '-t', id).trim()).toBe('blob');
+  }
+};
+
+const HEADER_STATES: ReadonlyArray<{
+  readonly state: string;
+  readonly arrange: (dirs: ReadonlyArray<string>) => void;
+  readonly lengths: ReadonlyArray<number>;
+}> = [
+  {
+    state: 'core.abbrev=12',
+    arrange: (dirs) => {
+      for (const dir of dirs) dated(dir, 'config', 'core.abbrev', '12');
+    },
+    lengths: [12, 12, 12],
+  },
+  {
+    state: 'core.abbrev=no',
+    arrange: (dirs) => {
+      for (const dir of dirs) dated(dir, 'config', 'core.abbrev', 'no');
+    },
+    lengths: [40, 40, 40],
+  },
+  {
+    state: 'core.abbrev=4 and a loose object sharing 4 digits with the upstream',
+    arrange: (dirs) => {
+      for (const dir of dirs) dated(dir, 'config', 'core.abbrev', '4');
+      addRivalOfUpstream(dirs);
+    },
+    lengths: [5, 4, 5],
+  },
+  {
+    state: 'core.abbrev unset and 16384 packed objects',
+    arrange: (dirs) => {
+      for (const dir of dirs) packTinyBlobs(dir, PACKED_FOR_EIGHT);
+    },
+    lengths: [8, 8, 8],
+  },
+];
+
+/** `twin`, arranged before the clock is faked: the rival search is bounded by the real one. */
+const arrangedTwin = async (arrange: (dirs: ReadonlyArray<string>) => void) => {
+  const theirs = freshDir();
+  const ours = `${theirs}-ts`;
+  setUpE(theirs);
+  setUpE(ours);
+  for (const dir of [theirs, ours]) dated(dir, 'config', 'commit.gpgsign', 'false');
+  arrange([theirs, ours]);
+  return { theirs, ours, repo: await openAtEpoch(ours) };
+};
 
 const STOP_ROWS: ReadonlyArray<{ readonly label: string; readonly plan: Plan }> = [
   {
@@ -817,6 +893,49 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interactive todo backup interop', () => 
           expect(ours.resumed.stderr.replaceAll(fixture.ours, '<dir>')).toBe(
             theirs.resumed.stderr.replaceAll(fixture.theirs, '<dir>'),
           );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(HEADER_STATES)('Given a conflicting topic with $state', ({ arrange, lengths }) => {
+    describe('When both tools start a plain rebase', () => {
+      it(
+        `Then the backup names its range with ${lengths.join(', ')} characters, as git`,
+        async () => {
+          // Arrange
+          const fixture = await arrangedTwin(arrange);
+          const sut = fixture.repo.rebase;
+
+          // Act
+          tryRunGitWithExit(['-C', fixture.theirs, 'rebase', 'other'], { env: DATED_ENV });
+          await sut.run({ upstream: 'other' });
+
+          // Assert
+          expect(headerLengths(fixture.theirs)).toEqual(lengths);
+          expect(backupOf(fixture.ours)).toBe(backupOf(fixture.theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe('When both tools start an interactive rebase', () => {
+      it(
+        `Then the backup names its range with ${lengths.join(', ')} characters, as git`,
+        async () => {
+          // Arrange
+          const fixture = await arrangedTwin(arrange);
+          const plan: Plan = [0, 1, 2, 3, 4].map((index) => ['pick', index] as const);
+          const sut = startTsgit;
+
+          // Act
+          startGit(fixture.theirs, 'other', plan);
+          await sut(fixture, 'other', plan);
+
+          // Assert
+          expect(headerLengths(fixture.theirs)).toEqual(lengths);
+          expect(backupOf(fixture.ours)).toBe(backupOf(fixture.theirs));
         },
         ROW_TIMEOUT,
       );

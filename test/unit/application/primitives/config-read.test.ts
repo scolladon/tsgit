@@ -6,6 +6,7 @@ import {
   assertValidGcNumberConfig,
   assertValidPackIntConfig,
   type ConfigToken,
+  findFirstInvalidAbbrev,
   findFirstInvalidAutoSetupMerge,
   findFirstInvalidBoolean,
   findFirstInvalidBooleanInSection,
@@ -10158,6 +10159,102 @@ describe('Char-wise same-line, orphan, and key-grammar config parsing', () => {
 
         // Assert
         await expect(result).resolves.toBeUndefined();
+      });
+    });
+  });
+
+  describe.each([
+    ['2', 'out of range'],
+    ['3', 'out of range'],
+    ['0', 'out of range'],
+    ['-1', 'out of range'],
+    ['99999999999', 'out of range'],
+    ['abc', 'invalid unit'],
+  ] as const)('Given an unusable core.abbrev = %s on line 3', (raw, reason) => {
+    describe('When findFirstInvalidAbbrev', () => {
+      it('Then it answers the numeric refusal with key, source, line, value and reason', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, `[core]\n\tbare = false\n\tabbrev = ${raw}\n`);
+        const sut = findFirstInvalidAbbrev;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual({
+          kind: 'numeric',
+          entry: {
+            key: 'core.abbrev',
+            source: `${ctx.layout.gitDir}/config`,
+            line: 3,
+            value: raw,
+            reason,
+          },
+        });
+      });
+    });
+  });
+
+  describe('Given a valueless core.abbrev on line 3', () => {
+    describe('When findFirstInvalidAbbrev', () => {
+      it('Then it answers the valueless refusal with its line', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[core]\n\tbare = false\n\tabbrev\n');
+        const sut = findFirstInvalidAbbrev;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual({
+          kind: 'valueless',
+          entry: { key: 'core.abbrev', source: `${ctx.layout.gitDir}/config`, line: 3 },
+        });
+      });
+    });
+  });
+
+  describe('Given two unusable core.abbrev entries between good ones', () => {
+    describe('When findFirstInvalidAbbrev', () => {
+      it('Then it answers the first unusable entry', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[core]\n\tabbrev = 7\n\tabbrev = abc\n\tabbrev = 2\n\tabbrev = 12\n');
+        const sut = findFirstInvalidAbbrev;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result?.entry).toMatchObject({ line: 3, value: 'abc' });
+      });
+    });
+  });
+
+  describe.each([
+    '[core]\n\tabbrev =\n',
+    '[core]\n\tabbrev = off\n',
+    '[core]\n\tabbrev = no\n',
+    '[core]\n\tabbrev = 1k\n',
+    '[core]\n\tabbrev = 40\n',
+    '[core]\n\tabbrev = 41\n',
+    '[core]\n\tabbrev = auto\n',
+    '[core]\n\tbare = false\n',
+  ])('Given the usable config %j', (config) => {
+    describe('When findFirstInvalidAbbrev', () => {
+      it('Then it answers no refusal', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, config);
+        const sut = findFirstInvalidAbbrev;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toBeUndefined();
       });
     });
   });

@@ -1,4 +1,7 @@
-import type { ObjectId } from '../objects/object-id.js';
+/**
+ * Conflict labels. The domain takes a replayed commit's abbreviated id as text:
+ * its length depends on the object database, so the application sizes it.
+ */
 
 /**
  * The three conflict labels for a content merge, shared by the built-in markers
@@ -13,14 +16,8 @@ export interface MergeLabels {
 }
 
 const HEAD = 'HEAD';
-const ABBREV_LENGTH = 7;
-
-/** git's fixed 7-char abbreviation (R-169 — no object-DB walk to auto-extend). */
-export const abbreviateOid = (oid: ObjectId): string => oid.slice(0, ABBREV_LENGTH);
-
 /** git's `<abbrev> (<subject>)` — `find_commit_subject` joined to the short oid. */
-const commitLabel = (oid: ObjectId, subject: string): string =>
-  `${abbreviateOid(oid)} (${subject})`;
+const commitLabel = (abbrev: string, subject: string): string => `${abbrev} (${subject})`;
 
 const parentOf = (label: string): string => `parent of ${label}`;
 
@@ -28,8 +25,8 @@ const parentOf = (label: string): string => `parent of ${label}`;
  * Labels for replaying a commit forward (cherry-pick, rebase): theirs is the
  * replayed commit, base is its parent.
  */
-export const replayLabels = (oid: ObjectId, subject: string): MergeLabels => {
-  const label = commitLabel(oid, subject);
+export const replayLabels = (abbrev: string, subject: string): MergeLabels => {
+  const label = commitLabel(abbrev, subject);
   return { ours: HEAD, theirs: label, base: parentOf(label) };
 };
 
@@ -37,19 +34,15 @@ export const replayLabels = (oid: ObjectId, subject: string): MergeLabels => {
  * Labels for reverting a commit (the inverse of {@link replayLabels}): theirs is
  * the parent, base is the commit being undone.
  */
-export const revertLabels = (oid: ObjectId, subject: string): MergeLabels => {
-  const label = commitLabel(oid, subject);
+export const revertLabels = (abbrev: string, subject: string): MergeLabels => {
+  const label = commitLabel(abbrev, subject);
   return { ours: HEAD, theirs: parentOf(label), base: label };
 };
 
 /**
  * Labels for a `merge`: theirs is the rev argument verbatim (git does not
- * normalise it), base is the abbreviated merge base (empty when there is none).
+ * normalise it), base is the label the caller gives the merge base.
  */
-export const mergeLabels = (revName: string, base: ObjectId | undefined): MergeLabels =>
-  mergeLabelsWithBase(revName, base !== undefined ? abbreviateOid(base) : '');
-
-/** {@link mergeLabels} for a base that is not one commit: its label is given, not derived. */
 export const mergeLabelsWithBase = (revName: string, baseLabel: string): MergeLabels => ({
   ours: HEAD,
   theirs: revName,

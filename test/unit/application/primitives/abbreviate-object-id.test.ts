@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
-import { abbreviateObjectId } from '../../../../src/application/primitives/abbreviate-object-id.js';
+import {
+  abbreviateAll,
+  abbreviateObjectId,
+  abbreviationOf,
+} from '../../../../src/application/primitives/abbreviate-object-id.js';
 import { getObjectStore } from '../../../../src/application/primitives/object-store.js';
 import { resolveOidPrefix } from '../../../../src/application/primitives/resolve-oid-prefix.js';
 import { permissionDenied, type TsgitError } from '../../../../src/domain/error.js';
@@ -121,6 +125,31 @@ describe('abbreviateObjectId', () => {
 
         // Assert
         expect(result).toBe(id.slice(0, expected));
+      });
+    });
+  });
+
+  describe('Given a multi-pack-index of 2^13 objects', () => {
+    describe('When abbreviating a unique id', () => {
+      it.each([
+        { label: 'a covered pack adds nothing', isCovered: true, length: 7 },
+        { label: 'a pack outside it adds its own', isCovered: false, length: 8 },
+      ])('Then $label', async ({ isCovered, length }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { primary } = await getObjectStore(ctx);
+        await reportPackedObjects(ctx, `${ctx.layout.gitDir}/objects`, primary, 2 ** 13);
+        const packs = await primary.registry.all();
+        vi.spyOn(primary.registry, 'midxPacks').mockResolvedValue(isCovered ? packs : []);
+        vi.spyOn(primary.registry, 'midxObjectCount').mockResolvedValue(2 ** 13);
+        const id = oidOf('abcdef0', '1');
+        const sut = abbreviateObjectId;
+
+        // Act
+        const result = await sut(ctx, id);
+
+        // Assert
+        expect(result).toBe(id.slice(0, length));
       });
     });
   });
@@ -405,6 +434,106 @@ describe('abbreviateObjectId', () => {
 
         // Assert
         expect(data).toMatchObject({ code: 'INVALID_MULTI_PACK_INDEX' });
+      });
+    });
+  });
+});
+
+describe('abbreviateAll', () => {
+  describe('Given ids of which one has a rival sharing seven hex chars', () => {
+    describe('When abbreviating them all', () => {
+      it('Then each id gets the text abbreviateObjectId gives it', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const rivalled = oidOf('abcdef0', '1');
+        const alone = oidOf('1234567', '1');
+        await writeLoose(ctx, oidOf('abcdef0', '2'));
+        const sut = abbreviateAll;
+
+        // Act
+        const result = await sut(ctx, [rivalled, alone]);
+
+        // Assert
+        expect([...result]).toEqual([
+          [rivalled, await abbreviateObjectId(ctx, rivalled)],
+          [alone, await abbreviateObjectId(ctx, alone)],
+        ]);
+        expect(result.get(rivalled)).toBe(rivalled.slice(0, 8));
+      });
+    });
+  });
+
+  describe('Given the same id twice', () => {
+    describe('When abbreviating them all', () => {
+      it('Then there is one entry', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const id = oidOf('abcdef0', '1');
+        const sut = abbreviateAll;
+
+        // Act
+        const result = await sut(ctx, [id, id]);
+
+        // Assert
+        expect([...result]).toEqual([[id, 'abcdef0']]);
+      });
+    });
+  });
+
+  describe('Given a core.abbrev key with no value', () => {
+    describe('When abbreviating them all', () => {
+      it('Then it refuses with CONFIG_MISSING_VALUE', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeConfig(ctx, '[core]\n\tabbrev\n');
+        const sut = abbreviateAll;
+
+        // Act
+        const data = await refusalData(sut(ctx, [oidOf('abcdef0', '1')]));
+
+        // Assert
+        expect(data).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'core.abbrev', line: 2 });
+      });
+    });
+  });
+});
+
+describe('abbreviationOf', () => {
+  const id = oidOf('abcdef0', '1');
+  const rival = oidOf('abcdef0', '2');
+
+  describe('Given a rival written after the id was abbreviated', () => {
+    describe('When asking for the id with that map', () => {
+      it('Then it answers the known text', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const known = await abbreviateAll(ctx, [id]);
+        await writeLoose(ctx, rival);
+        const sut = abbreviationOf;
+
+        // Act
+        const result = await sut(ctx, known, id);
+
+        // Assert
+        expect(result).toBe('abcdef0');
+      });
+    });
+
+    describe.each([
+      ['a map that lacks the id', new Map<ObjectId, string>()],
+      ['no map', undefined],
+    ])('When asking with %s', (_label, known) => {
+      it('Then it looks the id up now', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeLoose(ctx, rival);
+        const sut = abbreviationOf;
+
+        // Act
+        const result = await sut(ctx, known, id);
+
+        // Assert
+        expect(result).toBe('abcdef01');
       });
     });
   });

@@ -38,7 +38,7 @@ import {
   pathBytesOf,
 } from '../../domain/git-index/index-path-key.js';
 import type { StatCheck } from '../../domain/git-index/stat-check.js';
-import { abbreviateOid, type ConflictType, STASH_LABELS } from '../../domain/merge/index.js';
+import { type ConflictType, STASH_LABELS } from '../../domain/merge/index.js';
 import { subjectLine } from '../../domain/objects/commit-message.js';
 import { compareBytes, encodeEscaped, hasEscapedBytes } from '../../domain/objects/encoding.js';
 import { invalidCommit, unexpectedObjectType } from '../../domain/objects/error.js';
@@ -52,6 +52,7 @@ import { emptyTreeOid } from '../../domain/objects/object-id.js';
 import { asciiLower } from '../../domain/pretty/ascii.js';
 import type { Context } from '../../ports/context.js';
 import type { FileStat } from '../../ports/file-system.js';
+import { abbreviateObjectId } from '../primitives/abbreviate-object-id.js';
 import {
   type ApplyMergeResult,
   applyMergeToWorktree,
@@ -188,6 +189,8 @@ interface BaseState {
   readonly bTree: ObjectId;
   readonly branchRef: string | undefined;
   readonly subject: string;
+  /** Sized before the snapshot writes any object, so none of those can lengthen it. */
+  readonly abbrev: string;
 }
 
 const commitTreeOf = async (ctx: Context, commitId: ObjectId): Promise<ObjectId> => {
@@ -217,6 +220,7 @@ const resolveBase = async (ctx: Context, head: HeadState): Promise<BaseState> =>
     bTree: obj.data.tree,
     branchRef: head.kind === 'symbolic' ? head.target : undefined,
     subject: subjectLine(obj.data.message),
+    abbrev: await abbreviateObjectId(ctx, b),
   };
 };
 
@@ -950,8 +954,7 @@ const stashCommitWriter = async (
 ): Promise<StashCommitWriter> => {
   const { author, committer } = identities ?? (await reflogIdentities(ctx));
   const branch = stashBranchLabel(base.branchRef);
-  const abbrev = abbreviateOid(base.b);
-  const { subject } = base;
+  const { abbrev, subject } = base;
   const stashMessage =
     opts.message !== undefined
       ? onMessage(branch, opts.message)

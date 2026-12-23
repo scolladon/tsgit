@@ -29,17 +29,14 @@ import {
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { writeTree } from '../primitives/write-tree.js';
-import { skipSequencerReset } from './internal/abort-sequencer-reset.js';
 import { conflictMergeMsg } from './internal/cherry-pick-state.js';
 import { sanitizeMessage } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
-import { requireSymbolicHead, treeOf } from './internal/history-rewrite.js';
+import { treeOf } from './internal/history-rewrite.js';
 import { writeMergeMsg } from './internal/merge-state.js';
 import {
   abortReplay,
-  advanceAbortSafety,
   assertIndexAcceptsRun,
-  clearPickStopState,
   commitResolvedReplay,
   commitsAfterStop,
   type Finalised,
@@ -49,20 +46,23 @@ import {
   HEAD,
   openReplayResume,
   openReplayRun,
+  openSequence,
   type ReplayCommand,
-  readReplayCommit,
-  refusePickThenRethrow,
+  type Replayed,
+  type ResumeState,
   replayOntoHead,
+  replaySequence,
   requireContinuableHead,
   resumeNoCommitReplay,
+  resumeSequence,
   runNoCommitReplay,
   type SequenceState,
+  type StepOutcome,
   type StopContext,
   type StopOutcome,
-  stopSequence,
+  skipStoppedReplay,
   toConflictList,
   todoOidsOf,
-  touchAbortSafetyThenRethrow,
 } from './internal/replay-sequence.js';
 import {
   clearRevertHead,
@@ -71,12 +71,7 @@ import {
   writeRevertHead,
 } from './internal/revert-state.js';
 import { isSequence } from './internal/sequencer-revisions.js';
-import {
-  clearSequencer,
-  readSequencerHead,
-  readSequencerOpts,
-  type SequencerOpts,
-} from './internal/sequencer-state.js';
+import { readSequencerOpts, type SequencerOpts } from './internal/sequencer-state.js';
 
 export type { ConflictType } from '../../domain/merge/index.js';
 
@@ -84,7 +79,7 @@ export interface RevertRunInput {
   /** Revisions to revert, in argument order — a commit-ish each. */
   readonly commits: ReadonlyArray<string>;
   /** -n / --no-commit: apply each reverse change to the index + working tree
-   *  only; never commit, never persist REVERT_HEAD / sequencer state. */
+   *  only; never commit. Several reverts that stop keep their sequencer. */
   readonly noCommit?: boolean;
 }
 
@@ -108,11 +103,6 @@ export type RevertResult =
       readonly remaining: number;
     }
   | { readonly kind: 'empty'; readonly commit: ObjectId; readonly remaining: number };
-
-type RevertOutcome =
-  | { readonly kind: 'committed'; readonly id: ObjectId }
-  | { readonly kind: 'conflict'; readonly conflicts: ReadonlyArray<MergeConflict> }
-  | { readonly kind: 'empty' };
 
 /** The empty tree (`theirs` of a root-commit revert): materialised so it can be read. */
 const emptyTree = (ctx: Context): Promise<ObjectId> => writeTree(ctx, []);
@@ -170,15 +160,11 @@ const buildRevertCommit = async (
 };
 
 /** Apply one commit's reverse change onto `ourId`, committing when the merge is clean. */
-const applyOneRevert = (
-  ctx: Context,
-  source: ObjectId,
-  cData: CommitData,
-  ourId: ObjectId,
-): Promise<RevertOutcome> =>
-  replayOntoHead(ctx, REVERT_COMMAND, { source, cData }, ourId, async (res, oursTree, lock) => {
+const applyOneRevert = (ctx: Context, replayed: Replayed, ourId: ObjectId): Promise<StepOutcome> =>
+  replayOntoHead(ctx, REVERT_COMMAND, replayed, ourId, async (res, oursTree, lock) => {
     if (res.indexTree === oursTree) return { kind: 'empty' };
     await lock.commit(res.result.newIndexEntries, 'replace');
+    const { source, cData } = replayed;
     const { id, subject } = await buildRevertCommit(ctx, source, cData, ourId, res.indexTree);
     // Written through the literal `HEAD` — revert refuses on a detached
     // HEAD, so `HEAD` always names the branch being advanced here.
@@ -227,9 +213,8 @@ const stopRun = async (
 };
 
 /**
- * Drive the revert work-list from `startOurId`, committing each clean revert and
- * advancing HEAD. A conflict persists `REVERT_HEAD` + `MERGE_MSG`; an empty revert
- * or a merge commit stops markerless (git has no `--allow-empty`). For a multi-
+ * Replay the reverts from `startOurId`. A conflict persists `REVERT_HEAD` + `MERGE_MSG`; an empty
+ * revert or a merge commit stops markerless (git has no `--allow-empty`). For a multi-
  * revert sequence each stop also persists the sequencer dir (current at `todo[0]`).
  */
 const runSequence = async (
@@ -238,45 +223,16 @@ const runSequence = async (
   startOurId: ObjectId,
   seq: SequenceState,
 ): Promise<RevertResult> => {
-  let ourId = startOurId;
-  const applied: RevertedCommit[] = [];
-  for (let i = 0; i < todo.length; i += 1) {
-    const source = todo[i] as ObjectId;
-    const read = await readReplayCommit(ctx, source);
-    if (read.kind === 'merge') {
-      // Partial-apply: earlier reverts are committed. A merge stops AT it, keeping
-      // it as todo[0] (no REVERT_HEAD — it never started).
-      const stop = { seq, remaining: todo.slice(i), currentHead: ourId };
-      await stopSequence(ctx, REVERT_COMMAND, stop, REVERT_SEQUENCER_OPTS);
-      throw REVERT_COMMAND.refuseMerge(source);
-    }
-    const { cData } = read;
-    const outcome = await applyOneRevert(ctx, source, cData, ourId).catch((failure: unknown) =>
-      refusePickThenRethrow(
-        ctx,
-        REVERT_COMMAND,
-        failure,
-        { seq, remaining: todo.slice(i), currentHead: ourId },
-        REVERT_SEQUENCER_OPTS,
-      ),
-    );
-    if (outcome.kind === 'committed') {
-      await clearPickStopState(ctx);
-      await advanceAbortSafety(ctx, seq, outcome.id);
-      applied.push({ source, created: outcome.id });
-      ourId = outcome.id;
-      continue;
-    }
-    return stopRun(ctx, outcome, {
-      seq,
-      source,
-      cData,
-      remaining: todo.slice(i),
-      currentHead: ourId,
-    });
-  }
-  if (seq.multiPick) await clearSequencer(ctx);
-  return { kind: 'reverted', commits: applied };
+  const run = await replaySequence(ctx, REVERT_COMMAND, {
+    todo,
+    startOurId,
+    seq,
+    opts: REVERT_SEQUENCER_OPTS,
+    applyOne: (replayed, ourId) => applyOneRevert(ctx, replayed, ourId),
+  });
+  return run.kind === 'completed'
+    ? { kind: 'reverted', commits: run.applied }
+    : stopRun(ctx, run.outcome, run.stop);
 };
 
 export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<RevertResult> => {
@@ -284,10 +240,10 @@ export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<Re
   const { ourId, revisions } = await openReplayRun(ctx, REVERT_COMMAND, input.commits);
   const todo = revisions.commits;
   const noCommit = input.noCommit === true;
-  const seq: SequenceState = {
+  const seq = await openSequence(ctx, todo, {
     multiPick: isSequence(input.commits, revisions),
     sequenceHead: ourId,
-  };
+  });
   await assertIndexAcceptsRun(
     ctx,
     REVERT_COMMAND,
@@ -299,7 +255,7 @@ export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<Re
       seq,
       opts: { ...REVERT_SEQUENCER_OPTS, noCommit },
       currentHead: ourId,
-    }).catch((failure: unknown) => touchAbortSafetyThenRethrow(ctx, failure, seq, ourId));
+    });
   return runSequence(ctx, todo, ourId, seq);
 };
 
@@ -346,7 +302,7 @@ export const revertContinue = async (ctx: Context): Promise<RevertResult> => {
   const { applied, ourId, rest } = start;
   // An empty `rest` flows through `runSequence` unchanged (it clears the sequencer
   // and returns `reverted []`), so no separate early-return is needed.
-  const result = await resumeReverts(ctx, rest, ourId);
+  const result = await resumeReverts(ctx, rest, ourId, resume);
   return result.kind === 'reverted'
     ? { kind: 'reverted', commits: [...applied, ...result.commits] }
     : result;
@@ -357,9 +313,9 @@ const resumeReverts = async (
   ctx: Context,
   rest: ReadonlyArray<ObjectId>,
   ourId: ObjectId,
+  resume: ResumeState,
 ): Promise<RevertResult> => {
-  const sequenceHead = (await readSequencerHead(ctx)) ?? ourId;
-  const seq: SequenceState = { multiPick: true, sequenceHead };
+  const seq = resumeSequence(resume);
   const opts = await readSequencerOpts(ctx);
   if (!opts.noCommit || rest.length === 0) return runSequence(ctx, rest, ourId, seq);
   return resumeNoCommitReplay(ctx, REVERT_COMMAND, rest, { seq, opts, currentHead: ourId });
@@ -368,6 +324,8 @@ const resumeReverts = async (
 export interface RevertAbortResult {
   readonly head: ObjectId;
   readonly branch: RefName;
+  /** False when HEAD had moved since the stop: only the sequence is dropped, as git warns. */
+  readonly rewound: boolean;
 }
 
 /**
@@ -376,20 +334,18 @@ export interface RevertAbortResult {
  */
 export const revertSkip = async (ctx: Context): Promise<RevertResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT_SKIP });
-  const resume = await openReplayResume(ctx, REVERT_COMMAND, REVERT_SKIP);
-  const branch = await requireSymbolicHead(ctx, REVERT_SKIP);
-  const ourId = await resolveRef(ctx, branch);
-  await skipSequencerReset(ctx, ourId);
+  const { resume, ourId } = await skipStoppedReplay(ctx, REVERT_COMMAND, REVERT_SKIP);
   // An empty `rest` flows through `runSequence` (clears the sequencer, returns
   // `reverted []`); no separate early-return is needed.
-  return resumeReverts(ctx, todoOidsOf(resume).slice(1), ourId);
+  return resumeReverts(ctx, todoOidsOf(resume).slice(1), ourId, resume);
 };
 
 /**
  * Abort the revert: hard-reset the working tree, index, and branch to the
  * pre-sequence HEAD (sequencer `head`, or the current HEAD for a lone revert),
  * and clear all state. The branch update records git's faithful
- * `reset: moving to <oid>` reflog. Refuses when nothing is in progress.
+ * `reset: moving to <oid>` reflog. Refuses when nothing is in progress. A sequence
+ * whose HEAD moved since it stopped is dropped, not rewound (`rewound: false`).
  */
 export const revertAbort = async (ctx: Context): Promise<RevertAbortResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT_ABORT });

@@ -19,6 +19,7 @@ import {
   pickLowerLine,
   type RefusalFinder,
   throwEagerCandidate,
+  toCandidate,
 } from './repo-state.js';
 
 export type DiffConfigClass = 'none' | 'userdiff' | 'blame' | 'basic' | 'ui' | 'status';
@@ -40,9 +41,6 @@ const USERDIFF_STRING_KEYS: ReadonlyArray<string> = [
 ];
 
 const DRIVER_BOOLEAN_KEYS: ReadonlyArray<string> = ['cachetextconv', 'trustexitcode'];
-
-const toCandidate = (refusal: DiffKeyRefusal | undefined): EagerCandidate | undefined =>
-  refusal === undefined ? undefined : { ...refusal, line: refusal.entry.line };
 
 const adapt =
   (find: (ctx: Context) => Promise<DiffKeyRefusal | undefined>): RefusalFinder =>

@@ -5,6 +5,7 @@ import { isGitlink } from '../../domain/diff/index.js';
 import { isBinary } from '../../domain/diff/line-diff.js';
 import { MAX_SCORE } from '../../domain/diff/similarity.js';
 import type { FileMode, FilePath, ObjectId } from '../../domain/objects/index.js';
+import { quoteChangePaths } from '../../domain/path/quote-path.js';
 import type { CommandRunner } from '../../ports/command-runner.js';
 import type { Context } from '../../ports/context.js';
 import { applyTextconv } from './apply-textconv.js';
@@ -381,6 +382,18 @@ export async function materialisePatchFiles(
       : undefined;
 
   return boundedMapFor(ctx, 'ioBound', changes, (c) => materialiseOne(ctx, c, config));
+}
+
+/**
+ * `materialisePatchFiles` over raw bytes, each path quoted: the renderer refuses
+ * a path that would break the diff grammar, and git writes such a path quoted.
+ */
+export async function materialiseQuotedPatchFiles(
+  ctx: Context,
+  changes: ReadonlyArray<DiffChange>,
+): Promise<ReadonlyArray<PatchFile>> {
+  const files = await materialisePatchFiles(ctx, changes);
+  return files.map((file) => ({ ...file, change: quoteChangePaths(file.change) }));
 }
 
 export async function materialiseOne(

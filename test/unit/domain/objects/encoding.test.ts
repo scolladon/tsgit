@@ -659,6 +659,27 @@ describe('encoding', () => {
     });
   });
 
+  describe('Given more characters than fit in one call, valid and rejected ones mixed', () => {
+    describe('When decoding with escapes then encoding back', () => {
+      it('Then no character is lost where one call ends and the next starts', () => {
+        // Arrange
+        const sut = decodeEscapingInvalid;
+        const repeats = 100_000;
+        const bytes = Uint8Array.from(
+          Array.from({ length: repeats }, () => [0x61, 0xe9, 0xc3, 0xa9]).flat(),
+        );
+
+        // Act
+        const result = sut(bytes);
+
+        // Assert
+        expect(result === 'a\uDCE9\u00E9'.repeat(repeats)).toBe(true);
+        // A failing `toEqual` spends minutes on the diff of this many bytes.
+        expect(Buffer.compare(encodeEscaped(result), bytes)).toBe(0);
+      });
+    });
+  });
+
   describe('encodeEscaped', () => {
     const cases: ReadonlyArray<readonly [string, string, ReadonlyArray<number>]> = [
       ['a lone escape before ascii', '\uDCFF.t', [0xff, 0x2e, 0x74]],

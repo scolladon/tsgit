@@ -2,9 +2,9 @@ import fc from 'fast-check';
 import type { TodoEntry } from '../../../../src/domain/sequencer/index.js';
 
 const HEX = '0123456789abcdef'.split('');
-// Subject charset deliberately excludes LF/CR (single-line subjects) and keeps a
-// mix of word/space/punctuation so the round-trip exercises the space-separator.
-const SUBJECT_CHARS = 'abcXYZ0123 #.-_/()'.split('');
+// Only LF ends a todo line, so the charset leaves it out and keeps CR and U+2028; the
+// mix of word/space/punctuation exercises the space separator.
+const SUBJECT_CHARS = 'abcXYZ0123 #.-_/()\r\u2028'.split('');
 
 export const arbOid = (): fc.Arbitrary<string> =>
   fc.array(fc.constantFrom(...HEX), { minLength: 4, maxLength: 40 }).map((a) => a.join(''));

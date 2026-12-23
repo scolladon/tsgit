@@ -557,6 +557,8 @@ function extractDetail(data: TsgitErrorData): string {
       return `${data.operation} in progress; complete or abort it before running this command`;
     case 'NO_OPERATION_IN_PROGRESS':
       return `no ${data.operation} in progress`;
+    case 'NOTHING_TO_SKIP':
+      return `there is nothing to skip; the stopped ${data.operation} step is already committed`;
     case 'MAX_REFSPECS_EXCEEDED':
       return `${data.count} refspecs exceeds limit ${data.limit}`;
     case 'REMOTE_NOT_CONFIGURED':

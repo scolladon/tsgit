@@ -14,6 +14,7 @@ import type { HashConfig } from '../objects/hash-config.js';
 import type { FilePath } from '../objects/index.js';
 import {
   advanceCursor,
+  type CursorName,
   compareCursorNames,
   cursorMode,
   cursorName,
@@ -31,6 +32,7 @@ export function diffRawTrees(
   oldContent: Uint8Array | undefined,
   newContent: Uint8Array | undefined,
   hash: HashConfig,
+  nameOf: CursorName = cursorName,
 ): TreeDiff {
   const a = openTreeCursor(oldContent ?? EMPTY_CONTENT, hash);
   const b = openTreeCursor(newContent ?? EMPTY_CONTENT, hash);
@@ -39,13 +41,13 @@ export function diffRawTrees(
   while (!a.done && !b.done) {
     const cmp = compareCursorNames(a, b);
     if (cmp < 0) {
-      changes.push(deleteFromCursor(a));
+      changes.push(deleteFromCursor(a, nameOf));
       advanceCursor(a);
     } else if (cmp > 0) {
-      changes.push(addFromCursor(b));
+      changes.push(addFromCursor(b, nameOf));
       advanceCursor(b);
     } else {
-      const change = classifySamePathCursor(a, b);
+      const change = classifySamePathCursor(a, b, nameOf);
       if (change !== undefined) changes.push(change);
       advanceCursor(a);
       advanceCursor(b);
@@ -53,39 +55,43 @@ export function diffRawTrees(
   }
 
   while (!a.done) {
-    changes.push(deleteFromCursor(a));
+    changes.push(deleteFromCursor(a, nameOf));
     advanceCursor(a);
   }
   while (!b.done) {
-    changes.push(addFromCursor(b));
+    changes.push(addFromCursor(b, nameOf));
     advanceCursor(b);
   }
 
   return { changes };
 }
 
-function addFromCursor(c: TreeCursor): DiffChange {
+function addFromCursor(c: TreeCursor, nameOf: CursorName): DiffChange {
   return {
     type: 'add',
-    newPath: cursorName(c) as FilePath,
+    newPath: nameOf(c) as FilePath,
     newId: cursorOid(c),
     newMode: cursorMode(c),
   };
 }
 
-function deleteFromCursor(c: TreeCursor): DiffChange {
+function deleteFromCursor(c: TreeCursor, nameOf: CursorName): DiffChange {
   return {
     type: 'delete',
-    oldPath: cursorName(c) as FilePath,
+    oldPath: nameOf(c) as FilePath,
     oldId: cursorOid(c),
     oldMode: cursorMode(c),
   };
 }
 
-function classifySamePathCursor(a: TreeCursor, b: TreeCursor): DiffChange | undefined {
+function classifySamePathCursor(
+  a: TreeCursor,
+  b: TreeCursor,
+  nameOf: CursorName,
+): DiffChange | undefined {
   if (cursorsSame(a, b)) return undefined;
 
-  const path = cursorName(a) as FilePath;
+  const path = nameOf(a) as FilePath;
   const oldId = cursorOid(a);
   const newId = cursorOid(b);
   const oldMode = cursorMode(a);

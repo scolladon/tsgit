@@ -24,7 +24,7 @@ interface CherryPickNamespace {
 
   continue(input?: { allowEmpty?: boolean }): Promise<CherryPickResult>;
   skip(input?: { allowEmpty?: boolean }): Promise<CherryPickResult>;
-  abort(): Promise<{ head: ObjectId; branch: RefName }>;
+  abort(): Promise<{ head: ObjectId; branch: RefName; rewound: boolean }>;
 }
 
 type CherryPickResult =
@@ -61,6 +61,7 @@ type CherryPickResult =
   a `MERGE_MSG` draft (with a `# Conflicts:` block), stage-1/2/3 index entries,
   and `<<<<<<<` markers. Resolve with `repo.add(paths)` then
   `repo.cherryPick.continue()` (or `repo.commit()` — both keep a single parent).
+- **Ids in conflict markers.** The abbreviated id in a label has [git's length](../primitives/abbreviate-object-id.md#length-rules): `core.abbrev`, or grown from the packed-object count when unset (never below 7 by default). `run` takes the ids of the whole todo before the first replay; `continue` and `skip` take those of the remaining todo before they replay.
 - **Sparse checkout.** Under an active sparse checkout (cone or non-cone; patterns fold ASCII case under `core.ignorecase`; a linked worktree uses its own patterns) a replay follows git. A clean replay leaves a path outside the patterns skip-worktree and unwritten. A conflict stop leaves some conflicted paths unwritten (see [local files at a conflict stop](merge.md#local-files-at-a-conflict-stop)), and a clean outcome outside the patterns, blob-backed or line-merged, stays unwritten and skip-worktree; the line-merged bytes are staged as a blob. An out-of-pattern file that is present in the work tree and up to date is removed and marked skip-worktree. One that is not up to date (content differs; a type or mode change; an occupant that is not a regular file or symlink; a path behind a symlinked leading directory) is kept, its entry unchanged, and one warning is logged through the logger: `The following paths are not up to date and were left despite sparse patterns:`, one tab-indented path per line, then ``After fixing the above paths, you may want to run `git sparse-checkout reapply`.`` The executable bit counts as a change only when `core.filemode` is not `false`; a symlink entry checked out as a file is not a type change when `core.symlinks` is `false`.
 - **Conflict path safety.** Before any conflict is materialised, every
   outcome/conflict path the pick is about to write is checked in one pass
@@ -74,7 +75,7 @@ type CherryPickResult =
 - **Range resume.** A mid-range stop persists `.git/sequencer/{head,todo,
   abort-safety,opts}`. `continue` finishes the rest; `skip` drops the current
   pick and resumes; `abort` resets the working tree, index, and branch to the
-  pre-sequence `HEAD`. The sequencer is byte-faithful to git, so a tsgit-started
+  pre-sequence `HEAD`, unless `HEAD` has moved (below). The sequencer is byte-faithful to git, so a tsgit-started
   range can be finished with `git cherry-pick --continue`, and vice-versa.
 - **A failed pick keeps the sequencer.** In a multi-commit sequence, any pick that
   fails keeps `sequencer/` (git's bytes), so `continue`, `skip` and `abort` work.
@@ -89,6 +90,8 @@ type CherryPickResult =
   sequencer with its no-commit option. `skip` and `continue` then apply the
   remaining picks to the index and work tree without committing, leave `MERGE_MSG`
   and remove `sequencer/`. **Breaking:** this used to refuse.
+- **`abort` over a moved `HEAD`.** When a sequence's `sequencer/abort-safety` does not name `HEAD`, `abort` removes `sequencer/` only, resets nothing and returns `rewound: false` with the current `HEAD` (**breaking**). The file names the `HEAD` a stop was left on. A `continue` or `skip` that fails on its first replay leaves it there, unless the failure is one git returns from (dirty work tree, held lock, a missing root tree), which moves it to the current `HEAD`.
+- **`skip` of a committed step.** With no `CHERRY_PICK_HEAD`, a `sequencer/todo` headed by a `pick` line and an `abort-safety` that does not name `HEAD` (or is absent), `skip` refuses `NOTHING_TO_SKIP` (**breaking**).
 - **`skip` and `abort` follow `reset --merge`.** A path whose index entry equals
   the target keeps its occupant or local change; every other path is checked as an
   unforced checkout is. A refusal is `WORKING_TREE_DIRTY` naming only the first
@@ -129,8 +132,10 @@ type CherryPickResult =
   git's own index-entry name rules. Every path the conflict write is about to
   touch is checked in one pass before any of them is written, so a hostile
   path anywhere in the batch refuses the whole write, atomically.
-- `OPERATION_IN_PROGRESS` — a rebase is in progress, or a `sequencer/todo` is left with no `MERGE_HEAD`, `CHERRY_PICK_HEAD` or `REVERT_HEAD` marker beside it. A leftover marker over a clean index no longer refuses a new run. Over unmerged entries a run throws `WORKING_TREE_DIRTY` (the unmerged paths in `localChanges`, `untracked: []`) whichever marker stands.
-- `NO_OPERATION_IN_PROGRESS` — `continue`/`skip`/`abort` with nothing in progress.
+- `OPERATION_IN_PROGRESS` — a rebase is in progress, or a `sequencer/todo` is left with no `MERGE_HEAD`, `CHERRY_PICK_HEAD` or `REVERT_HEAD` marker beside it, or `continue` finds the other command's lines in `sequencer/todo` (**breaking**). A leftover marker over a clean index no longer refuses a new run. Over unmerged entries a run throws `WORKING_TREE_DIRTY` (the unmerged paths in `localChanges`, `untracked: []`) whichever marker stands.
+- `NO_OPERATION_IN_PROGRESS` — `continue`/`skip`/`abort` with nothing in progress; `skip` with no `CHERRY_PICK_HEAD` and no `pick` line heading `sequencer/todo`.
+- `NOTHING_TO_SKIP { operation }` — `skip` when the stopped step is already committed (see [Behaviour](#behaviour)).
+- `CONFIG_BAD_NUMERIC_VALUE` / `CONFIG_MISSING_VALUE` — an unusable or valueless `core.abbrev`, refused before any write (**breaking**).
 - `INVALID_OPTION` — an unsupported revision form (`A...B`).
 - `BAD_OBJECT` — a plain argument or a `^X` exclusion names an object that does not read.
 - `INVALID_REVISION_RANGE` — a side of an `A..B` range names an object that does not read; `expression` is the whole range.

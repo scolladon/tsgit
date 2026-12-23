@@ -12,7 +12,7 @@ evidence:
 source: { run: rev-parse-corrupt-input, phase: refactoring, date: 2026-11-05 }
 status: active
 supersedes: []
-last-verified: 2026-11-05
+last-verified: 2026-12-23
 ---
 # 029 — A generated harness config at the root is linted by the gate
 

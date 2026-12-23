@@ -161,7 +161,7 @@ A two-head merge by `ort`, `recursive` or `subtree` (and so `pull`) asks for eve
 - `merge.<driver>.recursive` is honoured, and the driver's output is kept whatever its exit.
 - The virtual tree and the blobs it needs are written as loose objects. No commit is written.
 
-The ancestor label (the `|||||||` line under `diff3`, and a driver's `%S`) is the base's abbreviation with one base, `merged common ancestors` with several and `empty tree` with none. Some criss-cross shapes drop committed content cleanly, exactly where git does (a rename against an edit, a delete or another rename inside the inner merge). Fast-forward, up-to-date and unrelated-history answers are unchanged.
+The ancestor label (the `|||||||` line under `diff3`, and a driver's `%S`) is the base's abbreviation ([git's length](../primitives/abbreviate-object-id.md#length-rules): `core.abbrev`, or grown from the packed-object count when unset, never below 7 by default) with one base, `merged common ancestors` with several and `empty tree` with none. Some criss-cross shapes drop committed content cleanly, exactly where git does (a rename against an edit, a delete or another rename inside the inner merge). Fast-forward, up-to-date and unrelated-history answers are unchanged.
 
 `-X subtree` writes the shifted side tree as a loose object, as git does, in the merge and in every inner merge; a prefix naming the root (`/`) splices nothing.
 
@@ -329,6 +329,8 @@ driver runs and no `-X` option applies, as in git.
   config → run the command (`%O %A %B %L %P %S %X %Y` substituted; exit 0 ⇒
   clean, non-zero ⇒ conflict). `%L` is the resolved `conflict-marker-size`
   (default 7); `%S` / `%X` / `%Y` are the base / ours / theirs conflict labels.
+  An abbreviated id in them (a merge's [ancestor label](#merge-bases), a
+  replayed commit's `<id> (<subject>)`) has git's length.
   `%P`, `%S`, `%X` and `%Y` are single-quoted for the shell, as git quotes them;
   `%O`, `%A`, `%B` and `%L` stay raw.
 - `%O`, `%A` and `%B` name temp files as git does: `.merge_file_XXXXXX`, relative

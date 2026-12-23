@@ -27,7 +27,15 @@
  *   unique:         a pick sequencer either tool starts is resumable and abortable by the other, with the original author preserved
  *   interopSurface: sequencer, reflog
  */
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { cp, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -36,6 +44,7 @@ import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import {
+  findObjectWithPrefix,
   GIT_AVAILABLE,
   git,
   initBothRepos,
@@ -43,6 +52,7 @@ import {
   type PeerPair,
   runGit,
   runGitEnv,
+  runGitEnvWithoutGlobalConfig,
   topReflogSubject,
   tryRunGit,
   tryRunGitWithExit,
@@ -1366,6 +1376,1155 @@ describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, 
         // Assert
         expect(stopped.kind).toBe('conflict');
         expect(result).toBe(noCommitState(twins.git).state['sequencer/todo']);
+      });
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('cherry-pick and revert abbreviate before the first pick', () => {
+  const ROW_TIMEOUT = 60_000;
+  const ENV = {
+    ...runGitEnvWithoutGlobalConfig(),
+    GIT_AUTHOR_DATE: FIXED_DATE,
+    GIT_COMMITTER_DATE: FIXED_DATE,
+    GIT_EDITOR: 'true',
+  };
+  const LINES = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+  const BASE_FILES = { k: `${LINES.join('\n')}\n`, f: 'base\n', g: 'base\n' };
+  /** `k` with line 1 as `first` and line 9 as `last`. */
+  const kOf = (first: string, last: string): string =>
+    `${[first, ...LINES.slice(1, 8), last].join('\n')}\n`;
+
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('pick-abbrev');
+  });
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const inBoth = (action: (dir: string) => void): void => {
+    action(pair.peer);
+    action(pair.ours);
+  };
+
+  const commitTagged = (dir: string, files: Record<string, string>, tag: string): void => {
+    for (const [rel, content] of Object.entries(files)) writeWork(dir, rel, content);
+    git(dir, 'add', ...Object.keys(files));
+    gitCommit(dir, tag);
+    git(dir, 'tag', tag);
+  };
+
+  const initRepo = (dir: string): void => {
+    runGit(['init', '-q', '-b', 'main', dir]);
+    configGit(dir);
+    git(dir, 'config', 'core.abbrev', '4');
+    git(dir, 'config', 'commit.gpgsign', 'false');
+    git(dir, 'config', 'merge.conflictStyle', 'merge');
+    commitTagged(dir, BASE_FILES, 'base');
+  };
+
+  interface History {
+    /** Commits `z` (changes `g`), `y1` (line 1 of `k`), `y2` (changes `f`) and, with a tail, `y3`. */
+    readonly build: (dir: string) => void;
+    /** What the clean step on `k` writes, once main's last line is `last`. */
+    readonly merged: (last: string) => string;
+    readonly advance: (dir: string, last: string) => void;
+  }
+
+  interface Shape {
+    readonly leading?: 'z';
+    readonly tail?: 'y3';
+  }
+
+  /** Picks replay `topic` onto a main that changed `f`, `g` and line 9 of `k`. */
+  const picking = ({ leading, tail }: Shape): History => ({
+    build: (dir) => {
+      initRepo(dir);
+      git(dir, 'checkout', '-q', '-b', 'topic');
+      if (leading !== undefined) commitTagged(dir, { g: 'TOPIC\n' }, leading);
+      commitTagged(dir, { k: kOf('one', '9') }, 'y1');
+      commitTagged(dir, { f: 'TOPIC\n' }, 'y2');
+      if (tail !== undefined) commitTagged(dir, { h: 'h\n' }, tail);
+      git(dir, 'checkout', '-q', 'main');
+    },
+    merged: (last) => kOf('one', last),
+    advance: (dir, last) =>
+      commitTagged(dir, { k: kOf('1', last), f: 'MAIN\n', g: 'MAIN\n' }, 'm1'),
+  });
+
+  /** Reverts undo commits of main that a later commit partly overwrote. */
+  const reverting: History = {
+    build: (dir) => {
+      initRepo(dir);
+      commitTagged(dir, { g: 'TOPIC\n' }, 'z');
+      commitTagged(dir, { f: 'TOPIC\n' }, 'y2');
+      commitTagged(dir, { k: kOf('one', '9') }, 'y1');
+    },
+    merged: (last) => kOf('1', last),
+    advance: (dir, last) =>
+      commitTagged(dir, { k: kOf('one', last), f: 'MAIN\n', g: 'MAIN\n' }, 'm1'),
+  };
+
+  /** Both repositories, with main chosen so that the merged `k` shares 4 digits with `rivalled`. */
+  const seedColliding = (history: History, rivalled: string): string => {
+    inBoth(history.build);
+    const prefix = oidAt(pair.peer, rivalled).slice(0, 4);
+    const rival = findObjectWithPrefix(prefix, (counter) => ({
+      type: 'blob',
+      body: history.merged(`v${counter}`),
+    }));
+    inBoth((dir) => history.advance(dir, rival.body.split('\n')[8] ?? ''));
+    return runGit(['hash-object', '--stdin'], { input: rival.body }).trim();
+  };
+
+  const oidAt = (dir: string, rev: string): string => git(dir, 'rev-parse', rev).trim();
+
+  const expectRivalInBoth = (rivalId: string, rivalled: string): void => {
+    inBoth((dir) => {
+      expect(git(dir, 'cat-file', '-t', rivalId).trim()).toBe('blob');
+      expect(rivalId.slice(0, 4)).toBe(oidAt(dir, rivalled).slice(0, 4));
+    });
+  };
+
+  const readGitDir = (dir: string, rel: string): string =>
+    readFileSync(path.join(dir, '.git', rel), 'utf8');
+
+  const stopOf = (dir: string) => ({
+    f: readFileSync(path.join(dir, 'f'), 'utf8'),
+    autoMerge: readGitDir(dir, 'AUTO_MERGE'),
+    todo: readGitDir(dir, 'sequencer/todo'),
+    head: readGitDir(dir, 'sequencer/head'),
+  });
+
+  const labelLength = (dir: string): number =>
+    /^>>>>>>> (?:parent of )?([0-9a-f]+) /m.exec(readFileSync(path.join(dir, 'f'), 'utf8'))?.[1]
+      ?.length ?? 0;
+
+  const expectSameStop = (): void => {
+    expect(labelLength(pair.peer)).toBe(4);
+    expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
+  };
+
+  const withRepo = async <T>(act: (repo: Repository) => Promise<T>): Promise<T> => {
+    const repo = await openRepository({ cwd: pair.ours });
+    try {
+      return await withFixedClock(() => act(repo));
+    } finally {
+      await repo.dispose();
+    }
+  };
+
+  type Step = (repo: Repository) => Promise<{ readonly kind: string }>;
+
+  const FRESH_RUNS: ReadonlyArray<{
+    readonly title: string;
+    readonly history: History;
+    readonly rivalled: string;
+    readonly args: ReadonlyArray<string>;
+    readonly run: Step;
+  }> = [
+    {
+      title: "the last pick's id",
+      history: picking({}),
+      rivalled: 'y2',
+      args: ['cherry-pick', 'y1', 'y2'],
+      run: (repo: Repository) => repo.cherryPick.run({ commits: ['y1', 'y2'] }),
+    },
+    {
+      title: "a middle pick's id",
+      history: picking({ tail: 'y3' }),
+      rivalled: 'y2',
+      args: ['cherry-pick', 'y1', 'y2', 'y3'],
+      run: (repo: Repository) => repo.cherryPick.run({ commits: ['y1', 'y2', 'y3'] }),
+    },
+    {
+      title: 'the id of a pick of a range',
+      history: picking({ tail: 'y3' }),
+      rivalled: 'y2',
+      args: ['cherry-pick', 'main..topic'],
+      run: (repo: Repository) => repo.cherryPick.run({ commits: ['main..topic'] }),
+    },
+    {
+      title: "the last pick's id under --no-commit",
+      history: picking({}),
+      rivalled: 'y2',
+      args: ['cherry-pick', '-n', 'y1', 'y2'],
+      run: (repo: Repository) => repo.cherryPick.run({ commits: ['y1', 'y2'], noCommit: true }),
+    },
+    {
+      title: "the last revert's id",
+      history: reverting,
+      rivalled: 'y2',
+      args: ['revert', '--no-edit', 'y1', 'y2'],
+      run: (repo: Repository) => repo.revert.run({ commits: ['y1', 'y2'] }),
+    },
+  ];
+
+  describe.each(FRESH_RUNS)(
+    "Given core.abbrev=4 and the first step's merged blob sharing 4 digits with $title",
+    ({ history, rivalled, args, run }) => {
+      describe('When both tools run the sequence', () => {
+        it(
+          'Then both label the stop with the 4 characters read before the first step',
+          async () => {
+            // Arrange
+            const rivalId = seedColliding(history, rivalled);
+            const sut = withRepo;
+
+            // Act
+            tryRunGitWithExit(['-C', pair.peer, ...args], { env: ENV });
+            const result = await sut(run);
+
+            // Assert
+            expect(result.kind).toBe('conflict');
+            expectRivalInBoth(rivalId, rivalled);
+            expectSameStop();
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  interface StoppedRun {
+    readonly label: string;
+    readonly command: string;
+    readonly flags: ReadonlyArray<string>;
+    readonly history: History;
+    readonly start: Step;
+    readonly '--continue': Step;
+    readonly '--skip': Step;
+  }
+
+  const PICKED_THREE = ['z', 'y1', 'y2'];
+  const PICK_RUN: StoppedRun = {
+    label: 'cherry-pick',
+    command: 'cherry-pick',
+    flags: [],
+    history: picking({ leading: 'z' }),
+    start: (repo: Repository) => repo.cherryPick.run({ commits: PICKED_THREE }),
+    '--continue': (repo: Repository) => repo.cherryPick.continue(),
+    '--skip': (repo: Repository) => repo.cherryPick.skip(),
+  };
+  const REVERT_RUN: StoppedRun = {
+    label: 'revert',
+    command: 'revert',
+    flags: ['--no-edit'],
+    history: reverting,
+    start: (repo: Repository) => repo.revert.run({ commits: PICKED_THREE }),
+    '--continue': (repo: Repository) => repo.revert.continue(),
+    '--skip': (repo: Repository) => repo.revert.skip(),
+  };
+  const NO_COMMIT_PICK_RUN: StoppedRun = {
+    ...PICK_RUN,
+    label: 'cherry-pick --no-commit',
+    flags: ['-n'],
+    start: (repo: Repository) => repo.cherryPick.run({ commits: PICKED_THREE, noCommit: true }),
+  };
+  const NO_COMMIT_REVERT_RUN: StoppedRun = {
+    ...REVERT_RUN,
+    label: 'revert --no-commit',
+    flags: ['-n'],
+    start: (repo: Repository) => repo.revert.run({ commits: PICKED_THREE, noCommit: true }),
+  };
+
+  /** Both tools run the sequence, which stops on its first step. */
+  const startBoth = async ({ command, flags, start }: StoppedRun): Promise<void> => {
+    tryRunGitWithExit(['-C', pair.peer, command, ...flags, ...PICKED_THREE], { env: ENV });
+    await withRepo(start);
+  };
+
+  const resolveInBoth = (): void =>
+    inBoth((dir) => {
+      writeWork(dir, 'g', 'resolved\n');
+      git(dir, 'add', 'g');
+    });
+
+  // git refuses to continue a no-commit cherry-pick over its own staged resolution.
+  const RESUMED_RUNS = [
+    { step: '--continue', run: PICK_RUN },
+    { step: '--continue', run: REVERT_RUN },
+    { step: '--continue', run: NO_COMMIT_REVERT_RUN },
+    { step: '--skip', run: PICK_RUN },
+    { step: '--skip', run: REVERT_RUN },
+    { step: '--skip', run: NO_COMMIT_PICK_RUN },
+    { step: '--skip', run: NO_COMMIT_REVERT_RUN },
+  ] as const;
+
+  describe.each(RESUMED_RUNS)(
+    "Given a $run.label stopped with two steps left, the first one's blob sharing 4 digits with the second",
+    ({ step, run }) => {
+      describe(`When both tools run ${run.command} ${step}`, () => {
+        it(
+          'Then both label the stop with the 4 characters read before either step',
+          async () => {
+            // Arrange
+            const rivalId = seedColliding(run.history, 'y2');
+            await startBoth(run);
+            if (step === '--continue') resolveInBoth();
+            const sut = withRepo;
+
+            // Act
+            tryRunGitWithExit(['-C', pair.peer, run.command, step], { env: ENV });
+            const result = await sut(run[step]);
+
+            // Assert
+            expect(result.kind).toBe('conflict');
+            expectRivalInBoth(rivalId, 'y2');
+            expectSameStop();
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  const COMMITTING_RESUMES = [
+    { step: '--continue', run: PICK_RUN },
+    { step: '--continue', run: REVERT_RUN },
+    { step: '--skip', run: PICK_RUN },
+    { step: '--skip', run: REVERT_RUN },
+  ] as const;
+
+  describe.each(COMMITTING_RESUMES)(
+    'Given a $run.label stopped under core.abbrev=4, its last todo line reworded and core.abbrev now 12',
+    ({ step, run }) => {
+      describe(`When both tools run ${run.command} ${step} and stop again`, () => {
+        it(
+          'Then both keep the todo line as it was and label the stop with 12 characters',
+          async () => {
+            // Arrange
+            inBoth(run.history.build);
+            inBoth((dir) => run.history.advance(dir, 'nine'));
+            await startBoth(run);
+            if (step === '--continue') resolveInBoth();
+            inBoth((dir) => {
+              const todo = readGitDir(dir, 'sequencer/todo').replace(/y2\n$/, 'reworded\n');
+              writeFileSync(path.join(dir, '.git', 'sequencer/todo'), todo);
+              git(dir, 'config', 'core.abbrev', '12');
+            });
+            const sut = withRepo;
+
+            // Act
+            tryRunGitWithExit(['-C', pair.peer, run.command, step], { env: ENV });
+            const result = await sut(run[step]);
+
+            // Assert
+            expect(result.kind).toBe('conflict');
+            expect(readGitDir(pair.peer, 'sequencer/todo')).toMatch(/^\w+ [0-9a-f]{4} reworded\n$/);
+            expect(labelLength(pair.peer)).toBe(12);
+            expect(stopOf(pair.ours)).toEqual(stopOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  const AMBIGUOUS_SKIPS: ReadonlyArray<{
+    readonly run: StoppedRun;
+    readonly history: History;
+    readonly startAt: (commits: ReadonlyArray<string>) => Step;
+    readonly after: string;
+  }> = [
+    {
+      run: PICK_RUN,
+      history: picking({ tail: 'y3' }),
+      startAt: (commits) => (repo) => repo.cherryPick.run({ commits }),
+      after: 'y3',
+    },
+    {
+      run: REVERT_RUN,
+      history: reverting,
+      startAt: (commits) => (repo) => repo.revert.run({ commits }),
+      after: 'z',
+    },
+  ];
+
+  const skippedStateOf = (dir: string) => ({
+    index: git(dir, 'ls-files', '--stage'),
+    work: git(dir, 'status', '--porcelain'),
+    left: ['CHERRY_PICK_HEAD', 'REVERT_HEAD', 'MERGE_MSG', 'AUTO_MERGE', 'sequencer/todo'].filter(
+      (name) => existsSync(path.join(dir, '.git', name)),
+    ),
+  });
+
+  describe.each(AMBIGUOUS_SKIPS)(
+    'Given a $run.label stopped on a todo id its own first step made ambiguous',
+    ({ run, history, startAt, after }) => {
+      const startOver = async (commits: ReadonlyArray<string>): Promise<void> => {
+        seedColliding(history, 'y2');
+        tryRunGitWithExit(['-C', pair.peer, run.command, ...run.flags, ...commits], { env: ENV });
+        await withRepo(startAt(commits));
+      };
+
+      describe(`When both tools run ${run.command} --skip with a step left`, () => {
+        it(
+          'Then both reset the stopped step, then refuse the todo',
+          async () => {
+            // Arrange
+            await startOver(['y1', 'y2', after]);
+            const sut = withRepo;
+
+            // Act
+            const peer = tryRunGitWithExit(['-C', pair.peer, run.command, '--skip'], { env: ENV });
+            const caught = await sut<unknown>(run['--skip']).catch((error: unknown) => error);
+
+            // Assert
+            expect(peer.exitCode).toBe(128);
+            expect((caught as TsgitError).data).toMatchObject({ code: 'AMBIGUOUS_OID_PREFIX' });
+            expect(skippedStateOf(pair.peer).left).toEqual(['sequencer/todo']);
+            expect(skippedStateOf(pair.ours)).toEqual(skippedStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+
+      describe(`When both tools run ${run.command} --skip with no step left`, () => {
+        it(
+          'Then both end the sequence without looking the id up',
+          async () => {
+            // Arrange
+            await startOver(['y1', 'y2']);
+            const sut = withRepo;
+
+            // Act
+            const peer = tryRunGitWithExit(['-C', pair.peer, run.command, '--skip'], { env: ENV });
+            const result = await sut(run['--skip']);
+
+            // Assert
+            expect(peer.exitCode).toBe(0);
+            expect(result).toMatchObject({ commits: [] });
+            expect(skippedStateOf(pair.peer).left).toEqual([]);
+            expect(skippedStateOf(pair.ours)).toEqual(skippedStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each(AMBIGUOUS_SKIPS)(
+    'Given a $run.label stopped on its last line, now ambiguous, with a comment under it',
+    ({ run, history, startAt }) => {
+      describe(`When both tools run ${run.command} --skip`, () => {
+        it(
+          'Then both look the id up and refuse, the todo kept',
+          async () => {
+            // Arrange
+            const commits = ['y1', 'y2'];
+            seedColliding(history, 'y2');
+            tryRunGitWithExit(['-C', pair.peer, run.command, ...run.flags, ...commits], {
+              env: ENV,
+            });
+            await withRepo(startAt(commits));
+            inBoth((dir) => appendFileSync(path.join(dir, '.git/sequencer/todo'), '# note\n'));
+            const sut = withRepo;
+
+            // Act
+            const peer = tryRunGitWithExit(['-C', pair.peer, run.command, '--skip'], { env: ENV });
+            const caught = await sut<unknown>(run['--skip']).catch((error: unknown) => error);
+
+            // Assert
+            expect(peer.exitCode).toBe(128);
+            expect((caught as TsgitError).data).toMatchObject({ code: 'AMBIGUOUS_OID_PREFIX' });
+            expect(skippedStateOf(pair.peer).left).toEqual(['sequencer/todo']);
+            expect(skippedStateOf(pair.ours)).toEqual(skippedStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each([PICK_RUN, REVERT_RUN])(
+    'Given a stopped $label whose resolution was committed by hand, and staged work',
+    (run) => {
+      describe(`When both tools run ${run.command} --skip`, () => {
+        it(
+          'Then both refuse, the staged work kept',
+          async () => {
+            // Arrange
+            inBoth(run.history.build);
+            inBoth((dir) => run.history.advance(dir, 'nine'));
+            await startBoth(run);
+            resolveInBoth();
+            inBoth((dir) => {
+              git(dir, 'commit', '-q', '-m', 'resolved');
+              writeWork(dir, 'g', 'staged\n');
+              git(dir, 'add', 'g');
+            });
+            const sut = withRepo;
+
+            // Act
+            const peer = tryRunGitWithExit(['-C', pair.peer, run.command, '--skip'], { env: ENV });
+            const caught = await sut<unknown>(run['--skip']).catch((error: unknown) => error);
+
+            // Assert
+            expect(peer.exitCode).toBe(128);
+            expect(peer.stderr).toContain('there is nothing to skip');
+            expect((caught as TsgitError).data).toEqual({
+              code: 'NOTHING_TO_SKIP',
+              operation: run.command,
+            });
+            expect(readFileSync(path.join(pair.peer, 'g'), 'utf8')).toBe('staged\n');
+            expect(skippedStateOf(pair.ours)).toEqual(skippedStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each([
+    { run: PICK_RUN, other: REVERT_RUN, step: '--skip', code: 'NO_OPERATION_IN_PROGRESS' },
+    { run: REVERT_RUN, other: PICK_RUN, step: '--skip', code: 'NO_OPERATION_IN_PROGRESS' },
+    { run: PICK_RUN, other: REVERT_RUN, step: '--continue', code: 'OPERATION_IN_PROGRESS' },
+    { run: REVERT_RUN, other: PICK_RUN, step: '--continue', code: 'OPERATION_IN_PROGRESS' },
+  ] as const)('Given a stopped $run.label', ({ run, other, step, code }) => {
+    describe(`When both tools run ${other.command} ${step}`, () => {
+      it(
+        'Then both refuse and leave the stop as it was',
+        async () => {
+          // Arrange
+          inBoth(run.history.build);
+          inBoth((dir) => run.history.advance(dir, 'nine'));
+          await startBoth(run);
+          const before = skippedStateOf(pair.ours);
+          const sut = withRepo;
+
+          // Act
+          const peer = tryRunGitWithExit(['-C', pair.peer, other.command, step], { env: ENV });
+          const caught = await sut<unknown>(other[step]).catch((error: unknown) => error);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect((caught as TsgitError).data).toMatchObject({ code });
+          expect(skippedStateOf(pair.ours)).toEqual(before);
+          expect(skippedStateOf(pair.peer)).toEqual(before);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  type Replays = 'cherry-pick' | 'revert';
+
+  /**
+   * On `side`: `one` and `last` apply cleanly, `cf` conflicts with main, `m1` and `m2` are merges.
+   * main also merges `last` with `ours`, so that each can be reverted.
+   */
+  const buildWithMerges = (dir: string): void => {
+    const save = (name: string, content: string, message: string): void => {
+      writeWork(dir, name, content);
+      git(dir, 'add', '-A');
+      git(dir, 'commit', '-q', '-m', message);
+    };
+    initRepo(dir);
+    git(dir, 'checkout', '-q', '-b', 'side');
+    save('one', 'one\n', 'one');
+    git(dir, 'tag', 'one');
+    git(dir, 'checkout', '-q', '-b', 'topic');
+    save('t', 't\n', 'topic');
+    git(dir, 'checkout', '-q', 'side');
+    git(dir, 'merge', '-q', '--no-ff', '-m', 'm1', 'topic');
+    git(dir, 'tag', 'm1');
+    save('f', 'side\n', 'cf');
+    git(dir, 'tag', 'cf');
+    save('last', 'last\n', 'last');
+    git(dir, 'tag', 'last');
+    git(
+      dir,
+      'tag',
+      'm2',
+      git(dir, 'commit-tree', 'last^{tree}', '-p', 'last', '-p', 'topic', '-m', 'm2').trim(),
+    );
+    git(dir, 'checkout', '-q', 'main');
+    save('f', 'main\n', 'main');
+  };
+  const mergeAllIntoMain = (dir: string): string =>
+    git(dir, 'merge', '-q', '-s', 'ours', '-m', 'all', 'last');
+
+  /** Built once and copied, so that both tools replay the same ids. */
+  const seedWithMerges = (command: Replays): void => {
+    buildWithMerges(pair.peer);
+    if (command === 'revert') mergeAllIntoMain(pair.peer);
+    cpSync(pair.peer, pair.ours, { recursive: true });
+  };
+
+  const commitByHand = (dir: string): void => {
+    writeWork(dir, 'user', 'user\n');
+    git(dir, 'add', 'user');
+    git(dir, 'commit', '-q', '-m', 'user commit');
+  };
+  const stageWork = (dir: string): void => {
+    writeWork(dir, 'staged', 'staged\n');
+    git(dir, 'add', 'staged');
+  };
+  const readIfPresent = (dir: string, name: string): string | undefined =>
+    existsSync(path.join(dir, '.git', name)) ? readGitDir(dir, name) : undefined;
+
+  /** The commit a state file names, by its subject: the ids of replayed commits hold their dates. */
+  const subjectIn = (dir: string, name: string): string | undefined => {
+    const oid = readIfPresent(dir, name)?.trim();
+    return oid !== undefined && /^[0-9a-f]{40}$/.test(oid)
+      ? git(dir, 'log', '-1', '--format=%s', oid)
+      : oid;
+  };
+  const sequenceStateOf = (dir: string) => ({
+    log: git(dir, 'log', '--format=%s'),
+    status: git(dir, 'status', '--porcelain', '-uall'),
+    index: git(dir, 'ls-files', '--stage'),
+    pick: subjectIn(dir, 'CHERRY_PICK_HEAD'),
+    revert: subjectIn(dir, 'REVERT_HEAD'),
+    message: readIfPresent(dir, 'MERGE_MSG'),
+    todo: readIfPresent(dir, 'sequencer/todo'),
+    head: subjectIn(dir, 'sequencer/head'),
+    safety: subjectIn(dir, 'sequencer/abort-safety'),
+    opts: readIfPresent(dir, 'sequencer/opts'),
+  });
+
+  const SURFACE = {
+    'cherry-pick': (repo: Repository) => repo.cherryPick,
+    revert: (repo: Repository) => repo.revert,
+  } as const;
+  const runInBoth = async (
+    command: Replays,
+    commits: ReadonlyArray<string>,
+    noCommit = false,
+  ): Promise<number> => {
+    const flags = noCommit ? ['-n'] : [];
+    const peer = tryRunGitWithExit(['-C', pair.peer, command, ...flags, ...commits], { env: ENV });
+    await withRepo<unknown>((repo) => SURFACE[command](repo).run({ commits, noCommit })).catch(
+      () => undefined,
+    );
+    return peer.exitCode;
+  };
+  const stepInBoth = async (command: Replays, step: 'continue' | 'skip' | 'abort') => {
+    const peer = tryRunGitWithExit(['-C', pair.peer, command, `--${step}`], { env: ENV });
+    const ours = await withRepo<unknown>((repo) => SURFACE[command](repo)[step]()).catch(
+      (error: unknown) => error,
+    );
+    return { peer, ours };
+  };
+
+  describe.each([
+    { command: 'cherry-pick', commits: ['one', 'm1', 'm2'] },
+    { command: 'revert', commits: ['one', 'm1', 'm2'] },
+  ] as const)(
+    'Given a $command stopped on a merge, a commit made by hand, and a --continue refused on the next merge',
+    ({ command, commits }) => {
+      const reachRefusal = async (): Promise<void> => {
+        seedWithMerges(command);
+        await runInBoth(command, commits);
+        inBoth(commitByHand);
+        await stepInBoth(command, 'continue');
+        inBoth(stageWork);
+      };
+
+      describe('When both tools skip', () => {
+        it(
+          'Then both refuse and keep the staged work',
+          async () => {
+            // Arrange
+            await reachRefusal();
+            const sut = stepInBoth;
+
+            // Act
+            const { peer, ours } = await sut(command, 'skip');
+
+            // Assert
+            expect(peer.stderr).toContain('there is nothing to skip');
+            expect((ours as TsgitError).data).toEqual({
+              code: 'NOTHING_TO_SKIP',
+              operation: command,
+            });
+            expect(sequenceStateOf(pair.peer).status).toBe('A  staged\n');
+            expect(sequenceStateOf(pair.ours)).toEqual(sequenceStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+
+      describe('When both tools abort', () => {
+        it(
+          'Then neither rewinds, and only the sequence goes',
+          async () => {
+            // Arrange
+            await reachRefusal();
+            const sut = stepInBoth;
+
+            // Act
+            const { peer, ours } = await sut(command, 'abort');
+
+            // Assert
+            expect(peer.exitCode).toBe(0);
+            expect(peer.stderr).toContain('You seem to have moved HEAD');
+            expect(ours).toMatchObject({
+              rewound: false,
+              head: oidAt(pair.ours, 'HEAD'),
+            });
+            expect(sequenceStateOf(pair.peer)).toMatchObject({
+              status: 'A  staged\n',
+              todo: undefined,
+            });
+            expect(sequenceStateOf(pair.ours)).toEqual(sequenceStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each([
+    { state: 'as the stop left it', damage: undefined, exitCode: 0, rewound: true },
+    { state: 'lost', damage: (file: string) => rmSync(file), exitCode: 0, rewound: false },
+    {
+      state: 'empty',
+      damage: (file: string) => writeFileSync(file, ''),
+      exitCode: 128,
+      rewound: undefined,
+    },
+    {
+      state: 'not an id',
+      damage: (file: string) => writeFileSync(file, 'zz\n'),
+      exitCode: 128,
+      rewound: undefined,
+    },
+  ])(
+    'Given a cherry-pick stopped on a conflict, its abort-safety $state',
+    ({ damage, exitCode, rewound }) => {
+      describe('When both tools abort', () => {
+        it(
+          'Then both leave the same state',
+          async () => {
+            // Arrange
+            seedWithMerges('cherry-pick');
+            await runInBoth('cherry-pick', ['one', 'cf']);
+            inBoth(stageWork);
+            inBoth((dir) => damage?.(path.join(dir, '.git/sequencer/abort-safety')));
+            const sut = stepInBoth;
+
+            // Act
+            const { peer, ours } = await sut('cherry-pick', 'abort');
+
+            // Assert
+            expect(peer.exitCode).toBe(exitCode);
+            expect(ours instanceof TsgitError).toBe(exitCode !== 0);
+            expect((ours as { readonly rewound?: boolean }).rewound).toBe(rewound);
+            expect(sequenceStateOf(pair.ours)).toEqual(sequenceStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe('Given a cherry-pick whose first step conflicts and whose second is a merge', () => {
+    describe('When both tools continue past the conflict', () => {
+      it(
+        'Then both stop on the merge with the same abort-safety',
+        async () => {
+          // Arrange
+          seedWithMerges('cherry-pick');
+          await runInBoth('cherry-pick', ['cf', 'm1', 'last']);
+          inBoth((dir) => {
+            writeWork(dir, 'f', 'resolved\n');
+            git(dir, 'add', 'f');
+          });
+          const sut = stepInBoth;
+
+          // Act
+          const { peer, ours } = await sut('cherry-pick', 'continue');
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect((ours as TsgitError).data).toMatchObject({
+            code: 'CHERRY_PICK_MERGE_NO_MAINLINE',
+          });
+          expect(sequenceStateOf(pair.ours)).toEqual(sequenceStateOf(pair.peer));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    { command: 'cherry-pick', commits: ['one', 'm1', 'cf'], dirty: false },
+    { command: 'cherry-pick', commits: ['m1', 'one'], dirty: false },
+    { command: 'cherry-pick', commits: ['one', 'cf', 'm1'], dirty: true },
+    { command: 'cherry-pick', commits: ['one', 'm1'], dirty: false },
+    { command: 'revert', commits: ['one', 'm1'], dirty: false },
+    { command: 'revert', commits: ['m1', 'one'], dirty: false },
+  ] as const)(
+    'Given $command -n $commits, local changes in the way: $dirty',
+    ({ command, commits, dirty }) => {
+      describe('When both tools run it, then skip until the sequence ends', () => {
+        it(
+          'Then every stop leaves the same state',
+          async () => {
+            // Arrange
+            seedWithMerges(command);
+            if (dirty) inBoth((dir) => writeWork(dir, 'f', 'dirty\n'));
+            const sut = runInBoth;
+
+            // Act
+            const exitCode = await sut(command, commits, true);
+
+            // Assert
+            expect(exitCode).toBe(128);
+            expect(sequenceStateOf(pair.ours)).toEqual(sequenceStateOf(pair.peer));
+            for (const _ of commits) {
+              await stepInBoth(command, 'skip');
+              expect(sequenceStateOf(pair.ours)).toEqual(sequenceStateOf(pair.peer));
+            }
+            expect(sequenceStateOf(pair.peer).todo).toBeUndefined();
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each([
+    { command: 'cherry-pick', lone: 'm2' },
+    { command: 'cherry-pick', lone: 'last' },
+    { command: 'cherry-pick', lone: 'cf' },
+    { command: 'revert', lone: 'm2' },
+    { command: 'revert', lone: 'last' },
+  ] as const)(
+    'Given a stopped $command, a commit made by hand, then a lone $command -n $lone',
+    ({ command, lone }) => {
+      describe.each(['skip', 'abort'] as const)('When both tools run --%s', (step) => {
+        it(
+          'Then both leave the same state',
+          async () => {
+            // Arrange
+            seedWithMerges(command);
+            await runInBoth(command, ['one', 'm1', 'last']);
+            inBoth(commitByHand);
+            await runInBoth(command, [lone], true);
+            const beside = sequenceStateOf(pair.ours);
+            const besidePeer = sequenceStateOf(pair.peer);
+            const sut = stepInBoth;
+
+            // Act
+            const { peer, ours } = await sut(command, step);
+
+            // Assert
+            expect(beside).toEqual(besidePeer);
+            expect(ours instanceof TsgitError).toBe(peer.exitCode === 128);
+            expect(sequenceStateOf(pair.ours)).toEqual(sequenceStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each([
+    { commits: ['m1', 'm2'], inTheWay: undefined, noCommit: true },
+    { commits: ['m1', 'one', 'last'], inTheWay: 'one', noCommit: true },
+    { commits: ['m1', 'one', 'm2'], inTheWay: undefined, noCommit: false },
+  ] as const)(
+    'Given a cherry-pick of $commits stopped on its merge (no commit: $noCommit), and a commit made by hand',
+    ({ commits, inTheWay, noCommit }) => {
+      describe('When both tools go on', () => {
+        it(
+          'Then both are refused with the same state',
+          async () => {
+            // Arrange
+            seedWithMerges('cherry-pick');
+            await runInBoth('cherry-pick', commits, noCommit);
+            inBoth(commitByHand);
+            if (inTheWay !== undefined) inBoth((dir) => writeWork(dir, inTheWay, 'untracked\n'));
+            const sut = stepInBoth;
+
+            // Act
+            const { peer, ours } = await sut('cherry-pick', 'continue');
+
+            // Assert
+            expect(peer.exitCode).toBe(128);
+            expect(ours).toBeInstanceOf(TsgitError);
+            expect(sequenceStateOf(pair.ours)).toEqual(sequenceStateOf(pair.peer));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  const withoutIdentity = (dir: string): void => {
+    git(dir, 'config', '--unset', 'user.name');
+    git(dir, 'config', '--unset', 'user.email');
+    git(dir, 'config', 'user.useConfigOnly', 'true');
+  };
+  const withoutParent = (dir: string): void => {
+    const parent = git(dir, 'rev-parse', 'own~1').trim();
+    rmSync(path.join(dir, '.git/objects', parent.slice(0, 2), parent.slice(2)));
+  };
+  const withoutBlob = (dir: string): void => {
+    const blob = git(dir, 'rev-parse', 'own:f').trim();
+    rmSync(path.join(dir, '.git/objects', blob.slice(0, 2), blob.slice(2)));
+  };
+  const withoutTree = (dir: string): void => {
+    const tree = git(dir, 'rev-parse', 'own^{tree}').trim();
+    rmSync(path.join(dir, '.git/objects', tree.slice(0, 2), tree.slice(2)));
+  };
+  const withHeldBranch = (dir: string): void =>
+    writeFileSync(path.join(dir, '.git/refs/heads/main.lock'), '');
+
+  describe.each([
+    {
+      command: 'cherry-pick',
+      own: 'cf',
+      cause: 'a missing blob to merge',
+      break: withoutBlob,
+      safety: 'main',
+    },
+    {
+      command: 'cherry-pick',
+      own: 'last',
+      cause: 'a missing tree',
+      break: withoutTree,
+      safety: 'user commit',
+    },
+    {
+      command: 'cherry-pick',
+      own: 'last',
+      cause: 'no identity',
+      break: withoutIdentity,
+      safety: 'main',
+    },
+    {
+      command: 'cherry-pick',
+      own: 'last',
+      cause: 'a missing parent',
+      break: withoutParent,
+      safety: 'main',
+    },
+    {
+      command: 'cherry-pick',
+      own: 'last',
+      cause: 'a held branch',
+      break: withHeldBranch,
+      safety: 'user commit',
+    },
+    {
+      command: 'revert',
+      own: 'HEAD~1',
+      cause: 'no identity',
+      break: withoutIdentity,
+      safety: 'all',
+    },
+    {
+      command: 'revert',
+      own: 'HEAD~1',
+      cause: 'a held branch',
+      break: withHeldBranch,
+      safety: 'user commit',
+    },
+  ] as const)(
+    'Given a $command stopped on a merge, a commit made by hand, and $cause',
+    ({ command, own, break: breakIt, safety }) => {
+      describe.each(['--continue', 'a lone run'] as const)(
+        'When %s fails on the next commit',
+        (how) => {
+          it(
+            'Then both leave the same abort-safety',
+            async () => {
+              // Arrange
+              seedWithMerges(command);
+              inBoth((dir) => git(dir, 'tag', 'own', own));
+              await runInBoth(command, ['m1', 'own']);
+              inBoth(commitByHand);
+              inBoth(breakIt);
+              const sut = {
+                '--continue': () => stepInBoth(command, 'continue'),
+                'a lone run': () => runInBoth(command, ['own']),
+              };
+
+              // Act
+              await sut[how]();
+
+              // Assert
+              expect(subjectIn(pair.peer, 'sequencer/abort-safety')?.trim()).toBe(safety);
+              expect(subjectIn(pair.ours, 'sequencer/abort-safety')?.trim()).toBe(safety);
+              expect(git(pair.ours, 'log', '-1', '--format=%s')).toBe('user commit\n');
+            },
+            ROW_TIMEOUT,
+          );
+        },
+      );
+    },
+  );
+
+  describe('Given a commit whose parent is missing', () => {
+    describe('When both tools pick it with no commit, after a clean one', () => {
+      it(
+        'Then both keep the clean one applied and stop at it',
+        async () => {
+          // Arrange
+          seedWithMerges('cherry-pick');
+          inBoth((dir) => git(dir, 'tag', 'own', 'last'));
+          inBoth(withoutParent);
+          const sut = runInBoth;
+
+          // Act
+          const exitCode = await sut('cherry-pick', ['one', 'own'], true);
+
+          // Assert
+          const state = sequenceStateOf(pair.ours);
+          expect(exitCode).toBe(128);
+          expect(state.status).toContain('A  one\n');
+          expect(state).toEqual(sequenceStateOf(pair.peer));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    { command: 'cherry-pick', steps: ['abort'] },
+    { command: 'revert', steps: ['skip', 'abort'] },
+  ] as const)(
+    'Given a stopped $command, a commit made by hand, and a --continue that failed for want of an identity',
+    ({ command, steps }) => {
+      describe.each(steps)('When both tools run --%s', (step) => {
+        it(
+          'Then both keep the commit and the staged work',
+          async () => {
+            // Arrange
+            seedWithMerges(command);
+            inBoth((dir) => git(dir, 'tag', 'own', command === 'revert' ? 'HEAD~1' : 'last'));
+            await runInBoth(command, ['m1', 'own']);
+            inBoth(commitByHand);
+            inBoth(withoutIdentity);
+            await stepInBoth(command, 'continue');
+            inBoth((dir) => {
+              git(dir, 'config', 'user.name', 'Ada');
+              git(dir, 'config', 'user.email', 'ada@example.com');
+            });
+            inBoth(stageWork);
+            const sut = stepInBoth;
+
+            // Act
+            await sut(command, step);
+
+            // Assert
+            const kept = sequenceStateOf(pair.ours);
+            expect(kept.log.startsWith('user commit\n')).toBe(true);
+            expect(kept.status).toContain('A  staged\n');
+            expect(kept.safety).toEqual(sequenceStateOf(pair.peer).safety);
+            expect(kept.todo).toEqual(sequenceStateOf(pair.peer).todo);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe('Given core.abbrev=4 and a staged change', () => {
+    describe('When both tools pick two commits', () => {
+      it(
+        'Then both refuse and leave the same todo',
+        async () => {
+          // Arrange
+          const history = picking({});
+          inBoth((dir) => {
+            history.build(dir);
+            history.advance(dir, 'nine');
+            writeWork(dir, 'g', 'staged\n');
+            git(dir, 'add', 'g');
+          });
+          const sut = withRepo;
+
+          // Act
+          const peer = tryRunGitWithExit(['-C', pair.peer, 'cherry-pick', 'y1', 'y2'], {
+            env: ENV,
+          });
+          const caught = await sut((repo) => repo.cherryPick.run({ commits: ['y1', 'y2'] })).catch(
+            (error: unknown) => error,
+          );
+
+          // Assert
+          expect(peer.exitCode).not.toBe(0);
+          expect(caught).toBeInstanceOf(TsgitError);
+          expect((caught as TsgitError).data).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+          expect(readGitDir(pair.ours, 'sequencer/todo')).toBe(
+            readGitDir(pair.peer, 'sequencer/todo'),
+          );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+// A path holding a newline is a POSIX file name.
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('conflicted path holding a newline interop', () => {
+  const NEWLINE_PATH = 'a\nb';
+  const ENV = {
+    ...runGitEnv(),
+    GIT_AUTHOR_DATE: FIXED_DATE,
+    GIT_COMMITTER_DATE: FIXED_DATE,
+  };
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('cherry-pick-newline-path');
+  });
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  /** `side` and `main` each edit the path their own way; `main` is checked out. */
+  const buildClash = (dir: string): void => {
+    const commit = (content: string, message: string): void => {
+      writeWork(dir, NEWLINE_PATH, content);
+      git(dir, 'add', NEWLINE_PATH);
+      gitCommit(dir, message);
+    };
+    runGit(['init', '-q', '-b', 'main', dir]);
+    configGit(dir);
+    git(dir, 'config', 'commit.gpgsign', 'false');
+    git(dir, 'config', 'merge.conflictStyle', 'merge');
+    commit('x\n', 'base');
+    git(dir, 'checkout', '-q', '-b', 'side');
+    commit('side\n', 'side');
+    git(dir, 'checkout', '-q', 'main');
+    commit('main\n', 'main');
+  };
+
+  const mergeMsgOf = (dir: string): string =>
+    readFileSync(path.join(dir, '.git', 'MERGE_MSG'), 'utf8');
+
+  describe.each([
+    {
+      command: 'cherry-pick',
+      run: (repo: Repository) => repo.cherryPick.run({ commits: ['side'] }),
+    },
+    { command: 'merge', run: (repo: Repository) => repo.merge.run({ rev: 'side' }) },
+  ])('Given both sides editing a path holding a newline', ({ command, run }) => {
+    describe(`When both tools run ${command}`, () => {
+      it('Then MERGE_MSG comments every line of the path as git does', async () => {
+        // Arrange
+        buildClash(pair.peer);
+        buildClash(pair.ours);
+        const sut = await openRepository({ cwd: pair.ours });
+
+        // Act
+        const peer = tryRunGitWithExit(['-C', pair.peer, command, 'side'], { env: ENV });
+        const result = await run(sut);
+
+        // Assert
+        expect(peer.exitCode).toBe(1);
+        expect(result.kind).toBe('conflict');
+        expect(mergeMsgOf(pair.peer)).toContain('# Conflicts:\n#\ta\n# b\n');
+        expect(mergeMsgOf(pair.ours)).toBe(mergeMsgOf(pair.peer));
+        await sut.dispose();
       });
     });
   });

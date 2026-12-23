@@ -62,9 +62,13 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a3 | **reset** | ~~32.108~~ | S | data-integrity: `reset --hard` silently destroys an edit git refuses to touch; after ~~32.107~~ because it needs a skip-worktree bit set by hand |
 | 4a4 | **merge renames** | ~~32.109~~ | S | wrong-result: a rename against a type change merges clean where git conflicts; one arm of `merge-renames.ts`, before row 5d rewrites the walk |
 | 4a4b | **merge over an ignored file** | ~~32.112~~ | S | data-integrity: a merge throws half-way and leaves files with no merge state; above the refusal rows, and before row 5d rewrites the walk |
-| 4a4c | **conflict label length** | 32.113 | S | wrong-result: conflict-marker labels and `AUTO_MERGE` take a fixed 7-character oid where git honours `core.abbrev` and the automatic length; above the refusal rows; decision point: supersede R-169 for labels |
+| 4a4c | **conflict label length** | ~~32.113~~ | S | wrong-result: conflict-marker labels and `AUTO_MERGE` take a fixed 7-character oid where git honours `core.abbrev` and the automatic length; above the refusal rows; decision point: supersede R-169 for labels |
+| 4a4d | **rebase patch file** | 32.114 | L | wrong-result: `rebase-merge/patch` differs from git's at most stops in source code; design committed ([rebase-patch-file](design/rebase-patch-file.md)), rulings settled; right after 32.113, whose ids and quoting it reuses |
+| 4a4e | **pick message bytes** | 32.115 | S | wrong-result on the default path: a clean `cherry-pick` rewrites the message it copies, so the commit id differs from git's; the `-x` footer after a trailer block is part (b), same function and suites |
+| 4a4f | **pick and revert hooks** | 32.116 | S | wrong-result where one of the two hooks is installed: `prepare-commit-msg` and `post-commit` never run; reuses the rebase hook module |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
 | 4a6 | **detached pick** | 32.111 | S | refusal mismatch on a common path: `cherry-pick` and `revert` refuse every detached HEAD where git picks onto it; own seam (`history-rewrite.ts`) and pins |
+| 4a7 | **failed pick resume** | 32.117 | S | refusal mismatch: a pick whose commit fails cannot be continued; next to 32.111, which moves the same ref update |
 | 4b | **merge command** | 32.1 rows A2, A13 · 32.9 | M | one file and one interop suite: the state gate, the octopus step and the `pre-merge-commit` / `commit-msg` hooks; the hooks are a wrong-result that sat in row 8 behind options needing new capabilities |
 | 4c | **stash** | 32.8 | M | tsgit applies a stash git refuses; own files and pins |
 | 4d | **branch tracking** | 32.1 rows A20, B17 | S | both decide a branch's upstream; A20 is note-only — pin git first and strike it if it is not a gap |
@@ -997,7 +1001,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 
 ### Open (scoped 2026-12-22 — follow-ups surfaced by the merge-conflict-over-ignored-directory run, triaged)
 
-- [ ] **32.113** Conflict-marker labels always abbreviate to 7 characters, where git abbreviates them as `core.abbrev` says, or from the packed object count when it is unset — pre-existing at cfb53d39, pinned against git 2.56.1. So the conflicted file and `AUTO_MERGE` differ from git with default config in any repository holding 16384 or more packed objects, and under `core.abbrev = 12` or `no`. Affects cherry-pick, revert, rebase picks, the merge base label and the stash base label. Locus: `abbreviateOid` in `src/domain/merge/merge-labels.ts:16-19` (fixed `ABBREV_LENGTH = 7`, citing R-169); callers include `src/application/primitives/virtual-merge-base.ts:117` and `src/application/commands/stash.ts:953`.
+- [x] **32.113** Conflict-marker labels always abbreviate to 7 characters, where git abbreviates them as `core.abbrev` says, or from the packed object count when it is unset — pre-existing at cfb53d39, pinned against git 2.56.1. So the conflicted file and `AUTO_MERGE` differ from git with default config in any repository holding 16384 or more packed objects, and under `core.abbrev = 12` or `no`. Affects cherry-pick, revert, rebase picks, the merge base label and the stash base label. Locus: `abbreviateOid` in `src/domain/merge/merge-labels.ts:16-19` (fixed `ABBREV_LENGTH = 7`, citing R-169); callers include `src/application/primitives/virtual-merge-base.ts:117` and `src/application/commands/stash.ts:953`. · R-1489–R-1499 · design/conflict-label-abbreviation.md
   ```
   conflicting `git cherry-pick x` (x = d489fad5be7c33fc50d16e3c9330ac197a2388a9)
     core.abbrev unset, 17009 packed objects: >>>>>>> d489fad5 (x)
@@ -1006,3 +1010,49 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
     tsgit (from code):                       >>>>>>> d489fad (x)   in every case
   ```
   Fix: compute the label oid through `abbreviateObjectId` (`src/application/primitives/abbreviate-object-id.ts`, which `merge.ts` already uses) in the application layer, and pass the abbreviated text into the domain label builders. Decision point: supersede R-169 for labels. Pin cherry-pick, revert, rebase and a diff3 base label against git under `core.abbrev` 12, `no` and the automatic length past 16384 packed objects. Not folded: out of scope. Wrong result.
+- [ ] **32.114** `rebase-merge/patch` differs from git's — pre-existing at dd216dcf, pinned against git 2.56.1. The `index` lines are fixed at 7 characters where git follows `core.abbrev`, changes inside directories are listed, and eleven further shapes differ. Rulings R-1492, R-1494, R-1495, R-1496 are settled; the pins, the parts 6 to 16 and their order are in [rebase-patch-file](design/rebase-patch-file.md). Wrong result.
+  ```
+  conflicting `git rebase main`, core.abbrev = 12, a function line above the hunk
+    git:    index de980441c3ab..0c02cccd4ca0    @@ -7,6 +7,6 @@ int main(void)
+    tsgit:  index de98044..0c02ccc              @@ -7,6 +7,6 @@
+  ```
+  Needs 32.113 first: it uses `abbreviateAll`, `quoteCStyle` and the byte-exact decoding. The built-in driver table is written from the design's rule table, without opening git's `userdiff.c`.
+- [ ] **32.115** A clean `cherry-pick` rewrites the message of the commit it picks, where git keeps its bytes — pre-existing at dd216dcf, pinned against git 2.56.1. Wrong result.
+  - **(a) message bytes.** tsgit always strips trailing whitespace, turns CRLF into LF, collapses blank lines and adds a final LF. git drops leading blank lines only, then applies `commit.cleanup` when it is set. So the commit differs from git's for every source without a final LF, which is how GitHub writes squash commits (182 of the last 200 commits on `main`). A plain rebase already keeps these bytes. Locus: `createPickCommit` in `src/application/commands/cherry-pick.ts`, which calls `sanitizeMessage`; `sequencerCleanup` (`src/application/commands/internal/commit-hooks.ts`) is what rebase uses.
+  ```
+  source message                git cherry-pick                tsgit
+  "feat: add g (#12)"           "feat: add g (#12)"            "feat: add g (#12)\n"
+  "s\r\n\r\nb\r\n"              "s\r\n\r\nb\r\n"               "s\n\nb\n"
+  "s  \n\nbody  \n\n"           "s  \n\nbody  \n\n"            "s\n\nbody\n"
+  "s  \n\n# c\nbody", commit.cleanup:
+    unset, verbatim, default    unchanged                      "s\n\n# c\nbody\n"
+    strip                       "s\n\nbody\n"                  "s\n\n# c\nbody\n"
+    whitespace, scissors        "s\n\n# c\nbody\n"             "s\n\n# c\nbody\n"
+  ```
+  - **(b) `-x` after a trailer block.** The `(cherry picked from commit …)` line follows a blank line even when the message ends in trailers, where git appends it to the block. The blank line ends the block, so git no longer reads the trailers. Seen after `Signed-off-by`, `Co-authored-by` and an earlier `(cherry picked from …)` line. Locus: `appendCherryPickOrigin` in the same file.
+  ```
+  source "s\n\nbody\n\nSigned-off-by: a <a@x>\n"
+  git:   "…Signed-off-by: a <a@x>\n(cherry picked from commit <oid>)\n"
+  tsgit: "…Signed-off-by: a <a@x>\n\n(cherry picked from commit <oid>)\n"
+  git interpret-trailers --parse:   git's message "Signed-off-by: a <a@x>"   tsgit's message: nothing
+  ```
+  Two rows of [known-divergences.md](known-divergences.md) sit on the same lines and close with it: `-x` over trailing whitespace, and a pick of an empty message.
+- [ ] **32.116** `cherry-pick` and `revert` run neither `prepare-commit-msg` nor `post-commit`, where git runs both for each commit — pre-existing at dd216dcf, pinned against git 2.56.1. A message the hook edits is lost, and a hook that refuses does not stop the pick. `rebase` runs both since 32.106, through `src/application/commands/internal/commit-hooks.ts`. Locus: `createPickCommit` and `applyOnePick` in `src/application/commands/cherry-pick.ts`, and their twins in `src/application/commands/revert.ts`. Wrong result.
+  ```
+  recorder hooks; cherry-pick side, then revert HEAD
+    git:   (prepare-commit-msg .git/COMMIT_EDITMSG message / post-commit) x 2
+    tsgit: no hook ran
+  prepare-commit-msg appends "Ticket: 1"; cherry-pick side
+    git: "s one\nTicket: 1\n"    tsgit: "s one\n"
+  prepare-commit-msg exits 1; cherry-pick side, and --continue of a stopped sequence
+    git: rc=1 "error: 'prepare-commit-msg' hook failed", HEAD unmoved    tsgit: kind=picked, HEAD advanced
+  ```
+- [ ] **32.117** A clean `cherry-pick` whose commit fails leaves the change staged with no `CHERRY_PICK_HEAD` and no `MERGE_MSG`, where git writes both — pinned against git 2.56.1. A missing identity or a held branch lock is enough. git's `--continue` then commits the pick; tsgit has nothing to continue, and a second run refuses its own staged change. The index is committed before the identity is read and the ref is moved. A revert with no identity leaves no `MERGE_MSG` where git does; neither tool can continue it. Locus: `applyOnePick` in `src/application/commands/cherry-pick.ts`. Refusal mismatch.
+  ```
+  no user.name or user.email, user.useConfigOnly=true; cherry-pick side
+    git:   rc=128; "A  g"; CHERRY_PICK_HEAD, MERGE_MSG     identity set, --continue: rc=0, picked
+    tsgit: AUTHOR_UNCONFIGURED; "A  g"; neither file       continue: NO_OPERATION_IN_PROGRESS; run: WORKING_TREE_DIRTY
+  .git/refs/heads/main.lock held during --continue of a sequence, then removed
+    git:   rc=1; CHERRY_PICK_HEAD, MERGE_MSG               --continue: rc=0, picked
+    tsgit: REF_LOCKED; neither file                        continue: WORKING_TREE_DIRTY
+  ```

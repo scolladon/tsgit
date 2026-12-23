@@ -1,5 +1,4 @@
 import {
-  abbreviateOid,
   EMPTY_TREE_LABEL,
   INNER_LABELS,
   MERGED_COMMON_ANCESTORS,
@@ -9,6 +8,7 @@ import { settleVirtualAncestor, type VirtualLeaf } from '../../domain/merge/virt
 import { unexpectedObjectType } from '../../domain/objects/error.js';
 import type { ObjectId } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
+import { abbreviateObjectId } from './abbreviate-object-id.js';
 import { stage0Entry } from './internal/synthetic-index-entry.js';
 import { mergeBasesFrom, type VirtualCommit } from './merge-base.js';
 import { mergeTreeSides, type TreeMergeConfig } from './merge-tree-sides.js';
@@ -114,7 +114,9 @@ const resolveAt = async (
 ): Promise<MergeBaseTree> => {
   const [only, second] = bases;
   if (only === undefined) return { tree: undefined, label: EMPTY_TREE_LABEL };
-  if (second === undefined) return { tree: await treeOf(ctx, only), label: abbreviateOid(only) };
+  if (second === undefined) {
+    return { tree: await treeOf(ctx, only), label: await abbreviateObjectId(ctx, only) };
+  }
   const tree = await foldOldestFirst(ctx, [...bases].reverse(), strategy, depth);
   return { tree, label: MERGED_COMMON_ANCESTORS };
 };

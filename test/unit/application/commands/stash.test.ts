@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { MemoryHookRunner } from '../../../../src/adapters/memory/memory-hook-runner.js';
@@ -92,6 +93,22 @@ const commitOf = async (ctx: Context, id: ObjectId) => {
   const obj = await readObject(ctx, id);
   if (obj.type !== 'commit') throw new Error('not a commit');
   return obj.data;
+};
+
+const PREFIX_SEARCH_TRIES = 2_000_000;
+
+const sha1Of = (type: string, body: Buffer): Buffer =>
+  createHash('sha1').update(`${type} ${body.length}\0`).update(body).digest();
+
+/** Content of `a.txt`, alone in the index, whose tree id starts with `prefix`. */
+const stagedContentWithTreePrefix = (prefix: string): string => {
+  for (let counter = 0; counter < PREFIX_SEARCH_TRIES; counter++) {
+    const content = `staged ${counter}\n`;
+    const blob = sha1Of('blob', Buffer.from(content));
+    const tree = sha1Of('tree', Buffer.concat([Buffer.from('100644 a.txt\0'), blob]));
+    if (tree.toString('hex').startsWith(prefix)) return content;
+  }
+  throw new Error(`no staged tree id starts with ${prefix}`);
 };
 
 const setupRepo = async (): Promise<Context> => {
@@ -1365,6 +1382,61 @@ describe('stash push', () => {
         const head = await headId(ctx);
         const stack = await readStashStack(ctx);
         expect(stack[0]?.message).toBe(`WIP on main: ${head.slice(0, 7)} initial commit`);
+      });
+    });
+  });
+
+  describe('Given core.abbrev=12, an edited file and an untracked file', () => {
+    describe('When push runs with untracked files', () => {
+      it('Then every stash message and the reflog line hold the 12-character id', async () => {
+        // Arrange
+        const ctx = await setupRepo();
+        await configure(ctx, '[core]\n\tabbrev = 12\n');
+        invalidateConfigCache(ctx);
+        await write(ctx, 'a.txt', 'modified\n');
+        await write(ctx, 'untracked.txt', 'new\n');
+        const headline = `${(await headId(ctx)).slice(0, 12)} initial commit`;
+        const sut = stashPush;
+
+        // Act
+        const result = await sut(ctx, { includeUntracked: true });
+
+        // Assert
+        if (result.kind !== 'saved') throw new Error('nothing saved');
+        const { parents, message } = await commitOf(ctx, result.stash);
+        expect(message).toBe(`WIP on main: ${headline}`);
+        expect((await commitOf(ctx, parents[1] as ObjectId)).message).toBe(
+          `index on main: ${headline}\n`,
+        );
+        expect((await commitOf(ctx, parents[2] as ObjectId)).message).toBe(
+          `untracked files on main: ${headline}\n`,
+        );
+        const [entry] = await readReflog(ctx, 'refs/stash' as RefName);
+        expect(entry?.message).toBe(`WIP on main: ${headline}`);
+      });
+    });
+  });
+
+  describe('Given core.abbrev=4 and a staged tree sharing 4 digits with HEAD', () => {
+    describe('When push runs', () => {
+      it('Then the message holds 4 digits, sized before the index tree is written', async () => {
+        // Arrange
+        const ctx = await setupRepo();
+        await configure(ctx, '[core]\n\tabbrev = 4\n');
+        invalidateConfigCache(ctx);
+        const prefix = (await headId(ctx)).slice(0, 4);
+        await write(ctx, 'a.txt', stagedContentWithTreePrefix(prefix));
+        await add(ctx, ['a.txt']);
+        const sut = stashPush;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        if (result.kind !== 'saved') throw new Error('nothing saved');
+        const { parents, message } = await commitOf(ctx, result.stash);
+        expect((await commitOf(ctx, parents[1] as ObjectId)).tree.slice(0, 4)).toBe(prefix);
+        expect(message).toBe(`WIP on main: ${prefix} initial commit`);
       });
     });
   });

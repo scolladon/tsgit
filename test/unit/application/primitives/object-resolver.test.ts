@@ -286,6 +286,7 @@ async function stubRegistry(
     health: async () => ({ accessible: [], unusable: [] }),
     indexFaults: async () => [],
     midxPacks: async () => [],
+    midxObjectCount: async () => 0,
     midxHealth: async () => ({
       artefact: undefined,
       faults: [],
@@ -3501,6 +3502,7 @@ describe('object-resolver', () => {
             health: async () => ({ accessible: [pack], unusable: [] }),
             indexFaults: async () => [],
             midxPacks: async () => [],
+            midxObjectCount: async () => 0,
             midxHealth: async () => ({
               artefact: undefined,
               faults: [],
@@ -3577,6 +3579,7 @@ describe('object-resolver', () => {
             health: async () => ({ accessible: [pack], unusable: [] }),
             indexFaults: async () => [],
             midxPacks: async () => [],
+            midxObjectCount: async () => 0,
             midxHealth: async () => ({
               artefact: undefined,
               faults: [],
@@ -3659,6 +3662,7 @@ describe('object-resolver', () => {
             health: async () => ({ accessible: [pack], unusable: [] }),
             indexFaults: async () => [],
             midxPacks: async () => [],
+            midxObjectCount: async () => 0,
             midxHealth: async () => ({
               artefact: undefined,
               faults: [],
@@ -3737,6 +3741,7 @@ describe('object-resolver', () => {
             health: async () => ({ accessible: [pack], unusable: [] }),
             indexFaults: async () => [],
             midxPacks: async () => [],
+            midxObjectCount: async () => 0,
             midxHealth: async () => ({
               artefact: undefined,
               faults: [],

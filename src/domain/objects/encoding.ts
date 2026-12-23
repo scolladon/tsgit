@@ -186,27 +186,51 @@ export function gitPickerValidPrefix(bytes: Uint8Array): number {
   return bytes.length;
 }
 
+const LEAD_PAYLOAD_MASKS = [0, 0x7f, 0x1f, 0x0f, 0x07];
+const CONTINUATION_PAYLOAD_MASK = 0x3f;
+const CONTINUATION_PAYLOAD_BITS = 6;
+
+/** The code point of the well-formed sequence of `length` bytes at `at`. */
+const codePoint = (bytes: Uint8Array, at: number, length: number): number => {
+  let point = (bytes[at] as number) & (LEAD_PAYLOAD_MASKS[length] as number);
+  for (let i = 1; i < length; i++) {
+    point =
+      (point << CONTINUATION_PAYLOAD_BITS) |
+      ((bytes[at + i] as number) & CONTINUATION_PAYLOAD_MASK);
+  }
+  return point;
+};
+
+// `Reflect.apply` reads the array by index; a spread runs its iterator, which costs as much as the decoding.
+const textOf = (points: Uint32Array): string =>
+  Reflect.apply(String.fromCodePoint, undefined, points);
+
+/** Small enough to pass as call arguments. */
+const DECODED_POINTS_PER_CHUNK = 8192;
+
 // Python's surrogate-escape error handler: each byte of a rejected sequence becomes the lone surrogate
 // U+DC00 + byte, so the string keeps the bytes and stays injective.
 export function decodeEscapingInvalid(bytes: Uint8Array): string {
   const view = decodePreservingBom(bytes);
   // Stryker disable next-line ConditionalExpression: equivalent — on lossless bytes the scan below accepts every sequence, escapes nothing and returns decodePreservingBom(bytes), i.e. the same view.
   if (decodesLosslessly(view, bytes)) return view;
+  // One buffer for the whole text: a string or a decoder call per rejected byte exhausts the heap on a large file.
+  const points = new Uint32Array(Math.min(bytes.length, DECODED_POINTS_PER_CHUNK));
   let result = '';
-  let runStart = 0;
+  let count = 0;
   let at = 0;
   while (at < bytes.length) {
     const length = wellFormedSequenceLength(bytes, at);
-    if (length > 0) {
-      at += length;
-      continue;
+    points[count] =
+      length === 0 ? ESCAPE_BASE + (bytes[at] as number) : codePoint(bytes, at, length);
+    count++;
+    at += Math.max(length, 1);
+    if (count === points.length) {
+      result += textOf(points);
+      count = 0;
     }
-    result += decodePreservingBom(bytes.subarray(runStart, at));
-    result += String.fromCharCode(ESCAPE_BASE + (bytes[at] as number));
-    at++;
-    runStart = at;
   }
-  return result + decodePreservingBom(bytes.subarray(runStart));
+  return result + textOf(points.subarray(0, count));
 }
 
 const HIGH_SURROGATE_MIN = 0xd800;
@@ -229,23 +253,31 @@ export function wellFormed(text: string): string {
 const isHighSurrogate = (unit: number): boolean =>
   unit >= HIGH_SURROGATE_MIN && unit <= HIGH_SURROGATE_MAX;
 
+const MAX_UTF8_BYTES_PER_UNIT = 3;
+
+const encodeRun = (run: string, out: Uint8Array, at: number): number =>
+  textEncoder.encodeInto(run, out.subarray(at)).written;
+
 // Inverse of `decodeEscapingInvalid`: a lone U+DC80..U+DCFF is its byte, the rest is UTF-8.
 export function encodeEscaped(text: string): Uint8Array {
-  // Stryker disable next-line ConditionalExpression: equivalent — without a lone U+DC80..U+DCFF the loop below pushes nothing and returns encode(text) whole.
+  // Stryker disable next-line ConditionalExpression: equivalent — without a lone U+DC80..U+DCFF the loop below stores no byte and the text is encoded whole.
   if (!hasEscapedBytes(text)) return encode(text);
-  const parts: Uint8Array[] = [];
+  const out = new Uint8Array(text.length * MAX_UTF8_BYTES_PER_UNIT);
+  let size = 0;
   let runStart = 0;
   for (let i = 0; i < text.length; i++) {
     const unit = text.charCodeAt(i);
     if (unit < ESCAPE_MIN || unit > ESCAPE_MAX) continue;
     // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent — at i = 0, charCodeAt(-1) is NaN, which isHighSurrogate rejects, so dropping or widening the i > 0 guard changes nothing.
     if (i > 0 && isHighSurrogate(text.charCodeAt(i - 1))) continue;
+    if (runStart < i) size += encodeRun(text.slice(runStart, i), out, size);
     // Stryker disable next-line ArithmeticOperator: equivalent — 0xdc00 is a multiple of 256 and Uint8Array stores modulo 256, so unit ± 0xdc00 store the same byte.
-    parts.push(encode(text.slice(runStart, i)), Uint8Array.of(unit - ESCAPE_BASE));
+    out[size] = unit - ESCAPE_BASE;
+    size++;
     runStart = i + 1;
   }
-  parts.push(encode(text.slice(runStart)));
-  return concatBytes(parts);
+  size += encodeRun(text.slice(runStart), out, size);
+  return out.slice(0, size);
 }
 
 export function splitHeaderAndMessage(text: string): {

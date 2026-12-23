@@ -96,6 +96,9 @@ const objectCount = async (ctx: Context): Promise<number> => {
 const DIFF3 = '[merge]\n  conflictStyle = diff3\n';
 const useDiff3 = (ctx: Context): Promise<void> =>
   ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, DIFF3);
+const ABBREV_12 = '[core]\n  abbrev = 12\n';
+const useConfig = (ctx: Context, config: string): Promise<void> =>
+  ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
 
 /** A root commit `o` with `f = o` and one child per named side, oldest first. */
 const siblingsOff = async (ctx: Context, sides: ReadonlyArray<string>) => {
@@ -141,6 +144,44 @@ describe('resolveMergeBaseTree', () => {
 
         // Assert
         expect(result).toEqual({ tree, label: base.slice(0, 7) });
+      });
+    });
+  });
+
+  describe('Given one merge base and core.abbrev = 12', () => {
+    describe('When resolving the merge base tree', () => {
+      it('Then it labels the base with 12 characters', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await useConfig(ctx, ABBREV_12);
+        const tree = await treeWith(ctx, { f: 'x\n' });
+        const base = await commitOf(ctx, tree, 1, []);
+        const sut = resolveMergeBaseTree;
+
+        // Act
+        const result = await sut(ctx, [base], STRATEGY);
+
+        // Assert
+        expect(result).toEqual({ tree, label: base.slice(0, 12) });
+      });
+    });
+  });
+
+  describe('Given two merge bases, core.abbrev = 12 and diff3', () => {
+    describe('When resolving the merge base tree', () => {
+      it('Then the folded base inside the marker block has 12 characters', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await useConfig(ctx, `${DIFF3}${ABBREV_12}`);
+        const { o, ids } = await siblingsOff(ctx, ['m', 'd']);
+        const [older, newer] = ids as [ObjectId, ObjectId];
+        const sut = resolveMergeBaseTree;
+
+        // Act
+        const result = await sut(ctx, [newer, older], STRATEGY);
+
+        // Assert
+        expect(await fileOf(ctx, result.tree, 'f')).toContain(`\n||||||||| ${o.slice(0, 12)}\no\n`);
       });
     });
   });

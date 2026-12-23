@@ -8319,3 +8319,60 @@ describe('PackRegistry.midxPacks — the packs the multi-pack-index covers', () 
     });
   });
 });
+
+describe('PackRegistry.midxObjectCount — the objects the multi-pack-index lists', () => {
+  describe('Given packs and no multi-pack-index', () => {
+    describe('When midxObjectCount is called', () => {
+      it('Then it is 0', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeSingleBlobPack(ctx, 'A', 'midx-count-none');
+        const sut = await createPackRegistry(ctx);
+
+        // Act
+        const result = await sut.midxObjectCount();
+
+        // Assert
+        expect(result).toBe(0);
+      });
+    });
+  });
+
+  describe('Given a two-layer chain of one and two objects', () => {
+    describe('When midxObjectCount is called', () => {
+      it('Then every layer is counted', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const idA = await writeSingleBlobPack(ctx, 'A', 'midx-count-a');
+        const idB = await writeSingleBlobPack(ctx, 'B', 'midx-count-b');
+        const idC = await writeSingleBlobPack(ctx, 'C', 'midx-count-c');
+        await writeMidxChain(ctx, [
+          {
+            digest: '1'.repeat(40),
+            spec: healthyMidxSpec({
+              packNames: ['pack-B.idx'],
+              entries: [{ id: idB, packIndex: 0, offset: PACK_HEADER_SIZE }],
+            }),
+          },
+          {
+            digest: '2'.repeat(40),
+            spec: healthyMidxSpec({
+              packNames: ['pack-A.idx', 'pack-C.idx'],
+              entries: [
+                { id: idA, packIndex: 0, offset: PACK_HEADER_SIZE },
+                { id: idC, packIndex: 1, offset: PACK_HEADER_SIZE },
+              ],
+            }),
+          },
+        ]);
+        const sut = await createPackRegistry(ctx);
+
+        // Act
+        const result = await sut.midxObjectCount();
+
+        // Assert
+        expect(result).toBe(3);
+      });
+    });
+  });
+});

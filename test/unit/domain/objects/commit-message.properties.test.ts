@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   foldSubject,
+  replaySubject,
+  skipLeadingBlankLines,
   stripspace,
   subjectLine,
 } from '../../../../src/domain/objects/commit-message.js';
@@ -164,6 +166,41 @@ describe('foldSubject properties', () => {
             expect(foldSubject(`${subject}\n\n${body}`)).toBe(foldSubject(subject));
           }),
           { numRuns: 100 },
+        );
+      });
+    });
+  });
+});
+
+describe('skipLeadingBlankLines properties', () => {
+  describe('Given an arbitrary commit message', () => {
+    describe('When its leading blank lines are skipped', () => {
+      it('Then only whole lines of whitespace go, and a second pass drops nothing', () => {
+        // Arrange + Act + Assert
+        fc.assert(
+          fc.property(arbCommitMessage(), (message) => {
+            const result = skipLeadingBlankLines(message);
+            const dropped = message.slice(0, message.length - result.length);
+            expect(dropped + result).toBe(message);
+            expect(dropped).toMatch(/^[ \t\r\n]*$/);
+            expect(result === '' || dropped === '' || dropped.endsWith('\n')).toBe(true);
+            expect(skipLeadingBlankLines(result)).toBe(result);
+          }),
+          { numRuns: 200 },
+        );
+      });
+    });
+
+    describe('When its replay subject is read', () => {
+      it('Then it is one line, blank only when the whole message is', () => {
+        // Arrange + Act + Assert
+        fc.assert(
+          fc.property(arbCommitMessage(), (message) => {
+            const result = replaySubject(message);
+            expect(result).not.toContain('\n');
+            expect(/^[ \t\r]*$/.test(result)).toBe(/^[ \t\r\n]*$/.test(message));
+          }),
+          { numRuns: 200 },
         );
       });
     });

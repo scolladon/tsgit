@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { primaryPath } from '../../../../src/domain/diff/change-path.js';
+import { mapChangePaths, primaryPath } from '../../../../src/domain/diff/change-path.js';
 import { MAX_SCORE } from '../../../../src/domain/diff/similarity.js';
 import type { FileMode, FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
@@ -90,6 +90,52 @@ describe('primaryPath — per-variant sort key', () => {
 
         // Assert
         expect(result).toBe(expected);
+      });
+    });
+  });
+});
+
+describe('mapChangePaths', () => {
+  const add = { type: 'add' as const, newPath: 'n' as FilePath, newId: ID_A, newMode: MODE };
+  const remove = { type: 'delete' as const, oldPath: 'o' as FilePath, oldId: ID_A, oldMode: MODE };
+  const both = { oldId: ID_A, newId: ID_B, oldMode: MODE, newMode: MODE };
+  const moved = {
+    ...both,
+    oldPath: 'o' as FilePath,
+    newPath: 'n' as FilePath,
+    similarity: { score: MAX_SCORE, maxScore: MAX_SCORE },
+  };
+
+  describe('Given a change of any variant', () => {
+    describe('When its paths are mapped', () => {
+      it.each([
+        { change: add, mapped: { ...add, newPath: '<n>' } },
+        { change: remove, mapped: { ...remove, oldPath: '<o>' } },
+        {
+          change: { ...moved, type: 'rename' as const },
+          mapped: { ...moved, type: 'rename', oldPath: '<o>', newPath: '<n>' },
+        },
+        {
+          change: { ...moved, type: 'copy' as const },
+          mapped: { ...moved, type: 'copy', oldPath: '<o>', newPath: '<n>' },
+        },
+        {
+          change: { ...both, type: 'modify' as const, path: 'p' as FilePath },
+          mapped: { ...both, type: 'modify', path: '<p>' },
+        },
+        {
+          change: { ...both, type: 'type-change' as const, path: 'p' as FilePath },
+          mapped: { ...both, type: 'type-change', path: '<p>' },
+        },
+      ])('Then every path of a $change.type is, and nothing else', ({ change, mapped }) => {
+        // Arrange
+        const sut = mapChangePaths;
+
+        // Act
+        const result = sut(change, (path) => `<${path}>` as FilePath);
+
+        // Assert
+        expect(result).toEqual(mapped);
       });
     });
   });

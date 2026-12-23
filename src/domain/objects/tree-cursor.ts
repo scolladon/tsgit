@@ -10,7 +10,7 @@
  * `ObjectId`, a `FileMode`, a decoded name — is a fresh immutable value
  * built by one of the `cursor*` emit helpers below.
  */
-import { decodePreservingBom, indexOf } from './encoding.js';
+import { decodeEscapingInvalid, decodePreservingBom, indexOf } from './encoding.js';
 import { invalidTreeEntry } from './error.js';
 import { type FileMode, matchFileModeBytes } from './file-mode.js';
 import type { HashConfig } from './hash-config.js';
@@ -195,6 +195,14 @@ export function cursorName(c: TreeCursor): string {
 
 export function cursorNameBytes(c: TreeCursor): Uint8Array {
   return c.buf.subarray(c.nameStart, c.nameEnd);
+}
+
+/** How a walk spells the entry names it reports. */
+export type CursorName = (c: TreeCursor) => string;
+
+/** The name with every byte that is not UTF-8 kept distinct, where `cursorName` reads U+FFFD. */
+export function cursorEscapedName(c: TreeCursor): string {
+  return decodeEscapingInvalid(cursorNameBytes(c));
 }
 
 export function cursorOid(c: TreeCursor): ObjectId {

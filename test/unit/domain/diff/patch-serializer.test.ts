@@ -2666,11 +2666,34 @@ describe('patch-serializer', () => {
     });
   });
 
+  describe('Given content starting with a byte order mark', () => {
+    describe('When renderPatch is called', () => {
+      it('Then the added line keeps the mark', () => {
+        // Arrange
+        const file: PatchFile = {
+          change: {
+            type: 'add',
+            newPath: 'bom.txt' as FilePath,
+            newId: OID_A,
+            newMode: FILE_MODE.REGULAR,
+          },
+          newContent: new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69, 0x0a]),
+        };
+
+        // Act
+        const result = renderPatch([file]);
+
+        // Assert
+        expect(result.split('\n')).toContain('+\ufeffhi');
+      });
+    });
+  });
+
   describe('Given content containing an invalid UTF-8 byte sequence', () => {
     describe('When renderPatch is called', () => {
-      it('Then the invalid byte decodes to the U+FFFD replacement character rather than throwing', () => {
+      it('Then the invalid byte is kept as its lone surrogate rather than replaced or thrown on', () => {
         // Arrange — 0xa0 is a lone continuation byte, invalid as a UTF-8 lead byte;
-        // the default (fatal:false) TextDecoder mode replaces it instead of throwing.
+        // a replacing decoder would make it equal to every other invalid byte.
         const invalidUtf8 = new Uint8Array([0x68, 0x69, 0xa0, 0x0a]); // "hi" + invalid byte + LF
         const file: PatchFile = {
           change: {
@@ -2694,7 +2717,7 @@ describe('patch-serializer', () => {
             '--- /dev/null',
             '+++ b/invalid.txt',
             '@@ -0,0 +1 @@',
-            '+hi�',
+            '+hi\udca0',
             '',
           ].join('\n'),
         );

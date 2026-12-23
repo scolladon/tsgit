@@ -128,6 +128,26 @@ const INTERACTIVE_REBASE = ['-c', 'sequence.editor=true', 'rebase', '-i', 'main'
 const picks = (...commits: ReadonlyArray<string>): ReadonlyArray<RebaseInstruction> =>
   commits.map((oid) => ({ action: 'pick', oid }));
 
+/** `rebase -i main` with every line after the first turned into `action`. */
+const meldingRebase = (action: 'squash' | 'fixup'): ReadonlyArray<string> => [
+  '-c',
+  'core.editor=true',
+  '-c',
+  `sequence.editor=perl -pi -e 's/^pick/${action}/ if $. > 1'`,
+  'rebase',
+  '-i',
+  'main',
+];
+
+const melds = (
+  action: 'squash' | 'fixup',
+  first: string,
+  ...members: ReadonlyArray<string>
+): ReadonlyArray<RebaseInstruction> => [
+  { action: 'pick', oid: first },
+  ...members.map((oid) => ({ action, oid })),
+];
+
 interface Scenario {
   readonly label: string;
   readonly prepare: (dir: string) => void;
@@ -229,6 +249,71 @@ const SCENARIOS: ReadonlyArray<Scenario> = [
         onto: 'twin',
         interactive: picks('topic'),
       }),
+  },
+  {
+    label: 'an interactive rebase melding a fixup and finishing',
+    prepare: twoCleanPicks,
+    git: [meldingRebase('fixup')],
+    run: (repo) =>
+      repo.rebase.run({ upstream: 'main', interactive: melds('fixup', 'topic~1', 'topic') }),
+  },
+  {
+    label: 'an interactive rebase melding a squash and finishing',
+    prepare: twoCleanPicks,
+    git: [meldingRebase('squash')],
+    run: (repo) =>
+      repo.rebase.run({ upstream: 'main', interactive: melds('squash', 'topic~1', 'topic') }),
+  },
+  {
+    label: 'an interactive rebase stopping to edit a pick after a squash',
+    prepare: (dir) => {
+      twoCleanPicks(dir);
+      commitFile(dir, 'p3', 'three\n', 'p3');
+    },
+    git: [
+      [
+        '-c',
+        'core.editor=true',
+        '-c',
+        `sequence.editor=perl -pi -e 's/^pick/squash/ if $. == 2; s/^pick/edit/ if $. == 3'`,
+        'rebase',
+        '-i',
+        'main',
+      ],
+    ],
+    run: (repo) =>
+      repo.rebase.run({
+        upstream: 'main',
+        interactive: [...melds('squash', 'topic~2', 'topic~1'), { action: 'edit', oid: 'topic' }],
+      }),
+  },
+  {
+    label: 'an interactive rebase dropping its last line after two reordered picks',
+    prepare: (dir) => {
+      twoCleanPicks(dir);
+      commitFile(dir, 'p3', 'three\n', 'p3');
+    },
+    git: [
+      [
+        '-c',
+        `sequence.editor=perl -0777 -pi -e 's/^(pick.*\\n)(pick.*\\n)pick/$2$1drop/'`,
+        'rebase',
+        '-i',
+        'main',
+      ],
+    ],
+    run: (repo) =>
+      repo.rebase.run({
+        upstream: 'main',
+        interactive: [...picks('topic~1', 'topic~2'), { action: 'drop', oid: 'topic' }],
+      }),
+  },
+  {
+    label: 'an interactive rebase stopping on a conflict at its fixup',
+    prepare: conflictAtSecondPick,
+    git: [meldingRebase('fixup')],
+    run: (repo) =>
+      repo.rebase.run({ upstream: 'main', interactive: melds('fixup', 'topic~1', 'topic') }),
   },
   {
     label: 'a lone cherry-pick stopping on a conflict',

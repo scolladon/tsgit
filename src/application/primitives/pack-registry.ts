@@ -345,6 +345,11 @@ export interface PackRegistry {
    */
   midxPacks(): Promise<ReadonlyArray<RegisteredPack>>;
   /**
+   * How many objects the in-use multi-pack-index lists over all its layers, an
+   * object held by several of its packs counted once — 0 without a usable one.
+   */
+  midxObjectCount(): Promise<number>;
+  /**
    * The in-use multi-pack-index's bitmap, or `undefined` when there is no
    * usable midx for the current generation — the state `fsck`'s bitmap pass
    * needs and nothing else needs. Memoised per **generation**, not per
@@ -1243,6 +1248,11 @@ export async function createPackRegistry(
       const { midx } = await currentGeneration();
       if (midx === undefined) return [];
       return midx.packsByLayer.flat().filter((pack) => pack !== undefined);
+    },
+    async midxObjectCount(): Promise<number> {
+      const { midx } = await currentGeneration();
+      const layers = midx?.set.layers ?? [];
+      return layers.reduce((total, layer) => total + layer.objectCount, 0);
     },
     async midxBitmap(): Promise<MidxBitmapLoad | undefined> {
       const generation = await currentGeneration();

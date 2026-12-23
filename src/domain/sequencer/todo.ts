@@ -17,7 +17,7 @@ export interface TodoEntry {
   readonly subject: string;
 }
 
-const TODO_LINE = /^(pick|revert) (\S+) (.*)$/;
+const TODO_LINE = /^(pick|revert) (\S+) (.*)$/s;
 
 export const serializeTodo = (entries: ReadonlyArray<TodoEntry>): string =>
   entries.map((e) => `${e.command} ${e.oid} ${e.subject}\n`).join('');

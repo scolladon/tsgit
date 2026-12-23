@@ -13,7 +13,7 @@
  * no sequencer dir at all for a single-commit pick.
  */
 import { invalidSequencerTodo } from '../../../domain/commands/error.js';
-import type { ObjectId } from '../../../domain/objects/index.js';
+import { ObjectId } from '../../../domain/objects/index.js';
 import {
   parseTodo,
   serializeTodo,
@@ -21,10 +21,9 @@ import {
   type TodoEntry,
 } from '../../../domain/sequencer/index.js';
 import type { Context } from '../../../ports/context.js';
-import { abbreviateObjectId } from '../../primitives/abbreviate-object-id.js';
+import { abbreviationOf, type KnownAbbreviations } from '../../primitives/abbreviate-object-id.js';
 import { parseIniSections } from '../../primitives/config-read.js';
 import { resolveOidPrefix } from '../../primitives/resolve-oid-prefix.js';
-import { readOptionalOidFile } from './oid-file.js';
 
 export interface SequencerOpts {
   readonly recordOrigin: boolean;
@@ -36,6 +35,8 @@ export interface ResolvedTodoEntry {
   readonly command: TodoCommand;
   readonly oid: ObjectId;
   readonly subject: string;
+  /** The id as the todo on disk spells it; a line written back keeps it. */
+  readonly written?: string;
 }
 
 const seqDir = (ctx: Context): string => `${ctx.layout.gitDir}/sequencer`;
@@ -47,27 +48,49 @@ const optsPath = (ctx: Context): string => `${seqDir(ctx)}/opts`;
 export const writeSequencerHead = (ctx: Context, headId: ObjectId): Promise<void> =>
   ctx.fs.writeUtf8(headPath(ctx), `${headId}\n`);
 
+/** An id file of the sequencer; git refuses to go on with one it cannot read, an empty one included. */
+const readSequencerOid = async (ctx: Context, path: string): Promise<ObjectId | undefined> =>
+  (await ctx.fs.exists(path))
+    ? ObjectId.from((await ctx.fs.readUtf8(path)).trim().toLowerCase())
+    : undefined;
+
 export const readSequencerHead = (ctx: Context): Promise<ObjectId | undefined> =>
-  readOptionalOidFile(ctx, headPath(ctx));
+  readSequencerOid(ctx, headPath(ctx));
 
 export const writeAbortSafety = (ctx: Context, headId: ObjectId): Promise<void> =>
   ctx.fs.writeUtf8(abortSafetyPath(ctx), `${headId}\n`);
 
 export const readAbortSafety = (ctx: Context): Promise<ObjectId | undefined> =>
-  readOptionalOidFile(ctx, abortSafetyPath(ctx));
+  readSequencerOid(ctx, abortSafetyPath(ctx));
 
-const abbreviatedEntry = async (ctx: Context, entry: ResolvedTodoEntry): Promise<TodoEntry> => ({
+const abbreviatedEntry = async (
+  ctx: Context,
+  entry: ResolvedTodoEntry,
+  known: KnownAbbreviations | undefined,
+): Promise<TodoEntry> => ({
   ...entry,
-  oid: await abbreviateObjectId(ctx, entry.oid),
+  oid: entry.written ?? (await abbreviationOf(ctx, known, entry.oid)),
 });
 
 /** Write the todo work-list with git's unique abbreviation of each id; reads resolve either form. */
 export const writeSequencerTodo = async (
   ctx: Context,
   entries: ReadonlyArray<ResolvedTodoEntry>,
+  known?: KnownAbbreviations,
 ): Promise<void> => {
-  const abbreviated = await Promise.all(entries.map((entry) => abbreviatedEntry(ctx, entry)));
+  const abbreviated = await Promise.all(
+    entries.map((entry) => abbreviatedEntry(ctx, entry, known)),
+  );
   await ctx.fs.writeUtf8(todoPath(ctx), serializeTodo(abbreviated));
+};
+
+/** The todo's lines with their ids as written, not looked up; `undefined` when absent. */
+export const readTodoLines = async (
+  ctx: Context,
+): Promise<ReadonlyArray<TodoEntry> | undefined> => {
+  const path = todoPath(ctx);
+  if (!(await ctx.fs.exists(path))) return undefined;
+  return parseTodo(await ctx.fs.readUtf8(path));
 };
 
 /**
@@ -78,14 +101,13 @@ export const writeSequencerTodo = async (
 export const readSequencerTodo = async (
   ctx: Context,
 ): Promise<ReadonlyArray<ResolvedTodoEntry> | undefined> => {
-  const path = todoPath(ctx);
-  if (!(await ctx.fs.exists(path))) return undefined;
-  const parsed = parseTodo(await ctx.fs.readUtf8(path));
+  const parsed = await readTodoLines(ctx);
+  if (parsed === undefined) return undefined;
   const resolved: ResolvedTodoEntry[] = [];
   for (const entry of parsed) {
     const oid = await resolveOidPrefix(ctx, entry.oid);
     if (oid === undefined) throw invalidSequencerTodo(`cannot resolve commit ${entry.oid}`);
-    resolved.push({ command: entry.command, oid, subject: entry.subject });
+    resolved.push({ ...entry, oid, written: entry.oid });
   }
   return resolved;
 };

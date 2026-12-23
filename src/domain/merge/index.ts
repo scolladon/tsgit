@@ -7,10 +7,8 @@ export type { MergeError } from './error.js';
 export { invalidMergeInput, invalidMergeTree } from './error.js';
 // Conflict labels
 export {
-  abbreviateOid,
   DEFAULT_MERGE_LABELS,
   type MergeLabels,
-  mergeLabels,
   mergeLabelsWithBase,
   replayLabels,
   revertLabels,

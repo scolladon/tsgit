@@ -11,7 +11,7 @@ evidence:
 source: { run: status-gitlink-parity, phase: validation, date: 2026-10-25 }
 status: active
 supersedes: []
-last-verified: 2026-10-29
+last-verified: 2026-12-23
 ---
 # 013 — A refusal keyed to the first pick reads the todo's first line
 
@@ -43,6 +43,6 @@ leaves on disk after `--continue`, not what a tidy model predicts.
 
 ## Evidence
 
-`src/application/commands/rebase.ts` — `refuseDirtyIndexBeforeFirstPick`, `continueRescheduled`.
+`src/application/commands/rebase.ts` — `refuseDirtyIndexBeforePick`, `continueRescheduled`.
 `test/unit/application/commands/rebase.test.ts` — the rows under `rebase over a rescheduled pick with two picks`.
 `test/integration/gitlink-consumers-interop.test.ts` — the three rows titled `… rebase recreating merges onto a branch adding a file`.

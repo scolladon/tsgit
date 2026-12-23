@@ -861,6 +861,74 @@ describe('primitives/internal/repo-state', () => {
     });
   });
 
+  describe.each([
+    ['2', 'out of range'],
+    ['abc', 'invalid unit'],
+  ])('Given core.abbrev = %s in local config', (value, reason) => {
+    describe('When assertEagerConfigValid', () => {
+      it('Then it refuses with CONFIG_BAD_NUMERIC_VALUE naming core.abbrev', async () => {
+        // Arrange
+        const ctx = await seededCtx();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, `[core]\n\tabbrev = ${value}\n`);
+        const sut = assertEagerConfigValid;
+
+        // Act
+        const result = await catchTsgitError(() => sut(ctx));
+
+        // Assert
+        expect(result.data).toEqual({
+          code: 'CONFIG_BAD_NUMERIC_VALUE',
+          key: 'core.abbrev',
+          source: `${ctx.layout.gitDir}/config`,
+          value,
+          reason,
+        });
+      });
+    });
+  });
+
+  describe('Given a valueless core.abbrev in local config', () => {
+    describe('When assertEagerConfigValid', () => {
+      it('Then it refuses with CONFIG_MISSING_VALUE naming core.abbrev and its line', async () => {
+        // Arrange
+        const ctx = await seededCtx();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tabbrev\n');
+        const sut = assertEagerConfigValid;
+
+        // Act
+        const result = await catchTsgitError(() => sut(ctx));
+
+        // Assert
+        expect(result.data).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'core.abbrev',
+          source: `${ctx.layout.gitDir}/config`,
+          line: 2,
+        });
+      });
+    });
+  });
+
+  describe.each([
+    { first: 'abbrev = 2', second: 'ignorecase = bogus', key: 'core.abbrev' },
+    { first: 'ignorecase = bogus', second: 'abbrev = 2', key: 'core.ignorecase' },
+  ])('Given core.$first on a line before core.$second', ({ first, second, key }) => {
+    describe('When assertEagerConfigValid', () => {
+      it(`Then ${key} is named`, async () => {
+        // Arrange
+        const ctx = await seededCtx();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, `[core]\n\t${first}\n\t${second}\n`);
+        const sut = assertEagerConfigValid;
+
+        // Act
+        const result = await catchTsgitError(() => sut(ctx));
+
+        // Assert
+        expect((result.data as { key: string }).key).toBe(key);
+      });
+    });
+  });
+
   describe('assertOperationalRepositoryWithCommandKeys', () => {
     const CHECKOUT_KEYS = { section: 'checkout', keys: ['guess'], operation: 'checkout' };
 

@@ -75,6 +75,7 @@ The entry selector is a numeric stack `index` (default `0`, the newest); the
 - **Save then reset.** `push` writes the W/I/U commits and the `refs/stash`
   reflog entry *before* resetting the working tree, so a crash never loses data
   before it is saved.
+- **Ids in messages.** The abbreviated base id in the stash commit messages has [git's length](../primitives/abbreviate-object-id.md#length-rules): `core.abbrev`, or grown from the packed-object count when unset (never below 7 by default). It is taken before `push` writes any object, and it is part of the stash commit ids and the `refs/stash` reflog.
 - **Push opens with an index refresh.** Before saving anything, `push` refreshes
   the stat of stage-0 entries whose content is unchanged and writes the index, as
   git's `refresh_and_write_cache` does. An unmerged index then refuses

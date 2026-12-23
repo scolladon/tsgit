@@ -6,10 +6,13 @@ import { commit } from '../../../../../src/application/commands/commit.js';
 import { init } from '../../../../../src/application/commands/init.js';
 import {
   advanceAbortSafety,
+  openReplayResume,
   openReplayRun,
   type ReplayCommand,
   refusePickThenRethrow,
+  replaySequence,
   resumeNoCommitReplay,
+  stopSequence,
   stopThenRethrow,
   toConflictList,
   touchAbortSafety,
@@ -22,10 +25,11 @@ import {
 import { acquireIndexLock } from '../../../../../src/application/primitives/internal/index-lock.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
-import type { TsgitError } from '../../../../../src/domain/error.js';
+import { TsgitError } from '../../../../../src/domain/error.js';
 import type { MergeConflict } from '../../../../../src/domain/merge/index.js';
 import type {
   AuthorIdentity,
+  CommitData,
   FilePath,
   ObjectId,
   RefName,
@@ -71,7 +75,7 @@ describe('stopThenRethrow', () => {
   const OPTS = { recordOrigin: false, allowEmpty: false, noCommit: false };
   const COMMAND = { todoCommand: 'pick' } as ReplayCommand;
   const stopOf = (multiPick: boolean) => ({
-    seq: { multiPick, sequenceHead: OID },
+    seq: { multiPick, sequenceHead: OID, known: new Map(), todoOnDisk: undefined },
     remaining: [OID],
     currentHead: OID,
   });
@@ -136,13 +140,15 @@ describe('refusePickThenRethrow', () => {
         const ctx = createMemoryContext();
         await init(ctx);
         await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/sequencer/head`, `${OID}\n`);
-        const refusal = new Error('refused');
+        const refusal = new TsgitError({ code: 'RESOURCE_LOCKED', resource: 'index', path: 'l' });
         const writeFailure = new Error('disk full');
         vi.spyOn(ctx.fs, 'writeUtf8').mockRejectedValue(writeFailure);
         const sut = refusePickThenRethrow;
         const stop = {
-          seq: { multiPick: false, sequenceHead: OID },
+          seq: { multiPick: false, sequenceHead: OID, known: new Map(), todoOnDisk: undefined },
           remaining: [OID],
+          at: 0,
+          cData: { parents: [OID] } as unknown as CommitData,
           currentHead: OID,
         };
 
@@ -171,7 +177,7 @@ describe('resumeNoCommitReplay', () => {
           writeNoCommitMarkers: () => Promise.reject(new Error('a marker was written')),
         } as unknown as ReplayCommand;
         const resume = {
-          seq: { multiPick: true, sequenceHead: OID },
+          seq: { multiPick: true, sequenceHead: OID, known: new Map(), todoOnDisk: undefined },
           opts: { recordOrigin: false, allowEmpty: false, noCommit: true },
           currentHead: OID,
         };
@@ -475,7 +481,11 @@ describe('advanceAbortSafety', () => {
           const sut = advanceAbortSafety;
 
           // Act
-          await sut(ctx, { multiPick, sequenceHead: STALE }, HEAD);
+          await sut(
+            ctx,
+            { multiPick, sequenceHead: STALE, known: new Map(), todoOnDisk: undefined },
+            HEAD,
+          );
 
           // Assert
           expect(await readAbortSafety(ctx)).toBe(expected);
@@ -483,4 +493,176 @@ describe('advanceAbortSafety', () => {
       });
     },
   );
+});
+
+/** A repository with two commits, and their ids. */
+const twoCommitRepo = async (): Promise<{ ctx: Context; first: ObjectId; second: ObjectId }> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  const author: AuthorIdentity = {
+    name: 'Ada',
+    email: 'ada@example.com',
+    timestamp: 1_700_000_000,
+    timezoneOffset: '+0000',
+  };
+  const commitFile = async (path: string): Promise<ObjectId> => {
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${path}`, `${path}\n`);
+    await add(ctx, [path]);
+    return (await commit(ctx, { message: path, author })).id;
+  };
+  return { ctx, first: await commitFile('a'), second: await commitFile('b') };
+};
+
+describe('stopSequence', () => {
+  describe('Given a map holding shorter texts than a lookup would give', () => {
+    describe('When a multi-pick sequence stops', () => {
+      it("Then the todo holds the map's texts", async () => {
+        // Arrange
+        const { ctx, first, second } = await twoCommitRepo();
+        const known = new Map([
+          [first, first.slice(0, 4)],
+          [second, second.slice(0, 4)],
+        ]);
+        const stop = {
+          seq: { multiPick: true, sequenceHead: first, known, todoOnDisk: undefined },
+          remaining: [first, second],
+          currentHead: first,
+        };
+        const sut = stopSequence;
+
+        // Act
+        await sut(ctx, { todoCommand: 'pick' } as ReplayCommand, stop, {
+          recordOrigin: false,
+          allowEmpty: false,
+          noCommit: false,
+        });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`)).toBe(
+          `pick ${first.slice(0, 4)} a\npick ${second.slice(0, 4)} b\n`,
+        );
+      });
+    });
+  });
+});
+
+describe('replaySequence', () => {
+  describe('Given a commit whose abbreviation the run read up front', () => {
+    describe('When the commit is applied', () => {
+      it('Then it is named by that abbreviation, and its stop comes back unpersisted', async () => {
+        // Arrange
+        const { ctx, first, second } = await twoCommitRepo();
+        const applyOne = vi.fn(() => Promise.resolve({ kind: 'empty' as const }));
+        const sut = replaySequence;
+
+        // Act
+        const result = await sut(ctx, { todoCommand: 'pick' } as ReplayCommand, {
+          todo: [second],
+          startOurId: first,
+          seq: {
+            multiPick: true,
+            sequenceHead: first,
+            known: new Map([[second, 'abcd']]),
+            todoOnDisk: undefined,
+          },
+          opts: { recordOrigin: false, allowEmpty: false, noCommit: false },
+          applyOne,
+        });
+
+        // Assert
+        expect(applyOne).toHaveBeenCalledWith(
+          expect.objectContaining({ source: second, abbrev: 'abcd' }),
+          first,
+        );
+        expect(result).toMatchObject({ kind: 'stopped', outcome: { kind: 'empty' } });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+});
+
+describe('stopSequence after a resume', () => {
+  describe('Given a todo on disk whose lines a rebuild would spell otherwise', () => {
+    describe('When the sequence stops on its last commit', () => {
+      it('Then the todo keeps that line, and no sequencer/head is written', async () => {
+        // Arrange
+        const { ctx, first, second } = await twoCommitRepo();
+        const todoOnDisk = [first, second].map((oid) => ({
+          command: 'pick' as const,
+          oid,
+          subject: 'reworded',
+          written: oid.slice(0, 12),
+        }));
+        const stop = {
+          seq: { multiPick: true, sequenceHead: undefined, known: new Map(), todoOnDisk },
+          remaining: [second],
+          currentHead: first,
+        };
+        const sut = stopSequence;
+
+        // Act
+        await sut(ctx, { todoCommand: 'pick' } as ReplayCommand, stop, {
+          recordOrigin: false,
+          allowEmpty: false,
+          noCommit: false,
+        });
+
+        // Assert
+        const sequencer = `${ctx.layout.gitDir}/sequencer`;
+        expect(await ctx.fs.readUtf8(`${sequencer}/todo`)).toBe(
+          `pick ${second.slice(0, 12)} reworded\n`,
+        );
+        expect(await ctx.fs.exists(`${sequencer}/head`)).toBe(false);
+      });
+    });
+  });
+});
+
+describe('openReplayResume', () => {
+  const stoppedAt = (source: ObjectId) =>
+    ({
+      todoCommand: 'pick',
+      readStopHead: () => Promise.resolve(source),
+    }) as unknown as ReplayCommand;
+
+  describe('Given a todo of two entries', () => {
+    describe('When the resume opens', () => {
+      it('Then it knows one abbreviation per entry', async () => {
+        // Arrange
+        const { ctx, first, second } = await twoCommitRepo();
+        await writeSequencerTodo(ctx, [
+          { command: 'pick', oid: first, subject: 'a' },
+          { command: 'pick', oid: second, subject: 'b' },
+        ]);
+        const sut = openReplayResume;
+
+        // Act
+        const result = await sut(ctx, stoppedAt(first), 'cherryPick.continue');
+
+        // Assert
+        expect(result.known).toEqual(
+          new Map([
+            [first, first.slice(0, 7)],
+            [second, second.slice(0, 7)],
+          ]),
+        );
+      });
+    });
+  });
+
+  describe('Given a lone stopped pick with no todo', () => {
+    describe('When the resume opens', () => {
+      it('Then it knows no abbreviation', async () => {
+        // Arrange
+        const { ctx, first } = await twoCommitRepo();
+        const sut = openReplayResume;
+
+        // Act
+        const result = await sut(ctx, stoppedAt(first), 'cherryPick.continue');
+
+        // Assert
+        expect(result.known).toEqual(new Map());
+      });
+    });
+  });
 });

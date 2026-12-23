@@ -18,3 +18,22 @@ export function primaryPath(change: DiffChange): FilePath {
       return change.path;
   }
 }
+
+/** The change with every path it names passed through `rename`. */
+export function mapChangePaths(
+  change: DiffChange,
+  rename: (path: FilePath) => FilePath,
+): DiffChange {
+  switch (change.type) {
+    case 'add':
+      return { ...change, newPath: rename(change.newPath) };
+    case 'delete':
+      return { ...change, oldPath: rename(change.oldPath) };
+    case 'rename':
+    case 'copy':
+      return { ...change, oldPath: rename(change.oldPath), newPath: rename(change.newPath) };
+    case 'modify':
+    case 'type-change':
+      return { ...change, path: rename(change.path) };
+  }
+}

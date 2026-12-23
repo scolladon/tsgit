@@ -162,6 +162,11 @@ export type CommandError =
       readonly code: 'NO_OPERATION_IN_PROGRESS';
       readonly operation: PendingOperation;
     }
+  | {
+      /** The stopped step of a sequence was already committed: a skip has nothing to drop. */
+      readonly code: 'NOTHING_TO_SKIP';
+      readonly operation: PendingOperation;
+    }
   | { readonly code: 'MAX_REFSPECS_EXCEEDED'; readonly count: number; readonly limit: number }
   | { readonly code: 'REMOTE_NOT_CONFIGURED'; readonly remote: string }
   | { readonly code: 'NO_UPSTREAM_CONFIGURED'; readonly branch: RefName }
@@ -867,6 +872,9 @@ export const operationInProgress = (operation: PendingOperation): TsgitError =>
 
 export const noOperationInProgress = (operation: PendingOperation): TsgitError =>
   new TsgitError({ code: 'NO_OPERATION_IN_PROGRESS', operation });
+
+export const nothingToSkip = (operation: PendingOperation): TsgitError =>
+  new TsgitError({ code: 'NOTHING_TO_SKIP', operation });
 
 export const maxRefspecsExceeded = (count: number, limit: number): TsgitError =>
   new TsgitError({ code: 'MAX_REFSPECS_EXCEEDED', count, limit });

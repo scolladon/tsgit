@@ -898,6 +898,31 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
     },
   );
 
+  describe('Given a merge whose recreation conflicts, under diff3 with core.abbrev=12', () => {
+    describe('When both tools rebase it with merges', () => {
+      it('Then both stop with a 12-character base label and the same state', async () => {
+        // Arrange
+        const dirs = setUp('stop-abbrev', (dir) => {
+          dated(dir, 'config', 'core.abbrev', '12');
+          dated(dir, 'config', 'merge.conflictStyle', 'diff3');
+          dated(dir, 'config', 'commit.gpgsign', 'false');
+          forked({ conflict: true })(dir);
+        });
+        const sut = rebaseBoth;
+
+        // Act
+        const result = await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        const theirs = readFileSync(path.join(dirs.theirs, 'y'), 'utf8');
+        expect(theirs).toMatch(/^\|{7} [0-9a-f]{12}$/m);
+        expect(readFileSync(path.join(dirs.ours, 'y'), 'utf8')).toBe(theirs);
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+  });
+
   describe('Given a merge whose branch and HEAD have two merge bases', () => {
     describe('When both tools rebase it with merges and the merge conflicts under diff3', () => {
       it('Then both stop with the merged common ancestors label in the file', async () => {
