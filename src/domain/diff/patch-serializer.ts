@@ -59,7 +59,10 @@ interface RenderStyle extends PatchPathPrefix {
   readonly quote: (name: string) => string;
 }
 
-type PatchStyle = Pick<RenderStyle, 'abbreviate'>;
+interface PatchStyle extends Pick<RenderStyle, 'abbreviate'> {
+  /** Whether a name's bytes from 0x80 are written as they are, or escaped. */
+  readonly highBytes: 'keep' | 'escape';
+}
 
 interface RenderedPatch {
   readonly text: string;
@@ -925,7 +928,8 @@ export function renderPatchAbbreviated(
   files: ReadonlyArray<PatchFile>,
   style: PatchStyle,
 ): RenderedPatch {
-  const render: RenderStyle = { ...DEFAULT_PREFIX, ...style, quote: quoteName };
+  const quote = (name: string): string => quoteCStyle(name, style.highBytes);
+  const render: RenderStyle = { ...DEFAULT_PREFIX, abbreviate: style.abbreviate, quote };
   const text = renderBlocks(files, render, DEFAULT_CONTEXT_LINES, undefined, MAX_PATCH_TEXT_CHARS);
   return { text };
 }

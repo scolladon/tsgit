@@ -82,6 +82,8 @@ export interface ParsedConfig {
     readonly ignoreCase?: boolean;
     /** `core.fileMode` — whether the executable bit of a work file is trusted (git's `trust_executable_bit`). */
     readonly fileMode?: boolean;
+    /** `core.quotePath` — whether a byte from 0x80 in a path is escaped (git's `quote_path_fully`); git defaults to true. */
+    readonly quotePath?: boolean;
     /** `core.trustCtime` — whether an index entry's ctime counts as stat drift (git's `trust_ctime`); git defaults to true. */
     readonly trustCtime?: boolean;
     /** `core.checkStat` — `minimal` leaves ctime, uid, gid and inode out of the stat comparison (git's `check_stat`). */
@@ -1506,6 +1508,7 @@ type MutableCore = {
   sparseCheckoutCone?: boolean;
   ignoreCase?: boolean;
   fileMode?: boolean;
+  quotePath?: boolean;
   trustCtime?: boolean;
   checkStat?: CheckStat;
   symlinks?: boolean;
@@ -1691,6 +1694,7 @@ const CORE_BOOLEAN_FIELDS: Readonly<
     | 'sparseCheckoutCone'
     | 'ignoreCase'
     | 'fileMode'
+    | 'quotePath'
     | 'trustCtime'
     | 'symlinks'
   >
@@ -1698,6 +1702,7 @@ const CORE_BOOLEAN_FIELDS: Readonly<
   bare: 'bare',
   filemode: 'fileMode',
   ignorecase: 'ignoreCase',
+  quotepath: 'quotePath',
   sparsecheckout: 'sparseCheckout',
   sparsecheckoutcone: 'sparseCheckoutCone',
   symlinks: 'symlinks',
@@ -2473,6 +2478,7 @@ const finalizeCoreIdentityFields = (core: MutableCore): ParsedConfig['core'] => 
 /** The `[core]` fields that switch a work-tree behaviour on or off. */
 const finalizeCoreCapabilityFields = (core: MutableCore): ParsedConfig['core'] => ({
   ...(core.symlinks !== undefined ? { symlinks: core.symlinks } : {}),
+  ...(core.quotePath !== undefined ? { quotePath: core.quotePath } : {}),
   ...(core.trustCtime !== undefined ? { trustCtime: core.trustCtime } : {}),
   ...(core.checkStat !== undefined ? { checkStat: core.checkStat } : {}),
 });

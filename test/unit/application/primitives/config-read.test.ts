@@ -2420,6 +2420,31 @@ describe('primitives/config-read', () => {
     });
   });
 
+  describe('Given a config with a [core] quotePath value', () => {
+    describe('When readConfig', () => {
+      it.each([
+        { config: '[core]\n  quotePath = false\n', expected: { quotePath: false } },
+        { config: '[core]\n  quotepath\n', expected: { quotePath: true } },
+        {
+          config: '[core]\n  quotepath = false\n  QuotePath = yes\n',
+          expected: { quotePath: true },
+        },
+        { config: '[core]\n  quotepath = maybe\n', expected: undefined },
+      ])('Then $config parses to core $expected', async ({ config, expected }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, config);
+        const sut = readConfig;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.core).toEqual(expected);
+      });
+    });
+  });
+
   describe('Given a config with a [core] ignoreCase value', () => {
     describe('When readConfig', () => {
       it.each([

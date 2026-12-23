@@ -467,6 +467,34 @@ describe('rebaseRun', () => {
     });
   });
 
+  describe('Given a conflicting pick of a file whose name holds a high byte', () => {
+    describe.each([
+      { config: '', header: '+++ "b/\\303\\251"' },
+      { config: '[core]\n\tquotePath = false\n', header: '+++ b/é' },
+    ])('When rebased with the config $config', ({ config, header }) => {
+      it('Then the rebase-merge/patch file spells it as core.quotePath asks', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await appendConfig(ctx, config);
+        await writeAddCommit(ctx, 'é', 'BASE\n', 'base');
+        await branchCreate(ctx, { name: 'topic' });
+        await writeAddCommit(ctx, 'é', 'MAIN\n', 'm1');
+        await checkout(ctx, { rev: 'topic' });
+        await writeAddCommit(ctx, 'é', 'TOPIC\n', 't1');
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        const patch = await readMerge(ctx, 'patch');
+        expect(patch.split('\n')).toContain(header);
+      });
+    });
+  });
+
   describe('Given a detached HEAD', () => {
     describe('When rebased onto main cleanly', () => {
       it('Then it replays onto main and leaves HEAD detached at the new tip (no finish reflog)', async () => {

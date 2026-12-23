@@ -567,7 +567,9 @@ const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<strin
   const files = await materialisePatchFiles(ctx, changes);
   const known = await patchAbbreviations(ctx, changes);
   const abbreviate = (id: string): string => known.get(id as ObjectId) ?? id;
-  return renderPatchAbbreviated(files, { abbreviate }).text;
+  const quotePath = (await readConfig(ctx)).core?.quotePath ?? true;
+  const highBytes = quotePath ? 'escape' : 'keep';
+  return renderPatchAbbreviated(files, { abbreviate, highBytes }).text;
 };
 
 /** What finishing a rebase moves: the branch (none when detached) from its original tip. */

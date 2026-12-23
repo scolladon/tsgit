@@ -3093,7 +3093,7 @@ describe('patch-serializer', () => {
         const sut = renderPatchAbbreviated;
 
         // Act
-        const result = sut([file], { abbreviate: uneven });
+        const result = sut([file], { abbreviate: uneven, highBytes: 'escape' });
 
         // Assert
         expect(result.text.split('\n').filter((line) => line.startsWith('index '))).toEqual(lines);
@@ -3217,10 +3217,31 @@ describe('patch-serializer', () => {
         const sut = renderPatchAbbreviated;
 
         // Act
-        const result = sut([file], { abbreviate: whole });
+        const result = sut([file], { abbreviate: whole, highBytes: 'escape' });
 
         // Assert
         expect(result.text.split('\n').filter((line) => NAMING.test(line))).toEqual(lines);
+      });
+    });
+  });
+
+  describe('Given high bytes to keep, in a name that holds a high byte', () => {
+    const whole = (id: string): string => id;
+    const rows = [
+      { label: 'alone', path: 'é', line: '+++ b/é' },
+      { label: 'beside a tab', path: 'é\tb', line: '+++ "b/é\\tb"' },
+    ];
+
+    describe.each(rows)('When renderPatchAbbreviated renders it $label', ({ path, line }) => {
+      it('Then it is written raw, quoted only for what else it holds', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+
+        // Act
+        const result = sut([addFile(path, 'one\n')], { abbreviate: whole, highBytes: 'keep' });
+
+        // Assert
+        expect(result.text.split('\n')).toContain(line);
       });
     });
   });

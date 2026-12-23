@@ -10,7 +10,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, symlinkSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, symlinkSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { openRepository } from '../../src/index.node.js';
@@ -307,6 +307,47 @@ const NAME_ROWS: ReadonlyArray<ShownRow> = [
     },
     shows: 'Binary files "a/bin \\303\\251 b" and "b/bin \\303\\251 b" differ\n',
   },
+];
+
+const quotePathSet = (row: ShownRow, value: string): ShownRow => ({
+  ...row,
+  label: `${row.label}, core.quotePath = ${value}`,
+  config: [['core.quotePath', value]],
+});
+
+/** `git config` cannot write a key with no value. */
+const quotePathValueless = (row: ShownRow): ShownRow => ({
+  ...row,
+  label: `${row.label}, core.quotePath valueless`,
+  base: (dir) => {
+    row.base?.(dir);
+    appendFileSync(path.join(dir, '.git', 'config'), '[core]\n\tquotePath\n');
+  },
+});
+
+const HIGH_BYTE = named('files whose names hold a high byte', '\u00e9', '--- "a/m\\303\\251"\n');
+
+// The expected bytes are read as latin1: a raw `\u00e9` shows as its two UTF-8 bytes.
+const QUOTE_PATH_ROWS: ReadonlyArray<ShownRow> = [
+  quotePathSet(
+    named('files whose names hold a high byte', '\u00e9', '--- a/m\u00c3\u00a9\n'),
+    'false',
+  ),
+  quotePathSet(
+    named('files whose names hold a space', ' b', '--- a/m b\t\n+++ b/m b\t\n'),
+    'false',
+  ),
+  quotePathSet(posixNamed('files whose names hold a tab', '\tb', '--- "a/m\\tb"\n'), 'false'),
+  quotePathSet(
+    posixNamed(
+      'files whose names hold a high byte, a space and a tab',
+      '\u00e9 \tb',
+      '--- "a/m\u00c3\u00a9 \\tb"\t\n',
+    ),
+    'false',
+  ),
+  quotePathSet(HIGH_BYTE, 'true'),
+  quotePathValueless(HIGH_BYTE),
 ];
 
 /** git detects neither renames nor copies for this file, whatever `diff.renames` says. */
@@ -680,6 +721,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop', () => {
   for (const row of CONFIG_ROWS) describeShownRow(row);
   for (const row of DRIVER_ROWS) describeShownRow(row);
   for (const row of NAME_ROWS) describeShownRow(row);
+  for (const row of QUOTE_PATH_ROWS) describeShownRow(row);
 
   describe.each(NO_DIFF_STOPS)('Given side holding $label that conflicts', ({ build, stop }) => {
     describe(`When both tools stop ${stop.name} on it`, () => {
