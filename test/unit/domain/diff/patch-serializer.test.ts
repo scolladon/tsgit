@@ -3801,6 +3801,10 @@ describe('patch-serializer refusal of a heading pattern git cannot compile', () 
           file: { ...addFile('f', ''), newKind: 'binary' },
         },
         {
+          label: 'a text add whose missing side is said to be binary',
+          file: { ...addFile('f', 'x\n'), absentKind: 'binary' },
+        },
+        {
           label: 'an empty delete whose missing side is said to be binary',
           file: { ...deleteFile('f', ''), absentKind: 'binary' },
         },
@@ -3923,6 +3927,44 @@ describe('the line diff a patch is rendered with', () => {
     oneCharacterALine('b{{bc{d}{a'),
     oneCharacterALine('{adc{bb}d{'),
   );
+
+  describe.each([
+    { before: 'a modify', file: modifyFile('a', '1\n', '2\n') },
+    { before: 'an add', file: addFile('a', '1\n') },
+    { before: 'a delete', file: deleteFile('a', '1\n') },
+    { before: 'a binary modify', file: modifyFile('a', '\0', '\0\0') },
+  ])('Given $before driven with patience before a file with no algorithm', ({ file }) => {
+    describe('When renderPatchAbbreviated renders both', () => {
+      it('Then the second is matched with patience too', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+        const own = sut([{ ...differing, algorithm: 'patience' }], style).text;
+
+        // Act
+        const result = sut([{ ...file, algorithm: 'patience' }, differing], style);
+
+        // Assert
+        expect(result.text.endsWith(own)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a file driven with patience before one driven with myers', () => {
+    describe('When renderPatchAbbreviated renders both', () => {
+      it('Then the second keeps its own algorithm', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+        const own = sut([{ ...differing, algorithm: 'myers' }], style).text;
+        const first = { ...modifyFile('a', '1\n', '2\n'), algorithm: 'patience' } as const;
+
+        // Act
+        const result = sut([first, { ...differing, algorithm: 'myers' }], style);
+
+        // Assert
+        expect(result.text.endsWith(own)).toBe(true);
+      });
+    });
+  });
 
   describe.each([
     {

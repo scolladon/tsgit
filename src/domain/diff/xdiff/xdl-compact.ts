@@ -338,7 +338,7 @@ function placeGroup(
   lines: ReadonlyArray<Uint8Array>,
   g: Group,
   go: Group,
-  indentHeuristic: boolean,
+  { indentHeuristic = true }: CompactionOptions,
 ): void {
   const { earliestEnd, matchesOtherGroup } = slideGroupToExtremes(side, otherChanged, g, go);
   // Stryker disable next-line ConditionalExpression: equivalent — when g.end === earliestEnd, slideDownFully made zero slides, so matchesOtherGroup is unchanged from matchesAtEarliest and go's state is untouched since then; slideUpToMatch's while(go.end === go.start) and slideToIndentHeuristic's bestIndentShift(..., earliestEnd, g.end) with earliestEnd === g.end both degenerate to no-ops either way
@@ -378,9 +378,9 @@ function compactGroup(
   options: CompactionOptions,
 ): void {
   const { g, go } = walkers;
-  const { fallback, indentHeuristic = true } = options;
+  const { fallback } = options;
   const original: GroupSpan = { start: g.start, end: g.end };
-  placeGroup(side, otherChanged, lines, g, go, indentHeuristic);
+  placeGroup(side, otherChanged, lines, g, go, options);
   if (fallback === undefined || go.end === go.start) return;
   if (g.start === original.start && g.end === original.end) return;
   fallback(g, go);

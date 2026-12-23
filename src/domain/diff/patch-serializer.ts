@@ -1002,10 +1002,9 @@ function renderBlock(
   style: RenderStyle,
   compile: HeadingCompiler,
   contextLines: number,
-  renderEmit?: MatchOptions,
+  emit: MatchOptions,
 ): Block {
-  const { heading, algorithm } = file;
-  const emit: MatchOptions = { ...renderEmit, algorithm };
+  const { heading } = file;
   const rule = heading === undefined || takesBinaryBranch(file) ? undefined : compile(heading);
   if (rule?.kind !== 'invalid') {
     const headed = rule === undefined ? style : { ...style, lineRule: rule.headingOf };
@@ -1037,8 +1036,11 @@ function renderBlocks(
   // consumes the last — so this running sum is exactly the joined length.
   let chars = 0;
   const compile = headingCompiler();
+  // git keeps the last algorithm a driver named for every block after it, whatever that block shows.
+  let algorithm: DiffAlgorithm | undefined;
   for (const file of files.flatMap(blockFilesOf)) {
-    const block = renderBlock(file, style, compile, contextLines, emit);
+    algorithm = file.algorithm ?? algorithm;
+    const block = renderBlock(file, style, compile, contextLines, { ...emit, algorithm });
     for (const line of block.lines) {
       lines.push(line);
       chars += joinedLineLength(line);

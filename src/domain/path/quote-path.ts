@@ -18,6 +18,9 @@ const NAMED_ESCAPES: ReadonlyMap<string, string> = new Map([
   ['\\', '\\\\'],
 ]);
 
+/** Printable ASCII but `"` and `\`: a name git never quotes. */
+const PLAIN_NAME = /^[ !#-[\]-~]*$/;
+
 const toOctal = (code: number): string =>
   `\\${code.toString(OCTAL_RADIX).padStart(OCTAL_DIGITS, '0')}`;
 
@@ -39,6 +42,7 @@ const escapeBytes = (name: string): string => Array.from(encodeEscaped(name), es
 /** git's C-style quoting: the name itself, or `"…"` when a byte needs an escape. Bytes from
  *  0x80 are kept as characters, or escaped one by one. */
 export const quoteCStyle = (name: string, highBytes: 'keep' | 'escape'): string => {
+  if (PLAIN_NAME.test(name)) return name;
   const escaped = highBytes === 'keep' ? escapeUnits(name) : escapeBytes(name);
   return escaped === name ? name : `"${escaped}"`;
 };

@@ -128,7 +128,7 @@ const verdictsOf = (
   ...(absent.verdict === undefined ? {} : { absentKind: absent.verdict }),
 });
 
-/** The old side's, else the new side's; the one block of an add or a delete matches no lines. */
+/** The old side's, else the new side's: read from an add or a delete too, for the blocks after it. */
 const matchingOf = (older: SideReading, newer: SideReading): Pick<DrivenPatchFile, 'algorithm'> => {
   const algorithm = older.algorithm ?? newer.algorithm;
   return algorithm === undefined ? {} : { algorithm };
