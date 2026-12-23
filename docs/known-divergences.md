@@ -164,6 +164,26 @@ A damaged object, ref, index or state file, or a file the process cannot read.
 
 - **(cherry-pick, revert)** When a blob is missing only at checkout, `--continue` keeps `sequencer/abort-safety`, so a later `abort` keeps the commit the user made since the stop; git moves the file, so its `--abort` discards that commit — pinned against git 2.56.1. A sequence stops on its first step, the user commits the resolution by hand, and a blob the second step writes out unmerged is deleted: git `--continue` exits 128, then `--abort` returns to the pre-sequence `HEAD`; tsgit `abort` returns `rewound: false`. Deliberate, on the safe side. Locus: `src/application/commands/internal/replay-sequence.ts` (`movesAbortSafety`).
 
+- **(cherry-pick, revert)** A `sequencer/todo` or `sequencer/opts` edited by hand is read differently from git — pinned against git 2.56.1 with cherry-pick; revert shares the reader. tsgit refuses three forms git accepts, and goes on with three git refuses. Locus: `parseTodo` in `src/domain/sequencer/todo.ts`, `readSequencerOpts` in `src/application/commands/internal/sequencer-state.ts`. Not folded: out of scope.
+  ```
+  cherry-pick of three commits, stopped on the first; edit; --skip
+                                     git      tsgit
+  p <id> two                         rc=0     INVALID_SEQUENCER_TODO
+  pick <id>  (no subject)            rc=0     INVALID_SEQUENCER_TODO
+  pick <ID>  (upper case)            rc=0     INVALID_SEQUENCER_TODO
+  comment or blank line inside       rc=128   picks two and three
+  opts holds an unknown key          rc=128   picks two and three
+  todo deleted                       rc=128   kind=picked, no commit
+  ```
+
+- **(cherry-pick, revert)** A replay finishes without a blob it does not need, where git dies — pinned against git 2.56.1. (a) `cherry-pick -n` with a staged file whose blob is missing. (b) A revert that only deletes the file whose blob is missing. Locus: `replayOntoIndex` in `src/application/commands/internal/replay-sequence.ts` for (a), `src/application/primitives/apply-merge-to-worktree.ts` for (b). Not folded: out of scope.
+  ```
+  (a) git:   rc=128 "invalid object 100644 <oid> for 'staged'"; the pick is not applied
+      tsgit: kind=no-commit; "A  staged", "A  z"
+  (b) git:   rc=128 "fatal: unable to read <oid>"
+      tsgit: kind=reverted
+  ```
+
 ## Message only
 
 Exit codes and data match git; only the wording or the named path differs.
@@ -666,6 +686,71 @@ A well-formed repository, but a configuration, layout or argument shape few call
   git branch 'b-<U+202E>' side
   git merge 'b-<U+202E>'                  -> merges the branch
   tsgit merge.run({rev:'b-<U+202E>'})     -> REF_NOT_FOUND {"name":"b-<U+202E>"}
+  ```
+
+- **(diff, diffTrees)** Two paths that differ only in bytes that are not UTF-8 come back as the same path — pre-existing, pinned against git 2.56.1. The public result holds the decoded view, with U+FFFD for each such byte and no byte field beside it, so a caller cannot tell the two changes apart. `repo.diff` does the same. Same input as 32.28. Locus: `diffTrees` in `src/application/primitives/diff-trees.ts`. Not folded: out of scope.
+  ```
+  t1 = blob at <e9>, t2 = same blob at <e8>
+  git diff-tree -r --name-status t1 t2:   A "\350"   D "\351"
+  tsgit diffTrees(t1, t2):                add newPath U+FFFD, delete oldPath U+FFFD
+  ```
+
+- **(reflog)** A reflog message keeps runs of whitespace and tabs, where git collapses each run to one space — pre-existing, pinned against git 2.56.1 for `commit`, `cherry-pick` and `rebase`. After leading blank lines, `cherry-pick` and `rebase` also write an empty subject. Locus: `sanitizeReflogMessage` in `src/domain/reflog/reflog-format.ts`, and `subjectLine` at the callers. Not folded: out of scope.
+  ```
+  subject "a  b<TAB>c"        git: "commit: a b c"         tsgit: "commit: a  b<TAB>c"
+  message "\n\nlead\n"        git: "cherry-pick: lead"     tsgit: "cherry-pick: "
+  ```
+
+- **(rebase)** A todo line names a commit by the first line of its message, where git joins the lines of the first paragraph — pinned against git 2.56.1. It takes a subject that spans several lines. `done`, `git-rebase-todo` and its backup differ; the replay does not. Locus: `subjectLine` in `src/application/commands/rebase.ts`; `foldSubject` already gives git's form. Not folded: out of scope.
+  ```
+  message "line1\nline2"      git: pick <oid> # line1 line2      tsgit: pick <oid> # line1
+  ```
+
+- **(rebase)** A pick and a `fixup` group keep the leading blank lines of a message, where git drops them — pre-existing, pinned against git 2.56.1. It takes a commit whose raw message starts with a blank line; git's own `commit` cleans that away by default. A `squash` group matches. Locus: the pick message in `src/application/commands/rebase.ts`, `firstCommitMessage` in `src/domain/rebase/squash-message.ts`; `skipLeadingBlankLines` already does what git does. Not folded: out of scope.
+  ```
+  message "\n\nsubj\n"                 git         tsgit
+  rebase main                          "subj\n"    "\n\nsubj\n"
+  rebase -i: pick A, fixup B           "subj\n"    "\n\nsubj\n"
+  rebase -i: pick A, squash B          "subj\n\nB\n" in both
+  ```
+
+- **(commit)** Message cleanup drops a form feed or a vertical tab at the end of a line, where git keeps it as text — pre-existing, pinned against git 2.56.1. Locus: `TRAILING_ASCII_WHITESPACE` in `src/domain/objects/commit-message.ts`; `GIT_WHITESPACE` in the same file has git's set. Not folded: out of scope.
+  ```
+  commit message      git          tsgit
+  "a\f"               "a\f\n"      "a\n"
+  "a\v\n"             "a\v\n"      "a\n"
+  "a\f\n\nb"          "a\f\n\nb\n" "a\n\nb\n"
+  ```
+
+- **(cherry-pick -x)** Trailing blanks, extra line feeds and a CR at the end of the message are dropped before the footer, where git keeps them — pre-existing, pinned against git 2.56.1. An empty message gets one line feed too many. Locus: `appendCherryPickOrigin` in `src/application/commands/cherry-pick.ts`. Fold with 32.115. Not folded: out of scope.
+  ```
+  cherry-pick -n -x, .git/MERGE_MSG, footer shown as <x>
+  source       git               tsgit
+  "s  \n"      "s  \n\n<x>\n"    "s\n\n<x>\n"
+  "s\n\n\n"    "s\n\n\n\n<x>\n"  "s\n\n<x>\n"
+  "s\r\n"      "s\r\n\n<x>\n"    "s\n\n<x>\n"
+  ""           "\n<x>\n"         "\n\n<x>\n"
+  ```
+
+- **(cherry-pick)** Picking a commit with an empty message throws `EMPTY_COMMIT_MESSAGE`, where git picks it with an empty message — pre-existing, pinned against git 2.56.1. The change stays staged with no `CHERRY_PICK_HEAD`. Locus: `createPickCommit` in `src/application/commands/cherry-pick.ts` (`allowEmpty: false`). Fold with 32.115. Not folded: adds feature behaviour.
+  ```
+  t=$(git commit-tree side^{tree} -p side~1 -m '')
+  git cherry-pick $t:   rc=0, message ""
+  tsgit:                EMPTY_COMMIT_MESSAGE; "A  g" staged, HEAD unmoved
+  ```
+
+- **(cherry-pick)** `--continue` of a `--no-commit` sequence that meets a held `index.lock` keeps the refused merge in `sequencer/todo`, where git has moved past it — pinned against git 2.56.1. Once the lock is gone, git's next `--continue` exits 0 without applying the clean commit; tsgit applies it. Locus: `applyNoCommit` in `src/application/commands/internal/replay-sequence.ts`, which takes the lock before the first replay. Not folded: out of scope.
+  ```
+  cherry-pick -n M c (stops on the merge M); touch .git/index.lock; --continue
+    git:   rc=128, todo "pick <c>"                    lock removed, --continue: rc=0, nothing staged
+    tsgit: RESOURCE_LOCKED, todo "pick <M>, pick <c>" lock removed, continue: no-commit, "A  z"
+  ```
+
+- **(commit, cherry-pick)** Moving the checked-out branch does not check `.git/HEAD.lock`, where git locks HEAD with the branch and refuses — pre-existing, pinned against git 2.56.1. Switching HEAD to a new branch already refuses. Locus: `src/application/primitives/update-ref.ts`. Not folded: out of scope.
+  ```
+  touch .git/HEAD.lock
+  git cherry-pick side:   rc=1   "cannot lock ref 'HEAD'"      tsgit: kind=picked
+  git commit -m q:        rc=128 "cannot lock ref 'HEAD'"      tsgit: commits
   ```
 
 ## Performance off the hot path
