@@ -55,7 +55,7 @@ Each row is a commit that also conflicts in the top-level file `c`; the file is 
 | `diff.context`, `interHunkContext`, `noprefix`, `mnemonicPrefix`, `srcPrefix`, `dstPrefix`, `algorithm`, `orderFile`, `external`, `renames`, `submodule`, `ignoreSubmodules`, `wsErrorHighlight`, `colorMoved`, `relative`, `wordRegex`, `dirstat`, `statGraphWidth`; `color.ui`, `color.diff`; `core.whitespace`; `log.*`, `format.pretty` | default | same |
 | a driver's `textconv`, `cachetextconv`, `command`, `wordRegex` | default; a binary file with a `textconv` still says `Binary files` | same |
 | `diff.indentHeuristic = false` (last entry wins, valueless is true) | **changes the hunks** | ignored |
-| `diff.<driver>.algorithm`: `patience` and `histogram` pinned as different | **changes the hunks**; an unknown value is ignored, with no refusal | ignored |
+| `diff.<driver>.algorithm`: `patience` and `histogram` pinned as different | **changes the hunks**, of the file and of every later file whose driver names none; an unknown value is ignored, with no refusal | ignored |
 | `core.quotePath`, `diff.suppressBlankEmpty`, `core.bigFileThreshold`, `submodule.<n>.ignore`, `diff.<driver>.*` | shapes 5, 9, 10, 11, 7–8 | ignored |
 
 The two bold rows are new, small, and folded under D-11: tsgit has the four algorithms
@@ -212,8 +212,10 @@ recorded, lets the linear automaton refuse first, and keeps the longest match fr
 Compared with git's `compat/regex` built as an oracle, on 40,000 random patterns: 3 differences, all in
 nested optional groups inside repetitions. One engine fix is included: an empty last copy of a repeated group
 keeps the group's earlier span. It applies to the span finder only: in message search it would flip the pinned row `^(b?)*\1c$` on `bc`. Finding the longest end
-tries every path, so a pathological pattern such as `^(a|aa)+` spends the step budget (36–51 ms a line) and then
-answers the longest match seen so far, or none. git has no such limit; no built-in pattern reaches it.
+tries every path. After 4,096 steps the search records each instruction and position it tried and never tries one twice,
+so without a back-reference its time is linear in the line. The built-in `csharp` and `perl` patterns need this on a
+2,000-character line. A pattern with a back-reference, or a line too long to record, keeps the step budget and then
+answers the longest match seen so far, or none; git has no such limit.
 
 macOS git links the system regex: there `\w`, `\b`, `\s`, `\<` do not match, and an empty pattern is
 refused. Interop rows use portable patterns; GNU-only rows are unit rows taken from the oracle.
@@ -325,7 +327,10 @@ join `CLASS_FINDERS`; the two keys leave the "(diff config)" ledger row. Patch i
 **Part 16.** `cleanWorkTreePreflight` keeps the modes of the gitlinks it saw. It keeps the `.gitmodules` rows
 instead, behind one memoised read per run, made at git's first need: the pre-flight, else the first gitlink a
 patch id or a stop meets (D-12). `hidesGitlink(path)`: the row exists, and its mode is `all`, or it has none
-and the index holds `.gitmodules` unmerged. Used by `renderCommitPatch` and `computePatchId`.
+and the index holds `.gitmodules` unmerged. Used by `renderCommitPatch` and `computePatchId`. The pre-flight needs a
+mode only for a gitlink staged apart from HEAD, so a bad value of an unmoved gitlink refuses nothing; a true merge
+reads every gitlink. A bad value or a missing blob met while the patch is made leaves the stop's state with an empty
+`patch`, then throws. A fast-forwarded stop ends `message` with one more newline, and a refused hook writes `amend` there.
 
 **R-1495, the driver table.** tsgit is MIT and git's `userdiff.c` is GPL-2.0. The implementer writes the patterns from
 the rule table above, opens neither `userdiff.c` nor any earlier prototype, and checks them against git's output. Limit: the author

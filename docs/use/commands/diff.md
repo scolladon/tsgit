@@ -155,7 +155,7 @@ const noBlank = await repo.diff({ from: 'HEAD~1', ignoreBlankLines: true });
   which reconstructs via the shared `renderPatch` serializer and double-pins
   against both a live `git` and a frozen golden. (`rebase` writes
   `.git/rebase-merge/patch` with an internal variant of the serializer,
-  `renderPatchAbbreviated`; `patch-id` hashes with `renderPatch`.)
+  `renderPatchAbbreviated`; `patch-id` hashes with another, `renderPatchForId`.)
 
 ## Rendering is the caller's job
 
