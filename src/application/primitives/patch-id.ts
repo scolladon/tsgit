@@ -66,12 +66,13 @@ const oidsOf = (change: DiffChange): string => {
 const withoutWhitespace = (path: FilePath): FilePath =>
   path.replace(GIT_WHITESPACE, '') as FilePath;
 
-const binaryKeyOf = (files: ReadonlyArray<PatchFile>): string =>
-  files
+const binaryKeyOf = (files: ReadonlyArray<PatchFile>): string => {
+  const oids = files
     .filter((f) => isBinary(f.oldContent ?? EMPTY) || isBinary(f.newContent ?? EMPTY))
-    .map((f) => oidsOf(f.change))
-    // Stryker disable next-line StringLiteral: equivalent — the separator only sits between per-file oid strings, and the canonical text already fixes each file's change type (hence every oidsOf length), so any separator re-splits the concatenation identically and the equivalence relation is unchanged.
-    .join('');
+    .map((f) => oidsOf(f.change));
+  // Stryker disable next-line StringLiteral: equivalent — the separator only sits between per-file oid strings, and the canonical text already fixes each file's change type (hence every oidsOf length), so any separator re-splits the concatenation identically and the equivalence relation is unchanged.
+  return oids.join('');
+};
 
 export const computePatchId = async (ctx: Context, commitId: ObjectId): Promise<string> => {
   const cData = await readCommitData(ctx, commitId);

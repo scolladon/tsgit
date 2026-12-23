@@ -916,7 +916,6 @@ export const skipStoppedReplay = async (
   command: ReplayCommand,
   label: string,
 ): Promise<SkippedReplay> => {
-  requireWorkTree(ctx, label);
   const ourId = await resolveRef(ctx, await requireSymbolicHead(ctx, label));
   const source = await requireSkippableReplay(ctx, command, ourId);
   await assertEverySourceLoadable(ctx);
