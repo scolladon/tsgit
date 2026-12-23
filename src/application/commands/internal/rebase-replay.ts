@@ -2,6 +2,7 @@ import { sortInTopologicalOrder } from '../../../domain/commit/topological-sort.
 import type { Commit, ObjectId } from '../../../domain/objects/index.js';
 import type { Context } from '../../../ports/context.js';
 import { diffDriverReader } from '../../primitives/internal/diff-driver.js';
+import type { HidesGitlink } from '../../primitives/internal/hidden-gitlinks.js';
 import { resolveLimitOptions, walkLimited } from '../../primitives/internal/limit-list.js';
 import { mergeBasesOf } from '../../primitives/merge-base.js';
 import { computePatchId, type PatchIdShared } from '../../primitives/patch-id.js';
@@ -9,6 +10,8 @@ import { computePatchId, type PatchIdShared } from '../../primitives/patch-id.js
 export interface RebaseReplayInput {
   readonly upstream: ObjectId;
   readonly head: ObjectId;
+  /** The run's ignored submodules, whose gitlinks no patch id counts. */
+  readonly hidesGitlink: HidesGitlink;
 }
 
 /**
@@ -46,7 +49,8 @@ export const walkRebaseRange = async (
   const bases = await mergeBasesOf(ctx, [input.upstream, input.head], { all: true });
   const walked = sortInTopologicalOrder(await walkBothSides(ctx, input, bases), 'graph');
   const upstreamSide = reachableWithin(walked, input.upstream);
-  const shared: PatchIdShared = { drivers: diffDriverReader(ctx) };
+  const { hidesGitlink } = input;
+  const shared: PatchIdShared = { drivers: diffDriverReader(ctx), hidesGitlink };
   const upstreamPatches = await patchIdsOf(
     ctx,
     walked.filter((commit) => upstreamSide.has(commit.id) && !isMerge(commit)),
@@ -54,8 +58,11 @@ export const walkRebaseRange = async (
   );
   return {
     headSide: walked.filter((commit) => !upstreamSide.has(commit.id)).reverse(),
+    // git takes no patch id at all when one side of the range is empty, so it reads no submodule then.
     isUpstream: async (commit) =>
-      !isMerge(commit) && upstreamPatches.has(await computePatchId(ctx, commit.id, shared)),
+      upstreamSide.size > 0 &&
+      !isMerge(commit) &&
+      upstreamPatches.has(await computePatchId(ctx, commit.id, shared)),
     bases,
   };
 };

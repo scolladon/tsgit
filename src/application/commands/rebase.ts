@@ -18,12 +18,10 @@ import { type DiffChange, sortedRecordedPaths } from '../../domain/diff/index.js
 import { type RenderedPatch, renderPatchAbbreviated } from '../../domain/diff/patch-serializer.js';
 import { TsgitError } from '../../domain/error.js';
 import type { IndexEntry } from '../../domain/git-index/index.js';
-import { viewOfEscaped } from '../../domain/git-index/index-path-key.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
 import { amendedExtraHeaders } from '../../domain/objects/amend-headers.js';
 import type { CommitData, ExtraHeader } from '../../domain/objects/commit.js';
 import { replaySubject, subjectLine } from '../../domain/objects/commit-message.js';
-import { FILE_MODE } from '../../domain/objects/file-mode.js';
 import {
   type AuthorIdentity,
   emptyTreeOid,
@@ -80,6 +78,7 @@ import {
 } from '../primitives/internal/diff-config-gate.js';
 import { diffDriverReader } from '../primitives/internal/diff-driver.js';
 import { readDiffFlag } from '../primitives/internal/diff-flags.js';
+import { withoutHiddenGitlinks } from '../primitives/internal/hidden-gitlinks.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
 import { peelChain, tagHop } from '../primitives/internal/peel-chain.js';
 import {
@@ -149,7 +148,7 @@ import {
   resetToLabel,
 } from './internal/rebase-merges-steps.js';
 import { rebaseMergesTodo } from './internal/rebase-merges-todo.js';
-import { resolveRebaseReplay } from './internal/rebase-replay.js';
+import { type RebaseReplayInput, resolveRebaseReplay } from './internal/rebase-replay.js';
 import { resolveRebaseSides } from './internal/rebase-revisions.js';
 import {
   type CurrentFixup,
@@ -597,32 +596,16 @@ const writeStopOrRefuse = async (
 
 const SUPPRESS_BLANK_EMPTY = ['suppressBlankEmpty', 'suppress-blank-empty'] as const;
 
-/** Whether every side the change has is a gitlink. */
-const isGitlinkChange = (change: DiffChange): boolean =>
-  (!('oldMode' in change) || change.oldMode === FILE_MODE.GITLINK) &&
-  (!('newMode' in change) || change.newMode === FILE_MODE.GITLINK);
-
-const changedPath = (change: DiffChange): FilePath => {
-  if ('path' in change) return change.path;
-  return 'newPath' in change ? change.newPath : change.oldPath;
-};
-
 /** What git's patch lists: the top level only (a sub-tree would also be hydrated as a blob), less
  *  the gitlinks of the submodules it ignores, which must reach neither a config nor an attribute read. */
-const patchChanges = async (
+const patchChanges = (
   changes: ReadonlyArray<DiffChange>,
   submodules: SubmoduleIgnoreModes,
-): Promise<ReadonlyArray<DiffChange>> => {
-  const listed: DiffChange[] = [];
-  for (const change of changes) {
-    if (isDirectoryChange(change)) continue;
-    const hidden =
-      isGitlinkChange(change) &&
-      (await submodules.hidesGitlink(viewOfEscaped(changedPath(change))));
-    if (!hidden) listed.push(change);
-  }
-  return listed;
-};
+): Promise<ReadonlyArray<DiffChange>> =>
+  withoutHiddenGitlinks(
+    changes.filter((change) => !isDirectoryChange(change)),
+    submodules.hidesGitlink,
+  );
 
 /** Render the failed pick's `parent..commit` diff for `.git/rebase-merge/patch`;
  *  git's log-tree shows no diff for a root commit, so its patch is empty. */
@@ -1225,7 +1208,7 @@ const rebasingMerges = (mode: RebaseRunInput['rebaseMerges']): boolean =>
 const planTodo = async (
   ctx: Context,
   mode: RebaseRunInput['rebaseMerges'],
-  range: { readonly upstream: ObjectId; readonly head: ObjectId },
+  range: RebaseReplayInput,
 ): Promise<ReadonlyArray<PlannedLine>> => {
   if (!rebasingMerges(mode)) return buildTodoEntries(ctx, await resolveRebaseReplay(ctx, range));
   const rebaseCousins = mode === 'rebase-cousins';
@@ -1330,7 +1313,8 @@ const startReplay = async (
   await assertEverySourceLoadable(ctx);
   await firePreRebase(ctx, sides.upstreamName);
   await assertCommitCleanupValued(ctx);
-  const todo = await planTodo(ctx, mode, { upstream, head: headCommit });
+  const { hidesGitlink } = preflight.modes;
+  const todo = await planTodo(ctx, mode, { upstream, head: headCommit, hidesGitlink });
   const carried = await gitlinksToCarry(ctx, headCommit, onto, preflight.carried);
   const header = await backupHeaderOf(ctx, upstream, headCommit, onto);
   const fresh = await freshStopOf(ctx, header, todo);
@@ -2893,7 +2877,11 @@ const defaultTodoOf = async (
 ): Promise<ReadonlyArray<PlannedLine>> =>
   buildTodoEntries(
     ctx,
-    await resolveRebaseReplay(ctx, { upstream: plan.upstream, head: plan.headCommit }),
+    await resolveRebaseReplay(ctx, {
+      upstream: plan.upstream,
+      head: plan.headCommit,
+      hidesGitlink: plan.submoduleIgnores.hidesGitlink,
+    }),
   );
 
 const interactiveContextOf = (

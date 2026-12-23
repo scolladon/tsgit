@@ -43,6 +43,7 @@ const todoOf = async (ctx: Context, rebaseCousins = false) =>
     upstream: await tip(ctx, 'main'),
     head: await tip(ctx, 'topic'),
     rebaseCousins,
+    hidesGitlink: async () => false,
   });
 
 describe('rebaseMergesTodo', () => {

@@ -1643,6 +1643,25 @@ const EDIT_ONTO_MAIN: Stop = {
   }),
 };
 
+/** Side adds the gitlink `s` and drops it again, so only replayed commits hold it; its tip declares
+ *  `branch` for it where the base, and so `onto`, declares `onto`. */
+const passingLink = (branch: string, onto: string): PatchRow => ({
+  label: `a passing link ignored as ${branch} by the branch and ${onto} by onto`,
+  base: (dir) => gitmodules(dir, moduleRow('s', onto)),
+  side: (dir) => gitlink(dir, 's', OID_ONE),
+  next: (dir) => {
+    remove(dir, 's');
+    gitmodules(dir, moduleRow('s', branch));
+  },
+});
+
+const PASSING_LINKS = [
+  { row: passingLink('all', 'none'), stops: STOPS, listed: ONLY_C },
+  { row: passingLink('none', 'all'), stops: [PLAIN], listed: C_AND_LINK },
+  // Nothing upstream to compare with, so the first read is the stop's, past the checkout.
+  { row: passingLink('all', 'none'), stops: [EDIT], listed: C_AND_LINK },
+];
+
 interface RefusedValue {
   readonly label: string;
   readonly section: string;
@@ -1659,6 +1678,26 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop, ignored submodules',
   afterAll(disposeStops);
 
   for (const row of [...HIDDEN_GITLINK_ROWS, ...LISTED_GITLINK_ROWS]) describeGitlinkRow(row);
+
+  describe.each(PASSING_LINKS)('Given $row.label', ({ row, stops, listed }) => {
+    describe.each(stops)('When both tools stop on it under $name', (stop) => {
+      it(
+        `Then both patches list ${listed.join(', ')} with the same bytes`,
+        async () => {
+          // Arrange
+          const sut = stopBoth;
+
+          // Act
+          const result = await sut(row, stop);
+
+          // Assert
+          expect(listedIn(patchOf(result.theirs))).toEqual(listed);
+          expectSamePatch(result);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 
   describe.each([PLAIN, EDIT_ONTO_MAIN])(
     'Given two stops on an ignored link under $name',
@@ -1692,7 +1731,14 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop, ignored submodules',
     },
   );
 
-  describe.each(REFUSED_VALUES)('Given an $label ignore value in the repository', (value) => {
+  const LINK_HOLDERS = [
+    { held: 'the branch tip', history: bumpUnder(moduleRow('s')) },
+    { held: 'replayed commits alone', history: passingLink('none', 'none') },
+  ];
+
+  describe.each(
+    REFUSED_VALUES.flatMap((value) => LINK_HOLDERS.map((holder) => ({ ...value, ...holder }))),
+  )('Given an $label ignore value in the repository and a link in $held', (value) => {
     describe.each(PLAIN_AND_INTERACTIVE)('When both tools run $name', (stop) => {
       it(
         'Then both refuse before any write',
@@ -1709,7 +1755,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop, ignored submodules',
               return onto;
             },
           };
-          const row: PatchRow = { label: value.label, ...bumpUnder(moduleRow('s')) };
+          const row: PatchRow = { ...value.history, label: value.label };
           const sut = stopBoth;
 
           // Act

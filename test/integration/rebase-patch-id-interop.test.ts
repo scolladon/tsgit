@@ -15,6 +15,7 @@
 import {
   chmodSync,
   cpSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -196,7 +197,7 @@ const titleOf = (fate: Fate, compared: string): string =>
     ? `Then git stops and tsgit matches its ${compared}`
     : `Then git has the commit ${fate} and tsgit matches its ${compared}`;
 
-const rebaseTitleOf = ({ fate }: Row): string => {
+const rebaseTitleOf = ({ fate }: Pick<Row, 'fate'>): string => {
   const title = titleOf(fate, 'answer, index, HEAD and todo files');
   return fate === 'stopped' ? `${title} and patch file` : title;
 };
@@ -221,14 +222,27 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** A history to rebase: side's commit of interest has the subject `side f`. */
+interface History {
+  readonly label: string;
+  readonly fate: Fate;
+  readonly build: (dir: string) => void;
+  /** Set on a stopping history: the line git's patch file must hold raw. */
+  readonly patchLine?: Buffer;
+}
+
 const describeRow = (row: Row): void => {
-  describe(`Given main and side with ${row.label}`, () => {
+  describeHistory({ ...row, build: (dir) => buildRow(dir, row) });
+};
+
+const describeHistory = (history: History): void => {
+  describe(`Given main and side with ${history.label}`, () => {
     describe.each(FORMS)('When both tools run $form onto main', ({ flags, options }) => {
       it(
-        rebaseTitleOf(row),
+        rebaseTitleOf(history),
         async () => {
           // Arrange
-          const fixture = await twin((dir) => buildRow(dir, row));
+          const fixture = await twin(history.build);
           const sut = fixture.repo.rebase;
 
           // Act
@@ -239,12 +253,12 @@ const describeRow = (row: Row): void => {
           const result = await sut.run({ upstream: 'main', ...options });
 
           // Assert
-          expect(gitFate(fixture.theirs, exitCode)).toBe(row.fate);
-          expect(answerOf(result)).toEqual(ANSWERS[row.fate]);
+          expect(gitFate(fixture.theirs, exitCode)).toBe(history.fate);
+          expect(answerOf(result)).toEqual(ANSWERS[history.fate]);
           expect(stateOf(fixture.ours)).toEqual(stateOf(fixture.theirs));
-          if (row.fate === 'stopped') {
+          if (history.fate === 'stopped') {
             const theirPatch = patchOf(fixture.theirs);
-            expect(theirPatch.includes(row.patchLine ?? '')).toBe(true);
+            expect(theirPatch.includes(history.patchLine ?? '')).toBe(true);
             expectSamePatchFile(fixture);
           }
         },
@@ -254,12 +268,12 @@ const describeRow = (row: Row): void => {
 
     describe('When both tools run an interactive rebase onto main', () => {
       it(
-        row.fate === 'stopped'
-          ? `${titleOf(row.fate, 'todo backup')} and patch file`
-          : titleOf(row.fate, 'todo backup'),
+        history.fate === 'stopped'
+          ? `${titleOf(history.fate, 'todo backup')} and patch file`
+          : titleOf(history.fate, 'todo backup'),
         async () => {
           // Arrange
-          const fixture = await twin((dir) => buildRow(dir, row), addStopper);
+          const fixture = await twin(history.build, addStopper);
           const [subject = '', stopper = ''] = git(fixture.ours, 'rev-parse', 'side~1', 'side')
             .trim()
             .split('\n');
@@ -267,21 +281,20 @@ const describeRow = (row: Row): void => {
 
           // Act
           tryRunGitWithExit(['-C', fixture.theirs, 'rebase', '-i', 'main'], { env: DATED_ENV });
+          // tsgit runs the todo it is handed, so it is handed the picks git generates.
+          const picked = history.fate === 'dropped' ? [stopper] : [subject, stopper];
           await sut.run({
             upstream: 'main',
-            interactive: [
-              { action: 'pick', oid: subject },
-              { action: 'pick', oid: stopper },
-            ],
+            interactive: picked.map((oid) => ({ action: 'pick' as const, oid })),
           });
 
           // Assert
           const backupOf = (dir: string): string =>
             readFileSync(path.join(dir, '.git', 'rebase-merge', 'git-rebase-todo.backup'), 'utf8');
           const theirBackup = backupOf(fixture.theirs);
-          expect(theirBackup.includes('side f')).toBe(row.fate !== 'dropped');
+          expect(theirBackup.includes('side f')).toBe(history.fate !== 'dropped');
           expect(backupOf(fixture.ours)).toBe(theirBackup);
-          if (row.fate === 'stopped') expectSamePatchFile(fixture);
+          if (history.fate === 'stopped') expectSamePatchFile(fixture);
         },
         ROW_TIMEOUT,
       );
@@ -291,6 +304,68 @@ const describeRow = (row: Row): void => {
 
 describe.skipIf(!GIT_AVAILABLE)('rebase patch id interop', () => {
   for (const row of ROWS) describeRow(row);
+});
+
+const LINK_BASE = '1'.repeat(40);
+const LINK_MAIN = '2'.repeat(40);
+const LINK_SIDE = '3'.repeat(40);
+
+/** Stages a gitlink at `name`; the empty directory keeps the work tree clean. */
+const stageLink = (dir: string, name: string, oid: string): void => {
+  mkdirSync(path.join(dir, name), { recursive: true });
+  git(dir, 'update-index', '--add', '--cacheinfo', `160000,${oid},${name}`);
+};
+
+const ignoredRow = (name: string): string =>
+  `[submodule "n${name}"]\n\tpath = ${name}\n\turl = ./x\n\tignore = all\n`;
+
+/** The base holds the ignored gitlinks `s` and `t`; side bumps `s` and main does `main`. */
+const buildLinks = (dir: string, main: (dir: string) => void): void => {
+  stageLink(dir, 's', LINK_BASE);
+  stageLink(dir, 't', LINK_BASE);
+  commitBytes(dir, '.gitmodules', text(`${ignoredRow('s')}${ignoredRow('t')}`), 'links');
+  git(dir, 'branch', 'side');
+  main(dir);
+  git(dir, 'checkout', '-q', 'side');
+  stageLink(dir, 's', LINK_SIDE);
+  git(dir, 'commit', '-q', '-m', 'side f');
+};
+
+const bumpOnMain =
+  (name: string) =>
+  (dir: string): void => {
+    stageLink(dir, name, LINK_MAIN);
+    git(dir, 'commit', '-q', '-m', 'main link');
+  };
+
+const IGNORED_LINK_HISTORIES: ReadonlyArray<History> = [
+  {
+    label: 'bumps of one ignored submodule to different commits',
+    fate: 'dropped',
+    build: (dir) => buildLinks(dir, bumpOnMain('s')),
+  },
+  {
+    label: 'bumps of two different ignored submodules',
+    fate: 'dropped',
+    build: (dir) => buildLinks(dir, bumpOnMain('t')),
+  },
+  {
+    label: 'a bump of an ignored submodule against an empty commit',
+    fate: 'dropped',
+    build: (dir) =>
+      buildLinks(dir, (main) => {
+        git(main, 'commit', '-q', '--allow-empty', '-m', 'main empty');
+      }),
+  },
+  {
+    label: 'a bump of an ignored submodule against a file edit',
+    fate: 'replayed',
+    build: (dir) => buildLinks(dir, (main) => commitBytes(main, 'f', text('y\n'), 'main f')),
+  },
+];
+
+describe.skipIf(!GIT_AVAILABLE)('rebase patch id ignored submodule interop', () => {
+  for (const history of IGNORED_LINK_HISTORIES) describeHistory(history);
 });
 
 /** One file of a commit built by `fast-import`, which takes a name no work tree could hold. */

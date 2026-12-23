@@ -29,6 +29,8 @@ type Spec = ReadonlyArray<
   readonly [name: string, offset: number, parents: ReadonlyArray<string>, file?: string]
 >;
 
+const hidesNone = async (): Promise<boolean> => false;
+
 interface History {
   readonly ctx: Context;
   readonly id: (name: string) => ObjectId;
@@ -150,10 +152,47 @@ describe('resolveRebaseReplay', () => {
         const result = await sut(history.ctx, {
           upstream: history.id(upstream),
           head: history.id(head),
+          hidesGitlink: hidesNone,
         });
 
         // Assert
         expect(history.names(result)).toEqual(replayed);
+      });
+    });
+  });
+});
+
+/** A branch of one commit bumping a gitlink, on a tip that is its own upstream. */
+const buildLinkBump = async (ctx: Context) => {
+  const at = async (link: string, parents: ReadonlyArray<ObjectId>): Promise<ObjectId> =>
+    createCommit(ctx, {
+      tree: await writeTree(ctx, [treeEntry(FILE_MODE.GITLINK, 'sub', link as ObjectId)]),
+      parents: [...parents],
+      author: AUTHOR,
+      committer: AUTHOR,
+      message: 'c',
+    });
+  const base = await at('a'.repeat(40), []);
+  return { base, bump: await at('b'.repeat(40), [base]) };
+};
+
+describe('resolveRebaseReplay over a one-sided range', () => {
+  describe('Given an upstream the branch already holds', () => {
+    describe('When the rebase resolves the commits to replay', () => {
+      it('Then no submodule is asked about, as git takes no patch id then', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { base, bump } = await buildLinkBump(ctx);
+        const hidesGitlink = async (): Promise<boolean> => {
+          throw new Error('asked');
+        };
+        const sut = resolveRebaseReplay;
+
+        // Act
+        const result = await sut(ctx, { upstream: base, head: bump, hidesGitlink });
+
+        // Assert
+        expect(result).toEqual([bump]);
       });
     });
   });
@@ -177,6 +216,7 @@ describe('walkRebaseRange', () => {
         const result = await sut(history.ctx, {
           upstream: history.id('up'),
           head: history.id('head'),
+          hidesGitlink: hidesNone,
         });
 
         // Assert

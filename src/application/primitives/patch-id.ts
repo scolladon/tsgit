@@ -29,6 +29,7 @@ import type { FilePath, ObjectId } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
 import { diffTreesEscaped } from './diff-trees.js';
 import { type DiffDriverReader, diffDriverReader } from './internal/diff-driver.js';
+import { type HidesGitlink, withoutHiddenGitlinks } from './internal/hidden-gitlinks.js';
 import { readCommitData } from './internal/read-commit-data.js';
 import { materialisePatchFiles } from './materialise-patch-files.js';
 
@@ -82,12 +83,19 @@ const binaryKeyOf = (files: ReadonlyArray<DrivenPatchFile>): string => {
 /** What a walk computing many patch ids shares between them. */
 export interface PatchIdShared {
   readonly drivers: DiffDriverReader;
+  /** The gitlinks of ignored submodules are no part of a change. */
+  readonly hidesGitlink: HidesGitlink;
 }
+
+const hidesNone: HidesGitlink = async () => false;
 
 export const computePatchId = async (
   ctx: Context,
   commitId: ObjectId,
-  { drivers }: PatchIdShared = { drivers: diffDriverReader(ctx) },
+  { drivers, hidesGitlink }: PatchIdShared = {
+    drivers: diffDriverReader(ctx),
+    hidesGitlink: hidesNone,
+  },
 ): Promise<string> => {
   const cData = await readCommitData(ctx, commitId);
   const parentId = cData.parents[0];
@@ -96,8 +104,9 @@ export const computePatchId = async (
   // git's patch-id is a recursive diff: a commit touching a nested file must
   // surface per-file hunks, not a tree-oid change that patch hydration rejects.
   const { changes } = await diffTreesEscaped(ctx, parentTree, cData.tree);
+  const listed = await withoutHiddenGitlinks(changes, hidesGitlink);
   // Attributes match the path as recorded, so whitespace is stripped only once they are read.
-  const driven = await drivers.drive(await materialisePatchFiles(ctx, changes));
+  const driven = await drivers.drive(await materialisePatchFiles(ctx, listed));
   // git takes an id by no driver's algorithm, and drops the hunk headers a heading would sit on.
   const files = driven.map(({ heading, addedHeading, algorithm, ...file }) => ({
     ...file,

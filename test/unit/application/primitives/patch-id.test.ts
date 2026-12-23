@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
+import { diffDriverReader } from '../../../../src/application/primitives/internal/diff-driver.js';
 import { readCommitData } from '../../../../src/application/primitives/internal/read-commit-data.js';
 import { computePatchId } from '../../../../src/application/primitives/patch-id.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
@@ -1119,6 +1120,109 @@ describe('computePatchId line matching', () => {
 
         // Assert
         expect(result).toBe(plainId);
+      });
+    });
+  });
+});
+
+const LINK_ONE = 'a'.repeat(40) as ObjectId;
+const LINK_TWO = 'b'.repeat(40) as ObjectId;
+const LINK_THREE = 'c'.repeat(40) as ObjectId;
+
+/** The patch ids of two bumps of the gitlink `sub`, from one base, with the gitlinks at `hidden` ignored. */
+const idsOfBumps = async (hidden: string): Promise<readonly [string, string]> => {
+  const ctx = await buildSeededContext();
+  const shared = {
+    drivers: diffDriverReader(ctx),
+    hidesGitlink: async (path: string) => path === hidden,
+  };
+  const base = await commitGitlink(ctx, LINK_ONE, []);
+  const one = await commitGitlink(ctx, LINK_TWO, [base]);
+  const other = await commitGitlink(ctx, LINK_THREE, [base]);
+  return [await computePatchId(ctx, one, shared), await computePatchId(ctx, other, shared)];
+};
+
+describe('computePatchId ignored submodules', () => {
+  describe('Given two commits bumping a hidden gitlink to different ids', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then they are equal, as the link is no part of either change', async () => {
+        // Arrange
+        const sut = idsOfBumps;
+
+        // Act
+        const [result, other] = await sut('sub');
+
+        // Assert
+        expect(result).toBe(other);
+      });
+    });
+  });
+
+  describe('Given two commits bumping a gitlink that is not hidden to different ids', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then they differ', async () => {
+        // Arrange
+        const sut = idsOfBumps;
+
+        // Act
+        const [result, other] = await sut('elsewhere');
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'edits a file', from: FILE_MODE.REGULAR },
+    { label: 'turns a gitlink into a file', from: FILE_MODE.GITLINK },
+  ])('Given a commit that $label at a path whose gitlink would be hidden', ({ from }) => {
+    describe('When its patch-id is compared with that of an empty commit', () => {
+      it('Then they differ, as only a change between gitlinks is left out', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const shared = { drivers: diffDriverReader(ctx), hidesGitlink: async () => true };
+        const entry =
+          from === FILE_MODE.GITLINK
+            ? treeEntry(FILE_MODE.GITLINK, 'f', LINK_ONE)
+            : treeEntry(FILE_MODE.REGULAR, 'f', await writeText(ctx, 'x\n'));
+        const base = await commitTree(ctx, [entry], []);
+        const edit = await commitEntry(ctx, { content: 'y\n' }, [base]);
+        const empty = await commitTree(ctx, [entry], [base]);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, edit, shared);
+
+        // Assert
+        expect(result).not.toBe(await sut(ctx, empty, shared));
+      });
+    });
+  });
+});
+
+describe('computePatchId added and removed submodules', () => {
+  const link = treeEntry(FILE_MODE.GITLINK, 'sub', LINK_ONE);
+
+  describe.each([
+    { label: 'adds', before: [], after: [link] },
+    { label: 'removes', before: [link], after: [] },
+  ])('Given a commit that $label a hidden gitlink', ({ before, after }) => {
+    describe('When its patch-id is compared with that of an empty commit', () => {
+      it('Then they are equal', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const shared = { drivers: diffDriverReader(ctx), hidesGitlink: async () => true };
+        const base = await commitTree(ctx, before, []);
+        const edit = await commitTree(ctx, after, [base]);
+        const empty = await commitTree(ctx, before, [base]);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, edit, shared);
+
+        // Assert
+        expect(result).toBe(await sut(ctx, empty, shared));
       });
     });
   });
