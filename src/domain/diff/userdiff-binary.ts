@@ -15,6 +15,7 @@ const BUILTIN_DRIVERS: ReadonlySet<string> = new Set([
   'fountain',
   'golang',
   'html',
+  'ini',
   'java',
   'kotlin',
   'markdown',

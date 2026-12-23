@@ -43,8 +43,11 @@ import {
 const ROW_TIMEOUT = 60_000;
 
 /** `lines` stand above the hunk; only the last line of `d` changes. */
-const bodyOf = (lines: ReadonlyArray<string>, last: string): Buffer =>
-  text(`${[...lines, '1', '2', '3', '4', '5', last].join('\n')}\n`);
+const bodyOf = (
+  lines: ReadonlyArray<string>,
+  last: string,
+  filler: ReadonlyArray<string> = ['1', '2', '3', '4', '5'],
+): Buffer => text(`${[...lines, ...filler, last].join('\n')}\n`);
 
 interface HeadingRow {
   readonly label: string;
@@ -54,6 +57,8 @@ interface HeadingRow {
   readonly lines: ReadonlyArray<string>;
   /** What follows the second `@@` of git's hunk header of `d`. */
   readonly heading: string;
+  /** The five lines between `lines` and the changed one; digits unless a driver reads them. */
+  readonly filler?: ReadonlyArray<string>;
 }
 
 const PLAIN_LINES = ['Alpha', 'Delta', 'Zulu'];
@@ -153,13 +158,60 @@ const ROWS: ReadonlyArray<HeadingRow> = [
   },
 ];
 
+/** No built-in pattern takes `;`. */
+const INERT_FILLER = [';', ';', ';', ';', ';'];
+
+/** `sample` is the driver's own line; the default rule would take `ignored`, which stands below it. */
+const builtin = (
+  driver: string,
+  sample: string,
+  ignored: string,
+  heading: string = sample,
+): HeadingRow => ({
+  label: `the built-in ${driver} driver`,
+  attributes: `d diff=${driver}`,
+  config: [],
+  lines: [sample, ignored],
+  filler: INERT_FILLER,
+  heading: ` ${heading}`,
+});
+
+const PYTHON_LINES = ['async def f(a):', 'return a'] as const;
+
+const BUILTIN_ROWS: ReadonlyArray<HeadingRow> = [
+  builtin('bash', 'foo() {', 'zzz=1'),
+  builtin('bibtex', '@article{key,', 'title = x', '@article{key'),
+  builtin('css', '.nav {', 'color: red;'),
+  builtin('dts', '&uart0 {', 'status = "okay";'),
+  builtin('elixir', 'def f(x) do', 'defstruct [:a]'),
+  builtin('html', '<h2 id="a">T</h2>', 'text'),
+  builtin('ini', '[core]', 'name = x'),
+  builtin('markdown', '## Title', 'body'),
+  builtin('python', ...PYTHON_LINES),
+  builtin('ruby', 'def f(a)', 'end'),
+  {
+    ...builtin('python', ...PYTHON_LINES),
+    label: 'a configured pattern over the built-in one',
+    config: [['diff.python.xfuncname', '^(return.*)$']],
+    heading: ' return a',
+  },
+  {
+    ...builtin('python', ...PYTHON_LINES),
+    label: 'a built-in driver configured for binary only, under diff.default.xfuncname',
+    config: [
+      ['diff.python.binary', 'false'],
+      ['diff.default.xfuncname', '^(return.*)$'],
+    ],
+  },
+];
+
 const patchRowOf = (row: HeadingRow): PatchRow => ({
   label: row.label,
   base: (dir) => {
-    write(dir, 'd', bodyOf(row.lines, 'x'));
+    write(dir, 'd', bodyOf(row.lines, 'x', row.filler));
     write(dir, '.gitattributes', `${row.attributes}\n`);
   },
-  side: (dir) => write(dir, 'd', bodyOf(row.lines, 'y')),
+  side: (dir) => write(dir, 'd', bodyOf(row.lines, 'y', row.filler)),
   config: row.config,
 });
 
@@ -203,7 +255,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file headings by a configured diff
   afterEach(() => vi.useRealTimers());
   afterAll(disposeStops);
 
-  describe.each(ROWS)('Given $label', (row) => {
+  describe.each([...ROWS, ...BUILTIN_ROWS])('Given $label', (row) => {
     describe('When both tools stop on the commit', () => {
       it(
         "Then the patch holds git's heading",

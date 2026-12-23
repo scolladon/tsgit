@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { diffDriverReader } from '../../../../../src/application/primitives/internal/diff-driver.js';
+import { BUILTIN_HEADINGS } from '../../../../../src/domain/diff/builtin-headings.js';
 import type { PatchFile } from '../../../../../src/domain/diff/patch-serializer.js';
 import { MAX_SCORE } from '../../../../../src/domain/diff/similarity.js';
 import type { FileMode, FilePath, ObjectId } from '../../../../../src/domain/objects/index.js';
@@ -279,7 +280,13 @@ const HEADING_ROWS: ReadonlyArray<HeadingRow> = [
   { label: 'a bare diff', attributes: 'f diff\n', patterns: undefined },
   { label: '-diff', attributes: 'f -diff\n', patterns: undefined },
   { label: 'a driver with no pattern', attributes: 'f diff=none\n', patterns: undefined },
-  { label: 'a builtin driver with no config', attributes: 'f diff=python\n', patterns: undefined },
+  { label: 'an inherited property name', attributes: 'f diff=constructor\n', patterns: 'default' },
+];
+
+const BUILTIN_ROWS: ReadonlyArray<{ readonly label: string; readonly config: string }> = [
+  { label: 'no config', config: '' },
+  { label: 'diff.default.xfuncname set', config: driverHeading('default') },
+  { label: 'a section that sets only binary', config: '[diff "python"]\n\tbinary = false\n' },
 ];
 
 const renamed: PatchFile = {
@@ -325,6 +332,38 @@ describe('diffDriverReader hunk headings', () => {
         // Assert
         const expected = row.patterns === undefined ? undefined : patternsOf(row.patterns);
         expect(result?.heading).toStrictEqual(expected);
+      });
+    });
+  });
+
+  describe.each(BUILTIN_ROWS)('Given a built-in driver with $label', (row) => {
+    describe('When a modify is driven', () => {
+      it('Then the file takes the built-in patterns', async () => {
+        // Arrange
+        const ctx = await contextWith('f diff=python\n', row.config);
+        const sut = diffDriverReader(ctx);
+
+        // Act
+        const [result] = await sut.drive([modified(1)]);
+
+        // Assert
+        expect(result?.heading).toStrictEqual(BUILTIN_HEADINGS.get('python'));
+      });
+    });
+  });
+
+  describe('Given a built-in driver with a configured pattern', () => {
+    describe('When a modify is driven', () => {
+      it('Then the configured patterns replace the built-in ones', async () => {
+        // Arrange
+        const ctx = await contextWith('f diff=python\n', driverHeading('python'));
+        const sut = diffDriverReader(ctx);
+
+        // Act
+        const [result] = await sut.drive([modified(1)]);
+
+        // Assert
+        expect(result?.heading).toStrictEqual(patternsOf('python'));
       });
     });
   });

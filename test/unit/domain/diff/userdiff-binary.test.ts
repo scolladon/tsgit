@@ -21,6 +21,7 @@ const BUILTIN_NAMES = [
   'fountain',
   'golang',
   'html',
+  'ini',
   'java',
   'kotlin',
   'markdown',

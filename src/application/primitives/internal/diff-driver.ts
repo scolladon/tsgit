@@ -1,5 +1,6 @@
 import { type AttributeValue, resolveAttribute } from '../../../domain/attributes/index.js';
 import type { BinaryOverride } from '../../../domain/diff/binary-decision.js';
+import { BUILTIN_HEADINGS } from '../../../domain/diff/builtin-headings.js';
 import { primaryPath } from '../../../domain/diff/change-path.js';
 import type { DiffChange } from '../../../domain/diff/diff-change.js';
 import type { HeadingRule } from '../../../domain/diff/hunk-heading.js';
@@ -48,7 +49,8 @@ const headingOf = (
   drivers: ParsedConfig['diff'],
 ): HeadingRule | undefined => {
   const name = userdiffDriverName(value, drivers);
-  return name === undefined ? undefined : drivers?.get(name)?.heading;
+  if (name === undefined) return undefined;
+  return drivers?.get(name)?.heading ?? BUILTIN_HEADINGS.get(name);
 };
 
 const readSide = async (
