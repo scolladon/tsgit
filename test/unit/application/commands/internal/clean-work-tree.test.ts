@@ -1363,7 +1363,7 @@ describe('the ignore modes a run keeps', () => {
         const ctx = createMemoryContext();
         await init(ctx);
         const headTree = await gitlinkTree(ctx, A_COMMIT);
-        await writeFramedIndex(ctx, [gitlinkEntry(A_COMMIT)]);
+        await writeFramedIndex(ctx, [gitlinkEntry(C_COMMIT)]);
         const rows = (ignore: string): string => moduleRow('sub') + moduleRow('late', ignore);
         await ctx.fs.writeUtf8(work(ctx, '.gitmodules'), rows('all'));
         const sut = (await cleanWorkTreePreflight(ctx, headTree)).modes;
@@ -1374,6 +1374,27 @@ describe('the ignore modes a run keeps', () => {
 
         // Assert
         expect(result).toBe('all');
+      });
+    });
+  });
+
+  describe('Given a gitlink the index holds as HEAD does and .gitmodules changed since', () => {
+    describe('When that gitlink is asked for its mode after the pre-flight', () => {
+      it('Then the changed value answers: the pre-flight had no need of it', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        const headTree = await gitlinkTree(ctx, A_COMMIT);
+        await writeFramedIndex(ctx, [gitlinkEntry(A_COMMIT)]);
+        await ctx.fs.writeUtf8(work(ctx, '.gitmodules'), moduleRow('sub', 'all'));
+        const sut = (await cleanWorkTreePreflight(ctx, headTree)).modes;
+        await ctx.fs.writeUtf8(work(ctx, '.gitmodules'), moduleRow('sub', 'none'));
+
+        // Act
+        const result = await sut.ignoreOf('sub' as FilePath);
+
+        // Assert
+        expect(result).toBe('none');
       });
     });
   });
@@ -1398,6 +1419,88 @@ const hiding = async (setup: {
   if (setup.index !== undefined) await writeFramedIndex(ctx, setup.index);
   return ctx;
 };
+
+const BAD_IGNORE = {
+  code: 'CONFIG_INVALID_ENUM_VALUE',
+  key: 'submodule.n-sub.ignore',
+  value: 'bogus',
+};
+
+const INDEX_CHECKS = [
+  { check: 'the pre-flight', run: cleanWorkTreePreflight },
+  { check: 'the sequencer check', run: assertCleanIndex },
+  { check: 'the staged paths', run: stagedChangePaths },
+  { check: 'the staged gitlinks', run: stagedGitlinkChanges },
+];
+
+const dataOrNone = async (run: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    await run();
+    return undefined;
+  } catch (error) {
+    return (error as TsgitError).data;
+  }
+};
+
+describe('a repository ignore value git cannot read', () => {
+  const badValueOver = async (index: ReadonlyArray<IndexEntry>) => {
+    const ctx = await hiding({
+      gitmodules: moduleRow('sub'),
+      config: '[submodule "n-sub"]\n\tignore = bogus\n',
+      index,
+    });
+    return { ctx, headTree: await gitlinkTree(ctx, A_COMMIT) };
+  };
+
+  describe('Given a gitlink the index holds as HEAD does', () => {
+    describe.each(INDEX_CHECKS)('When $check runs', ({ run }) => {
+      it('Then the value is not read', async () => {
+        // Arrange
+        const { ctx, headTree } = await badValueOver([gitlinkEntry(A_COMMIT)]);
+        const sut = run;
+
+        // Act
+        const result = await dataOrNone(() => sut(ctx, headTree));
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+
+    describe('When a merge asks for the index differences', () => {
+      it('Then the value refuses, as git reads every gitlink there', async () => {
+        // Arrange
+        const { ctx, headTree } = await badValueOver([gitlinkEntry(A_COMMIT)]);
+        const sut = indexDifferences;
+
+        // Act
+        const result = await dataOrNone(() => sut(ctx, headTree));
+
+        // Assert
+        expect(result).toMatchObject(BAD_IGNORE);
+      });
+    });
+  });
+
+  describe.each([
+    { change: 'moved', index: [gitlinkEntry(C_COMMIT)] },
+    { change: 'unstaged from the index', index: [] },
+  ])('Given a gitlink $change', ({ index }) => {
+    describe.each(INDEX_CHECKS)('When $check runs', ({ run }) => {
+      it('Then the value refuses', async () => {
+        // Arrange
+        const { ctx, headTree } = await badValueOver(index);
+        const sut = run;
+
+        // Act
+        const result = await dataOrNone(() => sut(ctx, headTree));
+
+        // Assert
+        expect(result).toMatchObject(BAD_IGNORE);
+      });
+    });
+  });
+});
 
 const ownIgnore = (value: string): string => `[submodule "n-sub"]\n\tignore = ${value}\n`;
 

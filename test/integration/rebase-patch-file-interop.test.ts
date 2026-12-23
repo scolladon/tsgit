@@ -381,7 +381,7 @@ const detectionRows = (value: (typeof RENAMES_SETTINGS)[number]): ReadonlyArray<
   ];
 };
 
-/** One change each config key below would print differently in `git diff`. */
+/** One change, with a config key `git diff` reads or colors by and the patch file does not. */
 const configured = (key: string, value: string): ShownRow => ({
   label: `${key} set to ${value}`,
   base: (dir) => {
@@ -409,7 +409,6 @@ const CONFIG_ROWS: ReadonlyArray<ShownRow> = (
     ['diff.mnemonicPrefix', 'true'],
     ['diff.srcPrefix', 'from/'],
     ['diff.dstPrefix', 'to/'],
-    ['diff.algorithm', 'patience'],
     ['diff.orderFile', '.git/order'],
     ['diff.external', 'false'],
     ['diff.renames', 'copies'],
@@ -419,14 +418,9 @@ const CONFIG_ROWS: ReadonlyArray<ShownRow> = (
     ['diff.colorMoved', 'zebra'],
     ['diff.relative', 'true'],
     ['diff.wordRegex', '.'],
-    ['diff.dirstat', 'lines'],
-    ['diff.statGraphWidth', '10'],
     ['color.ui', 'always'],
     ['color.diff', 'always'],
     ['core.whitespace', 'tab-in-indent'],
-    ['log.abbrevCommit', 'true'],
-    ['log.diffMerges', 'on'],
-    ['format.pretty', 'oneline'],
   ] as const
 ).map(([key, value]) => configured(key, value));
 
@@ -597,7 +591,43 @@ const NAMED = 't diff=d\n';
 const DEFAULT_PATIENCE = ['diff.default.algorithm', 'patience'] as const;
 const driverAlgorithm = (value: string) => ['diff.d.algorithm', value] as const;
 
+/** `a` comes before `t`, which names no driver of its own. */
+const carriedRow = (label: string, base: string | Buffer, side: string | Buffer): ShownRow => {
+  const row = algorithmRow(
+    label,
+    'a diff=d\nb diff=u\n',
+    PATIENCE_BODY,
+    driverAlgorithm('patience'),
+  );
+  const put = (dir: string, content: string | Buffer): void => {
+    if (content.length > 0) write(dir, 'a', content);
+    else remove(dir, 'a');
+  };
+  return {
+    ...row,
+    config: [...(row.config ?? []), ['diff.u.algorithm', 'nosuch']],
+    base: (dir) => {
+      row.base?.(dir);
+      write(dir, 'b', '1\n');
+      put(dir, base);
+    },
+    side: (dir) => {
+      row.side(dir);
+      write(dir, 'b', '2\n');
+      put(dir, side);
+    },
+  };
+};
+
+const CARRIED_ROWS: ReadonlyArray<ShownRow> = [
+  carriedRow('an edit driven with patience before a file of no driver', '1\n', '2\n'),
+  carriedRow('an add driven with patience before a file of no driver', '', '2\n'),
+  carriedRow('a delete driven with patience before a file of no driver', '1\n', ''),
+  carriedRow('a binary edit driven with patience before a file of no driver', binary(1), binary(2)),
+];
+
 const ALGORITHM_ROWS: ReadonlyArray<ShownRow> = [
+  algorithmRow('diff.algorithm', '', MYERS_BODY, ['diff.algorithm', 'patience']),
   algorithmRow('a driver of patience', NAMED, PATIENCE_BODY, driverAlgorithm('patience')),
   algorithmRow('a driver of histogram', NAMED, HISTOGRAM_BODY, driverAlgorithm('Histogram')),
   algorithmRow('a driver of an unknown algorithm', NAMED, MYERS_BODY, driverAlgorithm('nosuch')),
@@ -1276,6 +1306,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop', () => {
   for (const row of THRESHOLD_ROWS) describeShownRow(row);
   for (const row of SUPPRESS_BLANK_ROWS) describeShownRow(row);
   for (const row of ALGORITHM_ROWS) describeShownRow(row);
+  for (const row of CARRIED_ROWS) describeShownRow(row);
   for (const row of HEURISTIC_ROWS) describeShownRow(row);
 
   describe.each(MALFORMED_THRESHOLDS)(
@@ -1673,7 +1704,16 @@ const passingLink = (branch: string, onto: string): PatchRow => ({
   },
 });
 
+/** A link the branch tip holds as HEAD does: git's pre-flight has no need of its mode. */
+const tipLink = (first: string, tip: string): PatchRow => ({
+  label: `a link the tip holds, ignored as ${first} by the base and ${tip} by the tip`,
+  ...bumpUnder(moduleRow('s', first)),
+  next: (dir) => gitmodules(dir, moduleRow('s', tip)),
+});
+
 const PASSING_LINKS = [
+  { row: tipLink('none', 'all'), stops: [EDIT], listed: C_AND_LINK },
+  { row: tipLink('all', 'none'), stops: [EDIT], listed: ONLY_C },
   { row: passingLink('all', 'none'), stops: STOPS, listed: ONLY_C },
   { row: passingLink('none', 'all'), stops: [PLAIN], listed: C_AND_LINK },
   // Nothing upstream to compare with, so the first read is the stop's, past the checkout.
@@ -1748,6 +1788,40 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop, ignored submodules',
       });
     },
   );
+
+  describe.each(REFUSED_VALUES)('Given an $label ignore value of a link nothing moves', (value) => {
+    describe.each([...STOPS, EDIT])('When both tools run $name', (stop) => {
+      it(
+        'Then both stop as without the value',
+        async () => {
+          // Arrange
+          const row: PatchRow = {
+            label: value.label,
+            base: (dir) => {
+              gitlink(dir, 's', OID_ONE);
+              gitmodules(dir, moduleRow('s'));
+            },
+            main: (dir) =>
+              appendFileSync(
+                path.join(dir, '.git', 'config'),
+                `[submodule "ns"]\n${value.section}`,
+              ),
+            side: () => {},
+          };
+          const sut = stopBoth;
+
+          // Act
+          const result = await sut(row, stop);
+
+          // Assert
+          expect(result.outcome).toBe(stop === EDIT ? 'stopped' : 'conflict');
+          expect(result.exitCode).toBe(stop === EDIT ? 0 : 1);
+          expectSamePatch(result);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 
   const LINK_HOLDERS = [
     { held: 'the branch tip', history: bumpUnder(moduleRow('s')) },

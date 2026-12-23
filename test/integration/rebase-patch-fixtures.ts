@@ -7,6 +7,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -20,7 +21,7 @@ import type { ObjectId } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import { runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
-import { gitRebaseTodo, installHookLog, setHookFlag } from './rebase-hook-log.js';
+import { gitRebaseStep, gitRebaseTodo, installHookLog, setHookFlag } from './rebase-hook-log.js';
 
 const EPOCH = 1_700_000_000;
 
@@ -97,7 +98,7 @@ const buildRow = (dir: string, row: PatchRow): void => {
 };
 
 interface Line {
-  readonly action: 'pick' | 'edit' | 'squash' | 'fixup';
+  readonly action: 'pick' | 'edit' | 'reword' | 'squash' | 'fixup';
   readonly rev: string;
 }
 
@@ -264,7 +265,10 @@ export const outcomeOf = async (
 
 const runOurs = async (dir: string, stop: Stop, onto: Onto): Promise<string> => {
   const { upstream, todo } = onto;
-  const interactive = todo?.map(({ action, rev }) => ({ action, oid: revParse(dir, rev) }));
+  const interactive = todo?.map(({ action, rev }) => ({
+    ...(action === 'reword' ? { action, message: 'reworded' } : { action }),
+    oid: revParse(dir, rev),
+  }));
   const repo = await openRepository({ cwd: dir });
   try {
     return await outcomeOf(() =>
@@ -311,3 +315,89 @@ export const expectSamePatch = (run: StopRun): void => {
     `git:\n${theirs.toString('latin1')}\ntsgit:\n${ours.toString('latin1')}`,
   ).toBe(0);
 };
+
+/** git's exit code when it dies. */
+export const GIT_FATAL = 128;
+
+/** What is left aside: the object store, what a stop never writes, and the editor template git
+ *  writes into `COMMIT_EDITMSG`, which the suite's hook log copies. */
+const NOT_STATE = new Set([
+  'objects',
+  'hooks',
+  'info',
+  'config',
+  'description',
+  'index',
+  'COMMIT_EDITMSG',
+  'hook.log',
+]);
+
+/** git copies a hand-written todo line as typed, without the subject tsgit's own lines carry. */
+const withoutSubjects = (todo: string): string => todo.replace(/^(\w+ [0-9a-f]+) # .*$/gm, '$1');
+
+const filesUnder = (dir: string, prefix: string): ReadonlyArray<string> =>
+  readdirSync(path.join(dir, prefix), { withFileTypes: true }).flatMap((entry) => {
+    const name = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
+    if (NOT_STATE.has(name)) return [];
+    return entry.isDirectory() ? filesUnder(dir, name) : [name];
+  });
+
+const stateOf = (dir: string): Readonly<Record<string, string>> => {
+  const gitDir = path.join(dir, '.git');
+  const files = filesUnder(gitDir, '').map((name) => {
+    const content = readFileSync(path.join(gitDir, name), 'latin1');
+    return [name, name === 'rebase-merge/done' ? withoutSubjects(content) : content] as const;
+  });
+  return { ...Object.fromEntries(files), 'index stages': git(dir, 'ls-files', '--stage') };
+};
+
+export const expectSameState = (run: Pick<StopRun, 'theirs' | 'ours'>): void => {
+  expect(stateOf(run.ours)).toEqual(stateOf(run.theirs));
+};
+
+/** Onto a commit beside the base, so the picked `edit` applies cleanly and is not a fast-forward. */
+export const EDIT_REPLAYED: Stop = {
+  name: 'an interactive edit of a replayed commit',
+  arrange: (dir) => {
+    git(dir, 'checkout', '-q', '-b', 'beside', 'main~1');
+    write(dir, 'beside', 'beside\n');
+    commitAll(dir, 'beside');
+    git(dir, 'checkout', '-q', 'side');
+    return { upstream: 'beside', todo: [{ action: 'edit', rev: 'side' }] };
+  },
+};
+
+/** Both lines `edit`, onto the base: each fast-forwards, and the first leaves its `message`. */
+export const EDIT_TWICE: Stop = {
+  name: 'two fast-forwarded edits',
+  arrange: () => ({
+    upstream: 'main~1',
+    todo: [
+      { action: 'edit', rev: 'side~1' },
+      { action: 'edit', rev: 'side' },
+    ],
+  }),
+};
+
+export const resolveConflict = (dir: string): void => {
+  write(dir, 'c', 'resolved\n');
+  git(dir, 'add', 'c');
+};
+
+export type ResumeStep = 'continue' | 'skip';
+
+const resumeOurs = async (dir: string, step: ResumeStep): Promise<string> => {
+  const repo = await openRepository({ cwd: dir });
+  try {
+    return await outcomeOf(() => repo.rebase[step]() as ReturnType<Repository['rebase']['run']>);
+  } finally {
+    await repo.dispose();
+  }
+};
+
+export const resumeBoth = async (run: StopRun, step: ResumeStep) => ({
+  exitCode: gitRebaseStep(run.theirs, `--${step}`).exitCode,
+  outcome: await resumeOurs(run.ours, step),
+});
+
+export const headOf = (dir: string): string => git(dir, 'rev-parse', 'HEAD').trim();

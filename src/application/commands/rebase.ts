@@ -578,8 +578,9 @@ const writePickLeftovers = async (
 /** A stop as git writes it when nothing is wrong with its patch. */
 type WholeStop = RebaseStop & { readonly message: string };
 
-/** git dies over a heading pattern while it makes the patch: an `amend` is never written then, nor
- *  the `message` of a fast-forwarded commit, which no pick wrote before. */
+/** git dies over a heading pattern, an ignore value or a missing blob while it makes the patch: an
+ *  `amend` is never written then, nor the `message` of a fast-forwarded commit, which no pick wrote
+ *  before. */
 const writeStopOrRefuse = async (
   ctx: Context,
   stop: WholeStop,
@@ -587,9 +588,12 @@ const writeStopOrRefuse = async (
   leftovers: PickLeftovers,
 ): Promise<void> => {
   await writePickLeftovers(ctx, leftovers);
-  if (refusal === undefined) return writeRebaseStop(ctx, stop);
   const { amend, message, ...reached } = stop;
   const fastForwarded = amend === stop.stoppedSha;
+  if (refusal === undefined) {
+    // No pick wrote this message: git takes it from the commit and ends it with a newline of its own.
+    return writeRebaseStop(ctx, fastForwarded ? { ...stop, message: `${message}\n` } : stop);
+  }
   await writeRebaseStop(ctx, fastForwarded ? reached : { ...reached, message });
   throw refusal;
 };
@@ -607,15 +611,31 @@ const patchChanges = (
     submodules.hidesGitlink,
   );
 
-/** Render the failed pick's `parent..commit` diff for `.git/rebase-merge/patch`;
- *  git's log-tree shows no diff for a root commit, so its patch is empty. */
+/** The stopped commit's patch. What refuses it is handed back, since git has advanced the rebase's
+ *  state by the time it makes the patch: the stop is written, then the refusal is thrown. */
 const renderCommitPatch = async (
   ctx: Context,
   cData: CommitData,
   submodules: SubmoduleIgnoreModes,
 ): Promise<RenderedPatch> => {
   const parentId = cData.parents[0];
+  // git's log-tree shows no diff for a root commit.
   if (parentId === undefined) return NO_PATCH;
+  try {
+    return await renderDiffAgainst(ctx, parentId, cData, submodules);
+  } catch (error) {
+    if (error instanceof TsgitError) return { ...NO_PATCH, refusal: error };
+    throw error;
+  }
+};
+
+/** Render `parentId..commit` for `.git/rebase-merge/patch`. */
+const renderDiffAgainst = async (
+  ctx: Context,
+  parentId: ObjectId,
+  cData: CommitData,
+  submodules: SubmoduleIgnoreModes,
+): Promise<RenderedPatch> => {
   const parentTree = await treeOf(ctx, parentId);
   const diff = await diffTopLevelEscaped(ctx, parentTree, cData.tree);
   const changes = await patchChanges(diff.changes, submodules);
@@ -2080,9 +2100,16 @@ type Step =
   | { readonly kind: 'advanced'; readonly created: ObjectId }
   | { readonly kind: 'edit-stop'; readonly created: ObjectId }
   | { readonly kind: 'empty' }
-  | { readonly kind: 'hook-refused'; readonly created: ObjectId; readonly error: TsgitError }
+  | HookRefused
   | PickRefused
   | WorktreeRefusal;
+
+/** A hook refused the reworded message: HEAD is at the `created` pick. */
+interface HookRefused {
+  readonly kind: 'hook-refused';
+  readonly created: ObjectId;
+  readonly error: TsgitError;
+}
 
 /** A hook refused the pick's own commit, before any commit was made: HEAD is unmoved. */
 type PickRefused = { readonly kind: 'pick-refused'; readonly error: TsgitError };
@@ -2757,7 +2784,7 @@ const replayStep = async (
     return { stop: await stopOnStepConflict(ctx, line, replay, step.conflicts) };
   }
   if (step.kind === 'empty') return emptyPick(ctx, line, replay);
-  if (step.kind === 'hook-refused') return stopOnHookRefusal(ctx, line, replay, step.error);
+  if (step.kind === 'hook-refused') return stopOnHookRefusal(ctx, line, replay, step);
   if (step.kind === 'pick-refused') return stopOnPickRefusal(ctx, line, replay, step.error);
   if (step.kind === 'edit-stop')
     return { stop: await stopForEdit(ctx, line, replay, step.created) };
@@ -2806,16 +2833,18 @@ const stopForDroppedEdit = async (
   return { kind: 'stopped', commit: line.inst.oid, remaining: remainingAfter(line) };
 };
 
-/** git leaves the picked commit as HEAD with the stop recorded, then dies over the hook's refusal. */
+/** git leaves the picked commit as HEAD with the stop recorded, then dies over the hook's refusal:
+ *  one it fast-forwarded to is to be amended, one it made is not. */
 const stopOnHookRefusal = async (
   ctx: Context,
   line: ReplayedLine,
   replay: InteractiveReplay,
-  error: TsgitError,
+  { created, error }: HookRefused,
 ): Promise<never> => {
   await persistInteractiveStop(ctx, line.ic, line.index, {
     ...stoppedLineFields(line, line.cData.message),
     rewritten: replay.rewritten,
+    ...(created === line.inst.oid ? { amend: created } : {}),
   });
   throw error;
 };

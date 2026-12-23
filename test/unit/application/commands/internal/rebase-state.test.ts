@@ -135,6 +135,20 @@ describe('rebase-state', () => {
         expect(Array.from(result.subarray(-3))).toEqual([0x2b, 0xe9, 0x0a]);
       });
 
+      it('Then a stop without a message removes the one an earlier stop left', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseStop(ctx, STOP);
+        const { message: _, ...withoutMessage } = STOP;
+        const sut = writeRebaseStop;
+
+        // Act
+        await sut(ctx, withoutMessage);
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/message`)).toBe(false);
+      });
+
       it('Then the backup holds the full todo + help block', async () => {
         // Arrange
         const ctx = createMemoryContext();

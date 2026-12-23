@@ -198,6 +198,38 @@ describe('resolveRebaseReplay over a one-sided range', () => {
   });
 });
 
+describe('resolveRebaseReplay over two sides bumping a gitlink apart', () => {
+  describe.each([
+    { hidden: false, replayed: 1 },
+    { hidden: true, replayed: 0 },
+  ])('Given a submodule whose gitlink is hidden: $hidden', ({ hidden, replayed }) => {
+    describe('When the rebase resolves the commits to replay', () => {
+      it(`Then it replays ${replayed} of them`, async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { base, bump } = await buildLinkBump(ctx);
+        const other = await createCommit(ctx, {
+          tree: await writeTree(ctx, [
+            treeEntry(FILE_MODE.GITLINK, 'sub', 'c'.repeat(40) as ObjectId),
+          ]),
+          parents: [base],
+          author: AUTHOR,
+          committer: AUTHOR,
+          message: 'other bump',
+        });
+        const hidesGitlink = async (): Promise<boolean> => hidden;
+        const sut = resolveRebaseReplay;
+
+        // Act
+        const result = await sut(ctx, { upstream: other, head: bump, hidesGitlink });
+
+        // Assert
+        expect(result).toHaveLength(replayed);
+      });
+    });
+  });
+});
+
 describe('walkRebaseRange', () => {
   describe('Given upstream and head that criss-cross over two merge bases', () => {
     describe('When the range is walked', () => {

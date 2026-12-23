@@ -10,31 +10,33 @@
  *   interopSurface: rebaseMerge
  */
 
-import { chmodSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
+import { chmodSync, symlinkSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { openRepository } from '../../src/index.node.js';
-import type { Repository } from '../../src/repository.js';
 import { GIT_AVAILABLE } from './interop-helpers.js';
-import { gitRebaseStep, installHookLog, setHookFlag } from './rebase-hook-log.js';
+import { installHookLog, setHookFlag } from './rebase-hook-log.js';
 import {
-  commitAll,
   disposeStops,
   EDIT,
+  EDIT_REPLAYED,
+  EDIT_TWICE,
   EMPTY_PICK,
   expectSamePatch,
+  expectSameState,
   FIXUP,
-  git,
+  GIT_FATAL,
   HOOK_REFUSAL,
-  outcomeOf,
+  headOf,
   type PatchRow,
   PLAIN,
   patchOf,
+  type ResumeStep,
   remove,
+  resolveConflict,
+  resumeBoth,
   SQUASH,
   STOPS,
   type Stop,
-  type StopRun,
   stopBoth,
   text,
   write,
@@ -235,6 +237,20 @@ const BUILTIN_ROWS: ReadonlyArray<HeadingRow> = [
   },
 ];
 
+const LONG = 2000;
+
+/** A line its driver can split in many ways. */
+const longLine = (driver: string, line: string): HeadingRow => ({
+  ...builtin(driver, line, 'return a', line.slice(0, CUT_AT).trimEnd()),
+  label: `a long line of the built-in ${driver} driver`,
+});
+
+const LONG_ROWS: ReadonlyArray<HeadingRow> = [
+  longLine('csharp', `a a<a> ${'a'.repeat(LONG)},a>`),
+  longLine('perl', `sub a:a${'\t'.repeat(LONG)}{b:a`),
+  longLine('bibtex', `@a${' '.repeat(LONG)}@`),
+];
+
 const patchRowOf = (row: HeadingRow): PatchRow => ({
   label: row.label,
   base: (dir) => {
@@ -285,7 +301,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file headings by a configured diff
   afterEach(() => vi.useRealTimers());
   afterAll(disposeStops);
 
-  describe.each([...ROWS, ...BUILTIN_ROWS])('Given $label', (row) => {
+  describe.each([...ROWS, ...BUILTIN_ROWS, ...LONG_ROWS])('Given $label', (row) => {
     describe('When both tools stop on the commit', () => {
       it(
         "Then the patch holds git's heading",
@@ -328,56 +344,6 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file headings by a configured diff
 });
 
 const REFUSED = 'INVALID_HUNK_HEADING_PATTERN';
-const GIT_FATAL = 128;
-
-/** What is left aside: the object store, what a stop never writes, and the editor template git
- *  writes into `COMMIT_EDITMSG`, which the suite's hook log copies. */
-const NOT_STATE = new Set([
-  'objects',
-  'hooks',
-  'info',
-  'config',
-  'description',
-  'index',
-  'COMMIT_EDITMSG',
-  'hook.log',
-]);
-
-/** git copies a hand-written todo line as typed, without the subject tsgit's own lines carry. */
-const withoutSubjects = (todo: string): string => todo.replace(/^(\w+ [0-9a-f]+) # .*$/gm, '$1');
-
-const filesUnder = (dir: string, prefix: string): ReadonlyArray<string> =>
-  readdirSync(path.join(dir, prefix), { withFileTypes: true }).flatMap((entry) => {
-    const name = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
-    if (NOT_STATE.has(name)) return [];
-    return entry.isDirectory() ? filesUnder(dir, name) : [name];
-  });
-
-const stateOf = (dir: string): Readonly<Record<string, string>> => {
-  const gitDir = path.join(dir, '.git');
-  const files = filesUnder(gitDir, '').map((name) => {
-    const content = readFileSync(path.join(gitDir, name), 'latin1');
-    return [name, name === 'rebase-merge/done' ? withoutSubjects(content) : content] as const;
-  });
-  return { ...Object.fromEntries(files), 'index stages': git(dir, 'ls-files', '--stage') };
-};
-
-const expectSameState = (run: Pick<StopRun, 'theirs' | 'ours'>): void => {
-  expect(stateOf(run.ours)).toEqual(stateOf(run.theirs));
-};
-
-/** Onto a commit beside the base, so the picked `edit` applies cleanly and is not a fast-forward. */
-const EDIT_REPLAYED: Stop = {
-  name: 'an interactive edit of a replayed commit',
-  arrange: (dir) => {
-    git(dir, 'checkout', '-q', '-b', 'beside', 'main~1');
-    write(dir, 'beside', 'beside\n');
-    commitAll(dir, 'beside');
-    git(dir, 'checkout', '-q', 'side');
-    return { upstream: 'beside', todo: [{ action: 'edit', rev: 'side' }] };
-  },
-};
-
 /** The same, with no todo: a plain rebase whose pick a hook refuses. */
 const PLAIN_HOOK_REFUSAL: Stop = {
   name: 'a plain rebase whose pick a hook refuses',
@@ -473,6 +439,10 @@ const UNREACHED: ReadonlyArray<PatchRow> = [
     label: 'an invalid pattern of a driver no changed file uses',
     config: [['diff.unused.xfuncname', '(']],
   },
+  added('an added file under diff.default.binary', bodyOf([], 'y'), [
+    INVALID,
+    ['diff.default.binary', 'true'],
+  ]),
   added('an added file whose own driver is invalid and default is valid', bodyOf([], 'y'), [
     INVALID,
     ['diff.default.xfuncname', '^x'],
@@ -506,29 +476,12 @@ const laterRow: PatchRow = {
   config: [INVALID],
 };
 
-const resolveConflict = (dir: string): void => {
-  write(dir, 'c', 'resolved\n');
-  git(dir, 'add', 'c');
-};
-
 interface Resume {
   readonly label: string;
   readonly stop: Stop;
-  readonly step: 'continue' | 'skip';
+  readonly step: ResumeStep;
   readonly prepare: (dir: string) => void;
 }
-
-/** Both lines `edit`, onto the base: each fast-forwards, and the first leaves its `message`. */
-const EDIT_TWICE: Stop = {
-  name: 'two fast-forwarded edits',
-  arrange: () => ({
-    upstream: 'main~1',
-    todo: [
-      { action: 'edit', rev: 'side~1' },
-      { action: 'edit', rev: 'side' },
-    ],
-  }),
-};
 
 const INTERACTIVE_PICK = STOPS[2] as Stop;
 
@@ -544,22 +497,6 @@ const RESUMES: ReadonlyArray<Resume> = [
   { label: 'an interactive --skip', stop: INTERACTIVE_PICK, step: 'skip', prepare: () => {} },
   { label: 'a --continue into an edit', stop: EDIT_TWICE, step: 'continue', prepare: () => {} },
 ];
-
-const resumeOurs = async (dir: string, step: Resume['step']): Promise<string> => {
-  const repo = await openRepository({ cwd: dir });
-  try {
-    return await outcomeOf(() => repo.rebase[step]() as ReturnType<Repository['rebase']['run']>);
-  } finally {
-    await repo.dispose();
-  }
-};
-
-const resumeBoth = async (run: StopRun, step: Resume['step']) => ({
-  exitCode: gitRebaseStep(run.theirs, `--${step}`).exitCode,
-  outcome: await resumeOurs(run.ours, step),
-});
-
-const headOf = (dir: string): string => git(dir, 'rev-parse', 'HEAD').trim();
 
 describe.skipIf(!GIT_AVAILABLE)('rebase patch file with an invalid heading pattern', () => {
   afterEach(() => vi.useRealTimers());

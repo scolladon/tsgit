@@ -85,6 +85,25 @@ const sequencerPolicy = (modes: ConfiguredIgnores): GitlinkPolicy => ({
   ignoresRemoval: (path, head) => isGitlink(head.mode) && modes.get(path) === 'all',
 });
 
+/** The gitlinks the index changes, adds or removes against HEAD: git's index diff asks for the mode of no other. */
+const differingGitlinks = (
+  stage0: ReadonlyArray<IndexEntry>,
+  headFlat: EscapedFlatTree,
+): ReadonlySet<FilePath> => {
+  const moved = stage0.filter((entry) => {
+    const head = headFlat.entries.get(escapedPathOf(entry));
+    return isGitlinkDifference(head, entry) && head?.id !== entry.id;
+  });
+  const indexPaths = new Set(stage0.map(escapedPathOf));
+  const removed = [...headFlat.entries].filter(
+    ([path, head]) => isGitlink(head.mode) && !indexPaths.has(path),
+  );
+  return new Set([
+    ...moved.map((entry) => entry.path),
+    ...removed.map(([path]) => viewOfEscaped(path)),
+  ]);
+};
+
 /** Every gitlink the index or HEAD records. */
 const gitlinkPaths = (
   stage0: ReadonlyArray<IndexEntry>,
@@ -129,14 +148,13 @@ export const submoduleIgnoreModes = (ctx: Context): SubmoduleIgnoreModes => {
   return { ignoreOf, hidesGitlink };
 };
 
-/** The mode of each gitlink the index or HEAD records; a bad repository value refuses here. */
+/** The mode of each gitlink at `paths`; a bad repository value refuses here. */
 const configuredIgnores = async (
   modes: SubmoduleIgnoreModes,
-  entries: ReadonlyArray<IndexEntry>,
-  headFlat: EscapedFlatTree,
+  paths: ReadonlySet<FilePath>,
 ): Promise<ConfiguredIgnores> => {
   const configured = new Map<FilePath, SubmoduleIgnore>();
-  for (const path of gitlinkPaths(partitionIndex(entries).stage0, headFlat)) {
+  for (const path of paths) {
     const mode = await modes.ignoreOf(path);
     if (mode !== undefined) configured.set(path, mode);
   }
@@ -150,11 +168,10 @@ interface Policies {
 
 const policiesFor = async (
   ctx: Context,
-  entries: ReadonlyArray<IndexEntry>,
-  headFlat: EscapedFlatTree,
+  gitlinks: ReadonlySet<FilePath>,
   modes: SubmoduleIgnoreModes = submoduleIgnoreModes(ctx),
 ): Promise<Policies> => {
-  const configured = await configuredIgnores(modes, entries, headFlat);
+  const configured = await configuredIgnores(modes, gitlinks);
   return { preflight: preflightPolicy(configured), sequencer: sequencerPolicy(configured) };
 };
 
@@ -249,7 +266,7 @@ export const cleanWorkTreePreflight = async (
     const { stage0, unmerged } = partitionIndex(index.entries);
     const headFlat = await flattenEscapedTree(ctx, headTree);
     const modes = submoduleIgnoreModes(ctx);
-    const { preflight } = await policiesFor(ctx, index.entries, headFlat, modes);
+    const { preflight } = await policiesFor(ctx, differingGitlinks(stage0, headFlat), modes);
     const refused = stagedDirtyAgainst(headFlat, stage0, preflight);
     const unstaged = await scanUnstaged(ctx, stage0, index.indexMtime);
     // git writes the refreshed stat data before it refuses or goes on.
@@ -301,7 +318,7 @@ export const assertCleanIndex = async (ctx: Context, headTree: ObjectId): Promis
   const { entries } = await readIndex(ctx);
   const { stage0, unmerged } = partitionIndex(entries);
   const headFlat = await flattenEscapedTree(ctx, headTree);
-  const { sequencer } = await policiesFor(ctx, entries, headFlat);
+  const { sequencer } = await policiesFor(ctx, differingGitlinks(stage0, headFlat));
   refuseDirty([...unmerged, ...stagedDirtyAgainst(headFlat, stage0, sequencer)]);
 };
 
@@ -326,7 +343,7 @@ export const stagedChangePaths = async (
   const { entries } = await readIndex(ctx);
   const { stage0 } = partitionIndex(entries);
   const headFlat = await flattenEscapedTree(ctx, headTree);
-  const { sequencer } = await policiesFor(ctx, entries, headFlat, modes);
+  const { sequencer } = await policiesFor(ctx, differingGitlinks(stage0, headFlat), modes);
   return [...stagedDirtyAgainst(headFlat, stage0, sequencer)].sort(comparePaths);
 };
 
@@ -346,7 +363,8 @@ export const indexDifferences = async (
   const { entries } = await readIndex(ctx);
   const { stage0 } = partitionIndex(entries);
   const headFlat = await flattenEscapedTree(ctx, headTree);
-  const { sequencer } = await policiesFor(ctx, entries, headFlat);
+  // git's merge saves the work tree's state first, which asks for the mode of every gitlink.
+  const { sequencer } = await policiesFor(ctx, gitlinkPaths(stage0, headFlat));
   const refused = new Set(stagedDirtyAgainst(headFlat, stage0, sequencer));
   const every = stagedDirtyAgainst(headFlat, stage0, EVERY_DIFFERENCE);
   return {
@@ -375,6 +393,6 @@ export const stagedGitlinkChanges = async (
   const { stage0 } = partitionIndex(entries);
   // HEAD is flattened once and read under both policies.
   const headFlat = await flattenEscapedTree(ctx, headTree);
-  const { preflight } = await policiesFor(ctx, entries, headFlat, modes);
+  const { preflight } = await policiesFor(ctx, differingGitlinks(stage0, headFlat), modes);
   return carriedPast(headFlat, stage0, stagedDirtyAgainst(headFlat, stage0, preflight));
 };
