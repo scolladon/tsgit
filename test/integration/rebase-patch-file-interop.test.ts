@@ -11,7 +11,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, symlinkSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, symlinkSync, utimesSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { openRepository } from '../../src/index.node.js';
@@ -913,6 +913,16 @@ const THRESHOLD_ROWS: ReadonlyArray<ShownRow> = [
 
 const MALFORMED_THRESHOLDS = ['abc', '-1', ''] as const;
 
+/** A file whose time no longer matches the index: the pre-flight has to hash it, and git reads the
+ *  threshold there. Left alone, its time matches or not with the clock. */
+const PLAIN_OVER_TOUCHED: Stop = {
+  ...PLAIN,
+  arrange: (dir) => {
+    utimesSync(path.join(dir, 't'), 1, 1);
+    return PLAIN.arrange(dir);
+  },
+};
+
 const describeShownRow = (row: ShownRow): void => {
   describe(`Given side making ${row.label}`, () => {
     describe('When both tools stop a plain rebase on it', () => {
@@ -1268,29 +1278,32 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop', () => {
   for (const row of ALGORITHM_ROWS) describeShownRow(row);
   for (const row of HEURISTIC_ROWS) describeShownRow(row);
 
-  describe.each(MALFORMED_THRESHOLDS)('Given core.bigFileThreshold set to "%s"', (value) => {
-    describe('When both tools try a plain rebase', () => {
-      it(
-        'Then both refuse before writing the rebase state',
-        async () => {
-          // Arrange
-          const row: PatchRow = { ...BESIDE_NESTED, config: [['core.bigFileThreshold', value]] };
-          const sut = stopBoth;
+  describe.each(MALFORMED_THRESHOLDS)(
+    'Given core.bigFileThreshold set to "%s" and a touched file',
+    (value) => {
+      describe('When both tools try a plain rebase', () => {
+        it(
+          'Then both refuse before writing the rebase state',
+          async () => {
+            // Arrange
+            const row: PatchRow = { ...BESIDE_NESTED, config: [['core.bigFileThreshold', value]] };
+            const sut = stopBoth;
 
-          // Act
-          const result = await sut(row, PLAIN);
+            // Act
+            const result = await sut(row, PLAIN_OVER_TOUCHED);
 
-          // Assert
-          expect(result.exitCode).toBe(128);
-          expect(result.outcome).toBe('CONFIG_BAD_NUMERIC_VALUE');
-          for (const dir of [result.theirs, result.ours]) {
-            expect(existsSync(path.join(dir, '.git', 'rebase-merge'))).toBe(false);
-          }
-        },
-        ROW_TIMEOUT,
-      );
-    });
-  });
+            // Assert
+            expect(result.exitCode).toBe(128);
+            expect(result.outcome).toBe('CONFIG_BAD_NUMERIC_VALUE');
+            for (const dir of [result.theirs, result.ours]) {
+              expect(existsSync(path.join(dir, '.git', 'rebase-merge'))).toBe(false);
+            }
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
 
   describe.each(NO_DIFF_STOPS)('Given side holding $label that conflicts', ({ build, stop }) => {
     describe(`When both tools stop ${stop.name} on it`, () => {
