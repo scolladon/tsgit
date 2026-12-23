@@ -466,6 +466,37 @@ const DRIVER_ROWS: ReadonlyArray<ShownRow> = [
   ]),
 ];
 
+/** Nine lines under `head`, none of which starts like a function name. */
+const under = (head: string, last: string): Buffer =>
+  text(`${head}\n1\n2\n3\n4\n5\n6\n7\n8\n${last}\n`);
+
+const headingRow = (label: string, head: string, shows: string): ShownRow => ({
+  label,
+  base: (dir) => write(dir, 't', under(head, '9')),
+  side: (dir) => write(dir, 't', under(head, 'nine')),
+  shows,
+});
+
+const TWO_HUNKS = `int f(void)\n${LINES}`;
+
+const HEADING_ROWS: ReadonlyArray<ShownRow> = [
+  headingRow('a change under a function line', 'int main(void)', ' @@ int main(void)\n'),
+  headingRow(
+    'a change under a function line longer than 80 bytes',
+    `f${'x'.repeat(100)}`,
+    ` @@ f${'x'.repeat(79)}\n`,
+  ),
+  headingRow('a change under a Latin-1 function line', 'caf\xe9 foo()', ' @@ caf\n'),
+  {
+    label: 'two hunks where the second finds no function line',
+    base: (dir) => write(dir, 't', TWO_HUNKS),
+    side: (dir) =>
+      write(dir, 't', TWO_HUNKS.replace('0 line', '0 LINE').replace('11 line', '11 LINE')),
+    shows: '@@ -10,4 +10,4 @@ int f(void)\n',
+  },
+  headingRow('a change under no function line', '0', '@@ -7,4 +7,4 @@\n'),
+];
+
 const describeShownRow = (row: ShownRow): void => {
   describe(`Given side making ${row.label}`, () => {
     describe('When both tools stop a plain rebase on it', () => {
@@ -811,6 +842,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop', () => {
   for (const row of DRIVER_ROWS) describeShownRow(row);
   for (const row of NAME_ROWS) describeShownRow(row);
   for (const row of QUOTE_PATH_ROWS) describeShownRow(row);
+  for (const row of HEADING_ROWS) describeShownRow(row);
 
   describe.each(NO_DIFF_STOPS)('Given side holding $label that conflicts', ({ build, stop }) => {
     describe(`When both tools stop ${stop.name} on it`, () => {

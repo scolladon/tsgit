@@ -11,7 +11,8 @@ import type {
   TypeChangeChange,
 } from './diff-change.js';
 import { invalidDiffInput } from './error.js';
-import { diffLines, type LineHunk, splitLines } from './line-diff.js';
+import { hunkHeadings } from './hunk-heading.js';
+import { diffLines, type LineDiff, type LineHunk, splitLines } from './line-diff.js';
 import { assertPatchTextFits, joinedLineLength, MAX_PATCH_TEXT_CHARS } from './patch-length.js';
 import { MAX_SCORE, toSimilarityPercent } from './similarity.js';
 import { isBlankLine, type LineKey, NONE_KEY } from './whitespace.js';
@@ -170,6 +171,10 @@ function formatHunkHeader(
   return `@@ -${oldRange} +${newRange} @@`;
 }
 
+function withHeading(header: string, heading: string): string {
+  return heading === '' ? header : `${header} ${heading}`;
+}
+
 type EditKind = 'context' | 'delete' | 'insert';
 
 interface Edit {
@@ -263,17 +268,11 @@ function suppressBlankGroups(
 }
 
 function buildEdits(
+  ld: LineDiff,
   oldLines: ReadonlyArray<string>,
   newLines: ReadonlyArray<string>,
-  oldBytes: Uint8Array,
-  newBytes: Uint8Array,
   emit?: EmitOptions,
 ): ReadonlyArray<Edit> {
-  const ld = diffLines(
-    oldBytes,
-    newBytes,
-    emit?.lineKey !== undefined ? { lineKey: emit.lineKey } : undefined,
-  );
   const allEdits: Edit[] = [];
   for (const hunk of ld.hunks) {
     for (const edit of editsFromHunk(hunk, oldLines, newLines)) allEdits.push(edit);
@@ -530,15 +529,47 @@ export function computeHunks(
   contextLines: number,
   options?: EmitOptions,
 ): ReadonlyArray<OutputHunk> {
+  return diffHunks(oldBytes, newBytes, contextLines, options).hunks;
+}
+
+interface DiffedHunks {
+  readonly hunks: ReadonlyArray<OutputHunk>;
+  /** The old side as the diff split it, where the hunk headings are read. */
+  readonly oldLines: ReadonlyArray<Uint8Array>;
+}
+
+function diffHunks(
+  oldBytes: Uint8Array,
+  newBytes: Uint8Array,
+  contextLines: number,
+  options?: EmitOptions,
+): DiffedHunks {
   const oldSplit = splitContentLines(oldBytes);
   const newSplit = splitContentLines(newBytes);
-  const edits = buildEdits(oldSplit.lines, newSplit.lines, oldBytes, newBytes, options);
-  return groupHunks(edits, contextLines, {
+  const ld = diffLines(
+    oldBytes,
+    newBytes,
+    options?.lineKey !== undefined ? { lineKey: options.lineKey } : undefined,
+  );
+  const edits = buildEdits(ld, oldSplit.lines, newSplit.lines, options);
+  const hunks = groupHunks(edits, contextLines, {
     oldTotal: oldSplit.lines.length,
     newTotal: newSplit.lines.length,
     oldHasTrailingNewline: oldSplit.hasTrailingNewline,
     newHasTrailingNewline: newSplit.hasTrailingNewline,
   });
+  return { hunks, oldLines: ld.oursLines };
+}
+
+function renderHunks({ hunks, oldLines }: DiffedHunks): string[] {
+  const headings = hunkHeadings(oldLines, hunks);
+  return hunks.flatMap((hunk, index) => [
+    withHeading(
+      formatHunkHeader(hunk.oldStart, hunk.oldLen, hunk.newStart, hunk.newLen),
+      headings[index]!,
+    ),
+    ...renderHunkBody(hunk.body),
+  ]);
 }
 
 function renderTextBody(
@@ -549,17 +580,14 @@ function renderTextBody(
   contextLines: number,
   emit?: EmitOptions,
 ): string[] {
-  const hunks = computeHunks(oldBytes, newBytes, contextLines, emit);
+  const diffed = diffHunks(oldBytes, newBytes, contextLines, emit);
   // Every change blank-suppressed: emit no body so the modify caller drops the
   // whole file (empty document). A non-suppressed empty diff still emits ---/+++.
-  if (hunks.length === 0 && emit?.ignoreBlankLines === true) return [];
+  if (diffed.hunks.length === 0 && emit?.ignoreBlankLines === true) return [];
   const out: string[] = [];
   out.push(oldNameLine(common.path, style));
   out.push(newNameLine(common.path, style));
-  for (const hunk of hunks) {
-    out.push(formatHunkHeader(hunk.oldStart, hunk.oldLen, hunk.newStart, hunk.newLen));
-    for (const line of renderHunkBody(hunk.body)) out.push(line);
-  }
+  for (const line of renderHunks(diffed)) out.push(line);
   return out;
 }
 
@@ -721,17 +749,14 @@ function renderTwoPathBody(
     out.push(binaryLine(oldSpelling(change.oldPath, style), newSpelling(change.newPath, style)));
     return out;
   }
-  const hunks = computeHunks(oldBytes, newBytes, contextLines, emit);
+  const diffed = diffHunks(oldBytes, newBytes, contextLines, emit);
   // Blank-suppressed body: keep the index line, omit ---/+++ and hunks (git keeps the
   // rename/copy header + index when the body vanishes). A non-suppressed empty diff
   // still emits ---/+++.
-  if (hunks.length === 0 && emit?.ignoreBlankLines === true) return out;
+  if (diffed.hunks.length === 0 && emit?.ignoreBlankLines === true) return out;
   out.push(oldNameLine(change.oldPath, style));
   out.push(newNameLine(change.newPath, style));
-  for (const hunk of hunks) {
-    out.push(formatHunkHeader(hunk.oldStart, hunk.oldLen, hunk.newStart, hunk.newLen));
-    for (const line of renderHunkBody(hunk.body)) out.push(line);
-  }
+  for (const line of renderHunks(diffed)) out.push(line);
   return out;
 }
 

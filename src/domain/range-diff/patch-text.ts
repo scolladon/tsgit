@@ -10,7 +10,7 @@
  * stripped, exactly as git does.
  */
 
-import { findFuncLine } from '../diff/hunk-heading.js';
+import { hunkHeadings } from '../diff/hunk-heading.js';
 import {
   type BodyLine,
   computeHunks,
@@ -96,35 +96,24 @@ const renderBodyLine = (line: BodyLine): ReadonlyArray<string> => {
   return line.trailingNoNewline ? [rendered, NO_NEWLINE] : [rendered];
 };
 
-/** git's hunk old-start (0-based): the first old line of the emitted hunk. */
-const hunkOldStart = (hunk: OutputHunk): number =>
-  // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent — oldLen is never negative, so forcing true or widening `> 0` to `>= 0` only diverges at oldLen === 0; a zero-oldLen hunk arises only from an empty old file (any non-empty old file contributes a context/delete edit to the hunk), so oldLines is empty and the funcname scan returns undefined regardless of the ±1 start — heading unchanged.
-  hunk.oldLen > 0 ? hunk.oldStart - 1 : hunk.oldStart;
-
 interface FileLines {
   readonly lines: ReadonlyArray<string>;
   readonly count: number;
 }
 
-/** Render one file's `@@`-stripped hunks, threading the funcname heading across
- *  hunks (retained when a hunk's scan finds none, like git's `func_line`). */
+/** Render one file's `@@`-stripped hunks, each under its funcname heading. */
 const renderHunks = (
   oldBytes: Uint8Array,
   hunks: ReadonlyArray<OutputHunk>,
   name: string,
 ): FileLines => {
-  const oldLines = splitLines(oldBytes);
+  const headings = hunkHeadings(splitLines(oldBytes), hunks);
   const lines: string[] = [];
-  let funcLinePrev = -1;
-  let heading = '';
-  for (const hunk of hunks) {
-    const start = hunkOldStart(hunk);
-    const found = findFuncLine(oldLines, start - 1, funcLinePrev);
-    funcLinePrev = start - 1;
-    if (found !== undefined) heading = found.heading;
+  hunks.forEach((hunk, index) => {
+    const heading = headings[index]!;
     lines.push(heading === '' ? '@@' : `@@ ${name}: ${heading}`);
     for (const body of hunk.body) for (const rendered of renderBodyLine(body)) lines.push(rendered);
-  }
+  });
   return { lines, count: lines.length };
 };
 

@@ -437,7 +437,7 @@ describe('patch-serializer', () => {
             ' 2',
             ' 3',
             ' 4',
-            '@@ -7,4 +7,4 @@',
+            '@@ -7,4 +7,4 @@ a',
             ' 7',
             ' 8',
             ' 9',
@@ -1227,7 +1227,7 @@ describe('patch-serializer', () => {
             'index aaaaaaa..bbbbbbb 100644',
             '--- a/foo.txt',
             '+++ b/foo.txt',
-            '@@ -1,0 +2 @@',
+            '@@ -1,0 +2 @@ a',
             '+b',
             '',
           ].join('\n'),
@@ -1253,7 +1253,7 @@ describe('patch-serializer', () => {
             'index aaaaaaa..bbbbbbb 100644',
             '--- a/foo.txt',
             '+++ b/foo.txt',
-            '@@ -2 +1,0 @@',
+            '@@ -2 +1,0 @@ a',
             '-b',
             '',
           ].join('\n'),
@@ -2838,7 +2838,7 @@ describe('patch-serializer', () => {
             'index aaaaaaa..bbbbbbb 100644',
             '--- a/foo.txt',
             '+++ b/foo.txt',
-            '@@ -2,4 +2,4 @@',
+            '@@ -2,4 +2,4 @@ a',
             ' b',
             ' c',
             ' d',
@@ -2903,7 +2903,7 @@ describe('patch-serializer', () => {
             'index aaaaaaa..bbbbbbb 100644',
             '--- a/foo.txt',
             '+++ b/foo.txt',
-            '@@ -3,3 +3,4 @@',
+            '@@ -3,3 +3,4 @@ b',
             ' c',
             ' d',
             ' e',
@@ -3292,6 +3292,59 @@ describe('patch-serializer', () => {
 
         // Assert
         expect(result).toBe(full);
+      });
+    });
+  });
+
+  describe('Given two hunks under one function line', () => {
+    describe('When renderPatch is called and the second hunk finds no function line of its own', () => {
+      it('Then the second header keeps the heading of the first', () => {
+        // Arrange
+        const tail = '2\n3\n4\n5\n6\n7\n8\n9\n';
+        const file = modifyFile(
+          'f',
+          `int f(void)\n1\n${tail}10\n`,
+          `int f(void)\nONE\n${tail}TEN\n`,
+        );
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([file]);
+
+        // Assert
+        expect(result.split('\n').filter((line) => line.startsWith('@@'))).toEqual([
+          '@@ -1,5 +1,5 @@',
+          '@@ -8,4 +8,4 @@ int f(void)',
+        ]);
+      });
+    });
+  });
+
+  describe('Given a rename with an edit below a function line', () => {
+    describe('When renderPatch is called', () => {
+      it('Then the hunk header names the function', () => {
+        // Arrange
+        const file: PatchFile = {
+          change: {
+            type: 'rename',
+            oldPath: 'old.c' as FilePath,
+            newPath: 'new.c' as FilePath,
+            oldId: OID_A,
+            newId: OID_B,
+            oldMode: FILE_MODE.REGULAR,
+            newMode: FILE_MODE.REGULAR,
+            similarity: { score: 52200, maxScore: MAX_SCORE },
+          },
+          oldContent: utf8.encode('int main(void)\n1\n2\n3\n4\n5\n'),
+          newContent: utf8.encode('int main(void)\n1\n2\n3\n4\nFIVE\n'),
+        };
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([file]);
+
+        // Assert
+        expect(result.split('\n')).toContain('@@ -3,4 +3,4 @@ int main(void)');
       });
     });
   });

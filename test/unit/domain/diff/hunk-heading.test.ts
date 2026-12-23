@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { findFuncLine, matchFuncRec } from '../../../../src/domain/diff/hunk-heading.js';
+import {
+  findFuncLine,
+  hunkHeadings,
+  matchFuncRec,
+} from '../../../../src/domain/diff/hunk-heading.js';
 
 const line = (text: string): Uint8Array => new TextEncoder().encode(text);
 
@@ -198,6 +202,43 @@ describe('findFuncLine', () => {
 
       // Assert
       expect(result).toEqual({ index: 2, heading: 'int g(void)' });
+    });
+  });
+
+  describe('Given hunks of one file', () => {
+    describe('When their headings are read from the old side', () => {
+      it('Then each names the function line above it, or keeps the one before', () => {
+        // Arrange
+        const lines = ['1', 'int f(void)', '2', '3', '4', '5'].map(line);
+        const hunks = [
+          { oldStart: 1, oldLen: 1 },
+          { oldStart: 3, oldLen: 1 },
+          { oldStart: 6, oldLen: 1 },
+        ];
+        const sut = hunkHeadings;
+
+        // Act
+        const result = sut(lines, hunks);
+
+        // Assert
+        expect(result).toEqual(['', 'int f(void)', 'int f(void)']);
+      });
+    });
+  });
+
+  describe('Given a hunk with no old line, inserting after a function line', () => {
+    describe('When its heading is read', () => {
+      it('Then it is the line the insertion follows', () => {
+        // Arrange
+        const lines = ['int f(void)'].map(line);
+        const sut = hunkHeadings;
+
+        // Act
+        const result = sut(lines, [{ oldStart: 1, oldLen: 0 }]);
+
+        // Assert
+        expect(result).toEqual(['int f(void)']);
+      });
     });
   });
 });

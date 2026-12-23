@@ -72,3 +72,24 @@ export const findFuncLine = (
   }
   return undefined;
 };
+
+/**
+ * The heading of each hunk of one file, `''` when no function line stands above
+ * it. A hunk scans the old side no further back than the one before it did, and
+ * keeps that one's heading when it finds nothing of its own.
+ */
+export const hunkHeadings = (
+  oldLines: ReadonlyArray<Uint8Array>,
+  hunks: ReadonlyArray<{ readonly oldStart: number; readonly oldLen: number }>,
+): ReadonlyArray<string> => {
+  let previous = -1;
+  let heading = '';
+  return hunks.map(({ oldStart, oldLen }) => {
+    // An empty old span already names the line before it, not its first line.
+    const start = oldLen > 0 ? oldStart - 1 : oldStart;
+    const found = findFuncLine(oldLines, start - 1, previous);
+    previous = start - 1;
+    if (found !== undefined) heading = found.heading;
+    return heading;
+  });
+};
