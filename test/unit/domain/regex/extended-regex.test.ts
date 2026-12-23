@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { compileExtendedRegex } from '../../../../src/domain/regex/extended-regex.js';
+import {
+  compileExtendedRegex,
+  compileSpanFinder,
+} from '../../../../src/domain/regex/extended-regex.js';
 
 const LONG_RUN = 40;
 const STACKED_OPERATORS = 100_000;
@@ -1378,6 +1381,268 @@ describe('compileExtendedRegex', () => {
 
         // Assert
         expect(result).toBe(expected);
+      });
+    });
+  });
+});
+
+const spanOf = (pattern: string, subject: string) => compileSpanFinder(pattern)?.(subject);
+
+describe('compileSpanFinder', () => {
+  describe('Given a pattern and a subject holding a match', () => {
+    describe('When the span is looked for', () => {
+      it.each([
+        {
+          label: 'no group takes the whole match',
+          pattern: 'b+',
+          subject: 'a bbb c',
+          start: 2,
+          end: 5,
+        },
+        {
+          label: 'group 1 takes its own span',
+          pattern: 'a(b+)c',
+          subject: 'x abbc',
+          start: 3,
+          end: 5,
+        },
+        {
+          label: 'the second group is not recorded',
+          pattern: '(a)(b)',
+          subject: 'ab',
+          start: 0,
+          end: 1,
+        },
+        {
+          label: 'the branch taken holds no group 1',
+          pattern: '(a)|b',
+          subject: 'xb',
+          start: 1,
+          end: 2,
+        },
+        { label: 'the leftmost start wins', pattern: 'b|abc', subject: 'x abc', start: 2, end: 5 },
+        { label: 'the longest end wins', pattern: 'a|ab', subject: 'xab', start: 1, end: 3 },
+        {
+          label: 'the longest end wins over a longer later start',
+          pattern: 'a|bcd',
+          subject: 'abcd',
+          start: 0,
+          end: 1,
+        },
+        {
+          label: 'an anchored match',
+          pattern: '^[ \t]*(def .*)$',
+          subject: '  def f',
+          start: 2,
+          end: 7,
+        },
+        { label: 'an empty match', pattern: 'x*', subject: 'ab', start: 0, end: 0 },
+        {
+          label: 'a span counted in code units',
+          pattern: '(b)',
+          subject: '\u{1f600}b',
+          start: 2,
+          end: 3,
+        },
+      ])('Then $label', ({ pattern, subject, start, end }) => {
+        // Arrange
+        const sut = spanOf;
+
+        // Act
+        const result = sut(pattern, subject);
+
+        // Assert
+        expect(result).toEqual({ start, end });
+      });
+    });
+  });
+
+  describe('Given a subject holding no match', () => {
+    describe('When the span is looked for', () => {
+      it('Then there is none', () => {
+        // Arrange
+        const sut = spanOf;
+
+        // Act
+        const result = sut('(a)b', 'aab a');
+        const missing = sut('(c)', 'aab a');
+
+        // Assert
+        expect(result).toEqual({ start: 1, end: 2 });
+        expect(missing).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a pattern regcomp refuses', () => {
+    describe('When it is compiled', () => {
+      it.each([['('], ['a{2,1}'], ['\\2(a)']])('Then %s gives no finder', (pattern) => {
+        // Arrange
+        const sut = compileSpanFinder;
+
+        // Act
+        const result = sut(pattern);
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a group copied past the bounds once it is recorded', () => {
+    describe('When it is compiled', () => {
+      it('Then a yes or no is still answered but no span is found', () => {
+        // Arrange
+        const pattern = '(){32767}{17}';
+        const sut = compileSpanFinder;
+
+        // Act
+        const result = sut(pattern);
+
+        // Assert
+        expect(result).toBeUndefined();
+        expect(matches(pattern, '')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given several ways to the longest match', () => {
+    describe('When the span is looked for', () => {
+      it.each([
+        { pattern: '(a|ab)(c|bcd)(d*)', subject: 'abcd', start: 0, end: 1 },
+        { pattern: '((a)|b)*c', subject: 'abc', start: 1, end: 2 },
+        { pattern: '((x)?y)?z', subject: 'xyz', start: 0, end: 2 },
+        { pattern: '(1+)0\\1', subject: '1101', start: 1, end: 2 },
+      ])(
+        'Then $pattern takes group 1 of the first way tried',
+        ({ pattern, subject, start, end }) => {
+          // Arrange
+          const sut = spanOf;
+
+          // Act
+          const result = sut(pattern, subject);
+
+          // Assert
+          expect(result).toEqual({ start, end });
+        },
+      );
+    });
+  });
+
+  describe('Given a repeated group whose last copy may read nothing', () => {
+    describe('When the span is looked for', () => {
+      it.each([
+        { pattern: '(a*)*', subject: 'aaa', start: 0, end: 3 },
+        { pattern: '(a*)+', subject: 'aaa', start: 0, end: 3 },
+        { pattern: '(a*){0,3}', subject: 'aaa', start: 0, end: 3 },
+        { pattern: '((a*))*', subject: 'aa', start: 0, end: 2 },
+        { pattern: '(x|a*)*b', subject: 'xab', start: 1, end: 2 },
+        { pattern: '(a*)*', subject: 'b', start: 0, end: 0 },
+        { pattern: '(a*)?', subject: 'b', start: 0, end: 0 },
+        { pattern: '(a*){2}', subject: 'aa', start: 2, end: 2 },
+      ])('Then $pattern on $subject records $start to $end', ({ pattern, subject, start, end }) => {
+        // Arrange
+        const sut = spanOf;
+
+        // Act
+        const result = sut(pattern, subject);
+
+        // Assert
+        expect(result).toEqual({ start, end });
+      });
+    });
+  });
+
+  describe('Given a back-reference to a group whose last copy may read nothing', () => {
+    describe('When the span is looked for', () => {
+      it('Then it reads the earlier span', () => {
+        // Arrange
+        const sut = spanOf;
+
+        // Act
+        const result = sut('^(a*)+=\\1$', 'aa=aa');
+
+        // Assert
+        expect(result).toEqual({ start: 0, end: 2 });
+      });
+
+      it.each([
+        { pattern: '^(a*)+=\\1$', subject: 'aa=' },
+        { pattern: '^(b?)+\\1c$', subject: 'bc' },
+      ])('Then $pattern finds nothing in $subject', ({ pattern, subject }) => {
+        // Arrange
+        const sut = spanOf;
+
+        // Act
+        const result = sut(pattern, subject);
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+
+    describe('When a subject is only tested', () => {
+      it.each([
+        { pattern: '^(a*)+=\\1$', subject: 'aa=' },
+        { pattern: '^(b?)+\\1c$', subject: 'bc' },
+      ])('Then $pattern still matches $subject', ({ pattern, subject }) => {
+        // Arrange
+        const sut = matches;
+
+        // Act
+        const result = sut(pattern, subject);
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
+  describe('Given GNU escapes', () => {
+    describe('When the span is looked for', () => {
+      it.each([
+        { pattern: '\\w+', subject: ' ab ', start: 1, end: 3 },
+        { pattern: '\\s(\\S+)', subject: ' ab ', start: 1, end: 3 },
+        { pattern: '\\<b', subject: 'ab b', start: 3, end: 4 },
+        { pattern: 'b\\>', subject: 'bab', start: 2, end: 3 },
+        { pattern: '', subject: 'ab', start: 0, end: 0 },
+      ])('Then $pattern is read as GNU reads it', ({ pattern, subject, start, end }) => {
+        // Arrange
+        const sut = spanOf;
+
+        // Act
+        const result = sut(pattern, subject);
+
+        // Assert
+        expect(result).toEqual({ start, end });
+      });
+    });
+  });
+
+  describe('Given more ways to a match than the step budget can try', () => {
+    describe('When the span is looked for', () => {
+      it('Then it is that of the longest match seen', () => {
+        // Arrange
+        const sut = spanOf;
+
+        // Act
+        const result = sut('^(a|aa)+', `${'a'.repeat(LONG_RUN)}b`);
+
+        // Assert
+        expect(result).toEqual({ start: LONG_RUN - 1, end: LONG_RUN });
+      });
+    });
+
+    describe('When the budget is spent before any match', () => {
+      it('Then there is none', () => {
+        // Arrange
+        const sut = spanOf;
+
+        // Act
+        const result = sut('(a|aa)+\\1c', EXPONENTIAL_SUBJECT);
+
+        // Assert
+        expect(result).toBeUndefined();
       });
     });
   });

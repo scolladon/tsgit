@@ -3502,3 +3502,83 @@ describe('patch-serializer', () => {
     });
   });
 });
+
+describe("patch-serializer headings by a driver's patterns", () => {
+  const whole = (id: string): string => id;
+  const render = (files: ReadonlyArray<DrivenPatchFile>): ReadonlyArray<string> =>
+    renderPatchAbbreviated(files, { abbreviate: whole, highBytes: 'escape' })
+      .text.split('\n')
+      .filter((line) => line.startsWith('@@'));
+  const oldText = 'int main\n  def f\n1\n2\n3\n4\n';
+  const newText = 'int main\n  def f\n1\n2\n3\nfour\n';
+  const heading = { patterns: '^ +(def .*)' };
+  const renamed: PatchFile = {
+    change: {
+      type: 'rename',
+      oldPath: 'f' as FilePath,
+      newPath: 'g' as FilePath,
+      oldId: OID_A,
+      newId: OID_B,
+      oldMode: FILE_MODE.REGULAR,
+      newMode: FILE_MODE.REGULAR,
+      similarity: { score: MAX_SCORE / 2, maxScore: MAX_SCORE },
+    },
+    oldContent: utf8.encode(oldText),
+    newContent: utf8.encode(newText),
+  };
+
+  describe('Given a file with heading patterns', () => {
+    describe('When it is rendered', () => {
+      it.each<{ label: string; file: DrivenPatchFile }>([
+        { label: 'modify', file: modifyFile('f', oldText, newText) },
+        { label: 'rename', file: renamed },
+      ])('Then the hunk of a $label names the line they match', ({ file }) => {
+        // Arrange
+        const sut = render;
+
+        // Act
+        const result = sut([{ ...file, heading }]);
+
+        // Assert
+        expect(result).toEqual(['@@ -3,4 +3,4 @@ def f']);
+      });
+    });
+  });
+
+  describe('Given a file without heading patterns beside one with them', () => {
+    describe('When both are rendered', () => {
+      it('Then each takes its own rule', () => {
+        // Arrange
+        const driven = { ...modifyFile('a', oldText, newText), heading };
+        const plain = modifyFile('b', oldText, newText);
+        const sut = render;
+
+        // Act
+        const result = sut([driven, plain, driven]);
+
+        // Assert
+        expect(result).toEqual([
+          '@@ -3,4 +3,4 @@ def f',
+          '@@ -3,4 +3,4 @@ int main',
+          '@@ -3,4 +3,4 @@ def f',
+        ]);
+      });
+    });
+  });
+
+  describe('Given heading patterns git refuses', () => {
+    describe('When the file is rendered', () => {
+      it('Then its hunk has no heading', () => {
+        // Arrange
+        const file = { ...modifyFile('f', oldText, newText), heading: { patterns: '(' } };
+        const sut = render;
+
+        // Act
+        const result = sut([file]);
+
+        // Assert
+        expect(result).toEqual(['@@ -3,4 +3,4 @@']);
+      });
+    });
+  });
+});

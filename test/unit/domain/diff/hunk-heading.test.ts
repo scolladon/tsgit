@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  compileHeading,
   findFuncLine,
   hunkHeadings,
   matchFuncRec,
@@ -238,6 +239,206 @@ describe('findFuncLine', () => {
 
         // Assert
         expect(result).toEqual(['int f(void)']);
+      });
+    });
+  });
+});
+
+/** The heading the patterns give a line; `invalid` where they do not compile. */
+const headingBy = (patterns: string, bytes: Uint8Array): string | undefined => {
+  const compiled = compileHeading(patterns);
+  return compiled.kind === 'compiled' ? compiled.headingOf(bytes) : 'invalid';
+};
+
+describe('compileHeading', () => {
+  describe('Given patterns, one per line of the value', () => {
+    describe('When a line is read', () => {
+      it.each([
+        {
+          label: 'the first pattern that matches gives group 1',
+          patterns: '^def (f)\n^def .*',
+          text: 'def f',
+          heading: 'f',
+        },
+        {
+          label: 'a later pattern is tried after one that misses',
+          patterns: '^class .*\n^def .*',
+          text: 'def f',
+          heading: 'def f',
+        },
+        {
+          label: 'group 1 absent gives the whole match',
+          patterns: '^(x)|def',
+          text: ' def f',
+          heading: 'def',
+        },
+        {
+          label: 'a negated pattern that matches hides the line',
+          patterns: '!^def f\n^def .*',
+          text: 'def f',
+          heading: undefined,
+        },
+        {
+          label: 'a negated pattern that misses leaves the line',
+          patterns: '!^def g\n^def .*',
+          text: 'def f',
+          heading: 'def f',
+        },
+        {
+          label: 'no pattern matching gives none',
+          patterns: '^class',
+          text: 'def f',
+          heading: undefined,
+        },
+        {
+          label: 'an empty match is an empty heading',
+          patterns: '^z*',
+          text: 'def f',
+          heading: '',
+        },
+        {
+          label: 'the line is read without its newline',
+          patterns: 'f$',
+          text: 'def f\n',
+          heading: 'f',
+        },
+        {
+          label: 'the line is read without its CRLF',
+          patterns: 'f$',
+          text: 'def f\r\n',
+          heading: 'f',
+        },
+        {
+          label: 'a lone carriage return stays on the line',
+          patterns: '^def f$',
+          text: 'def f\r',
+          heading: undefined,
+        },
+        { label: 'trailing space goes', patterns: '^def .*', text: 'def f \t\n', heading: 'def f' },
+        {
+          label: 'a match of space alone is an empty heading',
+          patterns: '^ +',
+          text: '  x',
+          heading: '',
+        },
+        {
+          label: 'a multi-byte character before group 1 does not shift it',
+          patterns: '^\u00e9\u00e9 (def .*)',
+          text: '\u00e9\u00e9 def f',
+          heading: 'def f',
+        },
+        {
+          label: 'a character past the basic plane before group 1 does not shift it',
+          patterns: '^. (def)',
+          text: '\u{1f600} def',
+          heading: 'def',
+        },
+        {
+          label: 'a leading byte-order mark is kept',
+          patterns: '^.*f$',
+          text: '\ufeffdef f',
+          heading: '\ufeffdef f',
+        },
+      ])('Then $label', ({ patterns, text, heading }) => {
+        // Arrange
+        const sut = headingBy;
+
+        // Act
+        const result = sut(patterns, line(text));
+
+        // Assert
+        expect(result).toBe(heading);
+      });
+    });
+  });
+
+  describe('Given a byte that is not UTF-8 before group 1', () => {
+    describe('When the line is read', () => {
+      it('Then group 1 is where it was', () => {
+        // Arrange
+        const bytes = Uint8Array.of(0xe9, 0xe9, ...line(' def f'));
+        const sut = headingBy;
+
+        // Act
+        const result = sut('^.. (def .*)', bytes);
+
+        // Assert
+        expect(result).toBe('def f');
+      });
+    });
+  });
+
+  describe('Given a byte that is not UTF-8 inside the match', () => {
+    describe('When the line is read', () => {
+      it('Then the heading ends before it', () => {
+        // Arrange
+        const bytes = Uint8Array.of(...line('def caf'), 0xe9, ...line('x'));
+        const sut = headingBy;
+
+        // Act
+        const result = sut('^def .*', bytes);
+
+        // Assert
+        expect(result).toBe('def caf');
+      });
+    });
+  });
+
+  describe('Given a match longer than 80 bytes, ending in a split character', () => {
+    describe('When the line is read', () => {
+      it('Then it is cut to whole characters within the cap', () => {
+        // Arrange
+        const ascii = 'a'.repeat(79);
+        const sut = headingBy;
+
+        // Act
+        const result = sut('^.*', line(`${ascii}\u00e9tail`));
+
+        // Assert
+        expect(result).toBe(ascii);
+      });
+    });
+  });
+
+  describe('Given a value git refuses', () => {
+    describe('When it is compiled', () => {
+      it.each([
+        { patterns: '!^int', pattern: '!^int', reason: 'negated-last' },
+        { patterns: '!(', pattern: '!(', reason: 'negated-last' },
+        { patterns: '^int\n!^zz', pattern: '!^zz', reason: 'negated-last' },
+        { patterns: '(', pattern: '(', reason: 'syntax' },
+        { patterns: '!(\n^int', pattern: '(', reason: 'syntax' },
+        { patterns: '(\n!zz', pattern: '(', reason: 'syntax' },
+      ])(
+        'Then $patterns is refused as $reason, naming $pattern',
+        ({ patterns, pattern, reason }) => {
+          // Arrange
+          const sut = compileHeading;
+
+          // Act
+          const result = sut(patterns);
+
+          // Assert
+          expect(result).toEqual({ kind: 'invalid', pattern, reason });
+        },
+      );
+    });
+  });
+});
+
+describe('findFuncLine with a line rule', () => {
+  describe('Given a rule naming lines the default rule skips', () => {
+    describe('When searched', () => {
+      it('Then the rule decides which line is a function line', () => {
+        // Arrange
+        const lines = ['  def f', 'int g', '  x'].map(line);
+        const sut = findFuncLine;
+
+        // Act
+        const result = sut(lines, 2, -1, (bytes) => headingBy('^ +(def .*)', bytes));
+
+        // Assert
+        expect(result).toEqual({ index: 0, heading: 'def f' });
       });
     });
   });

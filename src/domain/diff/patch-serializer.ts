@@ -11,7 +11,7 @@ import type {
   TypeChangeChange,
 } from './diff-change.js';
 import { invalidDiffInput } from './error.js';
-import { hunkHeadings } from './hunk-heading.js';
+import { compileHeading, hunkHeadings, type LineRule } from './hunk-heading.js';
 import { diffLines, type LineDiff, type LineHunk, splitLines } from './line-diff.js';
 import { assertPatchTextFits, joinedLineLength, MAX_PATCH_TEXT_CHARS } from './patch-length.js';
 import { MAX_SCORE, toSimilarityPercent } from './similarity.js';
@@ -46,6 +46,13 @@ export interface DrivenPatchFile extends PatchFile {
   readonly newKind?: BinaryOverride;
   /** The verdict of the side an add or a delete does not have: git asks it too. */
   readonly absentKind?: BinaryOverride;
+  /** The patterns of the diff driver that names the hunk headings; git's default rule without. */
+  readonly heading?: HeadingRule;
+}
+
+/** A diff driver's heading patterns, one per line. */
+interface HeadingRule {
+  readonly patterns: string;
 }
 
 interface SideVerdicts {
@@ -72,6 +79,8 @@ interface RenderStyle extends PatchPathPrefix {
   readonly abbreviate: (id: string) => string;
   /** How a name is written, together with its prefix where the line has one. */
   readonly quote: (name: string) => string;
+  /** The rule the hunk headings of the file are read by; the default one without. */
+  readonly lineRule?: () => LineRule;
 }
 
 interface PatchStyle extends Pick<RenderStyle, 'abbreviate'> {
@@ -583,8 +592,8 @@ function diffHunks(
   return { hunks, oldLines: ld.oursLines };
 }
 
-function renderHunks({ hunks, oldLines }: DiffedHunks): string[] {
-  const headings = hunkHeadings(oldLines, hunks);
+function renderHunks({ hunks, oldLines }: DiffedHunks, { lineRule }: RenderStyle): string[] {
+  const headings = hunkHeadings(oldLines, hunks, lineRule?.());
   return hunks.flatMap((hunk, index) => [
     withHeading(
       formatHunkHeader(hunk.oldStart, hunk.oldLen, hunk.newStart, hunk.newLen),
@@ -609,7 +618,7 @@ function renderTextBody(
   const out: string[] = [];
   out.push(oldNameLine(common.path, style));
   out.push(newNameLine(common.path, style));
-  for (const line of renderHunks(diffed)) out.push(line);
+  for (const line of renderHunks(diffed, style)) out.push(line);
   return out;
 }
 
@@ -793,7 +802,7 @@ function renderTwoPathBody(
   if (diffed.hunks.length === 0 && emit?.ignoreBlankLines === true) return out;
   out.push(oldNameLine(change.oldPath, style));
   out.push(newNameLine(change.newPath, style));
-  for (const line of renderHunks(diffed)) out.push(line);
+  for (const line of renderHunks(diffed, style)) out.push(line);
   return out;
 }
 
@@ -938,6 +947,30 @@ function buildEmitOptions(opts: PatchOptions | undefined): EmitOptions | undefin
   return undefined;
 }
 
+const NO_HEADING: LineRule = () => undefined;
+
+/** Compiles each distinct value once, when a text block first asks for it. */
+function headingRules(): (patterns: string) => LineRule {
+  const compiled = new Map<string, LineRule>();
+  return (patterns) => {
+    const known = compiled.get(patterns);
+    if (known !== undefined) return known;
+    const compilation = compileHeading(patterns);
+    const rule = compilation.kind === 'compiled' ? compilation.headingOf : NO_HEADING;
+    compiled.set(patterns, rule);
+    return rule;
+  };
+}
+
+function styleOf(
+  { heading }: DrivenPatchFile,
+  style: RenderStyle,
+  ruleOf: (patterns: string) => LineRule,
+): RenderStyle {
+  if (heading === undefined) return style;
+  return { ...style, lineRule: () => ruleOf(heading.patterns) };
+}
+
 function renderBlocks(
   files: ReadonlyArray<DrivenPatchFile>,
   style: RenderStyle,
@@ -949,8 +982,9 @@ function renderBlocks(
   // Each line carries its own '\n' separator, and the trailing '' pushed below
   // consumes the last one — so this running sum is exactly the joined length.
   let chars = 0;
+  const ruleOf = headingRules();
   for (const file of files) {
-    const block = renderFile(file, style, contextLines, emit);
+    const block = renderFile(file, styleOf(file, style, ruleOf), contextLines, emit);
     for (const line of block) {
       lines.push(line);
       chars += joinedLineLength(line);
