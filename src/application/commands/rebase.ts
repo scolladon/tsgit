@@ -76,6 +76,7 @@ import {
   assertDiffConfigValid,
   assertOperationalRepositoryWithDiffConfig,
 } from '../primitives/internal/diff-config-gate.js';
+import { drivePatchFiles } from '../primitives/internal/diff-driver.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
 import { peelChain, tagHop } from '../primitives/internal/peel-chain.js';
 import {
@@ -564,7 +565,7 @@ const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<strin
   const diff = await diffTopLevelEscaped(ctx, parentTree, cData.tree);
   // git lists the top level only; a sub-tree would also be hydrated as a blob.
   const changes = diff.changes.filter((change) => !isDirectoryChange(change));
-  const files = await materialisePatchFiles(ctx, changes);
+  const files = await drivePatchFiles(ctx, await materialisePatchFiles(ctx, changes));
   const known = await patchAbbreviations(ctx, changes);
   const abbreviate = (id: string): string => known.get(id as ObjectId) ?? id;
   const quotePath = (await readConfig(ctx)).core?.quotePath ?? true;

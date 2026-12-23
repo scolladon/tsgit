@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ModifyChange } from '../../../../src/domain/diff/diff-change.js';
-import type { PatchFile, PatchOptions } from '../../../../src/domain/diff/patch-serializer.js';
+import type {
+  DrivenPatchFile,
+  PatchFile,
+  PatchOptions,
+} from '../../../../src/domain/diff/patch-serializer.js';
 import {
   computeHunks,
   renderPatch,
@@ -3345,6 +3349,155 @@ describe('patch-serializer', () => {
 
         // Assert
         expect(result.split('\n')).toContain('@@ -3,4 +3,4 @@ int main(void)');
+      });
+    });
+  });
+
+  describe('Given a verdict per side, decided by the caller', () => {
+    const NUL_TEXT = '\u0000\n';
+    const whole = (id: string): string => id;
+    const render = (file: DrivenPatchFile): string =>
+      renderPatchAbbreviated([file], { abbreviate: whole, highBytes: 'escape' }).text;
+    const renamed: PatchFile = {
+      change: {
+        type: 'rename',
+        oldPath: 'f' as FilePath,
+        newPath: 'g' as FilePath,
+        oldId: OID_A,
+        newId: OID_B,
+        oldMode: FILE_MODE.REGULAR,
+        newMode: FILE_MODE.REGULAR,
+        similarity: { score: MAX_SCORE / 2, maxScore: MAX_SCORE },
+      },
+      oldContent: utf8.encode('one\n'),
+      newContent: utf8.encode('two\n'),
+    };
+
+    describe.each<{ label: string; file: DrivenPatchFile; binary: string }>([
+      {
+        label: 'a modify whose old side is binary',
+        file: { ...modifyFile('f', 'one\n', 'two\n'), oldKind: 'binary' },
+        binary: 'Binary files a/f and b/f differ\n',
+      },
+      {
+        label: 'a modify whose new side is binary',
+        file: { ...modifyFile('f', 'one\n', 'two\n'), newKind: 'binary' },
+        binary: 'Binary files a/f and b/f differ\n',
+      },
+      {
+        label: 'an add whose side is binary',
+        file: { ...addFile('f', 'one\n'), newKind: 'binary' },
+        binary: 'Binary files /dev/null and b/f differ\n',
+      },
+      {
+        label: 'a delete whose side is binary',
+        file: { ...deleteFile('f', 'one\n'), oldKind: 'binary' },
+        binary: 'Binary files a/f and /dev/null differ\n',
+      },
+      {
+        label: 'a text add whose missing side is binary',
+        file: { ...addFile('f', 'one\n'), newKind: 'text', absentKind: 'binary' },
+        binary: 'Binary files /dev/null and b/f differ\n',
+      },
+      {
+        label: 'a text delete whose missing side is binary',
+        file: { ...deleteFile('f', 'one\n'), oldKind: 'text', absentKind: 'binary' },
+        binary: 'Binary files a/f and /dev/null differ\n',
+      },
+      {
+        label: 'a rename whose old side is binary',
+        file: { ...renamed, oldKind: 'binary' },
+        binary: 'Binary files a/f and b/g differ\n',
+      },
+    ])('When renderPatchAbbreviated renders $label', ({ file, binary }) => {
+      it('Then it prints the binary line and no hunk', () => {
+        // Arrange
+        const sut = render;
+
+        // Act
+        const result = sut(file);
+
+        // Assert
+        expect(result).toContain(binary);
+        expect(result).not.toContain('@@');
+      });
+    });
+
+    describe('When both sides are said to be text over NUL bytes and a binary override', () => {
+      it('Then the side verdicts win and it prints the hunk', () => {
+        // Arrange
+        const file: DrivenPatchFile = {
+          ...modifyFile('f', NUL_TEXT, `a${NUL_TEXT}`),
+          patchBinaryOverride: 'binary',
+          oldKind: 'text',
+          newKind: 'text',
+        };
+        const sut = render;
+
+        // Act
+        const result = sut(file);
+
+        // Assert
+        expect(result).toContain('@@ -1 +1 @@\n-\u0000\n+a\u0000\n');
+      });
+    });
+
+    describe.each<{ label: string; file: DrivenPatchFile; header: string }>([
+      {
+        label: 'an empty add',
+        file: { ...addFile('f', ''), newKind: 'binary', absentKind: 'binary' },
+        header: 'new file mode 100644',
+      },
+      {
+        label: 'an empty delete',
+        file: { ...deleteFile('f', ''), oldKind: 'binary', absentKind: 'binary' },
+        header: 'deleted file mode 100644',
+      },
+    ])('When renderPatchAbbreviated renders $label said to be binary', ({ file, header }) => {
+      it('Then it stops at the index line', () => {
+        // Arrange
+        const sut = render;
+
+        // Act
+        const result = sut(file);
+
+        // Assert
+        expect(result.split('\n')).toEqual([
+          'diff --git a/f b/f',
+          header,
+          expect.stringMatching(/^index /),
+          '',
+        ]);
+      });
+    });
+
+    describe.each<{ label: string; file: DrivenPatchFile; blocks: ReadonlyArray<boolean> }>([
+      {
+        label: 'whose old side is binary',
+        file: { ...typeChangeFile('f', 'one\n', 'two'), oldKind: 'binary' },
+        blocks: [true, false],
+      },
+      {
+        label: 'whose new side is binary',
+        file: { ...typeChangeFile('f', 'one\n', 'two'), newKind: 'binary' },
+        blocks: [false, true],
+      },
+      {
+        label: 'whose missing sides are binary',
+        file: { ...typeChangeFile('f', 'one\n', 'two'), absentKind: 'binary' },
+        blocks: [true, true],
+      },
+    ])('When renderPatchAbbreviated renders a type change $label', ({ file, blocks }) => {
+      it('Then each block is judged by its own sides', () => {
+        // Arrange
+        const sut = render;
+
+        // Act
+        const result = sut(file);
+
+        // Assert
+        const binary = result.split('diff --git ').slice(1);
+        expect(binary.map((block) => block.includes('Binary files '))).toEqual(blocks);
       });
     });
   });

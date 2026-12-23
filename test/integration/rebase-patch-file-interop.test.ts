@@ -497,6 +497,272 @@ const HEADING_ROWS: ReadonlyArray<ShownRow> = [
   headingRow('a change under no function line', '0', '@@ -7,4 +7,4 @@\n'),
 ];
 
+/** `n` holds a NUL byte, `s` is plain text; side rewrites both. */
+const attributed = (
+  label: string,
+  attributes: string,
+  shows: string,
+  ...config: ReadonlyArray<readonly [string, string]>
+): ShownRow => ({
+  label,
+  base: (dir) => {
+    write(dir, '.gitattributes', attributes);
+    write(dir, 'n', binary(1));
+    write(dir, 's', '1\n');
+  },
+  side: (dir) => {
+    write(dir, 'n', binary(2));
+    write(dir, 's', '2\n');
+  },
+  config,
+  shows,
+});
+
+/** The same, with the attributes in `.git/info/attributes`. */
+const attributedByInfo = (row: ShownRow, attributes: string): ShownRow => ({
+  ...row,
+  label: `${row.label}, from info/attributes`,
+  base: (dir) => {
+    row.base?.(dir);
+    write(dir, '.git/info/attributes', attributes);
+  },
+});
+
+const BINARY_S = 'Binary files a/s and b/s differ';
+const TEXT_N = '--- a/n\n';
+const DEFAULT_BINARY = ['diff.default.binary', 'true'] as const;
+
+const ATTRIBUTE_ROWS: ReadonlyArray<ShownRow> = [
+  attributed('a text file marked -diff', 's -diff\n', BINARY_S),
+  attributed('a text file marked binary', 's binary\n', BINARY_S),
+  attributed('a NUL file marked diff', 'n diff\n', TEXT_N),
+  attributed('a text file under a binary driver', 's diff=d\n', BINARY_S, [
+    'diff.d.binary',
+    'true',
+  ]),
+  attributed('a NUL file under a text driver', 'n diff=d\n', TEXT_N, ['diff.d.binary', 'false']),
+  attributedByInfo(attributed('a text file marked -diff', '', BINARY_S), 's -diff\n'),
+  attributedByInfo(attributed('a NUL file marked diff', '', TEXT_N), 'n diff\n'),
+  attributed('a file with no attribute under diff.default.binary', '', BINARY_S, DEFAULT_BINARY),
+  attributed(
+    'a file under an unknown driver with diff.default.binary',
+    's diff=nosuch\n',
+    BINARY_S,
+    DEFAULT_BINARY,
+  ),
+  attributed(
+    'a file under a builtin driver with diff.default.binary',
+    's diff=python\n',
+    '--- a/s\n',
+    DEFAULT_BINARY,
+  ),
+  {
+    ...attributed('a file under an empty driver section', 's diff=x\n', BINARY_S, DEFAULT_BINARY),
+    base: (dir) => {
+      write(dir, '.gitattributes', 's diff=x\n');
+      write(dir, 's', '1\n');
+      write(dir, 'n', binary(1));
+      appendFileSync(path.join(dir, '.git', 'config'), '[diff "x"]\n');
+    },
+  },
+  {
+    label: 'a text file added under diff.default.binary and marked diff',
+    base: (dir) => write(dir, '.gitattributes', 't diff\n'),
+    side: (dir) => write(dir, 't', '1\n'),
+    config: [DEFAULT_BINARY],
+    shows: 'Binary files /dev/null and b/t differ',
+  },
+  {
+    label: 'a text file deleted under diff.default.binary and marked diff',
+    base: (dir) => {
+      write(dir, '.gitattributes', 't diff\n');
+      write(dir, 't', '1\n');
+    },
+    side: (dir) => remove(dir, 't'),
+    config: [DEFAULT_BINARY],
+    shows: 'Binary files a/t and /dev/null differ',
+  },
+  {
+    label: 'empty files added and deleted under -diff',
+    base: (dir) => {
+      write(dir, '.gitattributes', 'e f -diff\n');
+      write(dir, 'e', '');
+    },
+    side: (dir) => {
+      remove(dir, 'e');
+      write(dir, 'f', '');
+    },
+    shows: `index 0000000..${EMPTY_ID}\n`,
+  },
+  {
+    label: 'a gitlink bumped under diff.default.binary',
+    base: (dir) => gitlink(dir, 'sub', OID_ONE),
+    side: (dir) => gitlink(dir, 'sub', OID_TWO),
+    config: [DEFAULT_BINARY],
+    shows: 'Binary files a/sub and b/sub differ',
+  },
+  {
+    label: 'a symlink retargeted under diff.default.binary',
+    base: (dir) => link(dir, 'l', 'one'),
+    side: (dir) => link(dir, 'l', 'two'),
+    config: [DEFAULT_BINARY],
+    shows: 'Binary files a/l and b/l differ',
+    posixOnly: true,
+  },
+  {
+    label: 'a symlink retargeted under -diff',
+    base: (dir) => {
+      write(dir, '.gitattributes', 'l -diff\n');
+      link(dir, 'l', 'one');
+    },
+    side: (dir) => link(dir, 'l', 'two'),
+    shows: '--- a/l\n',
+    posixOnly: true,
+  },
+  {
+    label: 'a file turned into a symlink under -diff',
+    base: (dir) => {
+      write(dir, '.gitattributes', 'l -diff\n');
+      write(dir, 'l', 'file\n');
+    },
+    side: (dir) => link(dir, 'l', 'one'),
+    shows: '+++ b/l\n',
+    posixOnly: true,
+  },
+  {
+    label: 'attributes changed in the stopped commit',
+    base: (dir) => write(dir, 's', '1\n'),
+    side: (dir) => {
+      write(dir, '.gitattributes', 's -diff\n');
+      write(dir, 's', '2\n');
+    },
+    shows: BINARY_S,
+  },
+  {
+    label: 'attributes left in conflict by the stopped commit',
+    base: (dir) => {
+      write(dir, '.gitattributes', '# base\n');
+      write(dir, 's', '1\n');
+    },
+    main: (dir) => write(dir, '.gitattributes', '# main\n'),
+    side: (dir) => {
+      write(dir, '.gitattributes', 's -diff\n');
+      write(dir, 's', '2\n');
+    },
+    shows: BINARY_S,
+  },
+];
+
+const THRESHOLD = 10;
+
+/** Set once the base is staged, so the seed's own objects stay loose. */
+const lowThreshold = (dir: string, value = THRESHOLD): void => {
+  git(dir, 'config', 'core.bigFileThreshold', String(value));
+};
+
+/** `b` rewritten by side from `before` to `after`, weighed against a threshold set afterwards. */
+const weighed = (
+  label: string,
+  before: string,
+  after: string,
+  shows: string,
+  attributes = '',
+  ...config: ReadonlyArray<readonly [string, string]>
+): ShownRow => ({
+  label,
+  base: (dir) => {
+    write(dir, '.gitattributes', attributes);
+    write(dir, 'b', before);
+  },
+  side: (dir) => {
+    write(dir, 'b', after);
+    lowThreshold(dir);
+  },
+  config,
+  shows,
+});
+
+const SMALL = '123456789\n';
+const LARGE = '1234567890\n';
+const BINARY_B = 'Binary files a/b and b/b differ';
+
+const THRESHOLD_ROWS: ReadonlyArray<ShownRow> = [
+  weighed('a file of exactly the threshold', SMALL, SMALL.replace('1', '0'), '--- a/b\n'),
+  weighed('a file one byte above the threshold', SMALL, LARGE, BINARY_B),
+  {
+    label: 'a file under a threshold of 0',
+    base: (dir) => write(dir, 'b', '1\n'),
+    side: (dir) => {
+      write(dir, 'b', '2\n');
+      lowThreshold(dir, 0);
+    },
+    shows: BINARY_B,
+  },
+  weighed('a large file marked diff', SMALL, LARGE, '--- a/b\n', 'b diff\n'),
+  weighed('a large file under a text driver', SMALL, LARGE, '--- a/b\n', 'b diff=d\n', [
+    'diff.d.binary',
+    'false',
+  ]),
+  {
+    label: 'a large file added',
+    side: (dir) => {
+      write(dir, 't', LARGE);
+      lowThreshold(dir);
+    },
+    shows: 'Binary files /dev/null and b/t differ',
+  },
+  {
+    label: 'a large file deleted',
+    base: (dir) => write(dir, 't', LARGE),
+    side: (dir) => {
+      remove(dir, 't');
+      lowThreshold(dir);
+    },
+    shows: 'Binary files a/t and /dev/null differ',
+  },
+  {
+    label: 'a large file turned into a symlink',
+    base: (dir) => write(dir, 'l', LARGE),
+    side: (dir) => {
+      link(dir, 'l', 'one');
+      lowThreshold(dir);
+    },
+    shows: 'Binary files a/l and /dev/null differ',
+    posixOnly: true,
+  },
+  {
+    label: 'a symlink with a large target retargeted',
+    base: (dir) => link(dir, 'l', 'a-long-target-1'),
+    side: (dir) => {
+      link(dir, 'l', 'a-long-target-2');
+      lowThreshold(dir);
+    },
+    shows: 'Binary files a/l and b/l differ',
+    posixOnly: true,
+  },
+  {
+    label: 'a large gitlink bumped',
+    base: (dir) => gitlink(dir, 'sub', OID_ONE),
+    side: (dir) => {
+      gitlink(dir, 'sub', OID_TWO);
+      lowThreshold(dir);
+    },
+    shows: `+Subproject commit ${OID_TWO}\n`,
+  },
+  {
+    label: 'a large file whose mode alone changes',
+    base: (dir) => write(dir, 'x', LARGE),
+    side: (dir) => {
+      chmodSync(path.join(dir, 'x'), 0o755);
+      lowThreshold(dir);
+    },
+    shows: 'diff --git a/x b/x\nold mode 100644\nnew mode 100755\n',
+    posixOnly: true,
+  },
+];
+
+const MALFORMED_THRESHOLDS = ['abc', '-1', ''] as const;
+
 const describeShownRow = (row: ShownRow): void => {
   describe(`Given side making ${row.label}`, () => {
     describe('When both tools stop a plain rebase on it', () => {
@@ -846,6 +1112,32 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop', () => {
   for (const row of NAME_ROWS) describeShownRow(row);
   for (const row of QUOTE_PATH_ROWS) describeShownRow(row);
   for (const row of HEADING_ROWS) describeShownRow(row);
+  for (const row of ATTRIBUTE_ROWS) describeShownRow(row);
+  for (const row of THRESHOLD_ROWS) describeShownRow(row);
+
+  describe.each(MALFORMED_THRESHOLDS)('Given core.bigFileThreshold set to "%s"', (value) => {
+    describe('When both tools try a plain rebase', () => {
+      it(
+        'Then both refuse before writing the rebase state',
+        async () => {
+          // Arrange
+          const row: PatchRow = { ...BESIDE_NESTED, config: [['core.bigFileThreshold', value]] };
+          const sut = stopBoth;
+
+          // Act
+          const result = await sut(row, PLAIN);
+
+          // Assert
+          expect(result.exitCode).toBe(128);
+          expect(result.outcome).toBe('CONFIG_BAD_NUMERIC_VALUE');
+          for (const dir of [result.theirs, result.ours]) {
+            expect(existsSync(path.join(dir, '.git', 'rebase-merge'))).toBe(false);
+          }
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 
   describe.each(NO_DIFF_STOPS)('Given side holding $label that conflicts', ({ build, stop }) => {
     describe(`When both tools stop ${stop.name} on it`, () => {

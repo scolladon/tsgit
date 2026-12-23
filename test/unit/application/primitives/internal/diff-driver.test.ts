@@ -1,0 +1,259 @@
+import { describe, expect, it } from 'vitest';
+import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
+import { drivePatchFiles } from '../../../../../src/application/primitives/internal/diff-driver.js';
+import type { PatchFile } from '../../../../../src/domain/diff/patch-serializer.js';
+import { MAX_SCORE } from '../../../../../src/domain/diff/similarity.js';
+import type { FileMode, FilePath, ObjectId } from '../../../../../src/domain/objects/index.js';
+import { FILE_MODE } from '../../../../../src/domain/objects/index.js';
+import type { Context } from '../../../../../src/ports/context.js';
+
+const OID_A = 'a'.repeat(40) as ObjectId;
+const OID_B = 'b'.repeat(40) as ObjectId;
+const utf8 = new TextEncoder();
+
+const DEFAULT_BINARY = '[diff "default"]\n\tbinary = true\n';
+const threshold = (bytes: number): string => `[core]\n\tbigFileThreshold = ${bytes}\n`;
+const driver = (name: string, binary: boolean): string =>
+  `[diff "${name}"]\n\tbinary = ${binary}\n`;
+
+const contextWith = async (attributes: string, config: string): Promise<Context> => {
+  const ctx = createMemoryContext();
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, attributes);
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+  return ctx;
+};
+
+const modified = (size: number, mode: FileMode = FILE_MODE.REGULAR): PatchFile => ({
+  change: {
+    type: 'modify',
+    path: 'f' as FilePath,
+    oldId: OID_A,
+    newId: OID_B,
+    oldMode: mode,
+    newMode: mode,
+  },
+  oldContent: utf8.encode('x'.repeat(size)),
+  newContent: utf8.encode('y'.repeat(size)),
+});
+
+interface VerdictRow {
+  readonly label: string;
+  readonly attributes: string;
+  readonly config: string;
+  readonly size?: number;
+  readonly mode?: FileMode;
+  readonly kind: 'binary' | 'text' | undefined;
+}
+
+const ROWS: ReadonlyArray<VerdictRow> = [
+  { label: 'no attribute and no config', attributes: '', config: '', kind: undefined },
+  { label: '-diff', attributes: 'f -diff\n', config: '', kind: 'binary' },
+  { label: 'bare diff', attributes: 'f diff\n', config: DEFAULT_BINARY, kind: 'text' },
+  {
+    label: 'a configured driver that says binary',
+    attributes: 'f diff=cfg\n',
+    config: driver('cfg', true),
+    kind: 'binary',
+  },
+  {
+    label: 'a builtin driver under diff.default.binary',
+    attributes: 'f diff=python\n',
+    config: DEFAULT_BINARY,
+    kind: undefined,
+  },
+  {
+    label: 'an unknown driver under diff.default.binary',
+    attributes: 'f diff=nosuch\n',
+    config: DEFAULT_BINARY,
+    kind: 'binary',
+  },
+  {
+    label: 'no attribute under diff.default.binary',
+    attributes: '',
+    config: DEFAULT_BINARY,
+    kind: 'binary',
+  },
+  {
+    label: '-diff on an executable file',
+    attributes: 'f -diff\n',
+    config: '',
+    mode: FILE_MODE.EXECUTABLE,
+    kind: 'binary',
+  },
+  {
+    label: '-diff on a symlink',
+    attributes: 'f -diff\n',
+    config: '',
+    mode: FILE_MODE.SYMLINK,
+    kind: undefined,
+  },
+  {
+    label: 'bare diff on a symlink under diff.default.binary',
+    attributes: 'f diff\n',
+    config: DEFAULT_BINARY,
+    mode: FILE_MODE.SYMLINK,
+    kind: 'binary',
+  },
+  {
+    label: 'a size equal to the threshold',
+    attributes: '',
+    config: threshold(10),
+    size: 10,
+    kind: undefined,
+  },
+  {
+    label: 'a size above the threshold',
+    attributes: '',
+    config: threshold(10),
+    size: 11,
+    kind: 'binary',
+  },
+  { label: 'a threshold of 0', attributes: '', config: threshold(0), size: 1, kind: 'binary' },
+  {
+    label: 'bare diff above the threshold',
+    attributes: 'f diff\n',
+    config: threshold(10),
+    size: 11,
+    kind: 'text',
+  },
+  {
+    label: 'a driver saying text above the threshold',
+    attributes: 'f diff=cfg\n',
+    config: `${threshold(10)}${driver('cfg', false)}`,
+    size: 11,
+    kind: 'text',
+  },
+  {
+    label: 'a symlink above the threshold',
+    attributes: '',
+    config: threshold(10),
+    size: 11,
+    mode: FILE_MODE.SYMLINK,
+    kind: 'binary',
+  },
+  {
+    label: 'a gitlink above the threshold',
+    attributes: '',
+    config: threshold(10),
+    size: 11,
+    mode: FILE_MODE.GITLINK,
+    kind: undefined,
+  },
+];
+
+describe('drivePatchFiles', () => {
+  describe.each(ROWS)('Given $label', (row) => {
+    describe('When a modify is driven', () => {
+      it('Then both sides take that verdict', async () => {
+        // Arrange
+        const ctx = await contextWith(row.attributes, row.config);
+        const file = modified(row.size ?? 1, row.mode);
+        const sut = drivePatchFiles;
+
+        // Act
+        const [result] = await sut(ctx, [file]);
+
+        // Assert
+        expect([result?.oldKind, result?.newKind]).toEqual([row.kind, row.kind]);
+      });
+    });
+  });
+
+  describe('Given diff.default.binary and a text driver for the path', () => {
+    const config = `${DEFAULT_BINARY}${driver('cfg', false)}`;
+
+    describe('When an add is driven', () => {
+      it('Then the missing side takes the default driver verdict', async () => {
+        // Arrange
+        const ctx = await contextWith('f diff=cfg\n', config);
+        const file: PatchFile = {
+          change: { type: 'add', newPath: 'f' as FilePath, newId: OID_A, newMode: '100644' },
+          newContent: utf8.encode('x\n'),
+        };
+        const sut = drivePatchFiles;
+
+        // Act
+        const [result] = await sut(ctx, [file]);
+
+        // Assert
+        expect(result).toEqual({ ...file, newKind: 'text', absentKind: 'binary' });
+      });
+    });
+
+    describe('When a delete is driven', () => {
+      it('Then the missing side takes the default driver verdict', async () => {
+        // Arrange
+        const ctx = await contextWith('f diff=cfg\n', config);
+        const file: PatchFile = {
+          change: { type: 'delete', oldPath: 'f' as FilePath, oldId: OID_A, oldMode: '100644' },
+          oldContent: utf8.encode('x\n'),
+        };
+        const sut = drivePatchFiles;
+
+        // Act
+        const [result] = await sut(ctx, [file]);
+
+        // Assert
+        expect(result).toEqual({ ...file, oldKind: 'text', absentKind: 'binary' });
+      });
+    });
+  });
+
+  describe('Given attributes that differ between the two paths of a rename', () => {
+    describe('When it is driven', () => {
+      it('Then each side takes the verdict of its own path', async () => {
+        // Arrange
+        const ctx = await contextWith('old -diff\nnew diff\n', '');
+        const file: PatchFile = {
+          change: {
+            type: 'rename',
+            oldPath: 'old' as FilePath,
+            newPath: 'new' as FilePath,
+            oldId: OID_A,
+            newId: OID_B,
+            oldMode: '100644',
+            newMode: '100644',
+            similarity: { score: MAX_SCORE / 2, maxScore: MAX_SCORE },
+          },
+          oldContent: utf8.encode('x\n'),
+          newContent: utf8.encode('y\n'),
+        };
+        const sut = drivePatchFiles;
+
+        // Act
+        const [result] = await sut(ctx, [file]);
+
+        // Assert
+        expect([result?.oldKind, result?.newKind]).toEqual(['binary', 'text']);
+      });
+    });
+  });
+
+  describe('Given an exact rename, which carries no content', () => {
+    describe('When it is driven under a threshold of 0', () => {
+      it('Then no side is weighed', async () => {
+        // Arrange
+        const ctx = await contextWith('', threshold(0));
+        const file: PatchFile = {
+          change: {
+            type: 'rename',
+            oldPath: 'old' as FilePath,
+            newPath: 'new' as FilePath,
+            oldId: OID_A,
+            newId: OID_A,
+            oldMode: '100644',
+            newMode: '100644',
+            similarity: { score: MAX_SCORE, maxScore: MAX_SCORE },
+          },
+        };
+        const sut = drivePatchFiles;
+
+        // Act
+        const [result] = await sut(ctx, [file]);
+
+        // Assert
+        expect(result).toEqual(file);
+      });
+    });
+  });
+});

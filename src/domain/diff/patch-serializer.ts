@@ -1,6 +1,6 @@
 import { decodeEscapingInvalid } from '../objects/encoding.js';
 import { quoteCStyle } from '../path/quote-path.js';
-import { sideIsBinary } from './binary-decision.js';
+import { type BinaryOverride, forcesBinary, sideIsBinary } from './binary-decision.js';
 import type {
   AddChange,
   CopyChange,
@@ -38,6 +38,20 @@ export interface PatchFile {
    */
   readonly numstatOldContent?: Uint8Array;
   readonly numstatNewContent?: Uint8Array;
+}
+
+/** A file whose binary-vs-text verdict the caller took side by side; each wins over `patchBinaryOverride`. */
+export interface DrivenPatchFile extends PatchFile {
+  readonly oldKind?: BinaryOverride;
+  readonly newKind?: BinaryOverride;
+  /** The verdict of the side an add or a delete does not have: git asks it too. */
+  readonly absentKind?: BinaryOverride;
+}
+
+interface SideVerdicts {
+  readonly old: BinaryOverride | undefined;
+  readonly new: BinaryOverride | undefined;
+  readonly absent: BinaryOverride | undefined;
 }
 
 export interface PatchPathPrefix {
@@ -516,6 +530,14 @@ function renderBinaryBody(common: SameKindChange, style: RenderStyle): string[] 
   return [binaryLine(oldSpelling(common.path, style), newSpelling(common.path, style))];
 }
 
+function eitherSideIsBinary(
+  oldBytes: Uint8Array,
+  newBytes: Uint8Array,
+  verdicts: SideVerdicts | undefined,
+): boolean {
+  return sideIsBinary(oldBytes, verdicts?.old) || sideIsBinary(newBytes, verdicts?.new);
+}
+
 /**
  * Group the line-level diff of two blobs into unified-diff hunks (the shared
  * core behind both the unified-diff serializer and range-diff's `## ` text). Each
@@ -598,13 +620,9 @@ function renderSameKindBlock(
   newBytes: Uint8Array,
   contextLines: number,
   emit?: EmitOptions,
-  override?: 'binary' | 'text',
+  verdicts?: SideVerdicts,
 ): string[] {
-  if (
-    common.oldId !== common.newId &&
-    !sideIsBinary(oldBytes, override) &&
-    !sideIsBinary(newBytes, override)
-  ) {
+  if (common.oldId !== common.newId && !eitherSideIsBinary(oldBytes, newBytes, verdicts)) {
     const body = renderTextBody(common, style, oldBytes, newBytes, contextLines, emit);
     if (body.length === 0) return [];
     const out: string[] = [];
@@ -633,7 +651,7 @@ function renderBrokenModifyBlock(
   style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
-  override?: 'binary' | 'text',
+  verdicts?: SideVerdicts,
 ): string[] {
   const broken = change.broken;
   const common = changeToCommon(change);
@@ -643,10 +661,9 @@ function renderBrokenModifyBlock(
   // Index line: with mode suffix when oldMode === newMode, without when they differ.
   const base = indexRange(common.oldId, common.newId, style);
   out.push(common.oldMode === common.newMode ? `${base} ${common.newMode}` : base);
-  const body =
-    sideIsBinary(oldBytes, override) || sideIsBinary(newBytes, override)
-      ? renderBinaryBody(common, style)
-      : renderTextBody(common, style, oldBytes, newBytes, contextLines, emit);
+  const body = eitherSideIsBinary(oldBytes, newBytes, verdicts)
+    ? renderBinaryBody(common, style)
+    : renderTextBody(common, style, oldBytes, newBytes, contextLines, emit);
   for (const line of body) out.push(line);
   return out;
 }
@@ -658,7 +675,7 @@ function renderModifyBlock(
   style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
-  override?: 'binary' | 'text',
+  verdicts?: SideVerdicts,
 ): string[] {
   if (change.broken !== undefined) {
     return renderBrokenModifyBlock(
@@ -668,7 +685,7 @@ function renderModifyBlock(
       style,
       contextLines,
       emit,
-      override,
+      verdicts,
     );
   }
   return renderSameKindBlock(
@@ -678,13 +695,17 @@ function renderModifyBlock(
     newBytes,
     contextLines,
     emit,
-    override,
+    verdicts,
   );
 }
 
 /** An empty file added or deleted has no binary line, whatever its attributes say. */
-function addsOrDropsBinary(bytes: Uint8Array, override?: 'binary' | 'text'): boolean {
-  return bytes.length > 0 && sideIsBinary(bytes, override);
+function addsOrDropsBinary(
+  bytes: Uint8Array,
+  own: BinaryOverride | undefined,
+  absent: BinaryOverride | undefined,
+): boolean {
+  return bytes.length > 0 && (forcesBinary(absent) || sideIsBinary(bytes, own));
 }
 
 function renderTypeChangeBlock(
@@ -692,7 +713,7 @@ function renderTypeChangeBlock(
   oldBytes: Uint8Array,
   newBytes: Uint8Array,
   style: RenderStyle,
-  override?: 'binary' | 'text',
+  verdicts: SideVerdicts,
 ): string[] {
   // Real git renders a type-change as two separate diff --git blocks:
   // a full deletion of the old kind followed by a full addition of the new kind.
@@ -708,10 +729,10 @@ function renderTypeChangeBlock(
     newId: change.newId,
     newMode: change.newMode,
   };
-  const deleteBlock = addsOrDropsBinary(oldBytes, override)
+  const deleteBlock = addsOrDropsBinary(oldBytes, verdicts.old, verdicts.absent)
     ? renderDeleteBinary(deleteChange, style)
     : renderDeleteBlock(deleteChange, oldBytes, style);
-  const addBlock = addsOrDropsBinary(newBytes, override)
+  const addBlock = addsOrDropsBinary(newBytes, verdicts.new, verdicts.absent)
     ? renderAddBinary(addChange, style)
     : renderAddBlock(addChange, newBytes, style);
   return [...deleteBlock, ...addBlock];
@@ -741,11 +762,11 @@ function renderTwoPathBody(
   style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
-  override?: 'binary' | 'text',
+  verdicts?: SideVerdicts,
 ): string[] {
   const out: string[] = [];
   out.push(twoPathIndexLine(change, style));
-  if (sideIsBinary(oldBytes, override) || sideIsBinary(newBytes, override)) {
+  if (eitherSideIsBinary(oldBytes, newBytes, verdicts)) {
     out.push(binaryLine(oldSpelling(change.oldPath, style), newSpelling(change.newPath, style)));
     return out;
   }
@@ -763,7 +784,7 @@ function renderTwoPathBody(
 function renderTwoPathBlock(
   change: TwoPathChange,
   keyword: 'rename' | 'copy',
-  file: PatchFile,
+  file: DrivenPatchFile,
   style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
@@ -787,14 +808,14 @@ function renderTwoPathBlock(
     style,
     contextLines,
     emit,
-    file.patchBinaryOverride,
+    verdictsOf(file),
   );
   return [...header, ...body];
 }
 
 function renderRenameBlock(
   change: RenameChange,
-  file: PatchFile,
+  file: DrivenPatchFile,
   style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
@@ -804,7 +825,7 @@ function renderRenameBlock(
 
 function renderCopyBlock(
   change: CopyChange,
-  file: PatchFile,
+  file: DrivenPatchFile,
   style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
@@ -830,22 +851,32 @@ function renderDeleteBinary(change: DeleteChange, style: RenderStyle): string[] 
   ];
 }
 
+function verdictsOf(file: DrivenPatchFile): SideVerdicts {
+  return {
+    old: file.oldKind ?? file.patchBinaryOverride,
+    new: file.newKind ?? file.patchBinaryOverride,
+    absent: file.absentKind,
+  };
+}
+
 function renderFile(
-  file: PatchFile,
+  file: DrivenPatchFile,
   style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
 ): string[] {
   const change = file.change;
-  const override = file.patchBinaryOverride;
+  const verdicts = verdictsOf(file);
   if (change.type === 'add') {
     const newBytes = file.newContent ?? new Uint8Array(0);
-    if (addsOrDropsBinary(newBytes, override)) return renderAddBinary(change, style);
+    if (addsOrDropsBinary(newBytes, verdicts.new, verdicts.absent))
+      return renderAddBinary(change, style);
     return renderAddBlock(change, file.newContent, style);
   }
   if (change.type === 'delete') {
     const oldBytes = file.oldContent ?? new Uint8Array(0);
-    if (addsOrDropsBinary(oldBytes, override)) return renderDeleteBinary(change, style);
+    if (addsOrDropsBinary(oldBytes, verdicts.old, verdicts.absent))
+      return renderDeleteBinary(change, style);
     return renderDeleteBlock(change, file.oldContent, style);
   }
   if (change.type === 'rename') return renderRenameBlock(change, file, style, contextLines, emit);
@@ -856,7 +887,7 @@ function renderFile(
       file.oldContent ?? new Uint8Array(0),
       file.newContent ?? new Uint8Array(0),
       style,
-      override,
+      verdicts,
     );
   }
   // `modify` is the only remaining case; the discriminated union is exhaustive.
@@ -867,7 +898,7 @@ function renderFile(
     style,
     contextLines,
     emit,
-    override,
+    verdicts,
   );
 }
 
@@ -892,7 +923,7 @@ function buildEmitOptions(opts: PatchOptions | undefined): EmitOptions | undefin
 }
 
 function renderBlocks(
-  files: ReadonlyArray<PatchFile>,
+  files: ReadonlyArray<DrivenPatchFile>,
   style: RenderStyle,
   contextLines: number,
   emit: EmitOptions | undefined,
@@ -950,7 +981,7 @@ export function renderPatchWithBound(
 
 /** `renderPatch` with git's repository-dependent choices handed in by a command. */
 export function renderPatchAbbreviated(
-  files: ReadonlyArray<PatchFile>,
+  files: ReadonlyArray<DrivenPatchFile>,
   style: PatchStyle,
 ): RenderedPatch {
   const quote = (name: string): string => quoteCStyle(name, style.highBytes);
