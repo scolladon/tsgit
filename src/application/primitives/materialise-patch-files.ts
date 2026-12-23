@@ -110,17 +110,11 @@ async function resolveOverrideAndCommand(
     macros,
   );
 
-  // Stryker disable next-line BooleanLiteral: equivalent — reassigned on every named-driver branch (the if below), and resolveBinaryOverride ignores textconvConfigured/driverBinary on the false/true/unspecified branches (identical guard), so the seed is never observed
-  let textconvConfigured = false;
-  let command: string | undefined;
-  let driverBinary: boolean | undefined;
-  if (diffAttr !== false && diffAttr !== true && diffAttr !== 'unspecified') {
-    [command, driverBinary] = await Promise.all([
-      resolveTextconvCommand(ctx, diffAttr.set),
-      resolveDriverBinary(ctx, diffAttr),
-    ]);
-    textconvConfigured = command !== undefined;
-  }
+  const [command, driverBinary] = await Promise.all([
+    typeof diffAttr === 'object' ? resolveTextconvCommand(ctx, diffAttr.set) : undefined,
+    resolveDriverBinary(ctx, diffAttr),
+  ]);
+  const textconvConfigured = command !== undefined;
 
   // The raw-content scan is only ever consumed by resolveBinaryOverride's own
   // driverBinary-unset + textconv-configured branch — every other state

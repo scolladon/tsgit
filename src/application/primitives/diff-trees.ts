@@ -23,6 +23,7 @@ import { isGitlink } from '../../domain/diff/mode-kind.js';
 import { diffRawTrees } from '../../domain/diff/raw-tree-diff.js';
 import type { RenameDetectOptions } from '../../domain/diff/rename-detect.js';
 import { computeRewriteStatFields } from '../../domain/diff/stat-fields.js';
+import { userdiffBinaryOverride } from '../../domain/diff/userdiff-binary.js';
 import { decodeEscapingInvalid } from '../../domain/objects/encoding.js';
 import {
   treeCycleDetected,
@@ -44,6 +45,7 @@ import {
   cursorName,
 } from '../../domain/objects/tree-cursor.js';
 import type { Context } from '../../ports/context.js';
+import { readConfig } from './config-read.js';
 import { detectBreakRewrites, detectSimilarityRenames } from './detect-similarity-renames.js';
 import { boundedMapFor, limiterFor } from './internal/concurrency.js';
 import type { ConcurrencyLimiter } from './internal/concurrency-limiter.js';
@@ -397,16 +399,18 @@ async function applyDropPredicate(
   return { changes: diff.changes.filter((_, index) => !drops[index]) };
 }
 
-/** `true` when the path's `diff` attribute is anything but unspecified —
- *  `-diff` (forced binary), `diff` (forced text), or a named driver. */
-async function hasDiffAttribute(
+/** `true` when more than the blobs' own bytes decides the path: a `diff`
+ *  attribute, or `diff.default.binary` for a path without one. */
+async function isDiffSteered(
+  ctx: Context,
   change: DiffChange,
   getProvider: () => Promise<AttributeProvider>,
 ): Promise<boolean> {
   const provider = await getProvider();
   const filePath = primaryPath(change);
   const { sources, macros } = await provider.sourcesForPath(filePath);
-  return resolveAttribute(sources, filePath, 'diff', macros) !== 'unspecified';
+  if (resolveAttribute(sources, filePath, 'diff', macros) !== 'unspecified') return true;
+  return userdiffBinaryOverride('unspecified', (await readConfig(ctx)).diff) !== undefined;
 }
 
 /**
@@ -471,7 +475,7 @@ async function changeShouldDrop(
   if (isDirectoryModeChange(change)) return true;
   if (change.type !== 'modify') return false;
   if (isKeptBroken(change)) return false;
-  if (await hasDiffAttribute(change, getProvider)) {
+  if (await isDiffSteered(ctx, change, getProvider)) {
     return materialisedShouldDrop(ctx, change, lineKey, ignoreBlankLines, getProvider);
   }
   return isWhitespaceOnlyModify(ctx, change, lineKey, ignoreBlankLines);

@@ -1620,6 +1620,33 @@ describe('diffTrees', () => {
     });
   });
 
+  describe.each(['true', 'false'])(
+    'Given a whitespace-only modify of a NUL-bearing blob and diff.default.binary is %s',
+    (setting) => {
+      describe('When diffTrees is called with ignoreWhitespace:all', () => {
+        it(`Then the modify is ${setting === 'true' ? 'kept' : 'dropped'}`, async () => {
+          // Arrange
+          const ctx = await buildSeededContext();
+          await ctx.fs.writeUtf8(
+            `${ctx.layout.gitDir}/config`,
+            `[diff "default"]\n\tbinary = ${setting}\n`,
+          );
+          const oldId = await blob(ctx, 'a\0 b\n');
+          const newId = await blob(ctx, 'a\0  b\n');
+          const before = await writeTree(ctx, [treeEntry(FILE_MODE.REGULAR, 'f', oldId)]);
+          const after = await writeTree(ctx, [treeEntry(FILE_MODE.REGULAR, 'f', newId)]);
+          const sut = diffTrees;
+
+          // Act
+          const result = await sut(ctx, before, after, { ignoreWhitespace: 'all' });
+
+          // Assert
+          expect(result.changes).toHaveLength(setting === 'true' ? 1 : 0);
+        });
+      });
+    },
+  );
+
   describe('Given a modify change that must survive the ignoreWhitespace drop pass', () => {
     describe('When diffTrees is called', () => {
       const enc = new TextEncoder();

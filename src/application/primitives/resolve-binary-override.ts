@@ -10,6 +10,11 @@ const FORCE_BINARY: BinaryOverridePair = { patch: 'binary', numstat: 'binary' };
 const FORCE_TEXT: BinaryOverridePair = { patch: 'text', numstat: 'text' };
 const TEXTCONV_BINARY_NUMSTAT: BinaryOverridePair = { patch: 'text', numstat: 'binary' };
 
+const forced = (driverBinary: boolean | undefined): BinaryOverridePair => {
+  if (driverBinary === undefined) return EMPTY;
+  return driverBinary ? FORCE_BINARY : FORCE_TEXT;
+};
+
 /**
  * Map resolved `diff` attribute value to a binary/text override pair, honouring
  * a named driver's `diff.<name>.binary` tristate (`driverBinary`) exactly as
@@ -35,6 +40,8 @@ const TEXTCONV_BINARY_NUMSTAT: BinaryOverridePair = { patch: 'text', numstat: 'b
  *   must be supplied explicitly (`named.rawIsBinary`) to keep the numstat
  *   binary/text DECISION truthful to the RAW blob; the caller counts from
  *   those same raw bytes separately, never from the converted PATCH bytes.
+ *
+ * An unspecified attribute follows the `default` driver's `binary` alone.
  */
 export const resolveBinaryOverride = (
   value: AttributeValue,
@@ -46,7 +53,7 @@ export const resolveBinaryOverride = (
 ): BinaryOverridePair => {
   if (value === false) return FORCE_BINARY;
   if (value === true) return FORCE_TEXT;
-  if (value === 'unspecified') return EMPTY;
+  if (value === 'unspecified') return forced(named.driverBinary);
   if (named.driverBinary === true) {
     return named.textconvConfigured ? TEXTCONV_BINARY_NUMSTAT : FORCE_BINARY;
   }

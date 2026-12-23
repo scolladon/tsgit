@@ -44,13 +44,20 @@ describe('resolveSimilarityOverride', () => {
   });
 
   describe('Given the diff attribute is unspecified', () => {
-    describe('When resolveSimilarityOverride is called', () => {
-      it('Then returns undefined (content sniff decides)', () => {
-        // Arrange + Act
-        const result = resolveSimilarityOverride('unspecified', true);
+    describe.each([
+      { driverBinary: true, expected: 'binary' },
+      { driverBinary: false, expected: 'text' },
+      { driverBinary: undefined, expected: undefined },
+    ])('When the default driver binary is $driverBinary', ({ driverBinary, expected }) => {
+      it(`Then returns ${expected}`, () => {
+        // Arrange
+        const sut = resolveSimilarityOverride;
+
+        // Act
+        const result = sut('unspecified', driverBinary);
 
         // Assert
-        expect(result).toBeUndefined();
+        expect(result).toBe(expected);
       });
     });
   });
@@ -187,6 +194,57 @@ describe('buildSimilarityContentKindResolver', () => {
 
         // Assert
         expect(second).toBe(first);
+      });
+    });
+  });
+});
+
+describe('buildSimilarityContentKindResolver under diff.default.binary', () => {
+  const ROWS = [
+    { label: 'no diff attribute', attribute: '', follows: true },
+    { label: 'a name no driver has', attribute: 'diff=ghost', follows: true },
+    { label: 'the default driver by name', attribute: 'diff=default', follows: true },
+    { label: 'a built-in driver name', attribute: 'diff=python', follows: false },
+    { label: 'a configured driver name', attribute: 'diff=custom', follows: false },
+  ];
+  const DEFAULTS = [
+    { setting: 'true', verdict: 'binary' },
+    { setting: 'false', verdict: 'text' },
+  ];
+
+  describe.each(DEFAULTS)('Given diff.default.binary is $setting', ({ setting, verdict }) => {
+    describe.each(ROWS)('When overrideFor meets $label', ({ attribute, follows }) => {
+      it(`Then the default verdict ${follows ? 'applies' : 'does not apply'}`, async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, `${ctx.layout.workDir}/.gitattributes`, `file ${attribute}\n`);
+        await seedConfig(
+          ctx,
+          `[diff "default"]\n\tbinary = ${setting}\n[diff "custom"]\n\ttextconv = cat\n`,
+        );
+        const sut = buildSimilarityContentKindResolver(ctx);
+
+        // Act
+        const result = await sut.overrideFor('file' as FilePath);
+
+        // Assert
+        expect(result).toBe(follows ? verdict : undefined);
+      });
+    });
+
+    describe('When overrideFor meets a bare diff attribute', () => {
+      it('Then resolves text', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, `${ctx.layout.workDir}/.gitattributes`, 'file diff\n');
+        await seedConfig(ctx, `[diff "default"]\n\tbinary = ${setting}\n`);
+        const sut = buildSimilarityContentKindResolver(ctx);
+
+        // Act
+        const result = await sut.overrideFor('file' as FilePath);
+
+        // Assert
+        expect(result).toBe('text');
       });
     });
   });

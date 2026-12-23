@@ -35,18 +35,21 @@ describe('resolveBinaryOverride', () => {
   });
 
   describe('Given diff attribute is unspecified', () => {
-    describe('When rawIsBinary, driverBinary and textconvConfigured are any values', () => {
-      it('Then returns empty override pair (no patch, no numstat)', () => {
+    describe.each([
+      { driverBinary: true, expected: { patch: 'binary', numstat: 'binary' } },
+      { driverBinary: false, expected: { patch: 'text', numstat: 'text' } },
+      { driverBinary: undefined, expected: {} },
+    ])('When the default driver binary is $driverBinary', ({ driverBinary, expected }) => {
+      it('Then both surfaces follow it', () => {
         // Arrange
-        const value = 'unspecified' as const;
-        const named = { textconvConfigured: true, driverBinary: false, rawIsBinary: true };
+        const named = { textconvConfigured: false, driverBinary, rawIsBinary: true };
+        const sut = resolveBinaryOverride;
 
         // Act
-        const result = resolveBinaryOverride(value, named);
+        const result = sut('unspecified', named);
 
         // Assert
-        expect(result.patch).toBeUndefined();
-        expect(result.numstat).toBeUndefined();
+        expect(result).toStrictEqual(expected);
       });
     });
   });
