@@ -3097,7 +3097,11 @@ describe('patch-serializer', () => {
         const sut = renderPatchAbbreviated;
 
         // Act
-        const result = sut([file], { abbreviate: uneven, highBytes: 'escape' });
+        const result = sut([file], {
+          abbreviate: uneven,
+          highBytes: 'escape',
+          suppressBlankEmpty: false,
+        });
 
         // Assert
         expect(result.text.split('\n').filter((line) => line.startsWith('index '))).toEqual(lines);
@@ -3221,7 +3225,11 @@ describe('patch-serializer', () => {
         const sut = renderPatchAbbreviated;
 
         // Act
-        const result = sut([file], { abbreviate: whole, highBytes: 'escape' });
+        const result = sut([file], {
+          abbreviate: whole,
+          highBytes: 'escape',
+          suppressBlankEmpty: false,
+        });
 
         // Assert
         expect(result.text.split('\n').filter((line) => NAMING.test(line))).toEqual(lines);
@@ -3242,7 +3250,11 @@ describe('patch-serializer', () => {
         const sut = renderPatchAbbreviated;
 
         // Act
-        const result = sut([addFile(path, 'one\n')], { abbreviate: whole, highBytes: 'keep' });
+        const result = sut([addFile(path, 'one\n')], {
+          abbreviate: whole,
+          highBytes: 'keep',
+          suppressBlankEmpty: false,
+        });
 
         // Assert
         expect(result.text.split('\n')).toContain(line);
@@ -3357,7 +3369,11 @@ describe('patch-serializer', () => {
     const NUL_TEXT = '\u0000\n';
     const whole = (id: string): string => id;
     const render = (file: DrivenPatchFile): string =>
-      renderPatchAbbreviated([file], { abbreviate: whole, highBytes: 'escape' }).text;
+      renderPatchAbbreviated([file], {
+        abbreviate: whole,
+        highBytes: 'escape',
+        suppressBlankEmpty: false,
+      }).text;
     const renamed: PatchFile = {
       change: {
         type: 'rename',
@@ -3506,7 +3522,11 @@ describe('patch-serializer', () => {
 describe("patch-serializer headings by a driver's patterns", () => {
   const whole = (id: string): string => id;
   const render = (files: ReadonlyArray<DrivenPatchFile>): ReadonlyArray<string> =>
-    renderPatchAbbreviated(files, { abbreviate: whole, highBytes: 'escape' })
+    renderPatchAbbreviated(files, {
+      abbreviate: whole,
+      highBytes: 'escape',
+      suppressBlankEmpty: false,
+    })
       .text.split('\n')
       .filter((line) => line.startsWith('@@'));
   const oldText = 'int main\n  def f\n1\n2\n3\n4\n';
@@ -3590,7 +3610,7 @@ describe("patch-serializer headings by a driver's patterns", () => {
 describe('patch-serializer refusal of a heading pattern git cannot compile', () => {
   const whole = (id: string): string => id;
   const zero = '0'.repeat(40);
-  const style = { abbreviate: whole, highBytes: 'escape' } as const;
+  const style = { abbreviate: whole, highBytes: 'escape', suppressBlankEmpty: false } as const;
   const invalid = { patterns: '(', dialect: 'extended' } as const;
   const refusalData = {
     code: 'INVALID_HUNK_HEADING_PATTERN',
@@ -3767,6 +3787,82 @@ describe('patch-serializer refusal of a heading pattern git cannot compile', () 
         expect(result).toStrictEqual(expected);
         expect(result.refusal).toBeUndefined();
       });
+    });
+  });
+});
+
+describe('Given blank context lines to write empty', () => {
+  const style = {
+    abbreviate: (id: string): string => id,
+    highBytes: 'escape',
+    suppressBlankEmpty: true,
+  } as const;
+  const NO_NEWLINE = '\\ No newline at end of file';
+  const rows = [
+    {
+      label: 'a blank line between two changes',
+      old: 'a\n\nc\n',
+      new: 'A\n\nC\n',
+      body: ['-a', '+A', '', '-c', '+C', ''],
+    },
+    {
+      label: 'a blank line that ends the file',
+      old: 'a\n\n',
+      new: 'A\n\n',
+      body: ['-a', '+A', '', ''],
+    },
+    {
+      label: 'a blank line before a last line with no final newline',
+      old: 'a\n\nz',
+      new: 'A\n\nz',
+      body: ['-a', '+A', '', ' z', NO_NEWLINE, ''],
+    },
+    {
+      label: 'a last line of one space with no final newline',
+      old: 'a\n ',
+      new: 'A\n ',
+      body: ['-a', '+A', '  ', NO_NEWLINE, ''],
+    },
+    {
+      label: 'a line holding only a carriage return',
+      old: 'a\r\n\r\n',
+      new: 'A\r\n\r\n',
+      body: ['-a\r', '+A\r', ' \r', ''],
+    },
+    {
+      label: 'blank lines deleted and added',
+      old: 'a\n\nb\nc\n',
+      new: 'a\nb\n\nc\n',
+      body: [' a', '-', ' b', '+', ' c', ''],
+    },
+  ];
+
+  describe.each(rows)('When renderPatchAbbreviated renders $label', (row) => {
+    it('Then only a context line with no text is written empty', () => {
+      // Arrange
+      const sut = renderPatchAbbreviated;
+
+      // Act
+      const result = sut([modifyFile('f', row.old, row.new)], style);
+
+      // Assert
+      const lines = result.text.split('\n');
+      expect(lines.slice(lines.findIndex((line) => line.startsWith('@@')) + 1)).toStrictEqual(
+        row.body,
+      );
+    });
+  });
+
+  describe('When renderPatch renders a blank context line', () => {
+    it('Then it keeps its space', () => {
+      // Arrange
+      const sut = renderPatch;
+
+      // Act
+      const result = sut([modifyFile('f', 'a\n\n', 'A\n\n')]);
+
+      // Assert
+      expect(result.endsWith('-a\n+A\n \n')).toBe(true);
     });
   });
 });

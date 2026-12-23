@@ -360,7 +360,11 @@ describe('patch-serializer (properties)', () => {
             const sut = renderPatchAbbreviated;
 
             // Act
-            const result = sut(files, { abbreviate: (id) => id.slice(0, 7), highBytes: 'escape' });
+            const result = sut(files, {
+              abbreviate: (id) => id.slice(0, 7),
+              highBytes: 'escape',
+              suppressBlankEmpty: false,
+            });
 
             // Assert
             expect(result.text).toBe(renderPatch(files));

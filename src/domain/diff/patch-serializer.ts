@@ -77,11 +77,13 @@ interface RenderStyle extends PatchPathPrefix {
   readonly abbreviate: (id: string) => string;
   /** How a name is written, together with its prefix where the line has one. */
   readonly quote: (name: string) => string;
+  /** Whether a context line with no text is written empty, without its marker space. */
+  readonly suppressBlankEmpty: boolean;
   /** The rule the hunk headings of the file are read by; the default one without. */
   readonly lineRule?: LineRule;
 }
 
-interface PatchStyle extends Pick<RenderStyle, 'abbreviate'> {
+interface PatchStyle extends Pick<RenderStyle, 'abbreviate' | 'suppressBlankEmpty'> {
   /** Whether a name's bytes from 0x80 are written as they are, or escaped. */
   readonly highBytes: 'keep' | 'escape';
 }
@@ -454,10 +456,15 @@ function prefixOf(kind: EditKind): string {
   return '+';
 }
 
-function renderHunkBody(body: ReadonlyArray<BodyLine>): string[] {
+function renderLine({ kind, text }: BodyLine, { suppressBlankEmpty }: RenderStyle): string {
+  if (suppressBlankEmpty && kind === 'context' && text === '') return '';
+  return `${prefixOf(kind)}${text}`;
+}
+
+function renderHunkBody(body: ReadonlyArray<BodyLine>, style: RenderStyle): string[] {
   const out: string[] = [];
   for (const line of body) {
-    out.push(`${prefixOf(line.kind)}${line.text}`);
+    out.push(renderLine(line, style));
     if (line.trailingNoNewline) out.push(NO_NEWLINE_MARKER);
   }
   return out;
@@ -592,14 +599,14 @@ function diffHunks(
   return { hunks, oldLines: ld.oursLines };
 }
 
-function renderHunks({ hunks, oldLines }: DiffedHunks, { lineRule }: RenderStyle): string[] {
-  const headings = hunkHeadings(oldLines, hunks, lineRule);
+function renderHunks({ hunks, oldLines }: DiffedHunks, style: RenderStyle): string[] {
+  const headings = hunkHeadings(oldLines, hunks, style.lineRule);
   return hunks.flatMap((hunk, index) => [
     withHeading(
       formatHunkHeader(hunk.oldStart, hunk.oldLen, hunk.newStart, hunk.newLen),
       headings[index]!,
     ),
-    ...renderHunkBody(hunk.body),
+    ...renderHunkBody(hunk.body, style),
   ]);
 }
 
@@ -1050,7 +1057,12 @@ export function renderPatchWithBound(
   if (files.length === 0) return '';
   const prefix = opts?.pathPrefix ?? DEFAULT_PREFIX;
   assertSafePrefix(prefix);
-  const style: RenderStyle = { ...prefix, abbreviate: shortOid, quote: quoteName };
+  const style: RenderStyle = {
+    ...prefix,
+    abbreviate: shortOid,
+    quote: quoteName,
+    suppressBlankEmpty: false,
+  };
   return renderBlocks(files, style, contextLines, buildEmitOptions(opts), maxChars).text;
 }
 
@@ -1060,6 +1072,7 @@ export function renderPatchAbbreviated(
   style: PatchStyle,
 ): RenderedPatch {
   const quote = (name: string): string => quoteCStyle(name, style.highBytes);
-  const render: RenderStyle = { ...DEFAULT_PREFIX, abbreviate: style.abbreviate, quote };
+  const { abbreviate, suppressBlankEmpty } = style;
+  const render: RenderStyle = { ...DEFAULT_PREFIX, abbreviate, quote, suppressBlankEmpty };
   return renderBlocks(files, render, DEFAULT_CONTEXT_LINES, undefined, MAX_PATCH_TEXT_CHARS);
 }

@@ -497,6 +497,75 @@ const HEADING_ROWS: ReadonlyArray<ShownRow> = [
   headingRow('a change under no function line', '0', '@@ -7,4 +7,4 @@\n'),
 ];
 
+/** `t` changes beside a blank line, which both hunks hold as context. */
+const blankRow = (
+  label: string,
+  [before, after]: readonly [before: string, after: string],
+  shows: string,
+  ...config: ReadonlyArray<readonly [string, string]>
+): ShownRow => ({
+  label,
+  base: (dir) => write(dir, 't', before),
+  side: (dir) => write(dir, 't', after),
+  config,
+  shows,
+});
+
+const BLANK_BETWEEN = ['1\n\n2\n', '1\n\n3\n'] as const;
+const EMPTY_BLANK = ' 1\n\n-2\n+3\n';
+const KEPT_BLANK = ' 1\n \n-2\n+3\n';
+const BLANK_ON = ['diff.suppressBlankEmpty', 'true'] as const;
+
+const SUPPRESS_BLANK_ROWS: ReadonlyArray<ShownRow> = [
+  blankRow('a blank context line, the key true', BLANK_BETWEEN, EMPTY_BLANK, BLANK_ON),
+  blankRow('a blank context line, the key false', BLANK_BETWEEN, KEPT_BLANK, [
+    'diff.suppressBlankEmpty',
+    'false',
+  ]),
+  blankRow('a blank context line, the alias true', BLANK_BETWEEN, EMPTY_BLANK, [
+    'diff.suppress-blank-empty',
+    'true',
+  ]),
+  blankRow(
+    'a blank context line, the alias false after the key true',
+    BLANK_BETWEEN,
+    KEPT_BLANK,
+    BLANK_ON,
+    ['diff.suppress-blank-empty', 'false'],
+  ),
+  blankRow(
+    'a blank context line, the key true after the alias false',
+    BLANK_BETWEEN,
+    EMPTY_BLANK,
+    ['diff.suppress-blank-empty', 'false'],
+    BLANK_ON,
+  ),
+  {
+    ...blankRow('a blank context line, the key valueless', BLANK_BETWEEN, EMPTY_BLANK),
+    main: (dir) =>
+      appendFileSync(path.join(dir, '.git', 'config'), '[diff]\n\tsuppressBlankEmpty\n'),
+  },
+  blankRow('a blank last line', ['1\n2\n\n', '1\n3\n\n'], '+3\n\n', BLANK_ON),
+  blankRow(
+    'a blank line before a last line with no final newline',
+    ['1\n\n2', '3\n\n2'],
+    '+3\n\n 2\n\\ No newline at end of file\n',
+    BLANK_ON,
+  ),
+  blankRow(
+    'a last line of one space with no final newline',
+    ['1\n ', '3\n '],
+    '+3\n  \n\\ No newline at end of file\n',
+    BLANK_ON,
+  ),
+  blankRow(
+    'a context line holding only a carriage return',
+    ['1\r\n\r\n2\r\n', '1\r\n\r\n3\r\n'],
+    ' 1\r\n \r\n-2\r\n',
+    BLANK_ON,
+  ),
+];
+
 /** `n` holds a NUL byte, `s` is plain text; side rewrites both. */
 const attributed = (
   label: string,
@@ -1114,6 +1183,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop', () => {
   for (const row of HEADING_ROWS) describeShownRow(row);
   for (const row of ATTRIBUTE_ROWS) describeShownRow(row);
   for (const row of THRESHOLD_ROWS) describeShownRow(row);
+  for (const row of SUPPRESS_BLANK_ROWS) describeShownRow(row);
 
   describe.each(MALFORMED_THRESHOLDS)('Given core.bigFileThreshold set to "%s"', (value) => {
     describe('When both tools try a plain rebase', () => {

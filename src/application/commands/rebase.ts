@@ -77,6 +77,7 @@ import {
   assertOperationalRepositoryWithDiffConfig,
 } from '../primitives/internal/diff-config-gate.js';
 import { diffDriverReader } from '../primitives/internal/diff-driver.js';
+import { readDiffFlag } from '../primitives/internal/diff-flags.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
 import { peelChain, tagHop } from '../primitives/internal/peel-chain.js';
 import {
@@ -591,6 +592,8 @@ const writeStopOrRefuse = async (
   throw refusal;
 };
 
+const SUPPRESS_BLANK_EMPTY = ['suppressBlankEmpty', 'suppress-blank-empty'] as const;
+
 /** Render the failed pick's `parent..commit` diff for `.git/rebase-merge/patch`;
  *  git's log-tree shows no diff for a root commit, so its patch is empty. */
 const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<RenderedPatch> => {
@@ -605,7 +608,8 @@ const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<Rende
   const abbreviate = (id: string): string => known.get(id as ObjectId) ?? id;
   const quotePath = (await readConfig(ctx)).core?.quotePath ?? true;
   const highBytes = quotePath ? 'escape' : 'keep';
-  return renderPatchAbbreviated(files, { abbreviate, highBytes });
+  const suppressBlankEmpty = await readDiffFlag(ctx, SUPPRESS_BLANK_EMPTY, false);
+  return renderPatchAbbreviated(files, { abbreviate, highBytes, suppressBlankEmpty });
 };
 
 /** What finishing a rebase moves: the branch (none when detached) from its original tip. */
