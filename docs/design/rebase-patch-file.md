@@ -213,8 +213,8 @@ Compared with git's `compat/regex` built as an oracle, on 40,000 random patterns
 nested optional groups inside repetitions. One engine fix is included: an empty last copy of a repeated group
 keeps the group's earlier span. It applies to the span finder only: in message search it would flip the pinned row `^(b?)*\1c$` on `bc`. Finding the longest end
 tries every path. After 4,096 steps the search records each instruction and position it tried and never tries one twice,
-so without a back-reference its time is linear in the line. The built-in `csharp` and `perl` patterns need this on a
-2,000-character line. A pattern with a back-reference, or a line too long to record, keeps the step budget and then
+so without a back-reference its time is linear in the line, except inside a repeated copy that can read nothing in several ways. The built-in `csharp` and `perl` patterns need this on a
+2,000-character line. Such a copy, a pattern with a back-reference, or a line too long to record, keeps the step budget and then
 answers the longest match seen so far, or none; git has no such limit.
 
 macOS git links the system regex: there `\w`, `\b`, `\s`, `\<` do not match, and an empty pattern is

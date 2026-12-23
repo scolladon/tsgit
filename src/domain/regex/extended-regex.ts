@@ -20,7 +20,8 @@
  * group leaves in place; one to a group no copy has captured matches nothing,
  * as glibc's `regexec` has it. Finding where a match lies backtracks too: without
  * back-references it tries no instruction twice at a position, so its time
- * stays linear in the subject. The automaton
+ * stays linear in the subject, but for a repeated copy that can read nothing in
+ * several ways, which the step bound still limits. The automaton
  * first refuses, in linear time, a subject such a pattern cannot match even
  * with each back-reference read as any text.
  * A subject lacking text every match must contain is refused before the

@@ -1629,10 +1629,12 @@ describe('compileSpanFinder', () => {
   describe('Given a long subject a pattern can split in many ways', () => {
     const end = 3000;
     const run = (text: string): string => text.repeat(end);
+    const LATE = 30_000;
 
     describe('When the span is looked for', () => {
       it.each([
-        { pattern: '^(a|aa)+', subject: `${run('a')}b`, start: end - 1, end },
+        { pattern: '(a|aa)+c|b', subject: `${'a'.repeat(LATE)}b`, start: LATE, end: LATE + 1 },
+        { pattern: '^(|a)*a??', subject: run('a'), start: end - 2, end: end - 1 },
         { pattern: '^(a|aa)+c', subject: `${run('a')}c`, start: end - 1, end },
         { pattern: '^a*a*a*b', subject: `${run('a')}b`, start: 0, end: end + 1 },
         { pattern: '^x *y? *z? *', subject: `x${run(' ')}-`, start: 0, end: end + 1 },
