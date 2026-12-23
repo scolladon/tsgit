@@ -186,6 +186,7 @@ const CORE_BOOLEAN_KEYS: ReadonlyArray<string> = [
   'sparsecheckoutcone',
   'filemode',
   'trustctime',
+  'quotepath',
 ];
 
 export type EagerCandidate =
@@ -233,8 +234,8 @@ export const throwEagerCandidate = (candidate: EagerCandidate): never => {
  * `compression`) is present with any invalid value (valueless, bad integer,
  * or integer outside zlib's `-1..9`), or when a boolean key (`core.ignoreCase`,
  * `core.sparseCheckout`, `core.sparseCheckoutCone`, `core.logAllRefUpdates`,
- * and `branch.autoSetupMerge`, whose three exact literals precede that grammar) holds a value
- * git's boolean grammar refuses, or when `branch.autoSetupRebase` is valueless or
+ * `core.quotePath`, and `branch.autoSetupMerge`, whose three exact literals
+ * precede that grammar) holds a value git's boolean grammar refuses, or when `branch.autoSetupRebase` is valueless or
  * outside its four literals, or when `core.abbrev` is valueless or unusable — mirroring git's eager `git_default_config`
  * validation, which dies on the operational surface while the `config` porcelain
  * (`assertRepository` alone) survives. `hookspath` is NOT in this broad set:

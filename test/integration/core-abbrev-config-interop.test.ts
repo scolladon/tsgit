@@ -1,7 +1,7 @@
 /**
- * Cross-tool interop — an unusable `core.abbrev`. git reads the key while it
- * loads its default config, so every command refuses before it writes
- * anything, and the first unusable entry of the file is the one it names.
+ * Cross-tool interop — an unusable `core.abbrev` or `core.quotePath`. git reads
+ * both while it loads its default config, so every command refuses before it
+ * writes anything, and the first unusable entry of the file is the one it names.
  * Each row runs real git and tsgit on copies of one seed, compares git's
  * stderr with tsgit's structured refusal, and checks that neither side
  * changed a byte of the repository.
@@ -9,7 +9,7 @@
  * @proves
  *   surface:        config
  *   bucket:         cross-tool-interop
- *   unique:         an unusable core.abbrev refuses status and every replaying command before any write
+ *   unique:         an unusable core.abbrev or core.quotePath refuses status and every replaying command before any write
  *   interopSurface: config
  */
 import {
@@ -108,6 +108,9 @@ const gitTextOf = (dir: string, data: Refusal): string => {
   if (data.code === 'CONFIG_MISSING_VALUE') {
     return `error: missing value for '${data.key}'\nfatal: bad config variable '${data.key}' in file '${source}' at line ${data.line}\n`;
   }
+  if (data.code === 'CONFIG_BAD_BOOLEAN_VALUE') {
+    return `fatal: bad boolean config value '${data.value}' for '${data.key}'\n`;
+  }
   if (data.reason === 'out of range') {
     return `error: abbrev length out of range: ${data.value}\nfatal: bad config variable '${data.key}' in file '${source}' at line `;
   }
@@ -165,14 +168,17 @@ const VALUES = [
   { setting: 'abbrev = 2', line: '\tabbrev = 2\n' },
   { setting: 'abbrev = abc', line: '\tabbrev = abc\n' },
   { setting: 'a valueless abbrev', line: '\tabbrev\n' },
+  { setting: 'quotePath = maybe', line: '\tquotePath = maybe\n' },
 ] as const;
 
 const ORDERS = [
   { lines: '\tabbrev = 2\n\tignorecase = bogus\n', key: 'core.abbrev' },
   { lines: '\tignorecase = bogus\n\tabbrev = 2\n', key: 'core.ignorecase' },
+  { lines: '\tquotePath = maybe\n\tignorecase = bogus\n', key: 'core.quotepath' },
+  { lines: '\tignorecase = bogus\n\tquotePath = maybe\n', key: 'core.ignorecase' },
 ] as const;
 
-describe.skipIf(!GIT_AVAILABLE)('config interop — unusable core.abbrev', () => {
+describe.skipIf(!GIT_AVAILABLE)('config interop — unusable core.abbrev or core.quotePath', () => {
   describe.each(VALUES)('Given $setting', ({ line }) => {
     describe.each(COMMANDS)('When git and tsgit run $name', ({ args, run }) => {
       it(
