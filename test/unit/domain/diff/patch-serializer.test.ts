@@ -855,47 +855,11 @@ describe('patch-serializer', () => {
           options: { contextLines: 1.5 } satisfies PatchOptions,
         },
         {
-          label: 'a path containing an embedded newline',
-          build: (): PatchFile => addFile('evil\nindex 0000000..deadbeef', 'hi\n'),
-          options: undefined,
-        },
-        {
-          label: 'a path containing a NUL byte',
-          build: (): PatchFile => addFile('evil\x00path', 'hi\n'),
-          options: undefined,
-        },
-        {
           label: 'a pathPrefix containing a newline',
           build: (): PatchFile => addFile('ok.txt', 'hi\n'),
           options: {
             pathPrefix: { old: 'a/', new: 'b/\nrename from /etc/passwd' },
           } satisfies PatchOptions,
-        },
-        {
-          label: 'a delete change with an unsafe path',
-          build: (): PatchFile => deleteFile('bad\nindex deadbeef', 'x\n'),
-          options: undefined,
-        },
-        {
-          label: 'a rename change with an unsafe newPath',
-          build: (): PatchFile => renameFile('old.txt', 'new\nindex forged'),
-          options: undefined,
-        },
-        {
-          label: 'a copy change with an unsafe oldPath',
-          build: (): PatchFile => ({
-            change: {
-              type: 'copy',
-              oldPath: 'evil\nindex forged' as FilePath,
-              newPath: 'dest.txt' as FilePath,
-              oldId: OID_A,
-              newId: OID_B,
-              oldMode: FILE_MODE.REGULAR,
-              newMode: FILE_MODE.REGULAR,
-              similarity: { score: MAX_SCORE, maxScore: MAX_SCORE },
-            },
-          }),
-          options: undefined,
         },
       ])('Then throws INVALID_DIFF_INPUT for $label', ({ build, options }) => {
         // Arrange
@@ -2646,34 +2610,10 @@ describe('patch-serializer', () => {
           scenario: 'the error reason names the pathPrefix.new label, code, and index',
         },
         {
-          build: (): PatchFile => renameFile('orig\x00', 'dest.txt'),
-          options: undefined,
-          expectedReason: 'oldPath contains control character (code 0) at index 4',
-          scenario: 'the error reason names the rename oldPath label, code, and index',
-        },
-        {
-          build: (): PatchFile => renameFile('orig.txt', 'de\rst'),
-          options: undefined,
-          expectedReason: 'newPath contains control character (code 13) at index 2',
-          scenario: 'the error reason names the rename newPath label, code, and index',
-        },
-        {
-          build: (): PatchFile => addFile('ne\nw.txt', 'hi\n'),
-          options: undefined,
-          expectedReason: 'newPath contains control character (code 10) at index 2',
-          scenario: 'the error reason names the add newPath label, code, and index',
-        },
-        {
-          build: (): PatchFile => deleteFile('ol\x00d.txt', 'x\n'),
-          options: undefined,
-          expectedReason: 'oldPath contains control character (code 0) at index 2',
-          scenario: 'the error reason names the delete oldPath label, code, and index',
-        },
-        {
-          build: (): PatchFile => modifyFile('fo\no.txt', 'a\n', 'b\n'),
-          options: undefined,
-          expectedReason: 'path contains control character (code 10) at index 2',
-          scenario: 'the error reason names the modify path label, code, and index',
+          build: (): PatchFile => addFile('ok.txt', 'hi\n'),
+          options: { pathPrefix: { old: 'a/', new: 'b\x00' } } satisfies PatchOptions,
+          expectedReason: 'pathPrefix.new contains control character (code 0) at index 1',
+          scenario: 'the error reason names a NUL in a path prefix',
         },
         {
           build: (): PatchFile => modifyFile('foo.txt', 'a\n', 'b\n'),
@@ -2698,6 +2638,118 @@ describe('patch-serializer', () => {
         expect((caught as { data?: { reason?: string } } | undefined)?.data?.reason).toBe(
           expectedReason,
         );
+      });
+    });
+  });
+
+  describe('Given a path that would break the diff grammar if written as it is', () => {
+    const NAMING = /^(diff --git|---|\+\+\+|rename|copy) /;
+    const copyFile = (oldPath: string, newPath: string): PatchFile => ({
+      change: {
+        type: 'copy',
+        oldPath: oldPath as FilePath,
+        newPath: newPath as FilePath,
+        oldId: OID_A,
+        newId: OID_A,
+        oldMode: FILE_MODE.REGULAR,
+        newMode: FILE_MODE.REGULAR,
+        similarity: { score: MAX_SCORE, maxScore: MAX_SCORE },
+      },
+    });
+
+    describe.each([
+      {
+        label: 'an add of a name with a newline that forges an index line',
+        file: addFile('evil\nindex 0000000..deadbeef', 'hi\n'),
+        lines: [
+          'diff --git "a/evil\\nindex 0000000..deadbeef" "b/evil\\nindex 0000000..deadbeef"',
+          '--- /dev/null',
+          '+++ "b/evil\\nindex 0000000..deadbeef"\t',
+        ],
+      },
+      {
+        label: 'an add of a name with a NUL',
+        file: addFile('evil\x00path', 'hi\n'),
+        lines: [
+          'diff --git "a/evil\\000path" "b/evil\\000path"',
+          '--- /dev/null',
+          '+++ "b/evil\\000path"',
+        ],
+      },
+      {
+        label: 'a delete of a name with a newline',
+        file: deleteFile('bad\nname', 'x\n'),
+        lines: ['diff --git "a/bad\\nname" "b/bad\\nname"', '--- "a/bad\\nname"', '+++ /dev/null'],
+      },
+      {
+        label: 'a modify of a name with a newline',
+        file: modifyFile('fo\no.txt', 'a\n', 'b\n'),
+        lines: [
+          'diff --git "a/fo\\no.txt" "b/fo\\no.txt"',
+          '--- "a/fo\\no.txt"',
+          '+++ "b/fo\\no.txt"',
+        ],
+      },
+      {
+        label: 'a rename from a name with a NUL to one with a carriage return',
+        file: renameFile('orig\x00', 'de\rst'),
+        lines: [
+          'diff --git "a/orig\\000" "b/de\\rst"',
+          'rename from "orig\\000"',
+          'rename to "de\\rst"',
+        ],
+      },
+      {
+        label: 'a copy from a name with a newline',
+        file: copyFile('evil\nsrc', 'dest.txt'),
+        lines: [
+          'diff --git "a/evil\\nsrc" b/dest.txt',
+          'copy from "evil\\nsrc"',
+          'copy to dest.txt',
+        ],
+      },
+    ])('When renderPatch renders $label', ({ file, lines }) => {
+      it('Then each line naming a file spells it quoted', () => {
+        // Arrange
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([file]);
+
+        // Assert
+        expect(result.split('\n').filter((line) => NAMING.test(line))).toEqual(lines);
+      });
+    });
+  });
+
+  describe('Given a name holding a space', () => {
+    describe('When renderPatch is called', () => {
+      it('Then each name line ends with a tab', () => {
+        // Arrange
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([modifyFile('a b', 'one\n', 'two\n')]);
+
+        // Assert
+        expect(result).toContain('\n--- a/a b\t\n+++ b/a b\t\n');
+      });
+    });
+  });
+
+  describe('Given a path prefix holding a space', () => {
+    describe('When renderPatch is called', () => {
+      it('Then only the name line carrying that prefix ends with a tab', () => {
+        // Arrange
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([modifyFile('f', 'one\n', 'two\n')], {
+          pathPrefix: { old: 'x y/', new: 'z/' },
+        });
+
+        // Assert
+        expect(result).toContain('\n--- x y/f\t\n+++ z/f\n');
       });
     });
   });

@@ -57,8 +57,6 @@ interface RenderStyle extends PatchPathPrefix {
   readonly abbreviate: (id: string) => string;
   /** How a name is written, together with its prefix where the line has one. */
   readonly quote: (name: string) => string;
-  /** What ends a `---` or `+++` line whose name holds a space. */
-  readonly spacedNameEnd: '' | '\t';
 }
 
 type PatchStyle = Pick<RenderStyle, 'abbreviate'>;
@@ -79,11 +77,8 @@ const NO_NEWLINE_MARKER = '\\ No newline at end of file';
 const NEWLINE_CODE = 0x0a;
 
 /**
- * Reject paths and path-prefixes that would break the unified-diff grammar.
- * Tree-object parsers accept any non-`/` byte sequence as an entry name, so
- * a malicious tree could carry a path containing `\n` or `\0`. Without this
- * guard the rendered headers would smuggle extra lines into the document
- * that downstream patch parsers would interpret as forged hunks.
+ * Reject a path prefix that would break the unified-diff grammar: it is the caller's
+ * own option, so a control character in it is a mistake, not a name to quote.
  */
 function rejectUnsafePathChars(label: string, value: string): void {
   // Stryker disable next-line EqualityOperator: equivalent — `i <= value.length` adds one extra iteration at `i === value.length`, where `value.charCodeAt(value.length)` is NaN, which never equals any control-character code, so the extra pass is a no-op.
@@ -95,23 +90,9 @@ function rejectUnsafePathChars(label: string, value: string): void {
   }
 }
 
-function assertSafePaths(change: DiffChange, prefix: PatchPathPrefix): void {
+function assertSafePrefix(prefix: PatchPathPrefix): void {
   rejectUnsafePathChars('pathPrefix.old', prefix.old);
   rejectUnsafePathChars('pathPrefix.new', prefix.new);
-  if (change.type === 'rename' || change.type === 'copy') {
-    rejectUnsafePathChars('oldPath', change.oldPath);
-    rejectUnsafePathChars('newPath', change.newPath);
-    return;
-  }
-  if (change.type === 'add') {
-    rejectUnsafePathChars('newPath', change.newPath);
-    return;
-  }
-  if (change.type === 'delete') {
-    rejectUnsafePathChars('oldPath', change.oldPath);
-    return;
-  }
-  rejectUnsafePathChars('path', change.path);
 }
 
 interface SplitContent {
@@ -163,21 +144,16 @@ function diffGitHeader(oldPath: string, newPath: string, style: RenderStyle): st
 }
 
 /** git ends the name with a tab when a space would otherwise hide where it stops. */
-function nameLine(
-  marker: '---' | '+++',
-  spelling: string,
-  path: string,
-  style: RenderStyle,
-): string {
-  return `${marker} ${spelling}${path.includes(' ') ? style.spacedNameEnd : ''}`;
+function nameLine(marker: '---' | '+++', spelling: string): string {
+  return `${marker} ${spelling}${spelling.includes(' ') ? '\t' : ''}`;
 }
 
 function oldNameLine(path: string, style: RenderStyle): string {
-  return nameLine('---', oldSpelling(path, style), path, style);
+  return nameLine('---', oldSpelling(path, style));
 }
 
 function newNameLine(path: string, style: RenderStyle): string {
-  return nameLine('+++', newSpelling(path, style), path, style);
+  return nameLine('+++', newSpelling(path, style));
 }
 
 function formatHunkHeader(
@@ -918,7 +894,6 @@ function renderBlocks(
   return lines.join('\n');
 }
 
-const keepName = (name: string): string => name;
 const quoteName = (name: string): string => quoteCStyle(name, 'escape');
 
 export function renderPatch(files: ReadonlyArray<PatchFile>, opts?: PatchOptions): string {
@@ -940,28 +915,17 @@ export function renderPatchWithBound(
   // Stryker disable next-line ConditionalExpression: equivalent — an empty `files` array leaves `lines` empty in `renderBlocks`, whose `lines.length === 0` guard returns `''` regardless of this early return.
   if (files.length === 0) return '';
   const prefix = opts?.pathPrefix ?? DEFAULT_PREFIX;
-  for (const file of files) assertSafePaths(file.change, prefix);
-  const style: RenderStyle = {
-    ...prefix,
-    abbreviate: shortOid,
-    quote: keepName,
-    spacedNameEnd: '',
-  };
+  assertSafePrefix(prefix);
+  const style: RenderStyle = { ...prefix, abbreviate: shortOid, quote: quoteName };
   return renderBlocks(files, style, contextLines, buildEmitOptions(opts), maxChars);
 }
 
-/** `renderPatch` with git's repository-dependent choices handed in by a command. Names are
- *  quoted, so no path can break the grammar. */
+/** `renderPatch` with git's repository-dependent choices handed in by a command. */
 export function renderPatchAbbreviated(
   files: ReadonlyArray<PatchFile>,
   style: PatchStyle,
 ): RenderedPatch {
-  const render: RenderStyle = {
-    ...DEFAULT_PREFIX,
-    ...style,
-    quote: quoteName,
-    spacedNameEnd: '\t',
-  };
+  const render: RenderStyle = { ...DEFAULT_PREFIX, ...style, quote: quoteName };
   const text = renderBlocks(files, render, DEFAULT_CONTEXT_LINES, undefined, MAX_PATCH_TEXT_CHARS);
   return { text };
 }

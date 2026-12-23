@@ -22,7 +22,7 @@ import type { FilePath, ObjectId } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
 import { diffTreesEscaped } from './diff-trees.js';
 import { readCommitData } from './internal/read-commit-data.js';
-import { materialiseQuotedPatchFiles } from './materialise-patch-files.js';
+import { materialisePatchFiles } from './materialise-patch-files.js';
 
 const EMPTY = new Uint8Array();
 /** git ignores these four and no other: any other character is part of the change. */
@@ -62,7 +62,7 @@ const oidsOf = (change: DiffChange): string => {
   return `${old}${next}`;
 };
 
-/** git strips a path as it strips a line; what is left cannot start one of its own. */
+/** git strips a path as it strips a line: the name itself, before it is quoted, not its spelling. */
 const withoutWhitespace = (path: FilePath): FilePath =>
   path.replace(GIT_WHITESPACE, '') as FilePath;
 
@@ -82,7 +82,7 @@ export const computePatchId = async (ctx: Context, commitId: ObjectId): Promise<
   // git's patch-id is a recursive diff: a commit touching a nested file must
   // surface per-file hunks, not a tree-oid change that patch hydration rejects.
   const { changes } = await diffTreesEscaped(ctx, parentTree, cData.tree);
-  const files = await materialiseQuotedPatchFiles(
+  const files = await materialisePatchFiles(
     ctx,
     changes.map((change) => mapChangePaths(change, withoutWhitespace)),
   );

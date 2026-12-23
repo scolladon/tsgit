@@ -1,7 +1,4 @@
-import { mapChangePaths } from '../diff/change-path.js';
-import type { DiffChange } from '../diff/diff-change.js';
 import { encodeEscaped } from '../objects/encoding.js';
-import type { FilePath } from '../objects/index.js';
 
 const FIRST_PRINTABLE = 0x20;
 const DELETE = 0x7f;
@@ -45,9 +42,3 @@ export const quoteCStyle = (name: string, highBytes: 'keep' | 'escape'): string 
   const escaped = highBytes === 'keep' ? escapeUnits(name) : escapeBytes(name);
   return escaped === name ? name : `"${escaped}"`;
 };
-
-const quotePath = (path: FilePath): FilePath => quoteCStyle(path, 'keep') as FilePath;
-
-/** The change with every path it names quoted. */
-export const quoteChangePaths = (change: DiffChange): DiffChange =>
-  mapChangePaths(change, quotePath);
