@@ -441,9 +441,10 @@ function renderAddBlock(
   out.push(diffGitHeader(change.newPath, change.newPath, style));
   out.push(`new file mode ${change.newMode}`);
   out.push(indexRange(zeroOidLike(change.newId), change.newId, style));
+  // git stops an empty file at its index line: no name lines, no hunk.
+  if (split.lines.length === 0) return out;
   out.push('--- /dev/null');
   out.push(`+++ ${style.new}${change.newPath}`);
-  if (split.lines.length === 0) return out;
   out.push(formatHunkHeader(0, 0, 1, split.lines.length));
   for (const line of split.lines) out.push(`+${line}`);
   if (!split.hasTrailingNewline) out.push(NO_NEWLINE_MARKER);
@@ -460,9 +461,10 @@ function renderDeleteBlock(
   out.push(diffGitHeader(change.oldPath, change.oldPath, style));
   out.push(`deleted file mode ${change.oldMode}`);
   out.push(indexRange(change.oldId, zeroOidLike(change.oldId), style));
+  // git stops an empty file at its index line: no name lines, no hunk.
+  if (split.lines.length === 0) return out;
   out.push(`--- ${style.old}${change.oldPath}`);
   out.push('+++ /dev/null');
-  if (split.lines.length === 0) return out;
   out.push(formatHunkHeader(1, split.lines.length, 0, 0));
   for (const line of split.lines) out.push(`-${line}`);
   if (!split.hasTrailingNewline) out.push(NO_NEWLINE_MARKER);
@@ -488,25 +490,17 @@ function changeToCommon(change: ModifyChange): SameKindChange {
 }
 
 function modePreamble(common: SameKindChange, style: RenderStyle): string[] {
-  if (common.oldMode === common.newMode) {
-    return [`${indexRange(common.oldId, common.newId, style)} ${common.newMode}`];
-  }
-  return [
-    `old mode ${common.oldMode}`,
-    `new mode ${common.newMode}`,
-    indexRange(common.oldId, common.newId, style),
-  ];
+  const sameMode = common.oldMode === common.newMode;
+  const modes = sameMode ? [] : [`old mode ${common.oldMode}`, `new mode ${common.newMode}`];
+  // git prints no index line for one blob on both sides.
+  if (common.oldId === common.newId) return modes;
+  const index = indexRange(common.oldId, common.newId, style);
+  return [...modes, sameMode ? `${index} ${common.newMode}` : index];
 }
 
-function renderBinaryBody(
-  common: SameKindChange,
-  style: RenderStyle,
-  oldBytes: Uint8Array,
-  newBytes: Uint8Array,
-): string[] {
-  const oldLabel = oldBytes.length === 0 ? '/dev/null' : `${style.old}${common.path}`;
-  const newLabel = newBytes.length === 0 ? '/dev/null' : `${style.new}${common.path}`;
-  return [`Binary files ${oldLabel} and ${newLabel} differ`];
+/** A modify has both sides, so both are named however short one is. */
+function renderBinaryBody(common: SameKindChange, style: RenderStyle): string[] {
+  return [`Binary files ${style.old}${common.path} and ${style.new}${common.path} differ`];
 }
 
 /**
@@ -581,7 +575,7 @@ function renderSameKindBlock(
   out.push(diffGitHeader(common.path, common.path, style));
   for (const line of modePreamble(common, style)) out.push(line);
   if (common.oldId === common.newId) return out;
-  for (const line of renderBinaryBody(common, style, oldBytes, newBytes)) out.push(line);
+  for (const line of renderBinaryBody(common, style)) out.push(line);
   return out;
 }
 
@@ -609,7 +603,7 @@ function renderBrokenModifyBlock(
   out.push(common.oldMode === common.newMode ? `${base} ${common.newMode}` : base);
   const body =
     sideIsBinary(oldBytes, override) || sideIsBinary(newBytes, override)
-      ? renderBinaryBody(common, style, oldBytes, newBytes)
+      ? renderBinaryBody(common, style)
       : renderTextBody(common, style, oldBytes, newBytes, contextLines, emit);
   for (const line of body) out.push(line);
   return out;
@@ -646,6 +640,11 @@ function renderModifyBlock(
   );
 }
 
+/** An empty file added or deleted has no binary line, whatever its attributes say. */
+function addsOrDropsBinary(bytes: Uint8Array, override?: 'binary' | 'text'): boolean {
+  return bytes.length > 0 && sideIsBinary(bytes, override);
+}
+
 function renderTypeChangeBlock(
   change: TypeChangeChange,
   oldBytes: Uint8Array,
@@ -667,10 +666,10 @@ function renderTypeChangeBlock(
     newId: change.newId,
     newMode: change.newMode,
   };
-  const deleteBlock = sideIsBinary(oldBytes, override)
+  const deleteBlock = addsOrDropsBinary(oldBytes, override)
     ? renderDeleteBinary(deleteChange, style)
     : renderDeleteBlock(deleteChange, oldBytes, style);
-  const addBlock = sideIsBinary(newBytes, override)
+  const addBlock = addsOrDropsBinary(newBytes, override)
     ? renderAddBinary(addChange, style)
     : renderAddBlock(addChange, newBytes, style);
   return [...deleteBlock, ...addBlock];
@@ -802,12 +801,12 @@ function renderFile(
   const override = file.patchBinaryOverride;
   if (change.type === 'add') {
     const newBytes = file.newContent ?? new Uint8Array(0);
-    if (sideIsBinary(newBytes, override)) return renderAddBinary(change, style);
+    if (addsOrDropsBinary(newBytes, override)) return renderAddBinary(change, style);
     return renderAddBlock(change, file.newContent, style);
   }
   if (change.type === 'delete') {
     const oldBytes = file.oldContent ?? new Uint8Array(0);
-    if (sideIsBinary(oldBytes, override)) return renderDeleteBinary(change, style);
+    if (addsOrDropsBinary(oldBytes, override)) return renderDeleteBinary(change, style);
     return renderDeleteBlock(change, file.oldContent, style);
   }
   if (change.type === 'rename') return renderRenameBlock(change, file, style, contextLines, emit);

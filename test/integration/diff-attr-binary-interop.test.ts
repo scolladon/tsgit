@@ -100,6 +100,8 @@ let n4TextconvBoth: CommitPair;
 let rRenameForceBinary: CommitPair;
 let t3DriverBinaryTristate: CommitPair;
 let dSeriesPair: CommitPair;
+let emptyForcedAdd: CommitPair;
+let emptyForcedDelete: CommitPair;
 
 describe.skipIf(!GIT_AVAILABLE)('diff-attr binary-vs-text override interop', () => {
   beforeAll(async () => {
@@ -326,11 +328,42 @@ describe.skipIf(!GIT_AVAILABLE)('diff-attr binary-vs-text override interop', () 
     const dSeriesHead = doCommit('modify D1-D4');
     dSeriesPair = { from: dSeriesBase, to: dSeriesHead };
 
+    // An empty file under -diff, added then deleted
+    await writeFile(path.join(dir, 'empty.forced'), '');
+    git(dir, 'add', 'empty.forced');
+    const emptyHead = doCommit('add empty.forced');
+    emptyForcedAdd = { from: dSeriesHead, to: emptyHead };
+    git(dir, 'rm', '-q', 'empty.forced');
+    emptyForcedDelete = { from: emptyHead, to: doCommit('delete empty.forced') };
+
     ctx = createNodeContext({ workDir: dir });
   }, SETUP_TIMEOUT);
 
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true });
+  });
+
+  describe.each([
+    { change: 'added', getPair: () => emptyForcedAdd },
+    { change: 'deleted', getPair: () => emptyForcedDelete },
+  ])('Given an empty file under -diff is $change', ({ getPair }) => {
+    describe('When renderPatch renders it', () => {
+      it('Then the patch is the one git writes, with no binary line', async () => {
+        // Arrange
+        const { from, to } = getPair();
+        const gitPatch = git(dir, 'diff', '--no-ext-diff', from, to);
+        const treeDiff = await diff(ctx, { from, to });
+        const files = await materialisePatchFiles(ctx, treeDiff.changes, { applyTextconv: true });
+        const sut = renderPatch;
+
+        // Act
+        const result = sut(files);
+
+        // Assert
+        expect(gitPatch).not.toContain('Binary files');
+        expect(result).toBe(gitPatch);
+      });
+    });
   });
 
   // B1, Bn, Ba, Bd, Bmacro, T2, T2n, N1, N3, N3s, N4 — one numstat family: every

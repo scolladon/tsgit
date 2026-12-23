@@ -172,7 +172,7 @@ describe('patch-serializer', () => {
 
   describe('Given an empty-content add file change', () => {
     describe('When renderPatch is called', () => {
-      it('Then emits the add header without a hunk', () => {
+      it('Then ends the add block at its index line', () => {
         // Arrange
         const file = addFile('empty.txt', '', OID_A);
 
@@ -185,8 +185,6 @@ describe('patch-serializer', () => {
             'diff --git a/empty.txt b/empty.txt',
             'new file mode 100644',
             'index 0000000..aaaaaaa',
-            '--- /dev/null',
-            '+++ b/empty.txt',
             '',
           ].join('\n'),
         );
@@ -250,7 +248,7 @@ describe('patch-serializer', () => {
 
   describe('Given an empty-content delete file change', () => {
     describe('When renderPatch is called', () => {
-      it('Then emits the delete header without a hunk', () => {
+      it('Then ends the delete block at its index line', () => {
         // Arrange
         const file = deleteFile('empty.txt', '', OID_C);
 
@@ -263,8 +261,6 @@ describe('patch-serializer', () => {
             'diff --git a/empty.txt b/empty.txt',
             'deleted file mode 100644',
             'index ccccccc..0000000',
-            '--- a/empty.txt',
-            '+++ /dev/null',
             '',
           ].join('\n'),
         );
@@ -578,7 +574,7 @@ describe('patch-serializer', () => {
 
   describe('Given a mode-only modify (content identical)', () => {
     describe('When renderPatch is called', () => {
-      it('Then emits old mode + new mode + index only (no --- / +++ / hunks)', () => {
+      it('Then emits old mode + new mode and nothing else', () => {
         // Arrange
         const file = modeChangeOnly('foo.sh', 'echo hi\n', FILE_MODE.REGULAR, FILE_MODE.EXECUTABLE);
 
@@ -587,13 +583,7 @@ describe('patch-serializer', () => {
 
         // Assert
         expect(result).toBe(
-          [
-            'diff --git a/foo.sh b/foo.sh',
-            'old mode 100644',
-            'new mode 100755',
-            'index aaaaaaa..aaaaaaa',
-            '',
-          ].join('\n'),
+          ['diff --git a/foo.sh b/foo.sh', 'old mode 100644', 'new mode 100755', ''].join('\n'),
         );
       });
     });
@@ -724,7 +714,7 @@ describe('patch-serializer', () => {
 
   describe('Given a type change with no blob content on either side', () => {
     describe('When renderPatch is called', () => {
-      it('Then emits header-only delete and add blocks (empty-content guard)', () => {
+      it('Then ends both the delete and the add block at their index lines', () => {
         // Arrange — a PatchFile may omit oldContent/newContent; the renderer
         // falls back to empty bytes, yielding header-only delete + add blocks.
         const file: PatchFile = {
@@ -747,13 +737,9 @@ describe('patch-serializer', () => {
             'diff --git a/empty.x b/empty.x',
             'deleted file mode 100644',
             'index aaaaaaa..0000000',
-            '--- a/empty.x',
-            '+++ /dev/null',
             'diff --git a/empty.x b/empty.x',
             'new file mode 120000',
             'index 0000000..bbbbbbb',
-            '--- /dev/null',
-            '+++ b/empty.x',
             '',
           ].join('\n'),
         );
@@ -1002,8 +988,6 @@ describe('patch-serializer', () => {
             'diff --git a/empty.txt b/empty.txt',
             'new file mode 100644',
             'index 0000000..aaaaaaa',
-            '--- /dev/null',
-            '+++ b/empty.txt',
             '',
           ].join('\n'),
         );
@@ -1033,8 +1017,58 @@ describe('patch-serializer', () => {
             'diff --git a/empty.txt b/empty.txt',
             'deleted file mode 100644',
             'index aaaaaaa..0000000',
-            '--- a/empty.txt',
-            '+++ /dev/null',
+            '',
+          ].join('\n'),
+        );
+      });
+    });
+  });
+
+  describe('Given an empty add forced to binary', () => {
+    describe('When renderPatch is called', () => {
+      it('Then ends the block at its index line', () => {
+        // Arrange
+        const file: PatchFile = {
+          ...addFile('empty.bin', '', OID_A),
+          patchBinaryOverride: 'binary',
+        };
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([file]);
+
+        // Assert
+        expect(result).toBe(
+          [
+            'diff --git a/empty.bin b/empty.bin',
+            'new file mode 100644',
+            'index 0000000..aaaaaaa',
+            '',
+          ].join('\n'),
+        );
+      });
+    });
+  });
+
+  describe('Given an empty delete forced to binary', () => {
+    describe('When renderPatch is called', () => {
+      it('Then ends the block at its index line', () => {
+        // Arrange
+        const file: PatchFile = {
+          ...deleteFile('empty.bin', '', OID_C),
+          patchBinaryOverride: 'binary',
+        };
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([file]);
+
+        // Assert
+        expect(result).toBe(
+          [
+            'diff --git a/empty.bin b/empty.bin',
+            'deleted file mode 100644',
+            'index ccccccc..0000000',
             '',
           ].join('\n'),
         );
@@ -1116,8 +1150,8 @@ describe('patch-serializer', () => {
 
   describe('Given a modify whose old side is empty and new side is binary (synthetic edge case)', () => {
     describe('When renderPatch is called', () => {
-      it('Then emits Binary files /dev/null and b/X differ', () => {
-        // Arrange — renderBinaryBody substitutes /dev/null on the empty side.
+      it('Then names both sides of the binary modify', () => {
+        // Arrange — a modify has both sides, however short one is.
         const file: PatchFile = {
           change: {
             type: 'modify',
@@ -1139,7 +1173,7 @@ describe('patch-serializer', () => {
           [
             'diff --git a/logo.png b/logo.png',
             'index aaaaaaa..bbbbbbb 100644',
-            'Binary files /dev/null and b/logo.png differ',
+            'Binary files a/logo.png and b/logo.png differ',
             '',
           ].join('\n'),
         );
@@ -1149,8 +1183,8 @@ describe('patch-serializer', () => {
 
   describe('Given a modify whose new side is empty and old side is binary (synthetic edge case)', () => {
     describe('When renderPatch is called', () => {
-      it('Then emits Binary files a/X and /dev/null differ', () => {
-        // Arrange — symmetric of the above; exercises the `newBytes.length === 0` branch.
+      it('Then names both sides of the binary modify', () => {
+        // Arrange — the mirror: the new side is the empty one.
         const file: PatchFile = {
           change: {
             type: 'modify',
@@ -1172,7 +1206,7 @@ describe('patch-serializer', () => {
           [
             'diff --git a/logo.png b/logo.png',
             'index aaaaaaa..bbbbbbb 100644',
-            'Binary files a/logo.png and /dev/null differ',
+            'Binary files a/logo.png and b/logo.png differ',
             '',
           ].join('\n'),
         );

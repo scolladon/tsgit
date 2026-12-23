@@ -109,6 +109,9 @@ const link = (dir: string, name: string, target: string): void => {
   symlinkSync(target, path.join(dir, name));
 };
 
+/** git's 7-character id of the empty blob. */
+const EMPTY_ID = 'e69de29';
+
 const binary = (last: number): Buffer => Buffer.from([0, 1, 2, last]);
 
 const TOP_LEVEL_ROWS: ReadonlyArray<ShownRow> = [
@@ -229,6 +232,36 @@ const TOP_LEVEL_ROWS: ReadonlyArray<ShownRow> = [
     base: (dir) => write(dir, 't', text('\xe8\n')),
     side: (dir) => write(dir, 't', text('\xe9\n')),
     shows: '+\xe9\n',
+  },
+  {
+    label: 'an added empty file',
+    side: (dir) => write(dir, 'e', ''),
+    shows: `new file mode 100644\nindex 0000000..${EMPTY_ID}\n`,
+  },
+  {
+    label: 'a deleted empty file',
+    base: (dir) => write(dir, 'e', ''),
+    side: (dir) => remove(dir, 'e'),
+    shows: `deleted file mode 100644\nindex ${EMPTY_ID}..0000000\n`,
+  },
+  {
+    label: 'a mode change alone',
+    base: (dir) => write(dir, 't', '1\n'),
+    side: (dir) => chmodSync(path.join(dir, 't'), 0o755),
+    shows: 'old mode 100644\nnew mode 100755\n',
+    posixOnly: true,
+  },
+  {
+    label: 'an empty file turned binary',
+    base: (dir) => write(dir, 'b', ''),
+    side: (dir) => write(dir, 'b', binary(1)),
+    shows: 'Binary files a/b and b/b differ',
+  },
+  {
+    label: 'a binary file turned empty',
+    base: (dir) => write(dir, 'b', binary(1)),
+    side: (dir) => write(dir, 'b', ''),
+    shows: 'Binary files a/b and b/b differ',
   },
 ];
 
