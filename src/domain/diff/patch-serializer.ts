@@ -13,7 +13,13 @@ import type {
 } from './diff-change.js';
 import { invalidDiffInput, invalidHunkHeadingPattern } from './error.js';
 import { compileHeading, type HeadingRule, hunkHeadings, type LineRule } from './hunk-heading.js';
-import { diffLines, type LineDiff, type LineHunk, splitLines } from './line-diff.js';
+import {
+  type DiffAlgorithm,
+  diffPresplitLinesForMode,
+  type LineDiff,
+  type LineHunk,
+  splitLines,
+} from './line-diff.js';
 import { assertPatchTextFits, joinedLineLength, MAX_PATCH_TEXT_CHARS } from './patch-length.js';
 import { MAX_SCORE, toSimilarityPercent } from './similarity.js';
 import { isBlankLine, type LineKey, NONE_KEY } from './whitespace.js';
@@ -51,6 +57,8 @@ export interface DrivenPatchFile extends PatchFile {
   readonly heading?: HeadingRule;
   /** The rule of the added half of a type change, whose other half takes `heading`. */
   readonly addedHeading?: HeadingRule;
+  /** The line matching the path's diff driver names; `myers` without. */
+  readonly algorithm?: DiffAlgorithm;
 }
 
 interface SideVerdicts {
@@ -86,6 +94,8 @@ interface RenderStyle extends PatchPathPrefix {
 interface PatchStyle extends Pick<RenderStyle, 'abbreviate' | 'suppressBlankEmpty'> {
   /** Whether a name's bytes from 0x80 are written as they are, or escaped. */
   readonly highBytes: 'keep' | 'escape';
+  /** `diff.indentHeuristic`: whether a group of changes is slid by indentation. */
+  readonly indentHeuristic: boolean;
 }
 
 export interface RenderedPatch {
@@ -97,6 +107,12 @@ export interface RenderedPatch {
 interface EmitOptions {
   readonly lineKey?: LineKey;
   readonly ignoreBlankLines?: boolean;
+}
+
+/** How the two sides are matched; kept apart from `EmitOptions`, which `computeHunks` makes public. */
+interface MatchOptions extends EmitOptions {
+  readonly algorithm?: DiffAlgorithm | undefined;
+  readonly indentHeuristic?: boolean;
 }
 
 const OID_ABBREV_LENGTH = 7;
@@ -580,14 +596,15 @@ function diffHunks(
   oldBytes: Uint8Array,
   newBytes: Uint8Array,
   contextLines: number,
-  options?: EmitOptions,
+  options?: MatchOptions,
 ): DiffedHunks {
   const oldSplit = splitContentLines(oldBytes);
   const newSplit = splitContentLines(newBytes);
-  const ld = diffLines(
-    oldBytes,
-    newBytes,
-    options?.lineKey !== undefined ? { lineKey: options.lineKey } : undefined,
+  const ld = diffPresplitLinesForMode(
+    splitLines(oldBytes),
+    splitLines(newBytes),
+    options?.algorithm ?? 'myers',
+    options,
   );
   const edits = buildEdits(ld, oldSplit.lines, newSplit.lines, options);
   const hunks = groupHunks(edits, contextLines, {
@@ -985,9 +1002,10 @@ function renderBlock(
   style: RenderStyle,
   compile: HeadingCompiler,
   contextLines: number,
-  emit?: EmitOptions,
+  renderEmit?: MatchOptions,
 ): Block {
-  const { heading } = file;
+  const { heading, algorithm } = file;
+  const emit: MatchOptions = { ...renderEmit, algorithm };
   const rule = heading === undefined || takesBinaryBranch(file) ? undefined : compile(heading);
   if (rule?.kind !== 'invalid') {
     const headed = rule === undefined ? style : { ...style, lineRule: rule.headingOf };
@@ -1011,7 +1029,7 @@ function renderBlocks(
   files: ReadonlyArray<DrivenPatchFile>,
   style: RenderStyle,
   contextLines: number,
-  emit: EmitOptions | undefined,
+  emit: MatchOptions | undefined,
   maxChars: number,
 ): RenderedPatch {
   const lines: string[] = [];
@@ -1037,6 +1055,13 @@ function renderBlocks(
 
 const quoteName = (name: string): string => quoteCStyle(name, 'escape');
 
+/** What a rendering that asks the repository for nothing writes ids, names and blank lines with. */
+const FIXED_STYLE: Omit<RenderStyle, keyof PatchPathPrefix> = {
+  abbreviate: shortOid,
+  quote: quoteName,
+  suppressBlankEmpty: false,
+};
+
 export function renderPatch(files: ReadonlyArray<PatchFile>, opts?: PatchOptions): string {
   return renderPatchWithBound(files, opts, MAX_PATCH_TEXT_CHARS);
 }
@@ -1057,13 +1082,18 @@ export function renderPatchWithBound(
   if (files.length === 0) return '';
   const prefix = opts?.pathPrefix ?? DEFAULT_PREFIX;
   assertSafePrefix(prefix);
-  const style: RenderStyle = {
-    ...prefix,
-    abbreviate: shortOid,
-    quote: quoteName,
-    suppressBlankEmpty: false,
-  };
+  const style: RenderStyle = { ...FIXED_STYLE, ...prefix };
   return renderBlocks(files, style, contextLines, buildEmitOptions(opts), maxChars).text;
+}
+
+/**
+ * The text a patch id is taken over. git matches its lines by `myers` without the indent
+ * heuristic, whatever the config and the drivers say, so the files carry no `algorithm`.
+ */
+export function renderPatchForId(files: ReadonlyArray<DrivenPatchFile>): string {
+  const style: RenderStyle = { ...FIXED_STYLE, ...DEFAULT_PREFIX };
+  const emit = { indentHeuristic: false };
+  return renderBlocks(files, style, DEFAULT_CONTEXT_LINES, emit, MAX_PATCH_TEXT_CHARS).text;
 }
 
 /** `renderPatch` with git's repository-dependent choices handed in by a command. */
@@ -1074,5 +1104,6 @@ export function renderPatchAbbreviated(
   const quote = (name: string): string => quoteCStyle(name, style.highBytes);
   const { abbreviate, suppressBlankEmpty } = style;
   const render: RenderStyle = { ...DEFAULT_PREFIX, abbreviate, quote, suppressBlankEmpty };
-  return renderBlocks(files, render, DEFAULT_CONTEXT_LINES, undefined, MAX_PATCH_TEXT_CHARS);
+  const emit = { indentHeuristic: style.indentHeuristic };
+  return renderBlocks(files, render, DEFAULT_CONTEXT_LINES, emit, MAX_PATCH_TEXT_CHARS);
 }

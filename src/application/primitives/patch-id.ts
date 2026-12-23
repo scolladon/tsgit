@@ -18,8 +18,12 @@
  * `core.bigFileThreshold`, then the NUL sniff.
  */
 import { mapChangePaths } from '../../domain/diff/change-path.js';
-import { type DiffChange, renderPatch } from '../../domain/diff/index.js';
-import { type DrivenPatchFile, isBinaryChange } from '../../domain/diff/patch-serializer.js';
+import type { DiffChange } from '../../domain/diff/index.js';
+import {
+  type DrivenPatchFile,
+  isBinaryChange,
+  renderPatchForId,
+} from '../../domain/diff/patch-serializer.js';
 import { encodeEscaped } from '../../domain/objects/encoding.js';
 import type { FilePath, ObjectId } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
@@ -94,12 +98,11 @@ export const computePatchId = async (
   const { changes } = await diffTreesEscaped(ctx, parentTree, cData.tree);
   // Attributes match the path as recorded, so whitespace is stripped only once they are read.
   const driven = await drivers.drive(await materialisePatchFiles(ctx, changes));
-  // An id drops every hunk header, so no heading is worth compiling a driver's pattern for.
-  const files = driven.map(({ heading, addedHeading, ...file }) => ({
+  // git takes an id by no driver's algorithm, and drops the hunk headers a heading would sit on.
+  const files = driven.map(({ heading, addedHeading, algorithm, ...file }) => ({
     ...file,
     change: mapChangePaths(file.change, withoutWhitespace),
   }));
-  // Stryker disable next-line StringLiteral: equivalent — the `a/`/`b/` prefixes are cosmetic: the `diff --git` header renders both `a/<path>` and `b/<path>`, so dropping either prefix leaves the path recoverable from the other, and the patch-id equivalence relation is unchanged.
-  const text = renderPatch(files, { contextLines: 3, pathPrefix: { old: 'a/', new: 'b/' } });
+  const text = renderPatchForId(files);
   return ctx.hash.hashHex(encodeEscaped(canonicalise(text) + binaryKeyOf(files)));
 };

@@ -609,7 +609,9 @@ const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<Rende
   const quotePath = (await readConfig(ctx)).core?.quotePath ?? true;
   const highBytes = quotePath ? 'escape' : 'keep';
   const suppressBlankEmpty = await readDiffFlag(ctx, SUPPRESS_BLANK_EMPTY, false);
-  return renderPatchAbbreviated(files, { abbreviate, highBytes, suppressBlankEmpty });
+  const indentHeuristic = await readDiffFlag(ctx, ['indentHeuristic'], true);
+  const style = { abbreviate, highBytes, suppressBlankEmpty, indentHeuristic } as const;
+  return renderPatchAbbreviated(files, style);
 };
 
 /** What finishing a rebase moves: the branch (none when detached) from its original tip. */

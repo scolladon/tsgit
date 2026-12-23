@@ -2057,10 +2057,11 @@ const applyDiffBinaryEntry = (next: DiffDriverEntry, value: string | null): void
   if (parsed.ok) next.binary = parsed.value;
 };
 
-/** An unknown name is not refused here: the field keeps what it held. */
+/** An unknown name is not refused: git keeps the last value and then matches by none. */
 const applyDiffAlgorithmEntry = (next: DiffDriverEntry, value: string | null): void => {
   const parsed = value === null ? undefined : diffAlgorithmValue(value);
-  if (parsed !== undefined) next.algorithm = parsed;
+  if (parsed === undefined) delete next.algorithm;
+  else next.algorithm = parsed;
 };
 
 const applyDiffHeadingEntry = (

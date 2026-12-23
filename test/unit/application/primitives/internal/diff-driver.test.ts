@@ -500,3 +500,78 @@ describe('diffDriverReader hunk headings of a block with one side', () => {
     });
   });
 });
+
+const algorithmDriver = (name: string, algorithm: string): string =>
+  `[diff "${name}"]\n\talgorithm = ${algorithm}\n`;
+const ALGORITHMS = [
+  algorithmDriver('a', 'patience'),
+  algorithmDriver('b', 'histogram'),
+  algorithmDriver('default', 'minimal'),
+  algorithmDriver('python', 'patience'),
+  algorithmDriver('plain', 'nosuch'),
+].join('');
+
+const renamedFile: PatchFile = {
+  change: {
+    type: 'rename',
+    oldPath: 'old' as FilePath,
+    newPath: 'new' as FilePath,
+    oldId: OID_A,
+    newId: OID_B,
+    oldMode: FILE_MODE.REGULAR,
+    newMode: FILE_MODE.REGULAR,
+    similarity: { score: MAX_SCORE - 1, maxScore: MAX_SCORE },
+  },
+  oldContent: utf8.encode('x'),
+  newContent: utf8.encode('y'),
+};
+
+const ALGORITHM_ROWS = [
+  { label: 'a named driver', attributes: 'f diff=a\n', algorithm: 'patience' },
+  { label: 'diff.default named', attributes: 'f diff=default\n', algorithm: 'minimal' },
+  { label: 'a configured built-in driver', attributes: 'f diff=python\n', algorithm: 'patience' },
+  { label: 'a driver with an unknown value', attributes: 'f diff=plain\n', algorithm: undefined },
+  { label: 'an unknown driver', attributes: 'f diff=nosuch\n', algorithm: undefined },
+  { label: 'no attribute', attributes: '', algorithm: undefined },
+  { label: 'a bare diff', attributes: 'f diff\n', algorithm: undefined },
+  { label: '-diff', attributes: 'f -diff\n', algorithm: undefined },
+] as const;
+
+const TWO_SIDE_ROWS = [
+  { label: 'a driver on each side', attributes: 'old diff=a\nnew diff=b\n', algorithm: 'patience' },
+  { label: 'a driver on the new side only', attributes: 'new diff=b\n', algorithm: 'histogram' },
+] as const;
+
+describe('diffDriverReader line matching', () => {
+  describe.each(ALGORITHM_ROWS)('Given $label', (row) => {
+    describe('When a modify is driven', () => {
+      it('Then the file takes the algorithm git would match by', async () => {
+        // Arrange
+        const ctx = await contextWith(row.attributes, ALGORITHMS);
+        const sut = diffDriverReader(ctx);
+
+        // Act
+        const [result] = await sut.drive([modified(1)]);
+
+        // Assert
+        expect(result?.algorithm).toBe(row.algorithm);
+      });
+    });
+  });
+
+  describe.each(TWO_SIDE_ROWS)('Given $label of a rename', (row) => {
+    describe('When it is driven', () => {
+      it('Then the old side’s algorithm comes before the new side’s', async () => {
+        // Arrange
+        const ctx = await contextWith(row.attributes, ALGORITHMS);
+        const sut = diffDriverReader(ctx);
+
+        // Act
+        const [result] = await sut.drive([renamedFile]);
+
+        // Assert
+        expect(result?.algorithm).toBe(row.algorithm);
+      });
+    });
+  });
+});

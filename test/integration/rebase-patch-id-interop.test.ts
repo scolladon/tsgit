@@ -859,3 +859,95 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch id absent side interop', () => {
     });
   });
 });
+
+/** `f` edited twice over on main, first its indentation alone, and once on side, from `base`. */
+interface Twins {
+  readonly base: string;
+  readonly side: string;
+  readonly indented: string;
+  readonly main: string;
+}
+
+const buildTwins = (dir: string, { base, side, indented, main }: Twins): void => {
+  commitBytes(dir, 'f', text(base), 'twin base');
+  git(dir, 'branch', 'side');
+  commitBytes(dir, 'f', text(indented), 'main indent');
+  commitBytes(dir, 'f', text(main), 'main change');
+  git(dir, 'checkout', '-q', 'side');
+  commitBytes(dir, 'f', text(side), 'side change');
+};
+
+const PLACED_BY_INDENT: Twins = {
+  base: '}\n{\n}\na\n}\nb\na\n',
+  side: '}\n}\n{\n}\na\n}\nb\na\n',
+  indented: '  }\n    {\n  }\n    a\n  }\n    b\n    a\n',
+  main: '  }\n  }\n    {\n  }\n    a\n  }\n    b\n    a\n',
+};
+
+const MATCHED_BY_HISTOGRAM: Twins = {
+  base: '{\nd\nb\n{\n{\nb\na\n}\n}\nd\n}\n',
+  side: 'c\nb\nd\n}\nb\nd\na\n',
+  indented: '  {\nd\nb\n{\n{\nb\na\n}\n}\nd\n}\n',
+  main: 'c\n  b\nd\n}\nb\nd\na\n',
+};
+
+const driveByHistogram = (dir: string): void => {
+  writeFileSync(path.join(dir, '.git', 'info', 'attributes'), 'f diff=d\n');
+  git(dir, 'config', 'diff.d.algorithm', 'histogram');
+};
+
+describe.skipIf(!GIT_AVAILABLE)('rebase patch id line matching interop', () => {
+  describe('Given main holding the change side makes, placed by another indentation', () => {
+    describe('When both tools rebase side onto main', () => {
+      it(
+        'Then both drop it, as git takes an id without the indent heuristic',
+        async () => {
+          // Arrange
+          const fixture = await twin((dir) => buildTwins(dir, PLACED_BY_INDENT));
+          const sut = fixture.repo.rebase;
+
+          // Act
+          const { exitCode } = tryRunGitWithExit(['-C', fixture.theirs, 'rebase', 'main'], {
+            env: DATED_ENV,
+          });
+          const result = await sut.run({ upstream: 'main' });
+
+          // Assert
+          expect(gitFate(fixture.theirs, exitCode)).toBe('dropped');
+          expect(answerOf(result)).toEqual(ANSWERS.dropped);
+          expect(stateOf(fixture.ours)).toEqual(stateOf(fixture.theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given two changes only a driver of histogram matches alike', () => {
+    describe('When both tools rebase side onto main', () => {
+      it(
+        'Then neither drops it, as git takes an id by no driver’s algorithm',
+        async () => {
+          // Arrange
+          const fixture = await twin(
+            (dir) => buildTwins(dir, MATCHED_BY_HISTOGRAM),
+            driveByHistogram,
+          );
+          const sut = fixture.repo.rebase;
+
+          // Act
+          const { exitCode } = tryRunGitWithExit(['-C', fixture.theirs, 'rebase', 'main'], {
+            env: DATED_ENV,
+          });
+          const result = await sut.run({ upstream: 'main' });
+
+          // Assert
+          const fate = gitFate(fixture.theirs, exitCode);
+          expect(fate).not.toBe('dropped');
+          expect(result.kind).toBe(ANSWERS[fate].kind);
+          expect(stateOf(fixture.ours).index).toBe(stateOf(fixture.theirs).index);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});

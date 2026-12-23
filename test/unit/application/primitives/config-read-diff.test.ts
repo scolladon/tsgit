@@ -871,7 +871,7 @@ const HEADING_CONFIG_ROWS: ReadonlyArray<HeadingConfigRow> = [
   {
     label: 'an unknown algorithm after a known one',
     config: '[diff "a"]\n\talgorithm = patience\n\talgorithm = bogus\n',
-    driver: { algorithm: 'patience' },
+    driver: {},
   },
   {
     label: 'a valueless algorithm',

@@ -4,6 +4,7 @@ import { BUILTIN_HEADINGS } from '../../../domain/diff/builtin-headings.js';
 import { primaryPath } from '../../../domain/diff/change-path.js';
 import type { DiffChange } from '../../../domain/diff/diff-change.js';
 import type { HeadingRule } from '../../../domain/diff/hunk-heading.js';
+import type { DiffAlgorithm } from '../../../domain/diff/line-diff.js';
 import { isGitlink } from '../../../domain/diff/mode-kind.js';
 import type { DrivenPatchFile, PatchFile } from '../../../domain/diff/patch-serializer.js';
 import {
@@ -42,6 +43,7 @@ const sizeVerdict = async (ctx: Context, side: Side): Promise<BinaryOverride | u
 interface SideReading {
   readonly verdict?: BinaryOverride | undefined;
   readonly heading?: HeadingRule | undefined;
+  readonly algorithm?: DiffAlgorithm | undefined;
 }
 
 const headingOf = (
@@ -52,6 +54,13 @@ const headingOf = (
   if (name === undefined) return undefined;
   return drivers?.get(name)?.heading ?? BUILTIN_HEADINGS.get(name);
 };
+
+// Only a driver the attribute names: git matches a path with no name by no driver's algorithm.
+const algorithmOf = (
+  value: AttributeValue,
+  drivers: ParsedConfig['diff'],
+): DiffAlgorithm | undefined =>
+  typeof value === 'object' ? drivers?.get(value.set)?.algorithm : undefined;
 
 const readSide = async (
   ctx: Context,
@@ -64,6 +73,7 @@ const readSide = async (
   return {
     verdict: userdiffBinaryOverride(value, drivers) ?? (await sizeVerdict(ctx, side)),
     heading: headingOf(value, drivers),
+    algorithm: algorithmOf(value, drivers),
   };
 };
 
@@ -118,6 +128,12 @@ const verdictsOf = (
   ...(absent.verdict === undefined ? {} : { absentKind: absent.verdict }),
 });
 
+/** The old side's, else the new side's; the one block of an add or a delete matches no lines. */
+const matchingOf = (older: SideReading, newer: SideReading): Pick<DrivenPatchFile, 'algorithm'> => {
+  const algorithm = older.algorithm ?? newer.algorithm;
+  return algorithm === undefined ? {} : { algorithm };
+};
+
 const driveFile = async (
   ctx: Context,
   provider: ProviderOf,
@@ -132,6 +148,7 @@ const driveFile = async (
     ...file,
     ...verdictsOf(older, newer, absent),
     ...headingsOf(file.change, older, newer, absent),
+    ...matchingOf(older, newer),
   };
 };
 
@@ -139,7 +156,7 @@ export interface DiffDriverReader {
   /**
    * Take git's binary-or-text verdict for each side of each file: the `diff` attribute's driver
    * first, then `core.bigFileThreshold`; a side neither settles is left to the NUL sniff. The
-   * driver's heading patterns come with them, not compiled.
+   * driver's heading patterns, not compiled, and its algorithm come with them.
    */
   readonly drive: (files: ReadonlyArray<PatchFile>) => Promise<ReadonlyArray<DrivenPatchFile>>;
 }

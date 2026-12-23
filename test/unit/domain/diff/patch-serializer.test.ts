@@ -3101,6 +3101,7 @@ describe('patch-serializer', () => {
           abbreviate: uneven,
           highBytes: 'escape',
           suppressBlankEmpty: false,
+          indentHeuristic: true,
         });
 
         // Assert
@@ -3229,6 +3230,7 @@ describe('patch-serializer', () => {
           abbreviate: whole,
           highBytes: 'escape',
           suppressBlankEmpty: false,
+          indentHeuristic: true,
         });
 
         // Assert
@@ -3254,6 +3256,7 @@ describe('patch-serializer', () => {
           abbreviate: whole,
           highBytes: 'keep',
           suppressBlankEmpty: false,
+          indentHeuristic: true,
         });
 
         // Assert
@@ -3373,6 +3376,7 @@ describe('patch-serializer', () => {
         abbreviate: whole,
         highBytes: 'escape',
         suppressBlankEmpty: false,
+        indentHeuristic: true,
       }).text;
     const renamed: PatchFile = {
       change: {
@@ -3526,6 +3530,7 @@ describe("patch-serializer headings by a driver's patterns", () => {
       abbreviate: whole,
       highBytes: 'escape',
       suppressBlankEmpty: false,
+      indentHeuristic: true,
     })
       .text.split('\n')
       .filter((line) => line.startsWith('@@'));
@@ -3610,7 +3615,12 @@ describe("patch-serializer headings by a driver's patterns", () => {
 describe('patch-serializer refusal of a heading pattern git cannot compile', () => {
   const whole = (id: string): string => id;
   const zero = '0'.repeat(40);
-  const style = { abbreviate: whole, highBytes: 'escape', suppressBlankEmpty: false } as const;
+  const style = {
+    abbreviate: whole,
+    highBytes: 'escape',
+    suppressBlankEmpty: false,
+    indentHeuristic: true,
+  } as const;
   const invalid = { patterns: '(', dialect: 'extended' } as const;
   const refusalData = {
     code: 'INVALID_HUNK_HEADING_PATTERN',
@@ -3796,6 +3806,7 @@ describe('Given blank context lines to write empty', () => {
     abbreviate: (id: string): string => id,
     highBytes: 'escape',
     suppressBlankEmpty: true,
+    indentHeuristic: true,
   } as const;
   const NO_NEWLINE = '\\ No newline at end of file';
   const rows = [
@@ -3863,6 +3874,75 @@ describe('Given blank context lines to write empty', () => {
 
       // Assert
       expect(result.endsWith('-a\n+A\n \n')).toBe(true);
+    });
+  });
+});
+
+describe('the line diff a patch is rendered with', () => {
+  const style = {
+    abbreviate: (id: string): string => id,
+    highBytes: 'escape',
+    suppressBlankEmpty: false,
+    indentHeuristic: true,
+  } as const;
+  const bodyOf = (text: string): ReadonlyArray<string> => {
+    const lines = text.split('\n');
+    return lines.slice(lines.findIndex((line) => line.startsWith('@@')));
+  };
+  const oneCharacterALine = (content: string): string => `${content.split('').join('\n')}\n`;
+  const differing = modifyFile(
+    'f',
+    oneCharacterALine('b{{bc{d}{a'),
+    oneCharacterALine('{adc{bb}d{'),
+  );
+
+  describe.each([
+    {
+      algorithm: 'myers',
+      body: ['-b', '-{', ' {', '-b', '+a', '+d', ' c', ' {', '-d', '+b', '+b', ' }', '+d'],
+      tail: [' {', '-a'],
+    },
+    {
+      algorithm: 'patience',
+      body: ['-b', ' {', '-{', '-b', '+a', '+d', ' c', ' {', '-d', '+b', '+b', ' }', '+d'],
+      tail: [' {', '-a'],
+    },
+    {
+      algorithm: 'histogram',
+      body: ['-b', '-{', '-{', '-b', '-c', '-{', '-d', '-}', ' {', ' a', '+d', '+c', '+{'],
+      tail: ['+b', '+b', '+}', '+d', '+{'],
+    },
+  ] as const)('Given a file driven with the $algorithm algorithm', ({ algorithm, body, tail }) => {
+    describe('When renderPatchAbbreviated renders it', () => {
+      it('Then the hunk holds the lines that algorithm matches', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+
+        // Act
+        const result = sut([{ ...differing, algorithm }], style);
+
+        // Assert
+        expect(bodyOf(result.text)).toStrictEqual(['@@ -1,10 +1,10 @@', ...body, ...tail, '']);
+      });
+    });
+  });
+
+  describe.each([
+    { indentHeuristic: true, body: [' x', ' ', '+f {', '+b', '+}', '+', ' f {', ' a', ' }'] },
+    { indentHeuristic: false, body: [' f {', '+b', '+}', '+', '+f {', ' a', ' }'] },
+  ])('Given indentHeuristic $indentHeuristic and a block added above its twin', (row) => {
+    describe('When renderPatchAbbreviated renders it', () => {
+      it('Then the added group is where git places it', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+        const file = modifyFile('f', 'x\n\nf {\na\n}\n', 'x\n\nf {\nb\n}\n\nf {\na\n}\n');
+
+        // Act
+        const result = sut([file], { ...style, indentHeuristic: row.indentHeuristic });
+
+        // Assert
+        expect(bodyOf(result.text).slice(1, -1).slice(-row.body.length)).toStrictEqual(row.body);
+      });
     });
   });
 });

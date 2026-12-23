@@ -364,6 +364,7 @@ describe('patch-serializer (properties)', () => {
               abbreviate: (id) => id.slice(0, 7),
               highBytes: 'escape',
               suppressBlankEmpty: false,
+              indentHeuristic: true,
             });
 
             // Assert

@@ -1073,3 +1073,53 @@ describe('computePatchId', () => {
     });
   });
 });
+
+/** The patch id of `old` becoming `next` in the file `f`. */
+const idOfEdit = async (ctx: Context, old: string, next: string): Promise<string> => {
+  const base = await commitFile(ctx, old, []);
+  return computePatchId(ctx, await commitFile(ctx, next, [base]));
+};
+
+describe('computePatchId line matching', () => {
+  describe('Given one change and its twin indented differently, which the indent heuristic places apart', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids match, as git ids are taken without the heuristic', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = idOfEdit;
+
+        // Act
+        const result = await sut(ctx, '}\n{\n}\na\n}\nb\na\n', '}\n}\n{\n}\na\n}\nb\na\n');
+        const twin = await sut(
+          ctx,
+          '  }\n    {\n  }\n    a\n  }\n    b\n    a\n',
+          '  }\n  }\n    {\n  }\n    a\n  }\n    b\n    a\n',
+        );
+
+        // Assert
+        expect(result).toBe(twin);
+      });
+    });
+  });
+
+  describe('Given a driver whose algorithm matches the change differently', () => {
+    describe('When the patch-id is computed with and without it', () => {
+      it('Then the patch-ids match, as git ids take no driver’s algorithm', async () => {
+        // Arrange
+        const oneCharacterALine = (text: string): string => `${text.split('').join('\n')}\n`;
+        const old = oneCharacterALine('b{{bc{d}{a');
+        const next = oneCharacterALine('{adc{bb}d{');
+        const driven = await contextWith('f diff=d\n', '[diff "d"]\n\talgorithm = histogram\n');
+        const plain = await contextWith('');
+        const sut = idOfEdit;
+
+        // Act
+        const result = await sut(driven, old, next);
+        const plainId = await sut(plain, old, next);
+
+        // Assert
+        expect(result).toBe(plainId);
+      });
+    });
+  });
+});

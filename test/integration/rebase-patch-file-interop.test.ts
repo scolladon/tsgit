@@ -566,6 +566,82 @@ const SUPPRESS_BLANK_ROWS: ReadonlyArray<ShownRow> = [
   ),
 ];
 
+const oneCharacterALine = (content: string): string => `${content.split('').join('\n')}\n`;
+
+/** `t`, one character a line, which `myers`, `patience` and `histogram` all match differently. */
+const algorithmRow = (
+  label: string,
+  attributes: string,
+  shows: string,
+  ...config: ReadonlyArray<readonly [string, string]>
+): ShownRow => ({
+  label,
+  base: (dir) => {
+    write(dir, '.gitattributes', attributes);
+    write(dir, 't', oneCharacterALine('b{{bc{d}{a'));
+  },
+  side: (dir) => write(dir, 't', oneCharacterALine('{adc{bb}d{')),
+  config,
+  shows,
+});
+
+const MYERS_BODY = '-b\n-{\n {\n-b\n+a\n';
+const PATIENCE_BODY = '-b\n {\n-{\n-b\n+a\n';
+const HISTOGRAM_BODY = '-b\n-{\n-{\n-b\n-c\n';
+const NAMED = 't diff=d\n';
+const DEFAULT_PATIENCE = ['diff.default.algorithm', 'patience'] as const;
+const driverAlgorithm = (value: string) => ['diff.d.algorithm', value] as const;
+
+const ALGORITHM_ROWS: ReadonlyArray<ShownRow> = [
+  algorithmRow('a driver of patience', NAMED, PATIENCE_BODY, driverAlgorithm('patience')),
+  algorithmRow('a driver of histogram', NAMED, HISTOGRAM_BODY, driverAlgorithm('Histogram')),
+  algorithmRow('a driver of an unknown algorithm', NAMED, MYERS_BODY, driverAlgorithm('nosuch')),
+  {
+    ...algorithmRow('a driver of patience, then of an unknown algorithm', NAMED, MYERS_BODY),
+    main: (dir) =>
+      appendFileSync(
+        path.join(dir, '.git', 'config'),
+        '[diff "d"]\n\talgorithm = patience\n\talgorithm = nosuch\n',
+      ),
+  },
+  algorithmRow(
+    'diff.default.algorithm and the attribute diff=default',
+    't diff=default\n',
+    PATIENCE_BODY,
+    DEFAULT_PATIENCE,
+  ),
+  algorithmRow('diff.default.algorithm and no attribute', '', MYERS_BODY, DEFAULT_PATIENCE),
+  algorithmRow('diff.default.algorithm and a bare diff', 't diff\n', MYERS_BODY, DEFAULT_PATIENCE),
+  algorithmRow('diff.default.algorithm and an unknown driver', NAMED, MYERS_BODY, DEFAULT_PATIENCE),
+  algorithmRow('a built-in driver given an algorithm', 't diff=python\n', PATIENCE_BODY, [
+    'diff.python.algorithm',
+    'patience',
+  ]),
+];
+
+/** A block added above its twin, which the indent heuristic slides up. */
+const heuristicRow = (label: string, shows: string, config: string): ShownRow => ({
+  label,
+  base: (dir) => write(dir, 't', '1\n\n2 {\n3\n}\n'),
+  main: (dir) => appendFileSync(path.join(dir, '.git', 'config'), config),
+  side: (dir) => write(dir, 't', '1\n\n2 {\n4\n}\n\n2 {\n3\n}\n'),
+  shows,
+});
+
+const SLID_UP = '+2 {\n+4\n+}\n+\n 2 {\n';
+const KEPT_DOWN = ' 2 {\n+4\n+}\n+\n+2 {\n';
+
+const HEURISTIC_ROWS: ReadonlyArray<ShownRow> = [
+  heuristicRow('diff.indentHeuristic unset', SLID_UP, ''),
+  heuristicRow('diff.indentHeuristic false', KEPT_DOWN, '[diff]\n\tindentHeuristic = false\n'),
+  heuristicRow('diff.indentHeuristic valueless', SLID_UP, '[diff]\n\tindentHeuristic\n'),
+  heuristicRow(
+    'diff.indentHeuristic false, then true',
+    SLID_UP,
+    '[diff]\n\tindentHeuristic = false\n\tindentHeuristic = true\n',
+  ),
+];
+
 /** `n` holds a NUL byte, `s` is plain text; side rewrites both. */
 const attributed = (
   label: string,
@@ -1184,6 +1260,8 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop', () => {
   for (const row of ATTRIBUTE_ROWS) describeShownRow(row);
   for (const row of THRESHOLD_ROWS) describeShownRow(row);
   for (const row of SUPPRESS_BLANK_ROWS) describeShownRow(row);
+  for (const row of ALGORITHM_ROWS) describeShownRow(row);
+  for (const row of HEURISTIC_ROWS) describeShownRow(row);
 
   describe.each(MALFORMED_THRESHOLDS)('Given core.bigFileThreshold set to "%s"', (value) => {
     describe('When both tools try a plain rebase', () => {
