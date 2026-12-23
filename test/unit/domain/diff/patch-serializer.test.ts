@@ -3049,6 +3049,130 @@ describe('patch-serializer', () => {
     });
   });
 
+  describe('Given names git writes quoted or followed by a tab', () => {
+    const whole = (id: string): string => id;
+    const NAMING = /^(diff --git|---|\+\+\+|Binary files|rename|copy) /;
+    const binaryText = '\u0000\u0001';
+    const twoPath = (type: 'rename' | 'copy', oldPath: string, newPath: string): PatchFile => ({
+      change: {
+        type,
+        oldPath: oldPath as FilePath,
+        newPath: newPath as FilePath,
+        oldId: OID_A,
+        newId: OID_B,
+        oldMode: FILE_MODE.REGULAR,
+        newMode: FILE_MODE.REGULAR,
+        similarity: { score: MAX_SCORE - 1, maxScore: MAX_SCORE },
+      },
+      oldContent: utf8.encode('one\n'),
+      newContent: utf8.encode('two\n'),
+    });
+
+    const rows: ReadonlyArray<{
+      readonly label: string;
+      readonly file: PatchFile;
+      readonly lines: ReadonlyArray<string>;
+    }> = [
+      {
+        label: 'a modify of a name with a space',
+        file: modifyFile('a b', 'one\n', 'two\n'),
+        lines: ['diff --git a/a b b/a b', '--- a/a b\t', '+++ b/a b\t'],
+      },
+      {
+        label: 'a modify of a name with a high byte and a space',
+        file: modifyFile('é b', 'one\n', 'two\n'),
+        lines: [
+          'diff --git "a/\\303\\251 b" "b/\\303\\251 b"',
+          '--- "a/\\303\\251 b"\t',
+          '+++ "b/\\303\\251 b"\t',
+        ],
+      },
+      {
+        label: 'a modify of a name with a high byte and no space',
+        file: modifyFile('é', 'one\n', 'two\n'),
+        lines: [
+          'diff --git "a/\\303\\251" "b/\\303\\251"',
+          '--- "a/\\303\\251"',
+          '+++ "b/\\303\\251"',
+        ],
+      },
+      {
+        label: 'a modify of a binary file',
+        file: modifyFile('bin é b', binaryText, `${binaryText}x`),
+        lines: [
+          'diff --git "a/bin \\303\\251 b" "b/bin \\303\\251 b"',
+          'Binary files "a/bin \\303\\251 b" and "b/bin \\303\\251 b" differ',
+        ],
+      },
+      {
+        label: 'an add',
+        file: addFile('é b', 'one\n'),
+        lines: [
+          'diff --git "a/\\303\\251 b" "b/\\303\\251 b"',
+          '--- /dev/null',
+          '+++ "b/\\303\\251 b"\t',
+        ],
+      },
+      {
+        label: 'a delete',
+        file: deleteFile('é b', 'one\n'),
+        lines: [
+          'diff --git "a/\\303\\251 b" "b/\\303\\251 b"',
+          '--- "a/\\303\\251 b"\t',
+          '+++ /dev/null',
+        ],
+      },
+      {
+        label: 'a binary add',
+        file: addFile('a b', binaryText),
+        lines: ['diff --git a/a b b/a b', 'Binary files /dev/null and b/a b differ'],
+      },
+      {
+        label: 'a binary delete',
+        file: deleteFile('é', binaryText),
+        lines: [
+          'diff --git "a/\\303\\251" "b/\\303\\251"',
+          'Binary files "a/\\303\\251" and /dev/null differ',
+        ],
+      },
+      {
+        label: 'a rename',
+        file: twoPath('rename', 'mv é', 'to\n'),
+        lines: [
+          'diff --git "a/mv \\303\\251" "b/to\\n"',
+          'rename from "mv \\303\\251"',
+          'rename to "to\\n"',
+          '--- "a/mv \\303\\251"\t',
+          '+++ "b/to\\n"',
+        ],
+      },
+      {
+        label: 'a copy',
+        file: twoPath('copy', 'é', 'c d'),
+        lines: [
+          'diff --git "a/\\303\\251" b/c d',
+          'copy from "\\303\\251"',
+          'copy to c d',
+          '--- "a/\\303\\251"',
+          '+++ b/c d\t',
+        ],
+      },
+    ];
+
+    describe.each(rows)('When renderPatchAbbreviated renders $label', ({ file, lines }) => {
+      it('Then each line naming a file spells it as git does', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+
+        // Act
+        const result = sut([file], { abbreviate: whole });
+
+        // Assert
+        expect(result.text.split('\n').filter((line) => NAMING.test(line))).toEqual(lines);
+      });
+    });
+  });
+
   // ---------------------------------------------------------------------------
   // The length refusal, driven through the direct-bound seam: the running count
   // is only ever read by the refusal, so at the engine's real ceiling neither

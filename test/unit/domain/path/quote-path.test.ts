@@ -34,7 +34,7 @@ describe('quoteCStyle', () => {
         const sut = quoteCStyle;
 
         // Act
-        const result = sut(name);
+        const result = sut(name, 'keep');
 
         // Assert
         expect(result).toBe(quoted);
@@ -54,7 +54,7 @@ describe('quoteCStyle', () => {
         const sut = quoteCStyle;
 
         // Act
-        const result = sut(name);
+        const result = sut(name, 'keep');
 
         // Assert
         expect(result).toBe(name);
@@ -69,10 +69,33 @@ describe('quoteCStyle', () => {
         const sut = quoteCStyle;
 
         // Act
-        const result = sut('é\udce9\n');
+        const result = sut('é\udce9\n', 'keep');
 
         // Assert
         expect(result).toBe('"é\udce9\\n"');
+      });
+    });
+  });
+  describe.each([
+    { label: 'a two-byte character', name: 'é', quoted: '"\\303\\251"' },
+    { label: 'a lone surrogate standing for the byte e9', name: '\udce9', quoted: '"\\351"' },
+    {
+      label: 'high bytes beside a space, a quote and a newline',
+      name: 'é "\n',
+      quoted: '"\\303\\251 \\"\\n"',
+    },
+    { label: 'only printable ASCII', name: 'dir/a b.txt', quoted: 'dir/a b.txt' },
+  ])('Given a name holding $label', ({ name, quoted }) => {
+    describe('When it is quoted with its high bytes escaped', () => {
+      it('Then every byte from 0x80 is three octal digits', () => {
+        // Arrange
+        const sut = quoteCStyle;
+
+        // Act
+        const result = sut(name, 'escape');
+
+        // Assert
+        expect(result).toBe(quoted);
       });
     });
   });

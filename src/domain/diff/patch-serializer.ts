@@ -1,4 +1,5 @@
 import { decodeEscapingInvalid } from '../objects/encoding.js';
+import { quoteCStyle } from '../path/quote-path.js';
 import { sideIsBinary } from './binary-decision.js';
 import type {
   AddChange,
@@ -54,6 +55,10 @@ export interface PatchOptions {
 interface RenderStyle extends PatchPathPrefix {
   /** The length git gives an id on an `index` line; the zero id goes through it too. */
   readonly abbreviate: (id: string) => string;
+  /** How a name is written, together with its prefix where the line has one. */
+  readonly quote: (name: string) => string;
+  /** What ends a `---` or `+++` line whose name holds a space. */
+  readonly spacedNameEnd: '' | '\t';
 }
 
 type PatchStyle = Pick<RenderStyle, 'abbreviate'>;
@@ -145,8 +150,34 @@ function indexRange(oldId: string, newId: string, style: RenderStyle): string {
   return `index ${style.abbreviate(oldId)}..${style.abbreviate(newId)}`;
 }
 
-function diffGitHeader(oldPath: string, newPath: string, prefix: PatchPathPrefix): string {
-  return `diff --git ${prefix.old}${oldPath} ${prefix.new}${newPath}`;
+function oldSpelling(path: string, style: RenderStyle): string {
+  return style.quote(`${style.old}${path}`);
+}
+
+function newSpelling(path: string, style: RenderStyle): string {
+  return style.quote(`${style.new}${path}`);
+}
+
+function diffGitHeader(oldPath: string, newPath: string, style: RenderStyle): string {
+  return `diff --git ${oldSpelling(oldPath, style)} ${newSpelling(newPath, style)}`;
+}
+
+/** git ends the name with a tab when a space would otherwise hide where it stops. */
+function nameLine(
+  marker: '---' | '+++',
+  spelling: string,
+  path: string,
+  style: RenderStyle,
+): string {
+  return `${marker} ${spelling}${path.includes(' ') ? style.spacedNameEnd : ''}`;
+}
+
+function oldNameLine(path: string, style: RenderStyle): string {
+  return nameLine('---', oldSpelling(path, style), path, style);
+}
+
+function newNameLine(path: string, style: RenderStyle): string {
+  return nameLine('+++', newSpelling(path, style), path, style);
 }
 
 function formatHunkHeader(
@@ -444,7 +475,7 @@ function renderAddBlock(
   // git stops an empty file at its index line: no name lines, no hunk.
   if (split.lines.length === 0) return out;
   out.push('--- /dev/null');
-  out.push(`+++ ${style.new}${change.newPath}`);
+  out.push(newNameLine(change.newPath, style));
   out.push(formatHunkHeader(0, 0, 1, split.lines.length));
   for (const line of split.lines) out.push(`+${line}`);
   if (!split.hasTrailingNewline) out.push(NO_NEWLINE_MARKER);
@@ -463,7 +494,7 @@ function renderDeleteBlock(
   out.push(indexRange(change.oldId, zeroOidLike(change.oldId), style));
   // git stops an empty file at its index line: no name lines, no hunk.
   if (split.lines.length === 0) return out;
-  out.push(`--- ${style.old}${change.oldPath}`);
+  out.push(oldNameLine(change.oldPath, style));
   out.push('+++ /dev/null');
   out.push(formatHunkHeader(1, split.lines.length, 0, 0));
   for (const line of split.lines) out.push(`-${line}`);
@@ -498,9 +529,13 @@ function modePreamble(common: SameKindChange, style: RenderStyle): string[] {
   return [...modes, sameMode ? `${index} ${common.newMode}` : index];
 }
 
+function binaryLine(oldName: string, newName: string): string {
+  return `Binary files ${oldName} and ${newName} differ`;
+}
+
 /** A modify has both sides, so both are named however short one is. */
 function renderBinaryBody(common: SameKindChange, style: RenderStyle): string[] {
-  return [`Binary files ${style.old}${common.path} and ${style.new}${common.path} differ`];
+  return [binaryLine(oldSpelling(common.path, style), newSpelling(common.path, style))];
 }
 
 /**
@@ -540,8 +575,8 @@ function renderTextBody(
   // whole file (empty document). A non-suppressed empty diff still emits ---/+++.
   if (hunks.length === 0 && emit?.ignoreBlankLines === true) return [];
   const out: string[] = [];
-  out.push(`--- ${style.old}${common.path}`);
-  out.push(`+++ ${style.new}${common.path}`);
+  out.push(oldNameLine(common.path, style));
+  out.push(newNameLine(common.path, style));
   for (const hunk of hunks) {
     out.push(formatHunkHeader(hunk.oldStart, hunk.oldLen, hunk.newStart, hunk.newLen));
     for (const line of renderHunkBody(hunk.body)) out.push(line);
@@ -704,7 +739,7 @@ function renderTwoPathBody(
   const out: string[] = [];
   out.push(twoPathIndexLine(change, style));
   if (sideIsBinary(oldBytes, override) || sideIsBinary(newBytes, override)) {
-    out.push(`Binary files ${style.old}${change.oldPath} and ${style.new}${change.newPath} differ`);
+    out.push(binaryLine(oldSpelling(change.oldPath, style), newSpelling(change.newPath, style)));
     return out;
   }
   const hunks = computeHunks(oldBytes, newBytes, contextLines, emit);
@@ -712,8 +747,8 @@ function renderTwoPathBody(
   // rename/copy header + index when the body vanishes). A non-suppressed empty diff
   // still emits ---/+++.
   if (hunks.length === 0 && emit?.ignoreBlankLines === true) return out;
-  out.push(`--- ${style.old}${change.oldPath}`);
-  out.push(`+++ ${style.new}${change.newPath}`);
+  out.push(oldNameLine(change.oldPath, style));
+  out.push(newNameLine(change.newPath, style));
   for (const hunk of hunks) {
     out.push(formatHunkHeader(hunk.oldStart, hunk.oldLen, hunk.newStart, hunk.newLen));
     for (const line of renderHunkBody(hunk.body)) out.push(line);
@@ -737,8 +772,8 @@ function renderTwoPathBlock(
     header.push(`new mode ${change.newMode}`);
   }
   header.push(`similarity index ${toSimilarityPercent(change.similarity.score)}%`);
-  header.push(`${keyword} from ${change.oldPath}`);
-  header.push(`${keyword} to ${change.newPath}`);
+  header.push(`${keyword} from ${style.quote(change.oldPath)}`);
+  header.push(`${keyword} to ${style.quote(change.newPath)}`);
   // An exact rename or copy (100%) stops here — no index line, no hunk.
   if (change.similarity.score === MAX_SCORE) return header;
   const body = renderTwoPathBody(
@@ -778,7 +813,7 @@ function renderAddBinary(change: AddChange, style: RenderStyle): string[] {
     diffGitHeader(change.newPath, change.newPath, style),
     `new file mode ${change.newMode}`,
     indexRange(zeroOidLike(change.newId), change.newId, style),
-    `Binary files /dev/null and ${style.new}${change.newPath} differ`,
+    binaryLine('/dev/null', newSpelling(change.newPath, style)),
   ];
 }
 
@@ -787,7 +822,7 @@ function renderDeleteBinary(change: DeleteChange, style: RenderStyle): string[] 
     diffGitHeader(change.oldPath, change.oldPath, style),
     `deleted file mode ${change.oldMode}`,
     indexRange(change.oldId, zeroOidLike(change.oldId), style),
-    `Binary files ${style.old}${change.oldPath} and /dev/null differ`,
+    binaryLine(oldSpelling(change.oldPath, style), '/dev/null'),
   ];
 }
 
@@ -883,6 +918,9 @@ function renderBlocks(
   return lines.join('\n');
 }
 
+const keepName = (name: string): string => name;
+const quoteName = (name: string): string => quoteCStyle(name, 'escape');
+
 export function renderPatch(files: ReadonlyArray<PatchFile>, opts?: PatchOptions): string {
   return renderPatchWithBound(files, opts, MAX_PATCH_TEXT_CHARS);
 }
@@ -903,17 +941,27 @@ export function renderPatchWithBound(
   if (files.length === 0) return '';
   const prefix = opts?.pathPrefix ?? DEFAULT_PREFIX;
   for (const file of files) assertSafePaths(file.change, prefix);
-  const style: RenderStyle = { ...prefix, abbreviate: shortOid };
+  const style: RenderStyle = {
+    ...prefix,
+    abbreviate: shortOid,
+    quote: keepName,
+    spacedNameEnd: '',
+  };
   return renderBlocks(files, style, contextLines, buildEmitOptions(opts), maxChars);
 }
 
-/** `renderPatch` with git's repository-dependent choices handed in by a command. */
+/** `renderPatch` with git's repository-dependent choices handed in by a command. Names are
+ *  quoted, so no path can break the grammar. */
 export function renderPatchAbbreviated(
   files: ReadonlyArray<PatchFile>,
   style: PatchStyle,
 ): RenderedPatch {
-  for (const file of files) assertSafePaths(file.change, DEFAULT_PREFIX);
-  const render: RenderStyle = { ...DEFAULT_PREFIX, ...style };
+  const render: RenderStyle = {
+    ...DEFAULT_PREFIX,
+    ...style,
+    quote: quoteName,
+    spacedNameEnd: '\t',
+  };
   const text = renderBlocks(files, render, DEFAULT_CONTEXT_LINES, undefined, MAX_PATCH_TEXT_CHARS);
   return { text };
 }

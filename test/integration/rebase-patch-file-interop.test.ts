@@ -265,6 +265,50 @@ const TOP_LEVEL_ROWS: ReadonlyArray<ShownRow> = [
   },
 ];
 
+/** A modified, an added and a deleted file, each named after `stem`. */
+const named = (label: string, stem: string, shows: string): ShownRow => ({
+  label,
+  base: (dir) => {
+    write(dir, `m${stem}`, '1\n');
+    write(dir, `d${stem}`, '1\n');
+  },
+  side: (dir) => {
+    write(dir, `m${stem}`, '2\n');
+    write(dir, `a${stem}`, '3\n');
+    remove(dir, `d${stem}`);
+  },
+  shows,
+});
+
+/** Windows refuses these characters in a file name. */
+const posixNamed = (label: string, stem: string, shows: string): ShownRow => ({
+  ...named(label, stem, shows),
+  posixOnly: true,
+});
+
+// `\u00e9` is the composed character, so that no file system hands back another form of it.
+const NAME_ROWS: ReadonlyArray<ShownRow> = [
+  named('files whose names hold a space', ' b', '--- a/m b\t\n+++ b/m b\t\n'),
+  named('files whose names hold a high byte', '\u00e9', '--- "a/m\\303\\251"\n'),
+  named('files whose names hold a high byte and a space', '\u00e9 b', '--- "a/m\\303\\251 b"\t\n'),
+  posixNamed('files whose names hold a tab', '\tb', '--- "a/m\\tb"\n'),
+  posixNamed('files whose names hold a double quote', '"b', '--- "a/m\\"b"\n'),
+  posixNamed('files whose names hold a newline', '\nb', '--- "a/m\\nb"\n'),
+  {
+    label: 'binary files whose names hold a high byte and a space',
+    base: (dir) => {
+      write(dir, 'bin \u00e9 b', binary(1));
+      write(dir, 'gone \u00e9 b', binary(3));
+    },
+    side: (dir) => {
+      write(dir, 'bin \u00e9 b', binary(2));
+      write(dir, 'new \u00e9 b', binary(4));
+      remove(dir, 'gone \u00e9 b');
+    },
+    shows: 'Binary files "a/bin \\303\\251 b" and "b/bin \\303\\251 b" differ\n',
+  },
+];
+
 /** git detects neither renames nor copies for this file, whatever `diff.renames` says. */
 const RENAMES_SETTINGS = [undefined, 'true', 'false', 'copies'] as const;
 
@@ -635,6 +679,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop', () => {
   }
   for (const row of CONFIG_ROWS) describeShownRow(row);
   for (const row of DRIVER_ROWS) describeShownRow(row);
+  for (const row of NAME_ROWS) describeShownRow(row);
 
   describe.each(NO_DIFF_STOPS)('Given side holding $label that conflicts', ({ build, stop }) => {
     describe(`When both tools stop ${stop.name} on it`, () => {

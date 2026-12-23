@@ -84,7 +84,7 @@ import {
   readHeadRaw,
 } from '../primitives/internal/repo-state.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
-import { materialiseQuotedPatchFiles } from '../primitives/materialise-patch-files.js';
+import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
 import {
   assertEverySourceLoadable,
   assertPrimarySourceLoadable,
@@ -564,7 +564,7 @@ const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<strin
   const diff = await diffTrees(ctx, parentTree, cData.tree);
   // git lists the top level only; a sub-tree would also be hydrated as a blob.
   const changes = diff.changes.filter((change) => !isDirectoryChange(change));
-  const files = await materialiseQuotedPatchFiles(ctx, changes);
+  const files = await materialisePatchFiles(ctx, changes);
   const known = await patchAbbreviations(ctx, changes);
   const abbreviate = (id: string): string => known.get(id as ObjectId) ?? id;
   return renderPatchAbbreviated(files, { abbreviate }).text;
