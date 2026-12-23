@@ -665,6 +665,25 @@ describe('compactChanges', () => {
     });
   });
 
+  describe('Given a block added above its twin, and the indent heuristic off', () => {
+    describe('When the added group is compacted', () => {
+      it('Then it stays fully down, as git leaves it', () => {
+        // Arrange
+        const sut = compactChanges;
+        const theirsLines = lines('x\n\nf {\nb\n}\n\nf {\na\n}');
+        const theirsChanged = new Uint8Array([0, 0, 1, 1, 1, 1, 0, 0, 0]);
+        const oursChanged = new Uint8Array(5);
+        const ids = new Int32Array([0, 1, 2, 3, 4, 1, 2, 5, 4]);
+
+        // Act
+        sut(theirsChanged, oursChanged, ids, theirsLines, { indentHeuristic: false });
+
+        // Assert
+        expect(Array.from(theirsChanged)).toEqual([0, 0, 0, 1, 1, 1, 1, 0, 0]);
+      });
+    });
+  });
+
   // xdiffi.c re-diffs a group only when it moved and the other file's group is non-empty.
   describe('Given a group fallback', () => {
     const compactWithFallback = (
@@ -681,7 +700,7 @@ describe('compactChanges', () => {
         new Uint8Array(theirsChanged),
         new Int32Array(ours.map((line) => alphabet.indexOf(line))),
         ours.map((line) => enc(`${line}\n`)),
-        (group, otherGroup) => calls.push([{ ...group }, { ...otherGroup }]),
+        { fallback: (group, otherGroup) => calls.push([{ ...group }, { ...otherGroup }]) },
       );
       return calls;
     };

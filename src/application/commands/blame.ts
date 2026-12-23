@@ -42,6 +42,7 @@ import { detectSimilarityRenames } from '../primitives/detect-similarity-renames
 import { diffTrees } from '../primitives/diff-trees.js';
 import { convertToGit } from '../primitives/internal/convert-blob.js';
 import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
+import { readDiffFlag } from '../primitives/internal/diff-flags.js';
 import { indexRuleEntries } from '../primitives/internal/index-rule-entries.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
 import { type PeelOutcome, peelChain, tagHop } from '../primitives/internal/peel-chain.js';
@@ -169,6 +170,8 @@ interface Scoreboard {
   readonly ctx: Context;
   readonly queue: BinaryHeap<ScheduledSuspect>;
   readonly finalized: BlameLine[];
+  /** `diff.indentHeuristic`, read once for every hop. */
+  readonly indentHeuristic: boolean;
   /** Next arrival ticket; advanced in place, once per scheduled suspect. */
   arrivals: number;
 }
@@ -186,6 +189,7 @@ export const blame = async (
     ctx,
     queue: new BinaryHeap<ScheduledSuspect>(precedesByArrival),
     finalized: [],
+    indentHeuristic: await readDiffFlag(ctx, ['indentHeuristic'], true),
     arrivals: 0,
   };
   if (opts.worktree === true) {
@@ -275,7 +279,9 @@ const seedWorkingTree = async (
   const resolved = await findTreeEntryChain(sb.ctx, data.tree, segments);
   if (resolved !== undefined && isBlameableEntry(resolved.entry)) {
     const headContent = (await readBlob(sb.ctx, resolved.entry.id)).content;
-    const diff = diffPresplitLines(splitLines(headContent), workingLines);
+    const diff = diffPresplitLines(splitLines(headContent), workingLines, {
+      indentHeuristic: sb.indentHeuristic,
+    });
     const { passed, kept } = splitAgainstParent(whole, diff);
     schedule(sb, {
       commit: head,
@@ -465,9 +471,12 @@ const applyParentResolution = (
   // `suspect.hashes`, when present, is that same carry: the previous hop
   // already hashed these exact lines as ITS parent side, so this hop's
   // child side is handed that array instead of re-hashing it.
-  const diff = diffPresplitLines(splitLines(resolved.blob), suspect.lines, undefined, {
-    theirs: suspect.hashes,
-  });
+  const diff = diffPresplitLines(
+    splitLines(resolved.blob),
+    suspect.lines,
+    { indentHeuristic: sb.indentHeuristic },
+    { theirs: suspect.hashes },
+  );
   const { passed, kept } = splitAgainstParent(remaining, diff);
   schedule(sb, {
     commit: parent,

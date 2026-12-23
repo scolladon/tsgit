@@ -26,6 +26,14 @@ export interface LineDiffOptions {
   readonly lineKey?: LineKey;
 }
 
+/**
+ * @internal — the line diff's options for a caller that already holds both
+ * sides split, widened with `diff.indentHeuristic`, on by default as in git.
+ */
+export interface PresplitDiffOptions extends LineDiffOptions {
+  readonly indentHeuristic?: boolean;
+}
+
 export interface LineDiff {
   readonly hunks: ReadonlyArray<LineHunk>;
   readonly oursLines: ReadonlyArray<Uint8Array>;
@@ -289,7 +297,7 @@ export function diffLines(
 export function diffPresplitLines(
   oursLines: ReadonlyArray<Uint8Array>,
   theirsLines: ReadonlyArray<Uint8Array>,
-  options?: LineDiffOptions,
+  options?: PresplitDiffOptions,
   precomputedHashes?: PrecomputedLineHashes,
 ): LineDiffWithHashes {
   return diffPresplitLinesForMode(oursLines, theirsLines, 'myers', options, precomputedHashes);
@@ -306,10 +314,11 @@ export function diffPresplitLinesForMode(
   oursLines: ReadonlyArray<Uint8Array>,
   theirsLines: ReadonlyArray<Uint8Array>,
   algorithm: DiffAlgorithm,
-  options?: LineDiffOptions,
+  options?: PresplitDiffOptions,
   precomputedHashes?: PrecomputedLineHashes,
 ): LineDiffWithHashes {
   const lineKey = options?.lineKey;
+  const indentHeuristic = options?.indentHeuristic;
   const M = oursLines.length;
   const N = theirsLines.length;
 
@@ -346,20 +355,14 @@ export function diffPresplitLinesForMode(
   // git's own order (xdl_diff, xdiffi.c): compact ours against theirs, then
   // theirs against ours — a group that merges on the first pass can free up
   // a slide on the second.
-  compactChanges(
-    changed.ours,
-    changed.theirs,
-    classes.ours,
-    oursLines,
-    histogram ? groupFallback(ours, theirs, lineKey) : undefined,
-  );
-  compactChanges(
-    changed.theirs,
-    changed.ours,
-    classes.theirs,
-    theirsLines,
-    histogram ? groupFallback(theirs, ours, lineKey) : undefined,
-  );
+  compactChanges(changed.ours, changed.theirs, classes.ours, oursLines, {
+    fallback: histogram ? groupFallback(ours, theirs, lineKey) : undefined,
+    indentHeuristic,
+  });
+  compactChanges(changed.theirs, changed.ours, classes.theirs, theirsLines, {
+    fallback: histogram ? groupFallback(theirs, ours, lineKey) : undefined,
+    indentHeuristic,
+  });
   return {
     hunks: buildHunksFromChanged(changed.ours, changed.theirs),
     oursLines,

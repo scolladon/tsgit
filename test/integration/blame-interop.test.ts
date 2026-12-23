@@ -627,3 +627,53 @@ describe.skipIf(!GIT_AVAILABLE)('blame equal-date merge parents (interop)', () =
     });
   });
 });
+
+describe.skipIf(!GIT_AVAILABLE)('blame under diff.indentHeuristic (interop)', () => {
+  const BASE = 'x\n\nf {\na\n}\n';
+  const TWIN_ADDED = 'x\n\nf {\nb\n}\n\nf {\na\n}\n';
+  const dirs: string[] = [];
+
+  /** `TWIN_ADDED` over `BASE`, committed or left in the work tree. */
+  const twinRepo = async (committed: boolean): Promise<string> => {
+    const dir = await makeRepo('indent-heuristic');
+    dirs.push(dir);
+    await commitContent(dir, 'f.txt', BASE);
+    if (committed) await commitContent(dir, 'f.txt', TWIN_ADDED);
+    else await writeFile(path.join(dir, 'f.txt'), TWIN_ADDED);
+    return dir;
+  };
+
+  afterAll(async () => {
+    await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  describe.each([
+    { setting: 'unset', value: undefined },
+    { setting: 'false', value: 'false' },
+    { setting: 'true', value: 'true' },
+  ])('Given diff.indentHeuristic $setting and a block added above its twin', ({ value }) => {
+    describe('When both tools blame the file', () => {
+      it.each([
+        { state: 'committed', committed: true },
+        { state: 'uncommitted', committed: false },
+      ])(
+        'Then tsgit reconstructs git blame --porcelain for the $state block',
+        async ({ committed }) => {
+          // Arrange
+          const dir = await twinRepo(committed);
+          if (value !== undefined) git(dir, 'config', 'diff.indentHeuristic', value);
+          const ctx = createNodeContext({ workDir: dir });
+          const expected = committed
+            ? gitPorcelain(dir, 'f.txt')
+            : gitPorcelainWorktree(dir, 'f.txt');
+
+          // Act
+          const result = await blame(ctx, 'f.txt', committed ? {} : { worktree: true });
+
+          // Assert
+          expect(scrubNow(renderPorcelain(result))).toBe(scrubNow(expected));
+        },
+      );
+    });
+  });
+});
