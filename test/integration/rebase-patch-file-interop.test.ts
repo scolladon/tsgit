@@ -1466,3 +1466,265 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop', () => {
     });
   });
 });
+
+/** A `.gitmodules` row named `n<path>`, with the value of its `ignore` key when it has one. */
+const moduleRow = (name: string, ignore?: string): string =>
+  `[submodule "n${name}"]\n\tpath = ${name}\n\turl = ./x\n${
+    ignore === undefined ? '' : `\tignore = ${ignore}\n`
+  }`;
+
+const gitmodules = (dir: string, ...rows: ReadonlyArray<string>): void => {
+  write(dir, '.gitmodules', rows.join(''));
+};
+
+/** The base records the gitlink `s` and the given `.gitmodules`; side bumps the link. */
+const bumpUnder = (content: string): Pick<PatchRow, 'base' | 'side'> => ({
+  base: (dir) => {
+    gitlink(dir, 's', OID_ONE);
+    gitmodules(dir, content);
+  },
+  side: (dir) => gitlink(dir, 's', OID_TWO),
+});
+
+interface GitlinkRow extends PatchRow {
+  /** The paths of the blocks git keeps in its patch. */
+  readonly listed: ReadonlyArray<string>;
+}
+
+const listedIn = (patch: Buffer): ReadonlyArray<string> =>
+  [...patch.toString('latin1').matchAll(/^diff --git a\/(\S+) /gm)].map((match) =>
+    String(match[1]),
+  );
+
+const ONLY_C = ['c'];
+const C_AND_LINK = ['c', 's'];
+
+const HIDDEN_GITLINK_ROWS: ReadonlyArray<GitlinkRow> = [
+  {
+    label: 'a bump, an add and a delete of links .gitmodules ignores',
+    base: (dir) => {
+      gitlink(dir, 's', OID_ONE);
+      gitlink(dir, 't', OID_ONE);
+      gitmodules(dir, moduleRow('s', 'all'), moduleRow('t', 'all'), moduleRow('u', 'all'));
+    },
+    side: (dir) => {
+      gitlink(dir, 's', OID_TWO);
+      gitlink(dir, 'u', OID_ONE);
+      remove(dir, 't');
+    },
+    listed: ONLY_C,
+  },
+  {
+    label: 'a bump the repository config ignores',
+    ...bumpUnder(moduleRow('s')),
+    config: [['submodule.ns.ignore', 'all']],
+    listed: ONLY_C,
+  },
+  {
+    label: 'a bump the repository config ignores over a row saying none',
+    ...bumpUnder(moduleRow('s', 'none')),
+    config: [['submodule.ns.ignore', 'all']],
+    listed: ONLY_C,
+  },
+  {
+    label: 'a bump ignored by the .gitmodules of the branch and not by the one of onto',
+    ...bumpUnder(moduleRow('s', 'all')),
+    main: (dir) => gitmodules(dir, moduleRow('s', 'none')),
+    listed: ONLY_C,
+  },
+  {
+    label: 'a bump with .gitmodules in conflict and no ignore value',
+    base: (dir) => {
+      gitlink(dir, 's', OID_ONE);
+      gitmodules(dir, moduleRow('s'));
+    },
+    main: (dir) => gitmodules(dir, moduleRow('s'), '# main\n'),
+    side: (dir) => {
+      gitlink(dir, 's', OID_TWO);
+      gitmodules(dir, moduleRow('s'), '# side\n');
+    },
+    listed: ['.gitmodules', 'c'],
+  },
+];
+
+const LISTED_GITLINK_ROWS: ReadonlyArray<GitlinkRow> = [
+  ...['none', 'dirty', 'untracked', 'All', 'bogus'].map((value) => ({
+    label: `a bump under the .gitmodules value ${value}`,
+    ...bumpUnder(moduleRow('s', value)),
+    listed: C_AND_LINK,
+  })),
+  {
+    label: 'a bump the repository config asks to see over a row saying all',
+    ...bumpUnder(moduleRow('s', 'all')),
+    config: [['submodule.ns.ignore', 'none']],
+    listed: C_AND_LINK,
+  },
+  {
+    label: 'a bump ignored by the .gitmodules of onto and not by the one of the branch',
+    ...bumpUnder(moduleRow('s')),
+    main: (dir) => gitmodules(dir, moduleRow('s', 'all')),
+    listed: C_AND_LINK,
+  },
+  {
+    label: 'a bump under diff.ignoreSubmodules = all',
+    ...bumpUnder(moduleRow('s')),
+    config: [['diff.ignoreSubmodules', 'all']],
+    listed: C_AND_LINK,
+  },
+  {
+    label: 'a bump of a submodule that submodule.active leaves out',
+    ...bumpUnder(moduleRow('s')),
+    config: [['submodule.active', 'elsewhere']],
+    listed: C_AND_LINK,
+  },
+  {
+    label: 'a repository value no row names',
+    ...bumpUnder(moduleRow('other')),
+    config: [['submodule.ns.ignore', 'bogus']],
+    listed: C_AND_LINK,
+  },
+  {
+    label: 'an ignored link turned into a file',
+    base: (dir) => {
+      gitlink(dir, 's', OID_ONE);
+      gitmodules(dir, moduleRow('s', 'all'));
+    },
+    side: (dir) => {
+      remove(dir, 's');
+      write(dir, 's', 'file\n');
+    },
+    listed: ['c', 's', 's'],
+  },
+];
+
+const PLAIN_AND_INTERACTIVE = STOPS.filter((stop) => stop !== REBASE_MERGES);
+
+const describeGitlinkRow = (row: GitlinkRow): void => {
+  describe.each(PLAIN_AND_INTERACTIVE)(`Given side making ${row.label} under $name`, (stop) => {
+    describe('When both tools stop on it', () => {
+      it(
+        `Then both patches list ${row.listed.join(', ')} with the same bytes`,
+        async () => {
+          // Arrange
+          const sut = stopBoth;
+
+          // Act
+          const result = await sut(row, stop);
+
+          // Assert
+          expect(result.outcome).toBe('conflict');
+          expect(listedIn(patchOf(result.theirs))).toEqual(row.listed);
+          expectSamePatch(result);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+};
+
+/** A first pick that stops, then a second one that stops too and bumps the link again. */
+const TWO_STOPS: PatchRow = {
+  label: 'two bumps of an ignored link',
+  ...bumpUnder(moduleRow('s', 'all')),
+  next: (dir) => {
+    gitlink(dir, 's', OID_ONE);
+    write(dir, 'c', 'next\n');
+  },
+};
+
+const EDIT_ONTO_MAIN: Stop = {
+  name: 'an interactive rebase',
+  arrange: () => ({
+    upstream: 'main',
+    todo: [
+      { action: 'edit', rev: 'side~1' },
+      { action: 'pick', rev: 'side' },
+    ],
+  }),
+};
+
+interface RefusedValue {
+  readonly label: string;
+  readonly section: string;
+  readonly code: string;
+}
+
+const REFUSED_VALUES: ReadonlyArray<RefusedValue> = [
+  { label: 'unknown', section: '\tignore = bogus\n', code: 'CONFIG_INVALID_ENUM_VALUE' },
+  { label: 'valueless', section: '\tignore\n', code: 'CONFIG_MISSING_VALUE' },
+];
+
+describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop, ignored submodules', () => {
+  afterEach(() => vi.useRealTimers());
+  afterAll(disposeStops);
+
+  for (const row of [...HIDDEN_GITLINK_ROWS, ...LISTED_GITLINK_ROWS]) describeGitlinkRow(row);
+
+  describe.each([PLAIN, EDIT_ONTO_MAIN])(
+    'Given two stops on an ignored link under $name',
+    (stop) => {
+      describe('When both tools resolve the first and continue', () => {
+        it(
+          'Then the second patch leaves the link out in both',
+          async () => {
+            // Arrange
+            const stopped = await stopBoth(TWO_STOPS, stop);
+            for (const dir of [stopped.theirs, stopped.ours]) {
+              write(dir, 'c', 'resolved\n');
+              git(dir, 'add', 'c');
+            }
+            const repo = await openRepository({ cwd: stopped.ours });
+            onTestFinished(() => repo.dispose());
+            const sut = repo.rebase.continue;
+
+            // Act
+            tryRunGitWithExit(['-C', stopped.theirs, 'rebase', '--continue'], { env: DATED_ENV });
+            const result = await outcomeOf(sut);
+
+            // Assert
+            expect(result).toBe('conflict');
+            expect(listedIn(patchOf(stopped.theirs))).toEqual(ONLY_C);
+            expectSamePatch(stopped);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each(REFUSED_VALUES)('Given an $label ignore value in the repository', (value) => {
+    describe.each(PLAIN_AND_INTERACTIVE)('When both tools run $name', (stop) => {
+      it(
+        'Then both refuse before any write',
+        async () => {
+          // Arrange
+          const refusing: Stop = {
+            ...stop,
+            arrange: (dir) => {
+              const onto = stop.arrange(dir);
+              appendFileSync(
+                path.join(dir, '.git', 'config'),
+                `[submodule "ns"]\n${value.section}`,
+              );
+              return onto;
+            },
+          };
+          const row: PatchRow = { label: value.label, ...bumpUnder(moduleRow('s')) };
+          const sut = stopBoth;
+
+          // Act
+          const result = await sut(row, refusing);
+
+          // Assert
+          expect(result.exitCode).toBe(128);
+          expect(result.outcome).toBe(value.code);
+          for (const dir of [result.theirs, result.ours]) {
+            expect(existsSync(path.join(dir, '.git', 'rebase-merge'))).toBe(false);
+            expect(git(dir, 'symbolic-ref', 'HEAD').trim()).toBe('refs/heads/side');
+          }
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});

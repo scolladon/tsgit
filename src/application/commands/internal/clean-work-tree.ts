@@ -18,12 +18,14 @@ import { acquireOptionalIndexLock } from '../../primitives/internal/index-lock.j
 import { buildCheckinAttributeProvider } from '../../primitives/internal/read-gitattributes.js';
 import type { IsVerified } from '../../primitives/internal/smudge-racily-clean.js';
 import { createLeadingPathScanner } from '../../primitives/internal/symlinked-leading-path.js';
+import type { GitmodulesRow } from '../../primitives/parse-gitmodules.js';
 import { readExecutableBitTrust } from '../../primitives/read-executable-bit-trust.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { readStatCheck } from '../../primitives/read-stat-check.js';
 import { updateIndexIfAble } from './refresh-index.js';
 import {
   configuredSubmoduleIgnore,
+  isGitmodulesUnmerged,
   readGitmodulesRows,
   type SubmoduleIgnore,
 } from './submodule-state.js';
@@ -95,22 +97,50 @@ const gitlinkPaths = (
   return paths;
 };
 
-/** The ignore mode each gitlink's submodule configuration declares; read only when a gitlink exists. */
+/** git's in-process submodule config for one run: `.gitmodules` is read at its first need and kept. */
+export interface SubmoduleIgnoreModes {
+  /** The mode the submodule's configuration declares for `path`; the repository config is read each time. */
+  readonly ignoreOf: (path: FilePath) => Promise<SubmoduleIgnore | undefined>;
+  /** Whether git's diff leaves the gitlink at `path` out: its mode is `all`, or its row declares
+   *  none while the index holds `.gitmodules` unmerged at the time of asking. */
+  readonly hidesGitlink: (path: FilePath) => Promise<boolean>;
+}
+
+const currentGitmodulesRows = async (ctx: Context): Promise<ReadonlyArray<GitmodulesRow>> => {
+  const { workDir } = ctx.layout;
+  if (workDir === undefined) return [];
+  return readGitmodulesRows(ctx, { workDir, entries: (await readIndex(ctx)).entries });
+};
+
+export const submoduleIgnoreModes = (ctx: Context): SubmoduleIgnoreModes => {
+  let kept: Promise<ReadonlyArray<GitmodulesRow>> | undefined;
+  const rows = (): Promise<ReadonlyArray<GitmodulesRow>> => {
+    kept ??= currentGitmodulesRows(ctx);
+    return kept;
+  };
+  const ignoreOf = async (path: FilePath): Promise<SubmoduleIgnore | undefined> =>
+    configuredSubmoduleIgnore(ctx, path, await rows());
+  const hidesGitlink = async (path: FilePath): Promise<boolean> => {
+    if (!(await rows()).some((row) => row.path === path)) return false;
+    const mode = await ignoreOf(path);
+    if (mode !== undefined) return mode === 'all';
+    return isGitmodulesUnmerged((await readIndex(ctx)).entries);
+  };
+  return { ignoreOf, hidesGitlink };
+};
+
+/** The mode of each gitlink the index or HEAD records; a bad repository value refuses here. */
 const configuredIgnores = async (
-  ctx: Context,
+  modes: SubmoduleIgnoreModes,
   entries: ReadonlyArray<IndexEntry>,
   headFlat: EscapedFlatTree,
 ): Promise<ConfiguredIgnores> => {
-  const paths = gitlinkPaths(partitionIndex(entries).stage0, headFlat);
-  const workDir = ctx.layout.workDir;
-  if (paths.size === 0 || workDir === undefined) return new Map();
-  const rows = await readGitmodulesRows(ctx, { workDir, entries });
-  const modes = new Map<FilePath, SubmoduleIgnore>();
-  for (const path of paths) {
-    const mode = await configuredSubmoduleIgnore(ctx, path, rows);
-    if (mode !== undefined) modes.set(path, mode);
+  const configured = new Map<FilePath, SubmoduleIgnore>();
+  for (const path of gitlinkPaths(partitionIndex(entries).stage0, headFlat)) {
+    const mode = await modes.ignoreOf(path);
+    if (mode !== undefined) configured.set(path, mode);
   }
-  return modes;
+  return configured;
 };
 
 interface Policies {
@@ -118,17 +148,14 @@ interface Policies {
   readonly sequencer: GitlinkPolicy;
 }
 
-/** The ignore modes git's in-process submodule config holds for one run: read once at the pre-flight, reused by the picks. */
-export type SubmoduleIgnoreModes = ConfiguredIgnores;
-
 const policiesFor = async (
   ctx: Context,
   entries: ReadonlyArray<IndexEntry>,
   headFlat: EscapedFlatTree,
-  known?: SubmoduleIgnoreModes,
-): Promise<Policies & { readonly modes: SubmoduleIgnoreModes }> => {
-  const modes = known ?? (await configuredIgnores(ctx, entries, headFlat));
-  return { modes, preflight: preflightPolicy(modes), sequencer: sequencerPolicy(modes) };
+  modes: SubmoduleIgnoreModes = submoduleIgnoreModes(ctx),
+): Promise<Policies> => {
+  const configured = await configuredIgnores(modes, entries, headFlat);
+  return { preflight: preflightPolicy(configured), sequencer: sequencerPolicy(configured) };
 };
 
 /** Paths whose index (id, mode) differs from the flattened HEAD tree, incl. staged deletions. */
@@ -221,7 +248,8 @@ export const cleanWorkTreePreflight = async (
     const index = await readIndex(ctx);
     const { stage0, unmerged } = partitionIndex(index.entries);
     const headFlat = await flattenEscapedTree(ctx, headTree);
-    const { preflight, modes } = await policiesFor(ctx, index.entries, headFlat);
+    const modes = submoduleIgnoreModes(ctx);
+    const { preflight } = await policiesFor(ctx, index.entries, headFlat, modes);
     const refused = stagedDirtyAgainst(headFlat, stage0, preflight);
     const unstaged = await scanUnstaged(ctx, stage0, index.indexMtime);
     // git writes the refreshed stat data before it refuses or goes on.
