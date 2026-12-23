@@ -4,8 +4,10 @@ import {
   __resetConfigCacheForTests,
   findFirstInvalidDiffAlgorithm,
   findFirstInvalidIgnoreSubmodules,
+  findFirstInvalidIndentHeuristic,
   findFirstInvalidRenameLimit,
   findFirstInvalidRenames,
+  findFirstInvalidSuppressBlankEmpty,
   findFirstStatusRenameRefusal,
   readConfig,
 } from '../../../../src/application/primitives/config-read.js';
@@ -79,6 +81,82 @@ describe('findFirstInvalidRenames', () => {
       expect(result).toEqual({
         kind: 'boolean',
         entry: { key: 'diff.renames', source, line: 3, value: 'maybe' },
+      });
+    });
+  });
+});
+
+describe.each([
+  {
+    name: 'findFirstInvalidSuppressBlankEmpty',
+    find: findFirstInvalidSuppressBlankEmpty,
+    spelling: 'suppressBlankEmpty',
+    key: 'diff.suppressblankempty',
+  },
+  {
+    name: 'findFirstInvalidSuppressBlankEmpty (alias)',
+    find: findFirstInvalidSuppressBlankEmpty,
+    spelling: 'Suppress-Blank-Empty',
+    key: 'diff.suppress-blank-empty',
+  },
+  {
+    name: 'findFirstInvalidIndentHeuristic',
+    find: findFirstInvalidIndentHeuristic,
+    spelling: 'indentHeuristic',
+    key: 'diff.indentheuristic',
+  },
+])('$name', ({ find, spelling, key }) => {
+  describe(`Given diff.${spelling} = maybe`, () => {
+    describe('When the finder scans the config', () => {
+      it('Then it returns the refusal naming the spelling used', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const source = await seed(ctx, `[diff]\n\t${spelling} = maybe\n`);
+        const sut = find;
+        // Act
+        const result = await sut(ctx);
+        // Assert
+        expect(result).toEqual({
+          kind: 'boolean',
+          entry: { key, source, line: 2, value: 'maybe' },
+        });
+      });
+    });
+  });
+
+  describe(`Given a good diff.${spelling} then a bad one`, () => {
+    describe('When the finder scans the config', () => {
+      it('Then it returns the bad entry', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const source = await seed(ctx, `[diff]\n\t${spelling} = true\n\t${spelling} = maybe\n`);
+        const sut = find;
+        // Act
+        const result = await sut(ctx);
+        // Assert
+        expect(result).toEqual({
+          kind: 'boolean',
+          entry: { key, source, line: 3, value: 'maybe' },
+        });
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'a valueless entry', config: `[diff]\n\t${spelling}\n` },
+    { label: 'a good value', config: `[diff]\n\t${spelling} = false\n` },
+    { label: 'a bad value under a subsection', config: `[diff "x"]\n\t${spelling} = maybe\n` },
+  ])('Given $label', ({ config }) => {
+    describe('When the finder scans the config', () => {
+      it('Then it returns undefined', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, config);
+        const sut = find;
+        // Act
+        const result = await sut(ctx);
+        // Assert
+        expect(result).toBeUndefined();
       });
     });
   });

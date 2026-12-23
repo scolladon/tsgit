@@ -1,15 +1,17 @@
 /**
- * Cross-tool interop — an unusable `core.abbrev` or `core.quotePath`. git reads
- * both while it loads its default config, so every command refuses before it
- * writes anything, and the first unusable entry of the file is the one it names.
- * Each row runs real git and tsgit on copies of one seed, compares git's
- * stderr with tsgit's structured refusal, and checks that neither side
- * changed a byte of the repository.
+ * Cross-tool interop — an unusable `core.abbrev`, `core.quotePath`,
+ * `diff.suppressBlankEmpty` or `diff.indentHeuristic`. git reads the `core` keys
+ * while it loads its default config, so every command refuses before it writes
+ * anything. The `diff` keys refuse only in the commands that load the diff
+ * config (`blame` only the heuristic). In both cases the first unusable entry of
+ * the file is the one git names. Each row runs real git and tsgit on copies of
+ * one seed, compares git's stderr with tsgit's structured refusal, and checks
+ * that neither side changed a byte of the repository.
  *
  * @proves
  *   surface:        config
  *   bucket:         cross-tool-interop
- *   unique:         an unusable core.abbrev or core.quotePath refuses status and every replaying command before any write
+ *   unique:         an unusable core.abbrev, core.quotePath or diff display boolean refuses the same commands as git before any write
  *   interopSurface: config
  */
 import {
@@ -20,6 +22,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import * as os from 'node:os';
@@ -76,12 +79,12 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-/** A copy of the seed with `lines` appended under `[core]`. */
-const copyWith = (lines: string): string => {
+/** A copy of the seed with `lines` appended under `[<section>]`. */
+const copyWith = (lines: string, section = 'core'): string => {
   copies += 1;
   const dir = path.join(root, `copy-${copies}`);
   cpSync(seed, dir, { recursive: true, verbatimSymlinks: true });
-  appendFileSync(path.join(dir, '.git', 'config'), `[core]\n${lines}`);
+  appendFileSync(path.join(dir, '.git', 'config'), `[${section}]\n${lines}`);
   return dir;
 };
 
@@ -136,6 +139,8 @@ interface Command {
   readonly name: string;
   readonly args: ReadonlyArray<string>;
   readonly run: (repo: Repository) => Promise<unknown>;
+  /** Puts the seed copy in the state the command needs to reach its config. */
+  readonly prepare?: (dir: string) => void;
 }
 
 const COMMANDS: ReadonlyArray<Command> = [
@@ -178,55 +183,207 @@ const ORDERS = [
   { lines: '\tignorecase = bogus\n\tquotePath = maybe\n', key: 'core.ignorecase' },
 ] as const;
 
-describe.skipIf(!GIT_AVAILABLE)('config interop — unusable core.abbrev or core.quotePath', () => {
-  describe.each(VALUES)('Given $setting', ({ line }) => {
-    describe.each(COMMANDS)('When git and tsgit run $name', ({ args, run }) => {
-      it(
-        'Then both refuse with the same text and write nothing',
-        async () => {
-          // Arrange
-          const gitDir = copyWith(line);
-          const ourDir = copyWith(line);
-          const gitBefore = listing(gitDir);
-          const ourBefore = listing(ourDir);
-          const git = tryRunGitWithExit(['-C', gitDir, ...args]);
-          const sut = refusalOf;
+const pick = (...names: ReadonlyArray<string>): ReadonlyArray<Command> =>
+  COMMANDS.filter((command) => names.includes(command.name));
 
-          // Act
-          const result = await sut(ourDir, run);
+const BLAME: Command = {
+  name: 'blame',
+  args: ['blame', 'main.txt'],
+  run: (repo) => repo.blame('main.txt'),
+};
 
-          // Assert
-          expect(git.exitCode).toBe(128);
-          expect(result).toBeDefined();
-          expect(git.stderr).toContain(gitTextOf(ourDir, result as Refusal));
-          expect(listing(gitDir)).toEqual(gitBefore);
-          expect(listing(ourDir)).toEqual(ourBefore);
-        },
-        ROW_TIMEOUT,
-      );
+/**
+ * git's rebase reads the diff config only past its clean-tree check, which
+ * rewrites the index when a copy left its stat data stale: clean and refresh first.
+ */
+const cleanTree = (dir: string): void => {
+  writeFileSync(path.join(dir, 'main.txt'), 'main\n');
+  utimesSync(path.join(dir, 'main.txt'), AUTHOR.timestamp, AUTHOR.timestamp);
+  runGit(['-C', dir, 'update-index', '--refresh']);
+};
+
+/** One command per refusing class: status, ui and basic. */
+const DIFF_COMMANDS: ReadonlyArray<Command> = [
+  ...pick('status', 'merge', 'cherry-pick'),
+  ...pick('rebase').map((command) => ({ ...command, prepare: cleanTree })),
+];
+
+const DIFF_VALUES = [
+  { setting: 'suppressBlankEmpty = maybe', line: '\tsuppressBlankEmpty = maybe\n' },
+  { setting: 'suppress-blank-empty = maybe', line: '\tsuppress-blank-empty = maybe\n' },
+  { setting: 'indentHeuristic = maybe', line: '\tindentHeuristic = maybe\n' },
+] as const;
+
+const DRIVER_VALUES = ['xfuncname', 'funcname', 'algorithm'] as const;
+
+const DIFF_ORDERS = [
+  {
+    label: 'the blank key before core.ignorecase',
+    config: '\tsuppressBlankEmpty = maybe\n[core]\n\tignorecase = bogus\n',
+    section: 'diff',
+    key: 'diff.suppressblankempty',
+  },
+  {
+    label: 'the heuristic before core.ignorecase',
+    config: '\tindentHeuristic = maybe\n[core]\n\tignorecase = bogus\n',
+    section: 'diff',
+    key: 'diff.indentheuristic',
+  },
+  {
+    label: 'core.ignorecase before the blank key',
+    config: '\tignorecase = bogus\n[diff]\n\tsuppressBlankEmpty = maybe\n',
+    section: 'core',
+    key: 'core.ignorecase',
+  },
+  {
+    label: 'core.ignorecase before the heuristic',
+    config: '\tignorecase = bogus\n[diff]\n\tindentHeuristic = maybe\n',
+    section: 'core',
+    key: 'core.ignorecase',
+  },
+  {
+    label: 'the heuristic before the blank key',
+    config: '\tindentHeuristic = maybe\n\tsuppressBlankEmpty = maybe\n',
+    section: 'diff',
+    key: 'diff.indentheuristic',
+  },
+] as const;
+
+const expectBothRefuse = async (
+  lines: string,
+  section: string,
+  { args, run, prepare }: Command,
+): Promise<void> => {
+  // Arrange
+  const gitDir = copyWith(lines, section);
+  const ourDir = copyWith(lines, section);
+  prepare?.(gitDir);
+  prepare?.(ourDir);
+  const gitBefore = listing(gitDir);
+  const ourBefore = listing(ourDir);
+  const git = tryRunGitWithExit(['-C', gitDir, ...args]);
+  const sut = refusalOf;
+
+  // Act
+  const result = await sut(ourDir, run);
+
+  // Assert
+  expect(git.exitCode).toBe(128);
+  expect(result).toBeDefined();
+  expect(git.stderr).toContain(gitTextOf(ourDir, result as Refusal));
+  expect(listing(gitDir)).toEqual(gitBefore);
+  expect(listing(ourDir)).toEqual(ourBefore);
+};
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'config interop — unusable core.abbrev, core.quotePath or diff booleans',
+  () => {
+    describe.each(VALUES)('Given $setting', ({ line }) => {
+      describe.each(COMMANDS)('When git and tsgit run $name', (command) => {
+        it(
+          'Then both refuse with the same text and write nothing',
+          () => expectBothRefuse(line, 'core', command),
+          ROW_TIMEOUT,
+        );
+      });
     });
-  });
 
-  describe.each(ORDERS)('Given two bad keys where $key comes first', ({ lines, key }) => {
-    describe('When git and tsgit run status', () => {
-      it(
-        'Then both name that key',
-        async () => {
-          // Arrange
-          const dir = copyWith(lines);
-          const git = tryRunGitWithExit(['-C', dir, 'status']);
-          const sut = refusalOf;
+    describe.each(ORDERS)('Given two bad keys where $key comes first', ({ lines, key }) => {
+      describe('When git and tsgit run status', () => {
+        it(
+          'Then both name that key',
+          async () => {
+            // Arrange
+            const dir = copyWith(lines);
+            const git = tryRunGitWithExit(['-C', dir, 'status']);
+            const sut = refusalOf;
 
-          // Act
-          const result = await sut(dir, (repo) => repo.status());
+            // Act
+            const result = await sut(dir, (repo) => repo.status());
 
-          // Assert
-          expect(git.exitCode).toBe(128);
-          expect(git.stderr).toContain(`'${key}'`);
-          expect(result?.key).toBe(key);
-        },
-        ROW_TIMEOUT,
-      );
+            // Assert
+            expect(git.exitCode).toBe(128);
+            expect(git.stderr).toContain(`'${key}'`);
+            expect(result?.key).toBe(key);
+          },
+          ROW_TIMEOUT,
+        );
+      });
     });
-  });
-});
+
+    describe.each(DIFF_VALUES)('Given diff.$setting', ({ line }) => {
+      describe.each(DIFF_COMMANDS)('When git and tsgit run $name', (command) => {
+        it(
+          'Then both refuse with the same text and write nothing',
+          () => expectBothRefuse(line, 'diff', command),
+          ROW_TIMEOUT,
+        );
+      });
+    });
+
+    describe('Given diff.indentHeuristic = maybe', () => {
+      describe('When git and tsgit run blame', () => {
+        it(
+          'Then both refuse with the same text and write nothing',
+          () => expectBothRefuse('\tindentHeuristic = maybe\n', 'diff', BLAME),
+          ROW_TIMEOUT,
+        );
+      });
+    });
+
+    describe('Given diff.suppressBlankEmpty = maybe', () => {
+      describe('When git and tsgit run blame', () => {
+        it(
+          'Then both run',
+          async () => {
+            // Arrange
+            const dir = copyWith('\tsuppressBlankEmpty = maybe\n', 'diff');
+            const git = tryRunGitWithExit(['-C', dir, ...BLAME.args]);
+            const sut = refusalOf;
+
+            // Act
+            const result = await sut(dir, BLAME.run);
+
+            // Assert
+            expect(git.exitCode).toBe(0);
+            expect(result).toBeUndefined();
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    });
+
+    describe.each(DRIVER_VALUES)('Given a valueless diff.x.%s', (key) => {
+      describe.each([...pick('status'), BLAME])('When git and tsgit run $name', (command) => {
+        it(
+          'Then both refuse with the same text and write nothing',
+          () => expectBothRefuse(`\t${key}\n`, 'diff "x"', command),
+          ROW_TIMEOUT,
+        );
+      });
+    });
+
+    describe.each(DIFF_ORDERS)('Given $label', ({ config, section, key }) => {
+      describe('When git and tsgit run status', () => {
+        it(
+          'Then both name that key',
+          async () => {
+            // Arrange
+            const dir = copyWith(config, section);
+            const git = tryRunGitWithExit(['-C', dir, 'status']);
+            const sut = refusalOf;
+
+            // Act
+            const result = await sut(dir, (repo) => repo.status());
+
+            // Assert
+            expect(git.exitCode).toBe(128);
+            expect(git.stderr).toContain(`'${key}'`);
+            expect(result?.key).toBe(key);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    });
+  },
+);

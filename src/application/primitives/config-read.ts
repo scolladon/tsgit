@@ -3113,6 +3113,29 @@ export const findFirstInvalidRenames = async (
   return entry === undefined ? undefined : { kind: 'boolean', entry };
 };
 
+/** git parses every entry of a `[diff]` boolean, so the first one its grammar refuses dies. */
+const findFirstInvalidDiffBoolean = async (
+  ctx: Context,
+  keys: ReadonlyArray<string>,
+): Promise<DiffKeyRefusal | undefined> => {
+  const entry = await findFirstRejectedBoolean(ctx, {
+    section: 'diff',
+    keys,
+    accepts: acceptsGitBoolean,
+  });
+  return entry === undefined ? undefined : { kind: 'boolean', entry };
+};
+
+/** Both spellings name one variable; the refusal names the one the file uses. */
+export const findFirstInvalidSuppressBlankEmpty = (
+  ctx: Context,
+): Promise<DiffKeyRefusal | undefined> =>
+  findFirstInvalidDiffBoolean(ctx, ['suppressblankempty', 'suppress-blank-empty']);
+
+export const findFirstInvalidIndentHeuristic = (
+  ctx: Context,
+): Promise<DiffKeyRefusal | undefined> => findFirstInvalidDiffBoolean(ctx, ['indentheuristic']);
+
 const intRefusalOf = (
   token: ConfigEntryToken,
   source: string,
