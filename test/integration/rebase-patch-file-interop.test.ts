@@ -655,11 +655,14 @@ const LENGTH_ROWS: ReadonlyArray<LengthRow> = [
   packedLength(16_384, 8),
 ];
 
+/** Five fixed digits take millions of tries, so the search for them starts beside the answer. */
+const ZERO_RIVAL_COUNTER = 2_876_500;
+
 /** Stores a loose blob, unreferenced, whose id starts with `prefix`. */
-const writeRival = (dir: string, prefix: string): void => {
+const writeRival = (dir: string, prefix: string, from: number): void => {
   const { body } = findObjectWithPrefix(prefix, (counter) => ({
     type: 'blob',
-    body: `rival ${counter}\n`,
+    body: `rival ${from + counter}\n`,
   }));
   runGit(['-C', dir, 'hash-object', '-w', '--stdin'], { input: body });
 };
@@ -673,12 +676,12 @@ interface RivalRow {
 
 const short = (body: string, length = 4): string => blobId(body).slice(0, length);
 
-const rivalRow = (label: string, prefix: string, line: string): RivalRow => ({
+const rivalRow = (label: string, prefix: string, line: string, from = 0): RivalRow => ({
   label,
   row: {
     ...EVERY_SIDE,
     base: (dir) => {
-      writeRival(dir, prefix);
+      writeRival(dir, prefix, from);
       EVERY_SIDE.base?.(dir);
     },
     config: [['core.abbrev', '4']],
@@ -715,7 +718,7 @@ const writtenByTheMerge = (): PatchRow => {
 const RIVAL_ROWS: ReadonlyArray<RivalRow> = [
   rivalRow('the new id', short('2\n'), `index ${short('1\n')}..${short('2\n', 5)} 100644`),
   rivalRow('the old id', short('1\n'), `index ${short('1\n', 5)}..${short('2\n')} 100644`),
-  rivalRow('the zero id', '00004', `index 00000..${short('3\n')}\n`),
+  rivalRow('the zero id', '00004', `index 00000..${short('3\n')}\n`, ZERO_RIVAL_COUNTER),
 ];
 
 afterAll(disposeStops);
