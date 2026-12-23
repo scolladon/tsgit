@@ -39,7 +39,7 @@ import { writeTree } from '../../../../src/application/primitives/write-tree.js'
 import type { TsgitError } from '../../../../src/domain/error.js';
 import { carriedCacheTreeOf } from '../../../../src/domain/git-index/cache-tree-update.js';
 import type { HookName } from '../../../../src/domain/hooks/index.js';
-import { hexToBytes } from '../../../../src/domain/objects/encoding.js';
+import { decodeEscapingInvalid, hexToBytes } from '../../../../src/domain/objects/encoding.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type {
   AuthorIdentity,
@@ -463,6 +463,37 @@ describe('rebaseRun', () => {
         const patch = await readMerge(ctx, 'patch');
         expect(patch).toContain('diff --git a/f.txt b/f.txt');
         expect(patch).not.toContain('sub/g.txt');
+      });
+    });
+  });
+
+  describe('Given a conflicting pick beside a file whose name is not UTF-8', () => {
+    describe.each([
+      { config: '', header: '+++ "b/\\351"' },
+      { config: '[core]\n\tquotePath = false\n', header: '+++ b/\udce9' },
+    ])('When rebased with the config $config', ({ config, header }) => {
+      it('Then the rebase-merge/patch file keeps the byte of the name', async () => {
+        // Arrange — the commit is written by hand: no work tree path can hold the name.
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await appendConfig(ctx, config);
+        const baseId = await writeAddCommit(ctx, 'f.txt', 'BASE\n', 'base');
+        await branchCreate(ctx, { name: 'topic' });
+        await writeAddCommit(ctx, 'f.txt', 'MAIN\n', 'm1');
+        const picked = await commitLatin1Name(ctx, baseId, 'TOPIC\n');
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, {
+          upstream: 'main',
+          interactive: [{ action: 'pick', oid: picked }],
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        const patch = await ctx.fs.read(`${ctx.layout.gitDir}/rebase-merge/patch`);
+        expect(decodeEscapingInvalid(patch)).toContain(`${header}\n`);
       });
     });
   });
@@ -1395,6 +1426,20 @@ const seedAdditionAgainstOnto = async (): Promise<{
 
 const pointBranch = (ctx: Context, name: string, id: ObjectId): Promise<void> =>
   updateRef(ctx, `refs/heads/${name}` as RefName, id, { reflogMessage: 'branch: seed' });
+
+/** A commit on `parent` editing `f.txt` and adding a file named by the lone byte e9. */
+const commitLatin1Name = async (ctx: Context, parent: ObjectId, body: string): Promise<ObjectId> =>
+  createCommit(ctx, {
+    tree: await writeTree(ctx, [
+      treeEntry(FILE_MODE.REGULAR, 'f.txt', await blobOf(ctx, body)),
+      treeEntry(FILE_MODE.REGULAR, new Uint8Array([0xe9]), await blobOf(ctx, 'e9\n')),
+    ]),
+    parents: [parent],
+    author: FEAT_AUTHOR,
+    committer: FEAT_AUTHOR,
+    message: 't1',
+    extraHeaders: [],
+  });
 
 /** Stage `id` for the gitlink `sub`, as `git add sub` after the submodule moved. */
 const stageGitlink = async (ctx: Context, id: ObjectId): Promise<void> => {

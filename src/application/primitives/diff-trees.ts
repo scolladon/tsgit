@@ -23,6 +23,7 @@ import { isGitlink } from '../../domain/diff/mode-kind.js';
 import { diffRawTrees } from '../../domain/diff/raw-tree-diff.js';
 import type { RenameDetectOptions } from '../../domain/diff/rename-detect.js';
 import { computeRewriteStatFields } from '../../domain/diff/stat-fields.js';
+import { decodeEscapingInvalid } from '../../domain/objects/encoding.js';
 import {
   treeCycleDetected,
   treeDepthExceeded,
@@ -198,6 +199,28 @@ export async function diffTreesEscaped(
   ]);
   return diffRecursive(ctx, oldContent, newContent, MAX_FLAT_TREE_ENTRIES, cursorEscapedName);
 }
+
+/**
+ * The top-level diff with escaped paths, a sub-tree left as one entry. The domain diff
+ * still sorts and pairs by the raw name bytes.
+ */
+export async function diffTopLevelEscaped(
+  ctx: Context,
+  a: DiffTreesInput,
+  b: DiffTreesInput,
+): Promise<TreeDiff> {
+  const [treeA, treeB] = await Promise.all([resolveInput(ctx, a), resolveInput(ctx, b)]);
+  return domainDiffTrees(withEscapedNames(treeA), withEscapedNames(treeB));
+}
+
+const withEscapedNames = (tree: Tree | undefined): Tree | undefined =>
+  tree && {
+    ...tree,
+    entries: tree.entries.map((entry) => ({
+      ...entry,
+      name: decodeEscapingInvalid(entry.nameBytes),
+    })),
+  };
 
 /** Resolve the stat options for one file: line-key + blank when a mode is active,
  *  blank-only when only `ignoreBlankLines` is set, else none (plain counts).

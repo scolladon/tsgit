@@ -187,6 +187,10 @@ const ANSWERS: Readonly<Record<Fate, ReturnType<typeof answerOf>>> = {
 const patchOf = (dir: string): Buffer =>
   readFileSync(path.join(dir, '.git', 'rebase-merge', 'patch'));
 
+const expectSamePatchFile = ({ theirs, ours }: { theirs: string; ours: string }): void => {
+  expect(Buffer.compare(patchOf(ours), patchOf(theirs))).toBe(0);
+};
+
 const titleOf = (fate: Fate, compared: string): string =>
   fate === 'stopped'
     ? `Then git stops and tsgit matches its ${compared}`
@@ -241,7 +245,7 @@ const describeRow = (row: Row): void => {
           if (row.fate === 'stopped') {
             const theirPatch = patchOf(fixture.theirs);
             expect(theirPatch.includes(row.patchLine ?? '')).toBe(true);
-            expect(patchOf(fixture.ours)).toEqual(theirPatch);
+            expectSamePatchFile(fixture);
           }
         },
         ROW_TIMEOUT,
@@ -251,7 +255,7 @@ const describeRow = (row: Row): void => {
     describe('When both tools run an interactive rebase onto main', () => {
       it(
         row.fate === 'stopped'
-          ? `${titleOf(row.fate, 'todo backup')} (patch file not compared)`
+          ? `${titleOf(row.fate, 'todo backup')} and patch file`
           : titleOf(row.fate, 'todo backup'),
         async () => {
           // Arrange
@@ -277,6 +281,7 @@ const describeRow = (row: Row): void => {
           const theirBackup = backupOf(fixture.theirs);
           expect(theirBackup.includes('side f')).toBe(row.fate !== 'dropped');
           expect(backupOf(fixture.ours)).toBe(theirBackup);
+          if (row.fate === 'stopped') expectSamePatchFile(fixture);
         },
         ROW_TIMEOUT,
       );
@@ -387,7 +392,6 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
 
 /** A path git quotes in every header of its patch file. */
 const NEWLINE_PATH = 'a\nb';
-const NOT_COMPARED = '(patch file excluded: its quoted header form differs)';
 
 /**
  * side holds one commit of its own; other, from the base and outside the todo git generates, adds
@@ -468,7 +472,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
 
       describe('When the pick conflicts', () => {
         it(
-          `Then git stops and tsgit matches its index, conflicted file, messages and todo files ${NOT_COMPARED}`,
+          'Then git stops and tsgit matches its index, conflicted file, messages, todo and patch files',
           async () => {
             // Arrange
             const fixture = await pickBoth(NEWLINE_PATH, 'conflicting');
@@ -486,6 +490,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
             expect(conflictStateOf(fixture.ours, NEWLINE_PATH)).toEqual(
               conflictStateOf(fixture.theirs, NEWLINE_PATH),
             );
+            expectSamePatchFile(fixture);
           },
           ROW_TIMEOUT,
         );
@@ -507,7 +512,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
             // Assert
             expect(fixture.exitCode).toBe(1);
             expect(result.kind).toBe('conflict');
-            expect(patchOf(fixture.ours)).toEqual(patchOf(fixture.theirs));
+            expectSamePatchFile(fixture);
           },
           ROW_TIMEOUT,
         );
@@ -650,7 +655,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
     describe('Given main and side editing a newline path with a conflicting edit', () => {
       describe.each(STOPPING_FORMS)('When both tools run $form onto main', (stopping) => {
         it(
-          `Then git stops and tsgit matches its index, conflicted file, messages and todo files ${NOT_COMPARED}`,
+          'Then git stops and tsgit matches its index, conflicted file, messages, todo and patch files',
           async () => {
             // Arrange
             const fixture = await stopOnNewlinePath(stopping.flags, stopping.optionsFor);
@@ -668,6 +673,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
             expect(conflictStateOf(fixture.ours, NEWLINE_PATH)).toEqual(
               conflictStateOf(fixture.theirs, NEWLINE_PATH),
             );
+            expectSamePatchFile(fixture);
           },
           ROW_TIMEOUT,
         );

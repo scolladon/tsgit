@@ -9,10 +9,11 @@
  *   interopSurface: rebaseMerge
  */
 
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, symlinkSync } from 'node:fs';
 import * as path from 'node:path';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { openRepository } from '../../src/index.node.js';
 import {
   findObjectWithPrefix,
@@ -691,6 +692,94 @@ afterAll(disposeStops);
 afterEach(() => {
   vi.useRealTimers();
 });
+
+/** The byte of a Latin-1 `é`, which is no UTF-8 sequence. */
+const RAW_NAME_BYTE = '\xe9';
+
+interface RawNameRow {
+  readonly label: string;
+  readonly config: ReadonlyArray<readonly [key: string, value: string]>;
+  /** git's `+++` line of the added file. */
+  readonly header: string;
+}
+
+const RAW_NAME_ROWS: ReadonlyArray<RawNameRow> = [
+  { label: 'core.quotePath unset', config: [], header: '+++ "b/a\\351"\n' },
+  {
+    label: 'core.quotePath = false',
+    config: [['core.quotePath', 'false']],
+    header: `+++ b/a${RAW_NAME_BYTE}\n`,
+  },
+];
+
+/** One `fast-import` commit on `branch`: a name is taken byte for byte, with no work tree. */
+const imported = (branch: string, from: string, changes: ReadonlyArray<string>): string =>
+  [
+    `commit refs/heads/${branch}\ncommitter A <a@x> 1700000000 +0000\ndata ${branch.length}\n${branch}\n`,
+    from === '' ? '' : `from refs/heads/${from}\n`,
+    ...changes,
+    '\n',
+  ].join('');
+
+const fileLine = (name: string, content: string): string =>
+  `M 100644 inline ${name}\ndata ${content.length}\n${content}\n`;
+
+/** `picked` adds, edits and deletes such names; the branch checked out holds none of them. */
+const buildRawNames = (dir: string, row: RawNameRow, byte: string): void => {
+  const stream = [
+    imported('start', '', [fileLine('c', 'x\n')]),
+    imported('base', 'start', [fileLine(`d${byte}`, '1\n'), fileLine(`m${byte}`, '2\n')]),
+    imported('main', 'base', [fileLine('c', 'main\n')]),
+    imported('picked', 'base', [
+      fileLine('c', 'side\n'),
+      fileLine(`a${byte}`, '3\n'),
+      `D d${byte}\n`,
+      fileLine(`m${byte}`, '4\n'),
+    ]),
+  ].join('');
+  runGit(['-C', dir, 'fast-import', '--quiet'], { input: text(stream) });
+  git(dir, 'checkout', '-q', 'start');
+  for (const [key, value] of row.config) git(dir, 'config', key, value);
+};
+
+const PICK_IMPORTED: Stop = {
+  name: 'an interactive pick of an imported commit',
+  arrange: () => ({ upstream: 'main', todo: [{ action: 'pick', rev: 'picked' }] }),
+};
+
+// Only Linux holds a file name that is not UTF-8.
+describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
+  'rebase patch file raw name interop',
+  () => {
+    describe.each(RAW_NAME_ROWS)('Given names that are not UTF-8 and $label', (row) => {
+      describe('When both tools stop an interactive pick touching them', () => {
+        it(
+          'Then tsgit keeps the bytes of each name, as git does',
+          async () => {
+            // Arrange
+            const sut = stopBothOver;
+
+            // Act
+            const result = await sut(
+              (dir) => buildRawNames(dir, row, RAW_NAME_BYTE),
+              PICK_IMPORTED,
+            );
+            // `rm` takes the names as bytes on every Node version the suite runs on.
+            onTestFinished(() => {
+              execFileSync('rm', ['-rf', result.theirs, result.ours]);
+            });
+
+            // Assert
+            expect(result.outcome).toBe('conflict');
+            expect(patchOf(result.theirs).includes(text(row.header))).toBe(true);
+            expectSamePatch(result);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    });
+  },
+);
 
 describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop', () => {
   describe.each(NESTED_ROWS)('Given side making $label', (row) => {

@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
-import { diffRecursive, diffTrees } from '../../../../src/application/primitives/diff-trees.js';
+import {
+  diffRecursive,
+  diffTopLevelEscaped,
+  diffTrees,
+} from '../../../../src/application/primitives/diff-trees.js';
 import * as flattenRawMod from '../../../../src/application/primitives/internal/flatten-raw.js';
 import * as walkRawSubtreeMod from '../../../../src/application/primitives/internal/walk-raw-subtree.js';
 import * as materialisePatchFilesMod from '../../../../src/application/primitives/materialise-patch-files.js';
@@ -152,6 +156,55 @@ const rawTreeStub = (tree: Tree): { type: 'tree'; content: Uint8Array; bytes: Ui
   const content = serializeTreeContent(tree, SHA1_CONFIG);
   return { type: 'tree', content, bytes: content };
 };
+
+describe('diffTopLevelEscaped', () => {
+  describe('Given two trees whose names differ by a byte that is not UTF-8', () => {
+    describe('When diffTopLevelEscaped is called', () => {
+      it('Then each path keeps its own byte', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const id = await blob(ctx, 'x\n');
+        const before = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, new Uint8Array([0xe8]), id),
+        ]);
+        const after = await writeTree(ctx, [
+          treeEntry(FILE_MODE.REGULAR, new Uint8Array([0xe9]), id),
+        ]);
+        const sut = diffTopLevelEscaped;
+
+        // Act
+        const result = await sut(ctx, before, after);
+
+        // Assert
+        expect(result.changes).toEqual([
+          { type: 'delete', oldPath: '\udce8', oldId: id, oldMode: FILE_MODE.REGULAR },
+          { type: 'add', newPath: '\udce9', newId: id, newMode: FILE_MODE.REGULAR },
+        ]);
+      });
+    });
+  });
+
+  describe('Given no first tree', () => {
+    describe('When diffTopLevelEscaped is called', () => {
+      it('Then every entry of the second tree is added, a sub-tree left whole', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const id = await blob(ctx, 'x\n');
+        const dir = await subTree(ctx, 'f', id, FILE_MODE.REGULAR);
+        const after = await writeTree(ctx, [treeEntry(FILE_MODE.DIRECTORY, 'd', dir)]);
+        const sut = diffTopLevelEscaped;
+
+        // Act
+        const result = await sut(ctx, undefined, after);
+
+        // Assert
+        expect(result.changes).toEqual([
+          { type: 'add', newPath: 'd', newId: dir, newMode: FILE_MODE.DIRECTORY },
+        ]);
+      });
+    });
+  });
+});
 
 describe('diffTrees', () => {
   describe('Given undefined vs undefined', () => {

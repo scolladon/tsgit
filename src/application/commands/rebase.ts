@@ -69,7 +69,7 @@ import {
 } from '../primitives/abbreviate-object-id.js';
 import { readConfig } from '../primitives/config-read.js';
 import { createCommit, createCommitWithStoredHeaders } from '../primitives/create-commit.js';
-import { diffTrees } from '../primitives/diff-trees.js';
+import { diffTopLevelEscaped } from '../primitives/diff-trees.js';
 import { flattenEscapedTree } from '../primitives/flatten-tree.js';
 import { removeAutoMerge } from '../primitives/internal/auto-merge-ref.js';
 import {
@@ -561,7 +561,7 @@ const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<strin
   const parentId = cData.parents[0];
   if (parentId === undefined) return '';
   const parentTree = await treeOf(ctx, parentId);
-  const diff = await diffTrees(ctx, parentTree, cData.tree);
+  const diff = await diffTopLevelEscaped(ctx, parentTree, cData.tree);
   // git lists the top level only; a sub-tree would also be hydrated as a blob.
   const changes = diff.changes.filter((change) => !isDirectoryChange(change));
   const files = await materialisePatchFiles(ctx, changes);
