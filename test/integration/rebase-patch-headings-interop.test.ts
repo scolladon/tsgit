@@ -179,16 +179,29 @@ const builtin = (
 const PYTHON_LINES = ['async def f(a):', 'return a'] as const;
 
 const BUILTIN_ROWS: ReadonlyArray<HeadingRow> = [
+  builtin('ada', 'procedure Foo is', 'type T is'),
   builtin('bash', 'foo() {', 'zzz=1'),
   builtin('bibtex', '@article{key,', 'title = x', '@article{key'),
   builtin('css', '.nav {', 'color: red;'),
   builtin('dts', '&uart0 {', 'status = "okay";'),
   builtin('elixir', 'def f(x) do', 'defstruct [:a]'),
+  builtin('fortran', 'subroutine foo(a)', 'x = 1'),
+  builtin('fountain', 'INT. HOUSE', 'action'),
+  builtin('golang', 'func f(a int) {', 'return a'),
+  {
+    ...builtin('golang', 'type A struct { x int }', 'return a', 'type A struct {'),
+    label: 'the built-in golang driver on a type',
+  },
   builtin('html', '<h2 id="a">T</h2>', 'text'),
   builtin('ini', '[core]', 'name = x'),
+  builtin('kotlin', 'fun f(a: Int) {', 'return a'),
   builtin('markdown', '## Title', 'body'),
+  builtin('matlab', 'function y = f(x)', 'y = x;'),
+  builtin('pascal', 'procedure Foo;', 'begin'),
   builtin('python', ...PYTHON_LINES),
   builtin('ruby', 'def f(a)', 'end'),
+  builtin('scheme', '(define (f x)', 'x'),
+  builtin('tex', '\\section{Intro}', 'text'),
   {
     ...builtin('python', ...PYTHON_LINES),
     label: 'a configured pattern over the built-in one',
