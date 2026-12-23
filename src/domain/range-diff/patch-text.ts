@@ -10,6 +10,7 @@
  * stripped, exactly as git does.
  */
 
+import { findFuncLine } from '../diff/hunk-heading.js';
 import {
   type BodyLine,
   computeHunks,
@@ -26,7 +27,6 @@ import {
   MAX_PATCH_TEXT_CHARS,
 } from '../diff/patch-length.js';
 import type { ObjectId } from '../objects/index.js';
-import { findFuncLine } from './funcname.js';
 
 const CONTEXT_LINES = 3;
 const EMPTY = new Uint8Array();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findFuncLine, matchFuncRec } from '../../../../src/domain/range-diff/funcname.js';
+import { findFuncLine, matchFuncRec } from '../../../../src/domain/diff/hunk-heading.js';
 
 const line = (text: string): Uint8Array => new TextEncoder().encode(text);
 
@@ -78,6 +78,54 @@ describe('matchFuncRec', () => {
 
       // Assert
       expect(result).toBe(long.slice(0, 80));
+    });
+  });
+
+  describe('Given a function line holding a byte that is not UTF-8', () => {
+    describe('When matched', () => {
+      it('Then the heading ends before that byte', () => {
+        // Arrange
+        const bytes = Uint8Array.of(...line('caf'), 0xe9, ...line(' foo()'));
+        const sut = matchFuncRec;
+
+        // Act
+        const result = sut(bytes);
+
+        // Assert
+        expect(result).toBe('caf');
+      });
+    });
+  });
+
+  describe('Given a two-byte character split by the 80-byte cap', () => {
+    describe('When matched', () => {
+      it('Then the split character is dropped whole', () => {
+        // Arrange
+        const ascii = 'a'.repeat(79);
+        const sut = matchFuncRec;
+
+        // Act
+        const result = sut(line(`${ascii}\u00e9`));
+
+        // Assert
+        expect(result).toBe(ascii);
+      });
+    });
+  });
+
+  describe('Given a space before a byte that is not UTF-8', () => {
+    describe('When matched', () => {
+      it('Then the space is kept', () => {
+        // Arrange
+        const bytes = Uint8Array.of(...line('caf '), 0xe9, ...line('x'));
+        const sut = matchFuncRec;
+
+        // Act
+        const result = sut(bytes);
+
+        // Assert
+        expect(result).toBe('caf ');
+      });
     });
   });
 });

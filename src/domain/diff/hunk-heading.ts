@@ -3,14 +3,16 @@
  * `xdiff/xemit.c`), the heading appended to `@@` lines when no userdiff driver is
  * configured. A line is a "function line" when its first byte is an identifier
  * start (`[A-Za-z_$]`); the heading is that line, trailing-whitespace-stripped,
- * capped at 80 bytes. The hunk's heading is the nearest such line at or before
- * the hunk, scanned backward through the **old** file.
+ * capped at 80 bytes and ended at the first byte that is not valid UTF-8. The
+ * hunk's heading is the nearest such line at or before the hunk, scanned backward through the **old** file.
  */
+
+import { wellFormedSequenceLength } from '../objects/encoding.js';
 
 /** git's `func_line.buf` size — the heading byte cap. */
 const FUNCNAME_MAX_BYTES = 80;
 
-const decoder = new TextDecoder('utf-8', { fatal: false });
+const decoder = new TextDecoder();
 
 /** C `isalpha` under the C locale (ASCII letters) plus `_` and `$`. */
 const isIdentifierStart = (byte: number): boolean =>
@@ -22,9 +24,21 @@ const isIdentifierStart = (byte: number): boolean =>
 /** C `isspace` under the C locale: space, `\t`, `\n`, `\v`, `\f`, `\r`. */
 const isSpace = (byte: number): boolean => byte === 0x20 || (byte >= 0x09 && byte <= 0x0d);
 
+/** `bytes` up to the first byte that does not belong to a whole UTF-8 character. */
+const wellFormedPrefix = (bytes: Uint8Array): Uint8Array => {
+  let end = 0;
+  // No bound check: no sequence is well-formed past the last byte, so the walk stops there too.
+  for (let step = wellFormedSequenceLength(bytes, end); step > 0; ) {
+    end += step;
+    step = wellFormedSequenceLength(bytes, end);
+  }
+  return bytes.subarray(0, end);
+};
+
 /**
  * git's `def_ff`: the heading for `line` if it begins with an identifier byte —
- * the first ≤80 bytes, trailing whitespace stripped — else `undefined`.
+ * the first ≤80 bytes, trailing whitespace stripped, then ended at the first
+ * invalid byte — else `undefined`.
  */
 export const matchFuncRec = (line: Uint8Array): string | undefined => {
   // Stryker disable next-line ConditionalExpression: equivalent — an empty line makes line[0] undefined and isIdentifierStart(undefined) false, so the second clause already returns undefined; the length check is only a fast-path.
@@ -32,7 +46,7 @@ export const matchFuncRec = (line: Uint8Array): string | undefined => {
   let len = Math.min(line.length, FUNCNAME_MAX_BYTES);
   // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent — line[0] is a non-space identifier byte, so the scan always stops at len === 1; the len > 0 bound is never the exit condition.
   while (len > 0 && isSpace(line[len - 1]!)) len--;
-  return decoder.decode(line.subarray(0, len));
+  return decoder.decode(wellFormedPrefix(line.subarray(0, len)));
 };
 
 export interface FuncLine {
