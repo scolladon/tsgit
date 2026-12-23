@@ -1,37 +1,6 @@
 import type { AttributeValue } from '../attributes/attribute-value.js';
 import type { BinaryOverride } from './binary-decision.js';
-
-/** git's builtin userdiff drivers: `diff=<name>` finds one even with no config. */
-const BUILTIN_DRIVERS: ReadonlySet<string> = new Set([
-  'ada',
-  'bash',
-  'bibtex',
-  'cpp',
-  'csharp',
-  'css',
-  'dts',
-  'elixir',
-  'fortran',
-  'fountain',
-  'golang',
-  'html',
-  'ini',
-  'java',
-  'kotlin',
-  'markdown',
-  'matlab',
-  'objc',
-  'pascal',
-  'perl',
-  'php',
-  'python',
-  'r',
-  'ruby',
-  'rust',
-  'scheme',
-  'swift',
-  'tex',
-]);
+import { isBuiltinDriver } from './builtin-headings.js';
 
 // An attribute that names no known driver falls back to the default driver, as userdiff_find_by_path does.
 const DEFAULT_DRIVER = 'default';
@@ -48,7 +17,7 @@ const tristate = (binary: boolean | undefined): BinaryOverride | undefined => {
 };
 
 const isDriver = (drivers: ReadonlyMap<string, unknown> | undefined, name: string): boolean =>
-  drivers?.has(name) === true || BUILTIN_DRIVERS.has(name);
+  drivers?.has(name) === true || isBuiltinDriver(name);
 
 const namedDriver = (
   value: Exclude<AttributeValue, boolean>,

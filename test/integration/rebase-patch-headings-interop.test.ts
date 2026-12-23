@@ -202,6 +202,23 @@ const BUILTIN_ROWS: ReadonlyArray<HeadingRow> = [
   builtin('ruby', 'def f(a)', 'end'),
   builtin('scheme', '(define (f x)', 'x'),
   builtin('tex', '\\section{Intro}', 'text'),
+  builtin('cpp', 'int f(void)', 'label:'),
+  builtin('csharp', 'public int F(int a)', 'return F(a)'),
+  builtin('java', 'public int f(int a) {', 'return a'),
+  builtin('objc', '- (void)foo:(int)a', 'return a'),
+  builtin('perl', 'sub foo {', 'return $a'),
+  {
+    ...builtin('perl', 'sub max($$) {', 'return $a', '($$)'),
+    label: 'the built-in perl driver on a prototype',
+  },
+  {
+    ...builtin('perl', 'BEGIN {', 'x = 1', 'BEGIN'),
+    label: 'the built-in perl driver on a block',
+  },
+  builtin('php', 'public function f($a)', 'return $a'),
+  builtin('r', 'f <- function(x) {', 'return(x)'),
+  builtin('rust', 'pub fn f(a: u8) {', 'let x = a'),
+  builtin('swift', 'public func f(a: Int) {', 'return a'),
   {
     ...builtin('python', ...PYTHON_LINES),
     label: 'a configured pattern over the built-in one',

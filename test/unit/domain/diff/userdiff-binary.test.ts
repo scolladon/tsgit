@@ -107,6 +107,19 @@ describe('userdiffBinaryOverride', () => {
       });
     });
 
+    describe('When the name is one an object inherits', () => {
+      it.each(['constructor', '__proto__'])('Then %s falls to the default driver', (name) => {
+        // Arrange
+        const sut = userdiffBinaryOverride;
+
+        // Act
+        const result = sut({ set: name }, drivers({ default: { binary: true } }));
+
+        // Assert
+        expect(result).toBe('binary');
+      });
+    });
+
     describe('When the name is a builtin driver', () => {
       it.each(BUILTIN_NAMES)('Then %s is not resolved to the default driver', (name) => {
         // Arrange
