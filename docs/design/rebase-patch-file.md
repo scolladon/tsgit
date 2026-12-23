@@ -101,8 +101,8 @@ that would close it.
 | 2 | empty file added or deleted | stops after `index` | also `--- /dev/null`, `+++ b/n` |
 | 3 | mode change only | no `index` line | `index 7898192..7898192` |
 | 4 | empty file becomes binary | `Binary files a/f and b/f differ` | `Binary files /dev/null and b/f differ` |
-| 5 | path with a space; with a tab, quote, newline or byte ≥ 0x80 | a tab after the `---` and `+++` names; `"a/\303\251"`, `core.quotePath` honoured | bare; a newline throws `INVALID_DIFF_INPUT` |
-| 6 | Latin-1 content | the byte `e9` | U+FFFD, the byte is lost |
+| 5 | path with a space; with a tab, quote, newline or byte ≥ 0x80 | a tab after the `---` and `+++` names; `"a/\303\251"`, `core.quotePath` honoured | bare; control characters quoted since #376, `renderPatch` alone still throws |
+| 6 | Latin-1 content | the byte `e9` | same since #376 |
 | 7 | `-diff`, `binary`, `diff` attributes, `diff.<d>.binary` | honoured, `info/attributes` too | ignored |
 | 8 | driver headings | below | none |
 | 9 | `diff.suppressBlankEmpty = true`, also spelt `diff.suppress-blank-empty` | a blank context line is empty; `\r` alone is not blank | one space |
@@ -119,7 +119,8 @@ cut is dropped whole. `matchFuncRec` gives U+FFFD in both cases.
 |---|---|
 | `-diff` on a symlink, or on the symlink side of a type change | text: attributes apply to regular files only |
 | no `diff` attribute, an unknown driver, a symlink | the `default` driver: `diff.default.binary = true` makes them binary |
-| `diff=python` or an empty `[diff "x"]` section, with `diff.default.binary = true` | text: the driver is known |
+| `diff=python`, with `diff.default.binary = true` | text: the driver is known |
+| `diff=x` with an empty `[diff "x"]` section, same setting | binary: a section without a key names no driver |
 | `-diff`, empty file added or deleted | stops after `index`, no `Binary files` line |
 | size = threshold; size > threshold; threshold `0` | text; binary; binary |
 | large file with `diff`, or `diff.<d>.binary = false` | text: the threshold decides only when the driver does not |
@@ -142,7 +143,7 @@ cut is dropped whole. `matchFuncRec` gives U+FFFD in both cases.
 | `.gitmodules` in conflict at the stop, no `ignore` value anywhere | **not listed** (`is_gitmodules_unmerged`) |
 | gitlink ↔ file | listed |
 
-**Shape 8, driver headings.** The driver is the old side's, else the new side's, else none: then the rule of
+**Shape 8, driver headings.** The driver is the old side's, else the new side's, else `default`: with no pattern there, the rule of
 shape 1 applies. `funcname` is a basic regex, `xfuncname` an extended one; the later of the two in the file
 wins and replaces a built-in rule.
 
@@ -263,7 +264,7 @@ wrong and goes. The ledger entry at `docs/known-divergences.md:655` goes with it
 
 ```ts
 interface RenderStyle extends PatchPathPrefix { readonly abbreviate: (id: string) => string }
-export function renderPatchAbbreviated(files: ReadonlyArray<PatchFile>, style: PatchStyle): string;
+export function renderPatchAbbreviated(files: ReadonlyArray<PatchFile>, style: PatchStyle): { readonly text: string };
 ```
 
 The block renderers' `prefix` parameter becomes `style: RenderStyle`; the defaults keep `renderPatch`'s
@@ -311,7 +312,7 @@ throw. New error code `INVALID_HUNK_HEADING_PATTERN { pattern, reason: 'syntax' 
 code path with part 13. "Any case" is written as `[Pp]` pairs by a helper, so the engine needs no flag. Its
 keys replace `BUILTIN_DRIVERS`. Origin: R-1495, below.
 
-**Part 15.** `LineDiffOptions` gains `indentHeuristic`, read in `placeGroup`; the serializer calls
+**Part 15.** An internal options type gains `indentHeuristic` (`LineDiffOptions` is public), read in `placeGroup`; the serializer calls
 `diffPresplitLinesForMode` with the driver's algorithm. `suppressBlankEmpty` acts in `renderHunkBody`. Two finders
 join `CLASS_FINDERS`; the two keys leave the "(diff config)" ledger row. Patch ids run without the heuristic, as git's.
 
