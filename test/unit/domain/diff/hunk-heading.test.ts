@@ -52,8 +52,6 @@ describe('matchFuncRec', () => {
     ['a tab', 'void f()\t'],
     ['a newline', 'void f()\n'],
     ['a carriage return', 'void f()\r'],
-    ['a vertical tab', 'void f()\v'],
-    ['a form feed', 'void f()\f'],
   ])('Given a function line ending with %s, When matched', (_label, text) => {
     it('Then the trailing whitespace byte is stripped', () => {
       // Arrange & Act
@@ -64,13 +62,21 @@ describe('matchFuncRec', () => {
     });
   });
 
-  describe('Given a function line ending with a non-whitespace control byte, When matched', () => {
-    it('Then it is kept (0x08 is below the isspace range)', () => {
-      // Arrange & Act
-      const result = matchFuncRec(line('void f()\b'));
+  describe.each([
+    ['a backspace', 'void f()\b'],
+    ['a vertical tab', 'void f()\v'],
+    ['a form feed', 'void f()\f'],
+    ['a unit separator', 'void f()\x1f'],
+  ])('Given a function line ending with %s, When matched', (_label, text) => {
+    it('Then the byte is kept: git counts only space, tab, line feed and carriage return', () => {
+      // Arrange
+      const sut = matchFuncRec;
+
+      // Act
+      const result = sut(line(text));
 
       // Assert
-      expect(result).toBe('void f()\b');
+      expect(result).toBe(text);
     });
   });
 

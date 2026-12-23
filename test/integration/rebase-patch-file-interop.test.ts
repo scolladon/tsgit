@@ -495,6 +495,11 @@ const HEADING_ROWS: ReadonlyArray<ShownRow> = [
     shows: '@@ -10,4 +10,4 @@ int f(void)\n',
   },
   headingRow('a change under no function line', '0', '@@ -7,4 +7,4 @@\n'),
+  headingRow(
+    'a change under a function line ending with a vertical tab and a form feed',
+    'int main(void)\v\f \t',
+    ' @@ int main(void)\v\f\n',
+  ),
 ];
 
 /** `t` changes beside a blank line, which both hunks hold as context. */

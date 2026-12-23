@@ -28,8 +28,9 @@ const isIdentifierStart = (byte: number): boolean =>
   byte === 0x5f ||
   byte === 0x24;
 
-/** C `isspace` under the C locale: space, `\t`, `\n`, `\v`, `\f`, `\r`. */
-const isSpace = (byte: number): boolean => byte === 0x20 || (byte >= 0x09 && byte <= 0x0d);
+/** git's own `isspace`, narrower than C's: space, `\t`, `\n`, `\r`, not `\v` nor `\f`. */
+const isSpace = (byte: number): boolean =>
+  byte === 0x20 || byte === 0x09 || byte === 0x0a || byte === 0x0d;
 
 /** `bytes` up to the first byte that does not belong to a whole UTF-8 character. */
 const wellFormedPrefix = (bytes: Uint8Array): Uint8Array => {
