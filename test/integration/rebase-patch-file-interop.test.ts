@@ -404,7 +404,6 @@ const configured = (key: string, value: string): ShownRow => ({
 const CONFIG_ROWS: ReadonlyArray<ShownRow> = (
   [
     ['diff.context', '1'],
-    ['diff.interHunkContext', '10'],
     ['diff.noprefix', 'true'],
     ['diff.mnemonicPrefix', 'true'],
     ['diff.srcPrefix', 'from/'],
@@ -423,6 +422,18 @@ const CONFIG_ROWS: ReadonlyArray<ShownRow> = (
     ['core.whitespace', 'tab-in-indent'],
   ] as const
 ).map(([key, value]) => configured(key, value));
+
+const twentyLines = (edited: Readonly<Record<number, string>> = {}): string =>
+  Array.from({ length: 20 }, (_, index) => `${edited[index] ?? index} line\n`).join('');
+
+/** Two edits eight lines apart, which `git diff` shows in one hunk under this key. */
+const INTER_HUNK_ROW: ShownRow = {
+  label: 'two near hunks with diff.interHunkContext set to 10',
+  base: (dir) => write(dir, 't', twentyLines()),
+  side: (dir) => write(dir, 't', twentyLines({ 4: 'four', 13: 'thirteen' })),
+  config: [['diff.interHunkContext', '10']],
+  shows: '@@ -11,7 +11,7 @@',
+};
 
 /** `t` and `b` go through a driver that git does not consult for this file. */
 const driven = (
@@ -619,11 +630,29 @@ const carriedRow = (label: string, base: string | Buffer, side: string | Buffer)
   };
 };
 
+/** The path alone names the driver, so a gitlink at `a` does too. */
+const carriedLinkRow = (label: string, base: (dir: string) => void): ShownRow => {
+  const row = carriedRow(`${label} driven with patience before a file of no driver`, '', '');
+  return {
+    ...row,
+    base: (dir) => {
+      row.base?.(dir);
+      base(dir);
+    },
+    side: (dir) => {
+      row.side(dir);
+      gitlink(dir, 'a', OID_TWO);
+    },
+  };
+};
+
 const CARRIED_ROWS: ReadonlyArray<ShownRow> = [
   carriedRow('an edit driven with patience before a file of no driver', '1\n', '2\n'),
   carriedRow('an add driven with patience before a file of no driver', '', '2\n'),
   carriedRow('a delete driven with patience before a file of no driver', '1\n', ''),
   carriedRow('a binary edit driven with patience before a file of no driver', binary(1), binary(2)),
+  carriedLinkRow('a gitlink bump', (dir) => gitlink(dir, 'a', OID_ONE)),
+  carriedLinkRow('a gitlink add', () => {}),
 ];
 
 const ALGORITHM_ROWS: ReadonlyArray<ShownRow> = [
@@ -1297,7 +1326,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop', () => {
   for (const value of RENAMES_SETTINGS) {
     for (const row of detectionRows(value)) describeShownRow(row);
   }
-  for (const row of CONFIG_ROWS) describeShownRow(row);
+  for (const row of [...CONFIG_ROWS, INTER_HUNK_ROW]) describeShownRow(row);
   for (const row of DRIVER_ROWS) describeShownRow(row);
   for (const row of NAME_ROWS) describeShownRow(row);
   for (const row of QUOTE_PATH_ROWS) describeShownRow(row);
@@ -1711,9 +1740,35 @@ const tipLink = (first: string, tip: string): PatchRow => ({
   next: (dir) => gitmodules(dir, moduleRow('s', tip)),
 });
 
+const besideStaged = (first: string, tip: string): PatchRow => {
+  const rowsOf = (ignore: string): string => moduleRow('s', ignore) + moduleRow('p', 'all');
+  return {
+    label: `a link beside a staged one, ignored as ${first} by the base and ${tip} by the tip`,
+    base: (dir) => {
+      gitlink(dir, 's', OID_ONE);
+      gitlink(dir, 'p', OID_ONE);
+      gitmodules(dir, rowsOf(first));
+    },
+    side: (dir) => gitlink(dir, 's', OID_TWO),
+    next: (dir) => gitmodules(dir, rowsOf(tip)),
+  };
+};
+
+const EDIT_OVER_STAGED: Stop = {
+  name: 'an interactive edit over a staged link',
+  arrange: (dir) => {
+    const onto = EDIT.arrange(dir);
+    gitlink(dir, 'p', OID_TWO);
+    return onto;
+  },
+};
+
 const PASSING_LINKS = [
   { row: tipLink('none', 'all'), stops: [EDIT], listed: C_AND_LINK },
   { row: tipLink('all', 'none'), stops: [EDIT], listed: ONLY_C },
+  // Another link staged apart from HEAD makes the pre-flight read the tip's rows, for `s` too.
+  { row: besideStaged('none', 'all'), stops: [EDIT_OVER_STAGED], listed: ONLY_C },
+  { row: besideStaged('all', 'none'), stops: [EDIT_OVER_STAGED], listed: C_AND_LINK },
   { row: passingLink('all', 'none'), stops: STOPS, listed: ONLY_C },
   { row: passingLink('none', 'all'), stops: [PLAIN], listed: C_AND_LINK },
   // Nothing upstream to compare with, so the first read is the stop's, past the checkout.

@@ -21,7 +21,11 @@ import type { IndexEntry } from '../../domain/git-index/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
 import { amendedExtraHeaders } from '../../domain/objects/amend-headers.js';
 import type { CommitData, ExtraHeader } from '../../domain/objects/commit.js';
-import { replaySubject, subjectLine } from '../../domain/objects/commit-message.js';
+import {
+  replaySubject,
+  skipLeadingBlankLines,
+  subjectLine,
+} from '../../domain/objects/commit-message.js';
 import {
   type AuthorIdentity,
   emptyTreeOid,
@@ -578,6 +582,9 @@ const writePickLeftovers = async (
 /** A stop as git writes it when nothing is wrong with its patch. */
 type WholeStop = RebaseStop & { readonly message: string };
 
+/** What git writes when no pick wrote the message: the commit's own, and a newline after it. */
+const unpickedMessage = (message: string): string => `${skipLeadingBlankLines(message)}\n`;
+
 /** git dies over a heading pattern, an ignore value or a missing blob while it makes the patch: an
  *  `amend` is never written then, nor the `message` of a fast-forwarded commit, which no pick wrote
  *  before. */
@@ -591,8 +598,10 @@ const writeStopOrRefuse = async (
   const { amend, message, ...reached } = stop;
   const fastForwarded = amend === stop.stoppedSha;
   if (refusal === undefined) {
-    // No pick wrote this message: git takes it from the commit and ends it with a newline of its own.
-    return writeRebaseStop(ctx, fastForwarded ? { ...stop, message: `${message}\n` } : stop);
+    return writeRebaseStop(
+      ctx,
+      fastForwarded ? { ...stop, message: unpickedMessage(message) } : stop,
+    );
   }
   await writeRebaseStop(ctx, fastForwarded ? reached : { ...reached, message });
   throw refusal;
@@ -1519,7 +1528,7 @@ const retryRescheduledPick = async (
 ): Promise<RebaseResult> => {
   const policy = await readRedundantCommitPolicy(ctx);
   const rc = { ...replayContextOf(ctx, progress, policy), doneBefore: progress.done };
-  if (isInteractiveState(progress)) return retryInteractive(ctx, rc, head);
+  if (isInteractiveState(progress)) return retryInteractive(ctx, rc, head, progress);
   return replayFrom(ctx, rc, head, { applied: [], rewritten: await readRewrittenList(ctx) });
 };
 
@@ -1528,6 +1537,7 @@ const retryInteractive = async (
   ctx: Context,
   rc: ReplayContext,
   head: ObjectId,
+  progress: RebaseProgress,
 ): Promise<RebaseResult> => {
   const ic: InteractiveContext = {
     branch: rc.branch,
@@ -1538,6 +1548,9 @@ const retryInteractive = async (
     onEmpty: rc.onEmpty,
     submoduleIgnores: rc.submoduleIgnores,
   };
+  if (progress.patchRefused) {
+    return replayInteractive(ctx, ic, head, await resumedSeed(ctx, ic, progress, head));
+  }
   const group = await reopenedMeldGroup(ctx);
   // The group's earlier members sit in `rewritten-pending`, not `rewritten-list`: they land on the group head.
   const held = (group?.pending ?? []).map((source) => [source, head] as const);
@@ -2965,7 +2978,7 @@ const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promis
 };
 
 /** The stopped line's commit: a rebase stops only on a commit-carrying line. */
-const stoppedCommit = (state: RebaseState): ObjectId =>
+const stoppedCommit = (state: Pick<RebaseState, 'done'>): ObjectId =>
   (state.done[state.done.length - 1] as { readonly oid: ObjectId }).oid;
 
 /** An interactive todo's lines: tsgit's interactive instructions carry commit verbs only. */
@@ -3020,8 +3033,14 @@ const rebaseContinueInteractive = async (
   return replayInteractive(ctx, ic, resumeHead, await resumedSeed(ctx, ic, state, resumeHead));
 };
 
+/** What a resume reads of a stop to tell the commits it holds. */
+type StoppedMembers = Pick<RebaseState, 'done' | 'currentFixups'>;
+
 /** The stopped commit and the group members `rewritten-pending` holds, each once. */
-const heldSources = async (ctx: Context, state: RebaseState): Promise<ReadonlyArray<ObjectId>> => [
+const heldSources = async (
+  ctx: Context,
+  state: StoppedMembers,
+): Promise<ReadonlyArray<ObjectId>> => [
   ...new Set([...((await readRewrittenPending(ctx)) ?? []), stoppedCommit(state)]),
 ];
 
@@ -3030,7 +3049,7 @@ const heldSources = async (ctx: Context, state: RebaseState): Promise<ReadonlyAr
 const resumedSeed = async (
   ctx: Context,
   ic: InteractiveContext,
-  state: RebaseState,
+  state: StoppedMembers,
   head: ObjectId,
 ): Promise<ReplaySeed> => {
   const held = await heldSources(ctx, state);

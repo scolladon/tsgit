@@ -1482,6 +1482,47 @@ describe('a repository ignore value git cannot read', () => {
     });
   });
 
+  describe('Given a gitlink the index holds unmerged', () => {
+    describe('When the pre-flight runs', () => {
+      it('Then the unmerged path refuses and the value is not read', async () => {
+        // Arrange
+        const { ctx, headTree } = await badValueOver([stageEntry('sub', A_COMMIT, 2)]);
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        const result = await dataOrNone(() => sut(ctx, headTree));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+      });
+    });
+  });
+
+  describe.each([
+    { change: 'staged as a gitlink', index: [gitlinkEntry(A_COMMIT)] },
+    { change: 'unstaged from the index', index: [] },
+  ])('Given a file $change', ({ index }) => {
+    describe('When the pre-flight runs', () => {
+      it('Then the change refuses and the value is not read', async () => {
+        // Arrange
+        const { ctx } = await badValueOver(index);
+        const id = await writeObject(ctx, {
+          type: 'blob',
+          id: '' as ObjectId,
+          content: new Uint8Array(),
+        });
+        const headTree = await writeTree(ctx, [treeEntry(FILE_MODE.REGULAR, 'sub', id)]);
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        const result = await dataOrNone(() => sut(ctx, headTree));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+      });
+    });
+  });
+
   describe.each([
     { change: 'moved', index: [gitlinkEntry(C_COMMIT)] },
     { change: 'unstaged from the index', index: [] },

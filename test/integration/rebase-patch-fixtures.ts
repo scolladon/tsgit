@@ -97,7 +97,7 @@ const buildRow = (dir: string, row: PatchRow): void => {
   commitAll(dir, 'next');
 };
 
-interface Line {
+export interface Line {
   readonly action: 'pick' | 'edit' | 'reword' | 'squash' | 'fixup';
   readonly rev: string;
 }
@@ -283,13 +283,25 @@ const runOurs = async (dir: string, stop: Stop, onto: Onto): Promise<string> => 
   }
 };
 
-/** Builds a history with `build`, then stops git on it and tsgit on its copy, under one clock. */
-export const stopBothOver = async (build: Step, stop: Stop): Promise<StopRun> => {
-  const theirs = seedCopy();
-  build(theirs);
-  const onto = stop.arrange(theirs);
+const twinsOf = (theirs: string): Pick<StopRun, 'theirs' | 'ours'> => {
   const ours = `${theirs}-ts`;
   copy(theirs, ours);
+  return { theirs, ours };
+};
+
+/** A history built once, and a copy of it for tsgit. */
+export const buildTwins = (build: Step): Pick<StopRun, 'theirs' | 'ours'> => {
+  const theirs = seedCopy();
+  build(theirs);
+  return twinsOf(theirs);
+};
+
+/** Builds a history with `build`, then stops git on it and tsgit on its copy, under one clock. */
+export const stopBothOver = async (build: Step, stop: Stop): Promise<StopRun> => {
+  const built = seedCopy();
+  build(built);
+  const onto = stop.arrange(built);
+  const { theirs, ours } = twinsOf(built);
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(EPOCH * 1000);
   const exitCode = runTheirs(theirs, stop, onto);

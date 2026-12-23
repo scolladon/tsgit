@@ -1,12 +1,24 @@
 /**
  * What a rebase leaves behind when git dies while it makes a stop's patch, or when a hook refuses
  * a reworded message: the state files, and what a later `--continue` makes of them.
+ *
+ * @proves
+ *   surface:        rebase
+ *   bucket:         cross-tool-interop
+ *   unique:         a rebase stop git dies over leaves git's state files and resumes as git's does
+ *   interopSurface: rebaseMerge
  */
 import { appendFileSync, rmSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { GIT_AVAILABLE } from './interop-helpers.js';
-import { clearHookFlags, installHookLog, setHookFlag } from './rebase-hook-log.js';
+import {
+  clearHookFlags,
+  installHookLog,
+  installPostRewriteLog,
+  rewriteGroups,
+  setHookFlag,
+} from './rebase-hook-log.js';
 import {
   disposeStops,
   EDIT,
@@ -18,6 +30,7 @@ import {
   git,
   gitlink,
   headOf,
+  type Line,
   type PatchRow,
   patchOf,
   resolveConflict,
@@ -86,6 +99,35 @@ const REWORDS = [
 ];
 
 const HEADED: PatchRow = { label: 'a file', side: () => {} };
+
+const HEADED_INVALID: PatchRow = { ...HEADED, config: [['diff.default.xfuncname', '(']] };
+
+/** An `edit` of side's commit that fast-forwards, then `after` over a second commit. */
+const editBefore = (after: ReadonlyArray<Line['action']>): Stop => ({
+  name: 'an edit before other lines',
+  arrange: (dir) => {
+    write(dir, 'later', 'later\n');
+    git(dir, 'add', 'later');
+    git(dir, 'commit', '-q', '-m', 'later');
+    return {
+      upstream: 'main~1',
+      todo: [
+        { action: 'edit', rev: 'side~1' },
+        ...after.map((action) => ({ action, rev: 'side' })),
+      ],
+    };
+  },
+});
+
+const LINES_AFTER_AN_EDIT: ReadonlyArray<{
+  readonly label: string;
+  readonly after: ReadonlyArray<Line['action']>;
+}> = [
+  { label: 'no line', after: [] },
+  { label: 'a pick', after: ['pick'] },
+  { label: 'a squash', after: ['squash'] },
+  { label: 'a fixup', after: ['fixup'] },
+];
 
 describe.skipIf(!GIT_AVAILABLE)('rebase stops git dies over', () => {
   afterEach(() => vi.useRealTimers());
@@ -191,6 +233,30 @@ describe.skipIf(!GIT_AVAILABLE)('rebase stops git dies over', () => {
     });
   });
 
+  describe.each(LINES_AFTER_AN_EDIT)('Given a refused edit before $label', ({ after }) => {
+    describe.each(['continue', 'skip'] as const)('When both tools mend it and %s', (step) => {
+      it(
+        'Then both tell post-rewrite the same commits',
+        async () => {
+          // Arrange
+          const run = await stopBoth(HEADED_INVALID, editBefore(after));
+          inBoth(run, installPostRewriteLog);
+          inBoth(run, (dir) => git(dir, 'config', 'diff.default.xfuncname', '^x'));
+          const sut = resumeBoth;
+
+          // Act
+          const result = await sut(run, step);
+
+          // Assert
+          expect(result).toEqual({ exitCode: 0, outcome: 'rebased' });
+          expect(headOf(run.ours)).toBe(headOf(run.theirs));
+          expect(rewriteGroups(run.ours)).toEqual(rewriteGroups(run.theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
   describe.each([EDIT, EDIT_REPLAYED])('Given $name over a valid patch', (stop) => {
     describe('When both tools stop on it', () => {
       it(
@@ -259,11 +325,10 @@ describe.skipIf(!GIT_AVAILABLE)('rebase stops git dies over', () => {
         "Then both refuse the pattern and leave git's state",
         async () => {
           // Arrange
-          const row: PatchRow = { ...HEADED, config: [['diff.default.xfuncname', '(']] };
           const sut = stopBoth;
 
           // Act
-          const result = await sut(row, stop);
+          const result = await sut(HEADED_INVALID, stop);
 
           // Assert
           expect([result.exitCode, result.outcome]).toEqual([

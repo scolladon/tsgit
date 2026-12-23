@@ -27,9 +27,7 @@ interface Side {
   readonly content: Uint8Array;
 }
 
-// git looks attributes up for regular files only; any other side gets the default driver.
 const attributeOf = async (provider: ProviderOf, side: Side) => {
-  if (!isRegularFileMode(side.mode)) return 'unspecified';
   const { sources, macros } = await (await provider()).sourcesForPath(side.path);
   return resolveAttribute(sources, side.path, 'diff', macros);
 };
@@ -69,10 +67,12 @@ const readSide = async (
 ): Promise<SideReading> => {
   if (side === undefined) return {};
   const value = await attributeOf(provider, side);
+  // git takes the algorithm by the path alone; for the rest, only a regular file has a driver of its own.
+  const contentValue = isRegularFileMode(side.mode) ? value : 'unspecified';
   const drivers = (await readConfig(ctx)).diff;
   return {
-    verdict: userdiffBinaryOverride(value, drivers) ?? (await sizeVerdict(ctx, side)),
-    heading: headingOf(value, drivers),
+    verdict: userdiffBinaryOverride(contentValue, drivers) ?? (await sizeVerdict(ctx, side)),
+    heading: headingOf(contentValue, drivers),
     algorithm: algorithmOf(value, drivers),
   };
 };

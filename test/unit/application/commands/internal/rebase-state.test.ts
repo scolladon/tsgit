@@ -508,6 +508,7 @@ describe('rebase-state', () => {
           remaining: [],
           stoppedSha: undefined,
           rescheduled: true,
+          patchRefused: false,
           started: false,
         });
       });
@@ -905,6 +906,7 @@ describe('rebase-state', () => {
           ],
           stoppedSha: T2,
           rescheduled: true,
+          patchRefused: false,
           started: true,
         });
       });

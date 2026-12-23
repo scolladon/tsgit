@@ -516,6 +516,63 @@ describe('rebaseRun', () => {
     });
   });
 
+  describe('Given an edit of a fast-forwarded commit whose message opens with blank lines', () => {
+    describe('When rebased', () => {
+      it('Then the message drops them and ends with a newline of its own', async () => {
+        // Arrange
+        const { ctx, base, topic } = await seedInvalidHeading();
+        await appendConfig(ctx, '[diff "default"]\n\txfuncname = ^x\n');
+        invalidateConfigCache(ctx);
+        const { tree, author } = await readCommit(ctx, topic);
+        const oid = await createCommit(ctx, {
+          tree,
+          parents: [base],
+          author,
+          committer: author,
+          message: '\n \nsubject\n',
+        });
+        await pointBranch(ctx, 'topic', oid);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: base, interactive: [{ action: 'edit', oid }] });
+
+        // Assert
+        expect(await readMerge(ctx, 'message')).toBe('subject\n\n');
+      });
+    });
+  });
+
+  describe('Given an invalid heading pattern met by a fast-forwarded edit, and mended', () => {
+    describe('When continued', () => {
+      it('Then the edited commit is told to post-rewrite with the picked one', async () => {
+        // Arrange
+        const { ctx, base, topic } = await seedInvalidHeading();
+        const last = await writeAddCommit(ctx, 'last.txt', 'last\n', 'last');
+        await errorDataOf(() =>
+          rebaseRun(ctx, {
+            upstream: base,
+            interactive: [
+              { action: 'edit', oid: topic },
+              { action: 'pick', oid: last },
+            ],
+          }),
+        );
+        await appendConfig(ctx, '[diff "default"]\n\txfuncname = ^x\n');
+        invalidateConfigCache(ctx);
+        const runner = new MemoryHookRunner();
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(createContext({ ...ctx, hooks: runner }));
+
+        // Assert
+        const told = runner.calls.find((call) => call.name === 'post-rewrite');
+        expect(told?.stdin).toBe(`${topic} ${topic}\n${last} ${last}\n`);
+      });
+    });
+  });
+
   describe('Given an invalid heading pattern and an edit of a fast-forwarded commit', () => {
     describe('When rebased', () => {
       it('Then it leaves neither a message nor an amend', async () => {
@@ -2589,7 +2646,7 @@ describe('rebaseRun (interactive)', () => {
     describe('When the read fails for a reason the library does not name', () => {
       it('Then that failure is thrown as it is', async () => {
         // Arrange
-        const { ctx, path } = await seedSecondEdit();
+        const { ctx, second, path } = await seedSecondEdit();
         const failure = new Error('disk');
         const read = async (asked: string): Promise<Uint8Array> => {
           if (asked === path) throw failure;
@@ -2604,6 +2661,7 @@ describe('rebaseRun (interactive)', () => {
 
         // Assert
         expect(result).toBe(failure);
+        expect(await readMerge(ctx, 'stopped-sha')).not.toBe(`${second}\n`);
       });
     });
   });

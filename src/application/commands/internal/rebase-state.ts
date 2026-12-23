@@ -180,6 +180,9 @@ export interface RebaseProgress {
   readonly stoppedSha: ObjectId | undefined;
   /** True when the stop is a refused pick (no `message`): `continue` retries it. */
   readonly rescheduled: boolean;
+  /** True when git died over the patch of a fast-forwarded commit: it left no `message` either, but
+   *  the commit was picked. */
+  readonly patchRefused: boolean;
   /** The `done` file exists, so a line has run; a rebase whose todo parser died has none. */
   readonly started: boolean;
 }
@@ -449,13 +452,15 @@ export const readRebaseProgress = async (ctx: Context): Promise<RebaseProgress |
   const onto = (await readOptionalOidFile(ctx, file(ctx, 'onto'))) as ObjectId;
   const origHead = (await readOptionalOidFile(ctx, file(ctx, 'orig-head'))) as ObjectId;
   const started = await ctx.fs.exists(file(ctx, 'done'));
+  const rescheduled = !(await ctx.fs.exists(file(ctx, 'message')));
   return {
     headName,
     onto,
     origHead,
     ...(started ? await readTodoSides(ctx) : { done: [], remaining: [] }),
     stoppedSha: await readRebaseHead(ctx),
-    rescheduled: !(await ctx.fs.exists(file(ctx, 'message'))),
+    rescheduled,
+    patchRefused: rescheduled && (await ctx.fs.exists(file(ctx, 'stopped-sha'))),
     started,
   };
 };
