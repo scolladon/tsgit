@@ -1,3 +1,4 @@
+import type { TsgitError } from '../error.js';
 import { decodeEscapingInvalid } from '../objects/encoding.js';
 import { quoteCStyle } from '../path/quote-path.js';
 import { type BinaryOverride, forcesBinary, sideIsBinary } from './binary-decision.js';
@@ -10,7 +11,7 @@ import type {
   RenameChange,
   TypeChangeChange,
 } from './diff-change.js';
-import { invalidDiffInput } from './error.js';
+import { invalidDiffInput, invalidHunkHeadingPattern } from './error.js';
 import { compileHeading, type HeadingRule, hunkHeadings, type LineRule } from './hunk-heading.js';
 import { diffLines, type LineDiff, type LineHunk, splitLines } from './line-diff.js';
 import { assertPatchTextFits, joinedLineLength, MAX_PATCH_TEXT_CHARS } from './patch-length.js';
@@ -48,6 +49,8 @@ export interface DrivenPatchFile extends PatchFile {
   readonly absentKind?: BinaryOverride;
   /** The patterns of the diff driver that names the hunk headings; git's default rule without. */
   readonly heading?: HeadingRule;
+  /** The rule of the added half of a type change, whose other half takes `heading`. */
+  readonly addedHeading?: HeadingRule;
 }
 
 interface SideVerdicts {
@@ -75,7 +78,7 @@ interface RenderStyle extends PatchPathPrefix {
   /** How a name is written, together with its prefix where the line has one. */
   readonly quote: (name: string) => string;
   /** The rule the hunk headings of the file are read by; the default one without. */
-  readonly lineRule?: () => LineRule;
+  readonly lineRule?: LineRule;
 }
 
 interface PatchStyle extends Pick<RenderStyle, 'abbreviate'> {
@@ -85,6 +88,8 @@ interface PatchStyle extends Pick<RenderStyle, 'abbreviate'> {
 
 interface RenderedPatch {
   readonly text: string;
+  /** Why the text ends early: the pattern git stops at, where it stops. */
+  readonly refusal?: TsgitError;
 }
 
 interface EmitOptions {
@@ -588,7 +593,7 @@ function diffHunks(
 }
 
 function renderHunks({ hunks, oldLines }: DiffedHunks, { lineRule }: RenderStyle): string[] {
-  const headings = hunkHeadings(oldLines, hunks, lineRule?.());
+  const headings = hunkHeadings(oldLines, hunks, lineRule);
   return hunks.flatMap((hunk, index) => [
     withHeading(
       formatHunkHeader(hunk.oldStart, hunk.oldLen, hunk.newStart, hunk.newLen),
@@ -728,34 +733,23 @@ export function isBinaryChange(file: DrivenPatchFile): boolean {
   return eitherSideIsBinary(oldBytes, newBytes, verdicts);
 }
 
-function renderTypeChangeBlock(
-  change: TypeChangeChange,
-  oldBytes: Uint8Array,
-  newBytes: Uint8Array,
-  style: RenderStyle,
-  verdicts: SideVerdicts,
-): string[] {
-  // Real git renders a type-change as two separate diff --git blocks:
-  // a full deletion of the old kind followed by a full addition of the new kind.
-  const deleteChange: DeleteChange = {
-    type: 'delete',
-    oldPath: change.path,
-    oldId: change.oldId,
-    oldMode: change.oldMode,
-  };
-  const addChange: AddChange = {
-    type: 'add',
-    newPath: change.path,
-    newId: change.newId,
-    newMode: change.newMode,
-  };
-  const deleteBlock = addsOrDropsBinary(oldBytes, verdicts.old, verdicts.absent)
-    ? renderDeleteBinary(deleteChange, style)
-    : renderDeleteBlock(deleteChange, oldBytes, style);
-  const addBlock = addsOrDropsBinary(newBytes, verdicts.new, verdicts.absent)
-    ? renderAddBinary(addChange, style)
-    : renderAddBlock(addChange, newBytes, style);
-  return [...deleteBlock, ...addBlock];
+/** A file git renders as one `diff --git` block. */
+type BlockFile = DrivenPatchFile & { readonly change: Exclude<DiffChange, TypeChangeChange> };
+
+const headedBy = (heading: HeadingRule | undefined): Pick<DrivenPatchFile, 'heading'> =>
+  heading === undefined ? {} : { heading };
+
+/** git renders a type change as a deletion of the old kind, then an addition of the new kind. */
+function blockFilesOf(file: DrivenPatchFile): ReadonlyArray<BlockFile> {
+  const { change, heading, addedHeading, ...rest } = file;
+  if (change.type !== 'type-change') return [{ ...rest, change, ...headedBy(heading) }];
+  const { path, oldId, oldMode, newId, newMode } = change;
+  const deleted: DeleteChange = { type: 'delete', oldPath: path, oldId, oldMode };
+  const added: AddChange = { type: 'add', newPath: path, newId, newMode };
+  return [
+    { ...rest, change: deleted, ...headedBy(heading) },
+    { ...rest, change: added, ...headedBy(addedHeading) },
+  ];
 }
 
 interface TwoPathChange {
@@ -880,7 +874,7 @@ function verdictsOf(file: DrivenPatchFile): SideVerdicts {
 }
 
 function renderFile(
-  file: DrivenPatchFile,
+  file: BlockFile,
   style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
@@ -901,15 +895,6 @@ function renderFile(
   }
   if (change.type === 'rename') return renderRenameBlock(change, file, style, contextLines, emit);
   if (change.type === 'copy') return renderCopyBlock(change, file, style, contextLines, emit);
-  if (change.type === 'type-change') {
-    return renderTypeChangeBlock(
-      change,
-      file.oldContent ?? new Uint8Array(0),
-      file.newContent ?? new Uint8Array(0),
-      style,
-      verdicts,
-    );
-  }
   // `modify` is the only remaining case; the discriminated union is exhaustive.
   return renderModifyBlock(
     change,
@@ -942,29 +927,77 @@ function buildEmitOptions(opts: PatchOptions | undefined): EmitOptions | undefin
   return undefined;
 }
 
-const NO_HEADING: LineRule = () => undefined;
+/**
+ * git's test before it reads a heading pattern. A side that is not binary reaches the pattern
+ * however little there is to head: an empty file, a new mode alone, an exact rename.
+ */
+function takesBinaryBranch(file: BlockFile): boolean {
+  const verdicts = verdictsOf(file);
+  const oldBytes = file.oldContent ?? new Uint8Array(0);
+  const newBytes = file.newContent ?? new Uint8Array(0);
+  const absentBinary = forcesBinary(verdicts.absent);
+  if (file.change.type === 'add') return absentBinary || sideIsBinary(newBytes, verdicts.new);
+  if (file.change.type === 'delete') return absentBinary || sideIsBinary(oldBytes, verdicts.old);
+  return eitherSideIsBinary(oldBytes, newBytes, verdicts);
+}
 
-/** Compiles each distinct value once, when a text block first asks for it. */
-function headingRules(): (heading: HeadingRule) => LineRule {
-  const compiled = new Map<string, LineRule>();
+type HeadingCompiler = (heading: HeadingRule) => ReturnType<typeof compileHeading>;
+
+/** Compiles each distinct value once, when a block first asks for it. */
+function headingCompiler(): HeadingCompiler {
+  const compiled = new Map<string, ReturnType<typeof compileHeading>>();
   return (heading) => {
     const key = `${heading.dialect}:${heading.patterns}`;
     const known = compiled.get(key);
     if (known !== undefined) return known;
     const compilation = compileHeading(heading);
-    const rule = compilation.kind === 'compiled' ? compilation.headingOf : NO_HEADING;
-    compiled.set(key, rule);
-    return rule;
+    compiled.set(key, compilation);
+    return compilation;
   };
 }
 
-function styleOf(
-  { heading }: DrivenPatchFile,
+/** What git has written of a block when its pattern stops it: none of a plain modify, else the header. */
+function headerBeforeRefusal(
+  change: BlockFile['change'],
+  lines: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const plainModify =
+    change.type === 'modify' && change.broken === undefined && change.oldMode === change.newMode;
+  if (plainModify) return [];
+  const names = lines.findIndex((line) => line.startsWith('--- '));
+  return names === -1 ? lines : lines.slice(0, names);
+}
+
+interface Block {
+  readonly lines: ReadonlyArray<string>;
+  readonly refusal?: TsgitError;
+}
+
+function renderBlock(
+  file: BlockFile,
   style: RenderStyle,
-  ruleOf: (heading: HeadingRule) => LineRule,
-): RenderStyle {
-  if (heading === undefined) return style;
-  return { ...style, lineRule: () => ruleOf(heading) };
+  compile: HeadingCompiler,
+  contextLines: number,
+  emit?: EmitOptions,
+): Block {
+  const { heading } = file;
+  const rule = heading === undefined || takesBinaryBranch(file) ? undefined : compile(heading);
+  if (rule?.kind !== 'invalid') {
+    const headed = rule === undefined ? style : { ...style, lineRule: rule.headingOf };
+    return { lines: renderFile(file, headed, contextLines, emit) };
+  }
+  const lines = renderFile(file, style, contextLines, emit);
+  return {
+    lines: headerBeforeRefusal(file.change, lines),
+    refusal: invalidHunkHeadingPattern(rule.pattern, rule.reason),
+  };
+}
+
+/** Each line ends with its own `\n`; no line at all is the empty document. */
+function joinLines(lines: ReadonlyArray<string>): string {
+  // Stryker disable next-line ConditionalExpression: equivalent — when `lines` is empty the fallthrough joins [''], and [''].join('\n') === '', so both branches return ''.
+  if (lines.length === 0) return '';
+  return [...lines, ''].join('\n');
 }
 
 function renderBlocks(
@@ -973,15 +1006,15 @@ function renderBlocks(
   contextLines: number,
   emit: EmitOptions | undefined,
   maxChars: number,
-): string {
+): RenderedPatch {
   const lines: string[] = [];
-  // Each line carries its own '\n' separator, and the trailing '' pushed below
-  // consumes the last one — so this running sum is exactly the joined length.
+  // Each line carries its own '\n' separator, and the trailing one `joinLines` adds
+  // consumes the last — so this running sum is exactly the joined length.
   let chars = 0;
-  const ruleOf = headingRules();
-  for (const file of files) {
-    const block = renderFile(file, styleOf(file, style, ruleOf), contextLines, emit);
-    for (const line of block) {
+  const compile = headingCompiler();
+  for (const file of files.flatMap(blockFilesOf)) {
+    const block = renderBlock(file, style, compile, contextLines, emit);
+    for (const line of block.lines) {
       lines.push(line);
       chars += joinedLineLength(line);
       // Checked here, not after the loop: asserting on the total would let the
@@ -990,13 +1023,9 @@ function renderBlocks(
       // the line that crosses the bound.
       assertPatchTextFits(chars, maxChars);
     }
+    if (block.refusal !== undefined) return { text: joinLines(lines), refusal: block.refusal };
   }
-  // When all file blocks are blank-suppressed, lines stays empty and we return ''.
-  // Otherwise push the trailing '' separator and join.
-  // Stryker disable next-line ConditionalExpression: equivalent — when `lines` is empty the fallthrough pushes one '' and joins, and [''].join('\n') === '' === [].join('\n'), so both branches return ''.
-  if (lines.length === 0) return '';
-  lines.push('');
-  return lines.join('\n');
+  return { text: joinLines(lines) };
 }
 
 const quoteName = (name: string): string => quoteCStyle(name, 'escape');
@@ -1022,7 +1051,7 @@ export function renderPatchWithBound(
   const prefix = opts?.pathPrefix ?? DEFAULT_PREFIX;
   assertSafePrefix(prefix);
   const style: RenderStyle = { ...prefix, abbreviate: shortOid, quote: quoteName };
-  return renderBlocks(files, style, contextLines, buildEmitOptions(opts), maxChars);
+  return renderBlocks(files, style, contextLines, buildEmitOptions(opts), maxChars).text;
 }
 
 /** `renderPatch` with git's repository-dependent choices handed in by a command. */
@@ -1032,6 +1061,5 @@ export function renderPatchAbbreviated(
 ): RenderedPatch {
   const quote = (name: string): string => quoteCStyle(name, style.highBytes);
   const render: RenderStyle = { ...DEFAULT_PREFIX, abbreviate: style.abbreviate, quote };
-  const text = renderBlocks(files, render, DEFAULT_CONTEXT_LINES, undefined, MAX_PATCH_TEXT_CHARS);
-  return { text };
+  return renderBlocks(files, render, DEFAULT_CONTEXT_LINES, undefined, MAX_PATCH_TEXT_CHARS);
 }

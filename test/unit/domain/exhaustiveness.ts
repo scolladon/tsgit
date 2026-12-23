@@ -49,6 +49,7 @@ export function assertExhaustiveSwitch(data: TsgitErrorData): void {
     case 'NETWORK_ERROR':
     case 'INVALID_TREE_FOR_DIFF':
     case 'INVALID_DIFF_INPUT':
+    case 'INVALID_HUNK_HEADING_PATTERN':
     case 'INVALID_MERGE_TREE':
     case 'INVALID_MERGE_INPUT':
     case 'OBJECT_NOT_FOUND':

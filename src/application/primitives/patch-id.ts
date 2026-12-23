@@ -95,7 +95,7 @@ export const computePatchId = async (
   // Attributes match the path as recorded, so whitespace is stripped only once they are read.
   const driven = await drivers.drive(await materialisePatchFiles(ctx, changes));
   // An id drops every hunk header, so no heading is worth compiling a driver's pattern for.
-  const files = driven.map(({ heading, ...file }) => ({
+  const files = driven.map(({ heading, addedHeading, ...file }) => ({
     ...file,
     change: mapChangePaths(file.change, withoutWhitespace),
   }));

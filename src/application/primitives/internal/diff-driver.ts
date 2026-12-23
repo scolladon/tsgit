@@ -65,13 +65,14 @@ const readSide = async (
   };
 };
 
-const absentVerdict = async (
-  ctx: Context,
-  change: DiffChange,
-): Promise<BinaryOverride | undefined> => {
-  const lacksASide = ['add', 'delete', 'type-change'].includes(change.type);
-  if (!lacksASide) return undefined;
-  return userdiffBinaryOverride('unspecified', (await readConfig(ctx)).diff);
+/** A side that is not there reads as a path with no attribute: git's `default` driver. */
+const readAbsentSide = async (ctx: Context, { type }: DiffChange): Promise<SideReading> => {
+  if (type !== 'add' && type !== 'delete' && type !== 'type-change') return {};
+  const drivers = (await readConfig(ctx)).diff;
+  return {
+    verdict: userdiffBinaryOverride('unspecified', drivers),
+    heading: headingOf('unspecified', drivers),
+  };
 };
 
 const oldSideOf = ({ change, oldContent }: PatchFile): Side | undefined => {
@@ -85,33 +86,50 @@ const newSideOf = ({ change, newContent }: PatchFile): Side | undefined => {
   return { path: primaryPath(change), mode: change.newMode, content: newContent };
 };
 
-/** The old side's driver names the headings; the new side's where the old one has no pattern. */
-const sidesOf = (
+/**
+ * git takes a block's patterns from its old side, else from its new one, the missing side of an
+ * add or a delete among them. A type change is two blocks, a delete and then an add.
+ */
+const headingsOf = (
+  { type }: DiffChange,
   older: SideReading,
   newer: SideReading,
-): Pick<DrivenPatchFile, 'oldKind' | 'newKind' | 'heading'> => {
-  const heading = older.heading ?? newer.heading;
+  absent: SideReading,
+): Pick<DrivenPatchFile, 'heading' | 'addedHeading'> => {
+  const first = type === 'add' ? absent : older;
+  const second = type === 'delete' || type === 'type-change' ? absent : newer;
+  const heading = first.heading ?? second.heading;
+  const addedHeading = type === 'type-change' ? (absent.heading ?? newer.heading) : undefined;
   return {
-    ...(older.verdict === undefined ? {} : { oldKind: older.verdict }),
-    ...(newer.verdict === undefined ? {} : { newKind: newer.verdict }),
     ...(heading === undefined ? {} : { heading }),
+    ...(addedHeading === undefined ? {} : { addedHeading }),
   };
 };
+
+const verdictsOf = (
+  older: SideReading,
+  newer: SideReading,
+  absent: SideReading,
+): Pick<DrivenPatchFile, 'oldKind' | 'newKind' | 'absentKind'> => ({
+  ...(older.verdict === undefined ? {} : { oldKind: older.verdict }),
+  ...(newer.verdict === undefined ? {} : { newKind: newer.verdict }),
+  ...(absent.verdict === undefined ? {} : { absentKind: absent.verdict }),
+});
 
 const driveFile = async (
   ctx: Context,
   provider: ProviderOf,
   file: PatchFile,
 ): Promise<DrivenPatchFile> => {
-  const [older, newer, absentKind] = await Promise.all([
+  const [older, newer, absent] = await Promise.all([
     readSide(ctx, provider, oldSideOf(file)),
     readSide(ctx, provider, newSideOf(file)),
-    absentVerdict(ctx, file.change),
+    readAbsentSide(ctx, file.change),
   ]);
   return {
     ...file,
-    ...sidesOf(older, newer),
-    ...(absentKind === undefined ? {} : { absentKind }),
+    ...verdictsOf(older, newer, absent),
+    ...headingsOf(file.change, older, newer, absent),
   };
 };
 

@@ -35,6 +35,7 @@ import {
   upstreamNotBranch,
   worktreeFileAbsent,
 } from '../../../src/domain/commands/error.js';
+import { invalidHunkHeadingPattern } from '../../../src/domain/diff/error.js';
 import {
   basename,
   dirname,
@@ -588,6 +589,33 @@ describe('domain error — AdapterError', () => {
 
           // Assert
           expect(result.message).toContain('tree depth exceeded: 42');
+        });
+      });
+    });
+
+    describe.each([
+      {
+        reason: 'syntax',
+        pattern: '(',
+        message: 'INVALID_HUNK_HEADING_PATTERN: invalid regexp to look for hunk header: (',
+      },
+      {
+        reason: 'negated-last',
+        pattern: '!^x',
+        message: 'INVALID_HUNK_HEADING_PATTERN: last expression must not be negated: !^x',
+      },
+    ] as const)('Given a heading pattern refused for $reason', ({ reason, pattern, message }) => {
+      describe('When invalidHunkHeadingPattern builds the error', () => {
+        it('Then it carries the pattern, the reason and the message of git', () => {
+          // Arrange
+          const sut = invalidHunkHeadingPattern;
+
+          // Act
+          const result = sut(pattern, reason);
+
+          // Assert
+          expect(result.data).toEqual({ code: 'INVALID_HUNK_HEADING_PATTERN', pattern, reason });
+          expect(result.message).toBe(message);
         });
       });
     });

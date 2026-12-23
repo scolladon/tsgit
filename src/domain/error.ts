@@ -297,6 +297,14 @@ const symlinkedSubmodulePathDetail = (path: string, component: string | undefine
     ? `expected submodule path '${path}' not to be a symbolic link`
     : `expected '${component}' in submodule path '${path}' not to be a symbolic link`;
 
+const hunkHeadingPatternDetail = ({
+  pattern,
+  reason,
+}: Extract<TsgitErrorData, { code: 'INVALID_HUNK_HEADING_PATTERN' }>): string =>
+  reason === 'syntax'
+    ? `invalid regexp to look for hunk header: ${pattern}`
+    : `last expression must not be negated: ${pattern}`;
+
 const rebaseTodoFaultsDetail = (
   faults: ReadonlyArray<{ readonly line: number; readonly reason: string }>,
 ): string =>
@@ -359,6 +367,8 @@ function extractDetail(data: TsgitErrorData): string {
       return `invalid tree for diff: ${data.reason}`;
     case 'INVALID_DIFF_INPUT':
       return `invalid diff input: ${data.reason}`;
+    case 'INVALID_HUNK_HEADING_PATTERN':
+      return hunkHeadingPatternDetail(data);
     case 'INVALID_MERGE_TREE':
       return `invalid merge tree: ${data.reason}`;
     case 'INVALID_MERGE_INPUT':

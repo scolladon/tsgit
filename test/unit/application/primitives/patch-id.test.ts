@@ -207,6 +207,28 @@ describe('computePatchId', () => {
     });
   });
 
+  describe('Given a default driver whose xfuncname git cannot compile', () => {
+    describe('When a symlink turns into a file', () => {
+      it('Then the patch-id is the one computed without it', async () => {
+        // Arrange
+        const idOfTurn = async (ctx: Context): Promise<string> => {
+          const link = { content: 'x', mode: FILE_MODE.SYMLINK };
+          const base = await commitEntry(ctx, link, []);
+          return computePatchId(ctx, await commitEntry(ctx, { content: 'one\n' }, [base]));
+        };
+        const expected = await idOfTurn(await contextWith(''));
+        const ctx = await contextWith('', '[diff "default"]\n\txfuncname = (\n');
+        const sut = idOfTurn;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+
   describe('Given an attribute on the real name of a path holding a space', () => {
     describe('When one edit of a file holding a NUL is made to two bases', () => {
       it('Then the patch-ids are equal', async () => {

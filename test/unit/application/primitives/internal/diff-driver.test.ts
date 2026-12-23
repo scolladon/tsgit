@@ -345,3 +345,119 @@ describe('diffDriverReader hunk headings', () => {
     });
   });
 });
+
+const added = (mode: FileMode = FILE_MODE.REGULAR): PatchFile => ({
+  change: { type: 'add', newPath: 'f' as FilePath, newId: OID_B, newMode: mode },
+  newContent: utf8.encode('y\n'),
+});
+const deleted: PatchFile = {
+  change: { type: 'delete', oldPath: 'f' as FilePath, oldId: OID_A, oldMode: FILE_MODE.REGULAR },
+  oldContent: utf8.encode('x\n'),
+};
+const typeChanged = (oldMode: FileMode, newMode: FileMode): PatchFile => ({
+  change: {
+    type: 'type-change',
+    path: 'f' as FilePath,
+    oldId: OID_A,
+    newId: OID_B,
+    oldMode,
+    newMode,
+  },
+  oldContent: utf8.encode('x\n'),
+  newContent: utf8.encode('y\n'),
+});
+
+const WITH_DEFAULT = HEADINGS;
+const WITHOUT_DEFAULT = `${driverHeading('a')}[diff "none"]\n\tbinary = false\n`;
+
+interface MissingSideRow {
+  readonly label: string;
+  readonly file: PatchFile;
+  readonly attributes: string;
+  readonly config: string;
+  readonly heading: string | undefined;
+  readonly addedHeading?: string;
+}
+
+const MISSING_SIDE_ROWS: ReadonlyArray<MissingSideRow> = [
+  {
+    label: 'an add, a pattern on the default driver',
+    file: added(),
+    attributes: 'f diff=a\n',
+    config: WITH_DEFAULT,
+    heading: 'default',
+  },
+  {
+    label: 'an add, no pattern on the default driver',
+    file: added(),
+    attributes: 'f diff=a\n',
+    config: WITHOUT_DEFAULT,
+    heading: 'a',
+  },
+  {
+    label: 'a delete of a file whose driver has a pattern',
+    file: deleted,
+    attributes: 'f diff=a\n',
+    config: WITH_DEFAULT,
+    heading: 'a',
+  },
+  {
+    label: 'a delete of a file whose driver has no pattern',
+    file: deleted,
+    attributes: 'f diff=none\n',
+    config: WITH_DEFAULT,
+    heading: 'default',
+  },
+  {
+    label: 'a file turned symlink, a pattern on the default driver',
+    file: typeChanged(FILE_MODE.REGULAR, FILE_MODE.SYMLINK),
+    attributes: 'f diff=a\n',
+    config: WITH_DEFAULT,
+    heading: 'a',
+    addedHeading: 'default',
+  },
+  {
+    label: 'a symlink turned file, a pattern on the default driver',
+    file: typeChanged(FILE_MODE.SYMLINK, FILE_MODE.REGULAR),
+    attributes: 'f diff=a\n',
+    config: WITH_DEFAULT,
+    heading: 'default',
+    addedHeading: 'default',
+  },
+  {
+    label: 'a file turned symlink, no pattern on the default driver',
+    file: typeChanged(FILE_MODE.REGULAR, FILE_MODE.SYMLINK),
+    attributes: 'f diff=a\n',
+    config: WITHOUT_DEFAULT,
+    heading: 'a',
+  },
+  {
+    label: 'a symlink turned file, no pattern on the default driver',
+    file: typeChanged(FILE_MODE.SYMLINK, FILE_MODE.REGULAR),
+    attributes: 'f diff=a\n',
+    config: WITHOUT_DEFAULT,
+    heading: undefined,
+    addedHeading: 'a',
+  },
+];
+
+describe('diffDriverReader hunk headings of a block with one side', () => {
+  describe.each(MISSING_SIDE_ROWS)('Given $label', (row) => {
+    describe('When it is driven', () => {
+      it('Then the missing side is read as the default driver, the old side first', async () => {
+        // Arrange
+        const ctx = await contextWith(row.attributes, row.config);
+        const sut = diffDriverReader(ctx);
+
+        // Act
+        const [result] = await sut.drive([row.file]);
+
+        // Assert
+        const expected = [row.heading, row.addedHeading].map((name) =>
+          name === undefined ? undefined : patternsOf(name),
+        );
+        expect([result?.heading, result?.addedHeading]).toStrictEqual(expected);
+      });
+    });
+  });
+});

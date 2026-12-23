@@ -3585,20 +3585,187 @@ describe("patch-serializer headings by a driver's patterns", () => {
       });
     });
   });
+});
 
-  describe('Given heading patterns git refuses', () => {
-    describe('When the file is rendered', () => {
-      it('Then its hunk has no heading', () => {
+describe('patch-serializer refusal of a heading pattern git cannot compile', () => {
+  const whole = (id: string): string => id;
+  const zero = '0'.repeat(40);
+  const style = { abbreviate: whole, highBytes: 'escape' } as const;
+  const invalid = { patterns: '(', dialect: 'extended' } as const;
+  const refusalData = {
+    code: 'INVALID_HUNK_HEADING_PATTERN',
+    pattern: '(',
+    reason: 'syntax',
+  };
+  const first = modifyFile('a', '1\n', '2\n');
+  const last = modifyFile('z', '1\n', '2\n');
+  const firstBlock = [
+    'diff --git a/a b/a',
+    `index ${OID_A}..${OID_B} 100644`,
+    '--- a/a',
+    '+++ b/a',
+    '@@ -1 +1 @@',
+    '-1',
+    '+2',
+  ];
+  const textOf = (lines: ReadonlyArray<string>): string => `${lines.join('\n')}\n`;
+
+  const modify = modifyFile('f', '1\n', '2\n');
+  const modifyChange = modify.change as ModifyChange;
+  const reMode = ['old mode 100644', 'new mode 100755'];
+  const modeChanged = { ...modifyChange, newMode: FILE_MODE.EXECUTABLE };
+  const half = { score: MAX_SCORE / 2, maxScore: MAX_SCORE };
+  const exact = { score: MAX_SCORE, maxScore: MAX_SCORE };
+  const renamed = (score: typeof half): PatchFile => ({
+    ...modify,
+    change: {
+      type: 'rename',
+      oldPath: 'f' as FilePath,
+      newPath: 'g' as FilePath,
+      oldId: OID_A,
+      newId: OID_B,
+      oldMode: FILE_MODE.REGULAR,
+      newMode: FILE_MODE.REGULAR,
+      similarity: score,
+    },
+  });
+  const renameHeader = (percent: number): ReadonlyArray<string> => [
+    'diff --git a/f b/g',
+    `similarity index ${percent}%`,
+    'rename from f',
+    'rename to g',
+  ];
+  const header = 'diff --git a/f b/f';
+  const addHeader = [header, 'new file mode 100644', `index ${zero}..${OID_A}`];
+  const deleteHeader = [header, 'deleted file mode 100644', `index ${OID_A}..${zero}`];
+  const typeChange = typeChangeFile('f', 'one\n', 'two\n');
+
+  describe('Given a file whose pattern is refused, between two others', () => {
+    describe.each([
+      { label: 'a modify', file: { ...modify, heading: invalid }, kept: [] },
+      {
+        label: 'a mode and content change',
+        file: { ...modify, change: modeChanged, heading: invalid },
+        kept: [header, ...reMode, `index ${OID_A}..${OID_B}`],
+      },
+      {
+        label: 'a mode-only change',
+        file: { ...modify, change: { ...modeChanged, newId: OID_A }, heading: invalid },
+        kept: [header, ...reMode],
+      },
+      { label: 'an add', file: { ...addFile('f', 'one\n'), heading: invalid }, kept: addHeader },
+      { label: 'an empty add', file: { ...addFile('f', ''), heading: invalid }, kept: addHeader },
+      {
+        label: 'a delete',
+        file: { ...deleteFile('f', 'one\n'), heading: invalid },
+        kept: deleteHeader,
+      },
+      {
+        label: 'an empty delete',
+        file: { ...deleteFile('f', ''), heading: invalid },
+        kept: deleteHeader,
+      },
+      {
+        label: 'a rename with an edit',
+        file: { ...renamed(half), heading: invalid },
+        kept: [...renameHeader(50), `index ${OID_A}..${OID_B} 100644`],
+      },
+      {
+        label: 'an exact rename',
+        file: { ...renamed(exact), heading: invalid },
+        kept: renameHeader(100),
+      },
+      {
+        label: 'a broken modify',
+        file: { ...modify, change: { ...modifyChange, broken: half }, heading: invalid },
+        kept: [header, 'dissimilarity index 50%', `index ${OID_A}..${OID_B} 100644`],
+      },
+      {
+        label: 'the delete half of a type change',
+        file: { ...typeChange, heading: invalid },
+        kept: [header, 'deleted file mode 100644', `index ${OID_A}..${zero}`],
+      },
+      {
+        label: 'the add half of a type change',
+        file: { ...typeChange, addedHeading: invalid },
+        kept: [
+          ...deleteHeader,
+          '--- a/f',
+          '+++ /dev/null',
+          '@@ -1 +0,0 @@',
+          '-one',
+          header,
+          'new file mode 120000',
+          `index ${zero}..${OID_B}`,
+        ],
+      },
+    ])('When $label is rendered', ({ file, kept }) => {
+      it('Then the text ends where git stops and the refusal names the pattern', () => {
         // Arrange
-        const refused = { patterns: '(', dialect: 'extended' } as const;
-        const file = { ...modifyFile('f', oldText, newText), heading: refused };
-        const sut = render;
+        const sut = renderPatchAbbreviated;
 
         // Act
-        const result = sut([file]);
+        const result = sut([first, file, last], style);
 
         // Assert
-        expect(result).toEqual(['@@ -3,4 +3,4 @@']);
+        expect(result.text).toBe(textOf([...firstBlock, ...kept]));
+        expect(result.refusal?.data).toEqual(refusalData);
+      });
+    });
+  });
+
+  describe('Given a negated pattern written last', () => {
+    describe('When the file is rendered', () => {
+      it('Then the refusal says so and nothing is left of a plain modify', () => {
+        // Arrange
+        const heading = { patterns: '!^x', dialect: 'extended' } as const;
+        const sut = renderPatchAbbreviated;
+
+        // Act
+        const result = sut([{ ...modify, heading }], style);
+
+        // Assert
+        expect(result.text).toBe('');
+        expect(result.refusal?.data).toEqual({
+          code: 'INVALID_HUNK_HEADING_PATTERN',
+          pattern: '!^x',
+          reason: 'negated-last',
+        });
+      });
+    });
+  });
+
+  describe('Given a binary block with a pattern git cannot compile', () => {
+    const nul = '\u0000\n';
+    const binary = modifyFile('f', nul, `${nul}x`);
+    describe.each<{ readonly label: string; readonly file: DrivenPatchFile }>([
+      { label: 'a modify', file: binary },
+      {
+        label: 'a mode-only change',
+        file: { ...binary, change: { ...modeChanged, newId: OID_A } },
+      },
+      { label: 'an add', file: addFile('f', nul) },
+      { label: 'a delete', file: deleteFile('f', nul) },
+      { label: 'an empty add said to be binary', file: { ...addFile('f', ''), newKind: 'binary' } },
+      {
+        label: 'an empty delete whose missing side is said to be binary',
+        file: { ...deleteFile('f', ''), absentKind: 'binary' },
+      },
+      { label: 'an exact rename', file: { ...renamed(exact), oldContent: utf8.encode(nul) } },
+      { label: 'a rename with an edit', file: { ...renamed(half), newContent: utf8.encode(nul) } },
+      { label: 'a type change', file: typeChangeFile('f', nul, nul) },
+    ])('When $label is rendered', ({ file }) => {
+      it('Then it is written as without a pattern and nothing is refused', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+        const expected = sut([file, last], style);
+
+        // Act
+        const result = sut([{ ...file, heading: invalid, addedHeading: invalid }, last], style);
+
+        // Assert
+        expect(result).toStrictEqual(expected);
+        expect(result.refusal).toBeUndefined();
       });
     });
   });
