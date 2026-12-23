@@ -69,9 +69,10 @@ const IDENT: Conversion = {
   config: [],
   posixOnly: false,
 };
+/** A filter over its own rule file rewrites the rule, and a later pick then sees an edit or not by the second it runs in. */
 const FILTER: Conversion = {
   label: 'filter',
-  rule: '* filter=x\n',
+  rule: `* filter=x\n${ATTRIBUTES} -filter\n`,
   config: [
     ['filter.x.smudge', 'tr a-z A-Z'],
     ['filter.x.clean', 'tr A-Z a-z'],
@@ -186,17 +187,13 @@ const startedBy =
     for (const step of steps) step(dir);
   };
 
-/** The filter smudges the upstream's rule, so a later pick over the topic's tree meets it as an edit; git stops there too. */
-const verdictOf = (consumer: Consumer, conversion: Conversion): Scenario['verdict'] =>
-  recreates(consumer) && conversion === FILTER ? refusal(consumer, ATTRIBUTES) : [0, 'rebased'];
-
 const KEEP_THE_BYTES: ReadonlyArray<Scenario> = CONSUMERS.flatMap((consumer) =>
   CONVERSIONS.map((conversion) => ({
     title: [consumer.command, 'the bytes of keep', conversion.label] as const,
     consumer: consumerFor(consumer, conversion),
     row: rowFor(consumer, conversion),
     prepare: startedBy(conversion, touch, record),
-    verdict: verdictOf(consumer, conversion),
+    verdict: [0, 'rebased'] as const,
     locked: false,
   })),
 );

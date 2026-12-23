@@ -22,6 +22,7 @@ import { runGit, runGitEnv } from './interop-helpers.js';
 
 const PINNED_DATE = '@1700000000 +0000';
 const SETTLE_WAIT_MS = 1200;
+const LONG_AGO = new Date('2020-01-01T00:00:00Z');
 const EXPECT_FILES_ON = ['-c', 'sparse.expectFilesOutsideOfPatterns=true'] as const;
 
 export type Files = Readonly<Record<string, string>>;
@@ -119,6 +120,10 @@ export const settle = async (repo: string): Promise<void> => {
   await utimes(path.join(repo, '.git', 'index'), now, now);
   await sleep(SETTLE_WAIT_MS);
 };
+
+/** Make every entry racily clean, so an opportunistic writer always has something to write. */
+export const unsettle = (repo: string): Promise<void> =>
+  utimes(path.join(repo, '.git', 'index'), LONG_AGO, LONG_AGO);
 
 /** `status --porcelain` as each tool reports it, for a side-by-side comparison. */
 const LETTER: Readonly<Record<ChangeKind, string>> = {
