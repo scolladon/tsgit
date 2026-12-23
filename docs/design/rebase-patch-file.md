@@ -101,7 +101,7 @@ that would close it.
 | 2 | empty file added or deleted | stops after `index` | also `--- /dev/null`, `+++ b/n` |
 | 3 | mode change only | no `index` line | `index 7898192..7898192` |
 | 4 | empty file becomes binary | `Binary files a/f and b/f differ` | `Binary files /dev/null and b/f differ` |
-| 5 | path with a space; with a tab, quote, newline or byte ≥ 0x80 | a tab after the `---` and `+++` names; `"a/\303\251"`, `core.quotePath` honoured | bare; control characters quoted since #376, `renderPatch` alone still throws |
+| 5 | path with a space; with a tab, quote, newline or byte ≥ 0x80 | a tab after the `---` and `+++` names when the name, spelled with its prefix, holds a space; `"a/\303\251"`, `core.quotePath` honoured | bare; control characters quoted since #376, `renderPatch` alone still throws |
 | 6 | Latin-1 content | the byte `e9` | same since #376 |
 | 7 | `-diff`, `binary`, `diff` attributes, `diff.<d>.binary` | honoured, `info/attributes` too | ignored |
 | 8 | driver headings | below | none |
@@ -118,8 +118,9 @@ cut is dropped whole. `matchFuncRec` gives U+FFFD in both cases.
 | Case | git |
 |---|---|
 | `-diff` on a symlink, or on the symlink side of a type change | text: attributes apply to regular files only |
-| no `diff` attribute, an unknown driver, a symlink | the `default` driver: `diff.default.binary = true` makes them binary |
-| `diff=python`, with `diff.default.binary = true` | text: the driver is known |
+| no `diff` attribute, an unknown driver, a symlink, a gitlink | the `default` driver: `diff.default.binary = true` makes them binary; a gitlink is never weighed against the threshold |
+| `diff` or `diff=python`, with `diff.default.binary = true` | text when both sides are regular files: the driver is known |
+| the same, added, deleted or turned into another kind | binary: git asks the `default` driver about the missing or non-regular side, and one binary side is enough |
 | `diff=x` with an empty `[diff "x"]` section, same setting | binary: a section without a key names no driver |
 | `-diff`, empty file added or deleted | stops after `index`, no `Binary files` line |
 | size = threshold; size > threshold; threshold `0` | text; binary; binary |
@@ -128,7 +129,8 @@ cut is dropped whole. `matchFuncRec` gives U+FFFD in both cases.
 | large symlink; large add, delete, type change | `Binary files` |
 | `.gitattributes` changed or in conflict in the stopped commit | the work tree file, markers included |
 
-`core.bigFileThreshold` = `abc`, `-1`, empty: both refuse before any write, with the same state (main too).
+`core.bigFileThreshold` = `abc`, `-1`, empty: both refuse (main too). The refusal comes before any write
+when the pre-flight has a work tree file to hash; with every time matching the index, it comes at the first pick (ledger 32.101).
 
 **Shape 11, which value applies**
 
@@ -143,15 +145,16 @@ cut is dropped whole. `matchFuncRec` gives U+FFFD in both cases.
 | `.gitmodules` in conflict at the stop, no `ignore` value anywhere | **not listed** (`is_gitmodules_unmerged`) |
 | gitlink ↔ file | listed |
 
-**Shape 8, driver headings.** The driver is the old side's, else the new side's, else `default`: with no pattern there, the rule of
-shape 1 applies. `funcname` is a basic regex, `xfuncname` an extended one; the later of the two in the file
+**Shape 8, driver headings.** The pattern is the old side's driver's, else the new side's. The `default` driver serves a path with no
+attribute, an unknown name, an empty section, `diff=default`, a non-regular side and the missing side of an add or a delete. A bare
+`diff`, and a known driver with no pattern, use the rule of shape 1, never `[diff "default"]`. `funcname` is a basic regex, `xfuncname` an extended one; the later of the two in the file
 wins and replaces a built-in rule.
 
 - The value is split on newlines, and each line is a pattern. They are tried in order on the line without its
   `\n` or `\r\n`. The first match decides: `!` means "no heading here", else the heading is group 1 when it
   took part, or the whole match.
-- An invalid pattern, or `!` on the last one, is fatal **at the stop**, when a text block of that driver is
-  reached. Binary blocks and unused drivers never compile it.
+- An invalid pattern, or `!` on the last one, is fatal **at the stop**, when a block of that driver is
+  reached that git does not call binary: an empty file or a mode change alone included. Binary blocks and unused drivers never compile it.
 
 | Stop, `xfuncname = (` | git's state (exit 128) |
 |---|---|
@@ -159,6 +162,7 @@ wins and replaces a built-in rule.
 | the failing block is an add, a delete or has a mode change | `patch` also holds its header lines, up to `index` |
 | `edit`, squash, fixup | `amend` is missing |
 | `edit` of a fast-forwarded commit | `message` is missing too |
+| empty pick, hook refusal; last member of a squash | `CHERRY_PICK_HEAD`; `SQUASH_MSG` is already written |
 
 So the stop persists first and then throws. `rebase --continue` works after it, as in git.
 
@@ -167,37 +171,39 @@ So the stop persists first and then throws. `rebase --continue` works after it, 
 
 | Driver | Rule | Pinned sample |
 |---|---|---|
-| `ada` | Any case. Skip a line with `is new`, `is separate` or `renames` as whole words, or starting with `with`. Indent, `procedure function package protected task`, ws | `procedure Foo is` |
+| `ada` | Any case. Skip a line with `is new`, `is separate` or `renames`, between ws and ws or the end. Indent, `procedure function package protected task`, ws | `procedure Foo is` |
 | `bash` | Indent, word then `()` (ws allowed inside); or `function`, word, then `()` or ws | `foo() {` |
-| `bibtex` | Anywhere: `@` and letters, ws, one `{`, ws, then up to a ws or one of `"@',\#{}~%`; stops there | `@article{key` |
-| `cpp` | Skip a label: indent, word, `:`, then the end, `//` or `/*`. Column 0: letter, `_`, or `::` and one | `int f(void)` |
-| `csharp` | Skip a line with `do while for foreach if else new default return switch case throw catch using lock fixed` between start/ws and ws/`(`/end. Indent, then: two or more names, `(`, no `;`; or two or more names, none of `;=:,()`; or modifiers, `class enum interface struct record`, ws; or `namespace`, ws. A name takes letters, digits, `@_.[]` and `<…>` | `public int F(int a)` |
-| `css` | Any case. Skip a line ending in `:` or `;`. Column 0: at most one of `:[@.#`, then a letter, digit or `_` | `.nav {` |
+| `bibtex` | Anywhere: `@` and letters, ws, at most one `{`, ws, then up to a ws or one of `"@',\#{}~%`; stops there | `@article{key` |
+| `cpp` | Skip a label at column 0: word, `:`, any space, then the end, `//` or `/*`. Column 0: letter or `_`, after an optional `::` and any space | `int f(void)` |
+| `csharp` | Skip a line with `do while for foreach if else new default return switch case throw catch using lock fixed` between start/ws and ws/`(`/end. Indent, then: two or more names, `(`, no `;`; or two or more names, none of `;=:,()`; or `public private protected internal static abstract sealed partial unsafe`, `class enum interface struct record`, ws; or `namespace`, ws. A name takes letters, digits, `@_.[]`, then `<…>`, which holds no `.` | `public int F(int a)` |
+| `css` | Any case. Skip a line ending in `:` or `;`, any space after it. Column 0: at most one of `:[@.#`, then a letter, digit or `_` | `.nav {` |
 | `dts` | Skip a line holding `;` or `=`. Indent, `/` and `{`, or an optional `&` and a letter or `_` | `&uart0 {` |
 | `elixir` | Indent, `def defp defmacro defmodule defimpl defprotocol test`, ws | `def f(x) do` |
-| `fortran` | Any case. Skip column 0 `C` or `*`, an indented `!`, and `module procedure`. Indent, optional `end`, then `program`, `module`, `block data`, or words without `!'"` and `subroutine function`; ws, a letter | `subroutine foo(a)` |
+| `fortran` | Any case. Skip column 0 `C` or `*`, and `module procedure` with ws after it. Indent, optional `end`, then `program`, `module`, `block data`, or words without `!'"` and `subroutine function`; ws, a letter | `subroutine foo(a)` |
 | `fountain` | Any case, column 0: `.` and a character other than `.`; or `int ext est int/ext int./ext i/e`, then `.` or a space | `INT. HOUSE` |
-| `golang` | Indent, `func`; or `type`, ws, up to the last `struct` or `interface` with its `{`, the rest dropped | `func f(a int) {` |
+| `golang` | Indent, `func`, nothing needed after it; or `type`, ws, up to the last `struct` or `interface`, with its `{` if any, the rest dropped | `func f(a int) {` |
 | `html` | Indent, `<h1>` to `<h6>`, attributes allowed | `<h2 id="a">T</h2>` |
-| `ini` | `[name]`, its indent kept, the rest dropped | `[core]` |
-| `java` | Skip an indented `catch do for if instanceof new return switch throw while`, prefixes included. Indent, words of a–z and `-`, `class enum interface record`, ws; or one or more type words, a word, `(`, no `;`. A type word starts with a letter or `_<>&`, then also takes digits and `[]?.,` | `public int f(int a) {` |
+| `ini` | `[name]`, not empty, its indent kept, the rest dropped | `[core]` |
+| `java` | Skip an indented `catch do for if instanceof new return switch throw while`, prefixes included. Indent, words of a–z and `-`, `class enum interface record`, ws; or one or more type words, a word, `(`, no `;`. A type word starts with a letter or `_<>&`, then also takes digits and `[]?.,`. Letters are ASCII | `public int f(int a) {` |
 | `kotlin` | Indent, a–z words, `fun class interface`, ws | `fun f(a: Int) {` |
 | `markdown` | The whole line: up to 3 spaces, 1 to 6 `#`, ws | `## Title` |
-| `matlab` | Indent, `classdef function`, space; or the whole line from `%%`, `%%%` or `##` and a space | `function y = f(x)` |
-| `objc` | Skip an indented `do for if else return switch while`, prefixes included. Indent, `-` or `+`, `(type)`, a name; or two or more words, `(`, no `;`; or column 0 `@implementation @interface @protocol`, ws | `- (void)foo:(int)a` |
-| `pascal` | Column 0: optional `class`, `procedure function`; or `constructor destructor interface implementation initialization finalization`; or any line with `= class` or `= record` | `procedure Foo;` |
-| `perl` | Column 0: `package `; `=head`, digit, space; `sub`, a name, then only a prototype, `:attributes`, `{`, a comment; or `BEGIN END INIT CHECK UNITCHECK AUTOLOAD DESTROY`, then only `{`, a comment. Group 1 is the prototype, or the block keyword | `sub foo {`; `sub max($$) {` ⇒ `($$)`; `BEGIN {` ⇒ `BEGIN` |
-| `php` | Indent, `public protected private static abstract final`, `function`; or `class` (after `final` or `abstract`), `enum interface trait` | `public function f($a)` |
+| `matlab` | Indent, `classdef function`, a space of any class; or, at column 0, `%%`, `%%%` or `##` and such a space | `function y = f(x)` |
+| `objc` | Skip an indented `do for if else return switch while`, prefixes included. Indent, `-` or `+`, `(type)` of letters, digits, `_*` and ws, a name; or two or more words, `(`, no `;`; or column 0 `@implementation @interface @protocol`, ws | `- (void)foo:(int)a` |
+| `pascal` | Column 0, nothing needed after the word: optional `class` and ws, `procedure function`; or `constructor destructor interface implementation initialization finalization`; or any line with `= class` or `= record` | `procedure Foo;` |
+| `perl` | Column 0: `package `; `=head`, digit, space; `sub`, one space, a name of letters, digits and `_':`, then only a prototype, `:attributes` without `;#`, `{`, a comment; or `BEGIN END INIT CHECK UNITCHECK AUTOLOAD DESTROY`, then only `{`, a comment. Group 1 is the prototype, or the block keyword | `sub foo {`; `sub max($$) {` ⇒ `($$)`; `BEGIN {` ⇒ `BEGIN` |
+| `php` | Indent, `public protected private static abstract final`, `function`; or `class` (after `final` or `abstract`), `enum interface trait`; nothing needed after the word | `public function f($a)` |
 | `python` | Indent, `class`, `def` or `async def`, ws | `async def f(a):` |
 | `r` | Indent, one ASCII character from `A` to `z`, then letters, digits, `_.`, then `<-` or `=`, `function` | `f <- function(x) {` |
 | `ruby` | Indent, `class module def`, ws | `def f(a)` |
-| `rust` | Indent, `pub` or `pub(…)`, one of `async const unsafe extern "…"`, then `struct enum union mod trait fn impl macro_rules!`, then `<` or ws, no `;` | `pub fn f(a: u8) {` |
-| `scheme` | Column 0 `(`; indent `(define` or `(def` and an optional `struct syntax class method rules record proto alias`, then one of `-*/` or ws; indent `(library (module (struct (class`, then `*`, `+` or ws; one or two spaces and `(def` in any case | `(define (f x)` |
-| `swift` | Indent, `@attributes`, a–z words, `func init deinit subscript class struct enum protocol extension actor`, then ws or one of `(?!<` | `public func f(a: Int) {` |
+| `rust` | Indent, `pub` or `pub(…)` without an inner `)`, at most one of `async const unsafe extern "…"`, then `struct enum union mod trait fn impl macro_rules!`, then `<` or ws, no `;` | `pub fn f(a: u8) {` |
+| `scheme` | Column 0 `(`; indent `(define`, or `(def` and an optional `struct syntax class method rules record proto alias`, then one of `-*/` or ws; indent `(library (module (struct (class`, then `*`, `+` or ws; one or two spaces and `(def` in any case | `(define (f x)` |
+| `swift` | Indent, `@attributes` (a letter or `_` first, optional `(…)` without inner parentheses), a–z words, `func init deinit subscript class struct enum protocol extension actor`, then ws or one of `(?!<` | `public func f(a: Int) {` |
 | `tex` | Column 0 `\`, `sub…section chapter part`, optional `*`, `{` | `\section{Intro}` |
 
 A prototype table was compared with git on 28 drivers × 103,000 generated lines (6 seeds): **0 differences**.
-Per line of `rebase.ts`: 0.1 µs (`markdown`) to 2.7 µs (`csharp`). The worst line found, 300 kB, takes 19 ms.
+Per line of `rebase.ts`: 0.1 µs (`markdown`) to 2.7 µs (`csharp`). The shipped table takes at most
+117 ms on a 300 kB line (`swift`, runs of blanks), in linear time. `[[:alnum:]]` in `csharp` and `perl` names takes `é`, as git does in a UTF-8 locale;
+git under `LC_ALL=C` does not.
 
 **The regex engine.** `src/domain/regex/extended-regex.ts` follows the GNU engine, which git uses on Linux and
 which its `compat/regex` holds. It only answers yes or no; a heading needs the span of group 1. The
@@ -205,7 +211,7 @@ backtracking half already records groups for back-references, so `compileSpanFin
 recorded, lets the linear automaton refuse first, and keeps the longest match from the leftmost start.
 Compared with git's `compat/regex` built as an oracle, on 40,000 random patterns: 3 differences, all in
 nested optional groups inside repetitions. One engine fix is included: an empty last copy of a repeated group
-keeps the group's earlier span, which back-references in message search then see too. Finding the longest end
+keeps the group's earlier span. It applies to the span finder only: in message search it would flip the pinned row `^(b?)*\1c$` on `bc`. Finding the longest end
 tries every path, so a pathological pattern such as `^(a|aa)+` spends the step budget (36–51 ms a line) and then
 answers the longest match seen so far, or none. git has no such limit; no built-in pattern reaches it.
 
