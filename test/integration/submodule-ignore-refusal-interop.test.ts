@@ -47,7 +47,7 @@ const unmergedLink = (dir: string): void => {
   git(dir, 'update-index', '--force-remove', 's');
   tryRunGitWithExit(['-C', dir, 'update-index', '--index-info'], {
     env: DATED_ENV,
-    input: [1, 2, 3].map((stage) => `160000 ${LINK_ID} ${stage}\ts\n`).join(''),
+    input: [1, 2, 3].map((stage) => `160000 ${String(stage).repeat(40)} ${stage}\ts\n`).join(''),
   });
 };
 

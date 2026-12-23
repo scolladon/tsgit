@@ -543,6 +543,37 @@ describe('rebaseRun', () => {
     });
   });
 
+  describe('Given a commit-msg hook that refuses a replayed reword', () => {
+    describe('When rebased', () => {
+      it('Then the stop has no amend', async () => {
+        // Arrange
+        const { ctx, base, topic } = await seedInvalidHeading();
+        await appendConfig(ctx, '[diff "default"]\n\txfuncname = ^x\n');
+        invalidateConfigCache(ctx);
+        await checkout(ctx, { rev: 'main' });
+        await branchCreate(ctx, { name: 'beside', startPoint: base });
+        await checkout(ctx, { rev: 'beside' });
+        await writeAddCommit(ctx, 'beside.txt', 'beside\n', 'beside');
+        await checkout(ctx, { rev: 'topic' });
+        const refusing = { kind: 'ran', exitCode: 1, stdout: '', stderr: '' } as const;
+        const hooks = new MemoryHookRunner({ 'commit-msg': refusing });
+        const sut = rebaseRun;
+
+        // Act
+        const result = await errorDataOf(() =>
+          sut(createContext({ ...ctx, hooks }), {
+            upstream: 'beside',
+            interactive: [{ action: 'reword', oid: topic, message: 'new' }],
+          }),
+        );
+
+        // Assert
+        expect(result).toMatchObject({ code: 'HOOK_FAILED' });
+        expect(await stopFiles(ctx, ['message', 'amend'])).toEqual([true, false]);
+      });
+    });
+  });
+
   describe('Given an invalid heading pattern met by a fast-forwarded edit, and mended', () => {
     describe('When continued', () => {
       it('Then the edited commit is told to post-rewrite with the picked one', async () => {

@@ -553,6 +553,25 @@ const TWO_SIDE_ROWS = [
 ] as const;
 
 describe('diffDriverReader line matching', () => {
+  describe('Given a gitlink at a path that names a driver', () => {
+    describe('When its move is driven', () => {
+      it('Then the path alone gives the algorithm', async () => {
+        // Arrange
+        const ctx = await contextWith('f diff=a\n', ALGORITHMS);
+        const reader = diffDriverReader(ctx);
+        const file = modified(1);
+        const change = { ...file.change, oldMode: FILE_MODE.GITLINK, newMode: FILE_MODE.GITLINK };
+        const sut = reader.drive;
+
+        // Act
+        const [result] = await sut([{ ...file, change } as PatchFile]);
+
+        // Assert
+        expect(result?.algorithm).toBe('patience');
+      });
+    });
+  });
+
   describe.each(ALGORITHM_ROWS)('Given $label', (row) => {
     describe('When a modify is driven', () => {
       it('Then the file takes the algorithm git would match by', async () => {

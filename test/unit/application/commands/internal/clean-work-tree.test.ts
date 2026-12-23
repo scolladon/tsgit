@@ -1482,11 +1482,39 @@ describe('a repository ignore value git cannot read', () => {
     });
   });
 
+  describe('Given a gitlink unstaged from the index whose name is not UTF-8', () => {
+    describe('When the pre-flight runs', () => {
+      it('Then the value of the path a reader sees refuses', async () => {
+        // Arrange
+        const ctx = await hiding({
+          gitmodules: '[submodule "n-sub"]\n\tpath = sub\ufffd\n\turl = ./x\n',
+          config: '[submodule "n-sub"]\n\tignore = bogus\n',
+          index: [],
+        });
+        const name = Uint8Array.of(...new TextEncoder().encode('sub'), 0xe9);
+        const headTree = await writeObject(ctx, {
+          type: 'tree',
+          id: '' as ObjectId,
+          entries: [treeEntry(FILE_MODE.GITLINK, name, A_COMMIT)],
+        });
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        const result = await dataOrNone(() => sut(ctx, headTree));
+
+        // Assert
+        expect(result).toMatchObject(BAD_IGNORE);
+      });
+    });
+  });
+
   describe('Given a gitlink the index holds unmerged', () => {
     describe('When the pre-flight runs', () => {
       it('Then the unmerged path refuses and the value is not read', async () => {
         // Arrange
-        const { ctx, headTree } = await badValueOver([stageEntry('sub', A_COMMIT, 2)]);
+        const { ctx, headTree } = await badValueOver([
+          { ...stageEntry('sub', C_COMMIT, 2), mode: FILE_MODE.GITLINK },
+        ]);
         const sut = cleanWorkTreePreflight;
 
         // Act
