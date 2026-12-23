@@ -5402,6 +5402,28 @@ describe('rebase AUTO_MERGE lifecycle', () => {
         expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`)).toBe(`${tip.tree}\n`);
       });
     });
+
+    describe('When the last line of a reordered todo is a drop', () => {
+      it('Then AUTO_MERGE is gone, as git unlinks it at that line too', async () => {
+        // Arrange
+        const { ctx, base, c1, c2, c3 } = await seedLinear();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/AUTO_MERGE`, `${base}\n`);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'pick', oid: c2 },
+            { action: 'pick', oid: c1 },
+            { action: 'drop', oid: c3 },
+          ],
+        });
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/AUTO_MERGE`)).toBe(false);
+      });
+    });
   });
 
   describe('Given a stale AUTO_MERGE and a branch already on its upstream', () => {

@@ -3033,6 +3033,32 @@ describe('cherryPick over merge commits — the state a refusal leaves', () => {
     });
   });
 
+  describe('Given a no-commit run whose second commit has a missing parent', () => {
+    describe('When it runs', () => {
+      it('Then the first pick stays applied and the sequence stops at the second', async () => {
+        // Arrange
+        const { ctx, feature } = await seedTwoMerges();
+        const missing = 'd'.repeat(40) as ObjectId;
+        const orphan = await createCommit(ctx, {
+          ...(await readCommit(ctx, feature)),
+          parents: [missing],
+        });
+        const sut = cherryPickRun;
+
+        // Act
+        const data = await dataOf(() => sut(ctx, { commits: [feature, orphan], noCommit: true }));
+
+        // Assert
+        expect(data).toEqual({ code: 'OBJECT_NOT_FOUND', id: missing });
+        expect((await readIndex(ctx)).entries.map((entry) => entry.path)).toEqual([
+          'base.txt',
+          'f2.txt',
+        ]);
+        expect((await readSequencerTodo(ctx))?.map((entry) => entry.oid)).toEqual([orphan]);
+      });
+    });
+  });
+
   describe('Given a no-commit run whose first commit is a merge', () => {
     describe('When it runs', () => {
       it('Then nothing is applied and the sequence stops at the merge', async () => {

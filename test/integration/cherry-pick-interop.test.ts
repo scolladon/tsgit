@@ -2361,6 +2361,31 @@ describe.skipIf(!GIT_AVAILABLE)('cherry-pick and revert abbreviate before the fi
     },
   );
 
+  describe('Given a commit whose parent is missing', () => {
+    describe('When both tools pick it with no commit, after a clean one', () => {
+      it(
+        'Then both keep the clean one applied and stop at it',
+        async () => {
+          // Arrange
+          seedWithMerges('cherry-pick');
+          inBoth((dir) => git(dir, 'tag', 'own', 'last'));
+          inBoth(withoutParent);
+          const sut = runInBoth;
+
+          // Act
+          const exitCode = await sut('cherry-pick', ['one', 'own'], true);
+
+          // Assert
+          const state = sequenceStateOf(pair.ours);
+          expect(exitCode).toBe(128);
+          expect(state.status).toContain('A  one\n');
+          expect(state).toEqual(sequenceStateOf(pair.peer));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
   describe.each([
     { command: 'cherry-pick', steps: ['abort'] },
     { command: 'revert', steps: ['skip', 'abort'] },

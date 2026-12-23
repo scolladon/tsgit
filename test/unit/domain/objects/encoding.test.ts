@@ -673,8 +673,9 @@ describe('encoding', () => {
         const result = sut(bytes);
 
         // Assert
-        expect(result).toBe('a\uDCE9\u00E9'.repeat(repeats));
-        expect(encodeEscaped(result)).toEqual(bytes);
+        expect(result === 'a\uDCE9\u00E9'.repeat(repeats)).toBe(true);
+        // A failing `toEqual` spends minutes on the diff of this many bytes.
+        expect(Buffer.compare(encodeEscaped(result), bytes)).toBe(0);
       });
     });
   });
