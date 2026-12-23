@@ -7,8 +7,8 @@
 
 ## Context
 
-`shortOid` (`src/domain/diff/patch-serializer.ts:126`), reached through `renderPatch` from `renderCommitPatch`
-(`src/application/commands/rebase.ts:534`), cuts the ids of the `index` lines to 7 characters.
+`shortOid` (`src/domain/diff/patch-serializer.ts:124`), reached through `renderPatch` from `renderCommitPatch`
+(`src/application/commands/rebase.ts:539`), cuts the ids of the `index` lines to 7 characters.
 
 Rulings that bind: R-1492 (the patch file matches git), R-1494 (all eleven shapes), R-1495 (origin of the
 driver table), R-1496 (what is folded outside the patch file), R-1489 and R-1493 (shipped by the previous
@@ -84,9 +84,9 @@ that would close it.
 
 | Stop | git | Render site today |
 |---|---|---|
-| conflict, plain rebase and `rebase -r` | patch | `persistStop`, `rebase.ts:643` |
+| conflict, plain rebase and `rebase -r` | patch | `persistStop`, `rebase.ts:654` |
 | a merge in `rebase -r`; a root commit | 0 bytes | `persistStop` |
-| interactive conflict, `edit`, empty pick, squash or fixup conflict, hook refusal | patch | `replayInstruction`, `rebase.ts:2422` |
+| interactive conflict, `edit`, empty pick, squash or fixup conflict, hook refusal | patch | `replayInstruction`, `rebase.ts:2446` |
 | `break`, a failing `exec`, a line refused by an occupant | no file, and the previous one is gone | none (tsgit has no `break` or `exec`) |
 
 `replayInstruction` renders before every line, clean ones included. 100 clean interactive picks of five
@@ -255,9 +255,9 @@ Total: about 2,250 lines, plus about 150 for R-1496. Order constraints: 7 before
 
 **Part 6.** `renderCommitPatch`: `diffTrees` without `recursive`, then drop every change with a directory mode
 (`isDirectory`, `src/domain/objects/file-mode.ts:38`) before `materialisePatchFiles`. A tree sorts as `name/`,
-so a tree and a file never pair. `StopFields` and `stoppedLineFields` (`:2525`) carry `cData` in place of
-`patch`; `ReplayedLine.patch` goes; `persistInteractiveStop` (`:2152`) renders. The comment at `:538` is
-wrong and goes. The ledger entry at `docs/known-divergences.md:627` goes with it.
+so a tree and a file never pair. `StopFields` and `stoppedLineFields` (`:2544`) carry `cData` in place of
+`patch`; `ReplayedLine.patch` goes; `persistInteractiveStop` (`:2172`) renders. The comment at `:543` is
+wrong and goes. The ledger entry at `docs/known-divergences.md:655` goes with it.
 
 **Part 7.** In `patch-serializer.ts`, not re-exported by `domain/diff/index.ts` (`public-types.ts` names the barrel):
 
@@ -302,7 +302,7 @@ beside `compileExtendedRegex`. The step budget stays, and the message-search sui
 
 **Part 13.** `hunk-heading.ts` gains `compileHeading(patterns, dialect: 'basic' | 'extended')` and
 `basicToExtended`: escapes swap for `(){}|+?`; `*` after an anchor or an opening, `^` elsewhere and `$` before the
-end are literal. `DiffDriverEntry` (`config-read.ts:1991`) gains `heading` and `algorithm`. A pattern is
+end are literal. `DiffDriverEntry` (`config-read.ts:2018`) gains `heading` and `algorithm`. A pattern is
 compiled when its block is rendered. The renderer returns `{ text, refusal? }`, never a partial text by
 exception; `persistStop` and `persistInteractiveStop` write the state, leave out what git leaves out, then
 throw. New error code `INVALID_HUNK_HEADING_PATTERN { pattern, reason: 'syntax' | 'negated-last' }`.
@@ -344,8 +344,8 @@ base x,,f {,a,}   second commit adds "f {,b,},(blank)" above it   diff.indentHeu
 - Breaking (D-3): parts 9, 13 and 15, because returning commands start to throw on a bad key or pattern.
 - `abbreviateOid`, `mergeLabels` and the label signatures reach no `package.json` export. `reports/api.json` is
   regenerated.
-- Size: the browser bundle gains about 4.6 kB gzip (2.5 of it for the headings). The local build is 393.4 kB under a
-  cap of 394, so the cap is raised in a `chore(size):` commit.
+- Size: the browser bundle gains about 4.6 kB gzip (2.5 of it for the headings). The cap is 396 kB, set after the
+  previous change; it is raised if the build needs it, in a `chore(size):` commit.
 
 ## Test strategy
 
@@ -365,7 +365,7 @@ Names that are not UTF-8 run on Linux only: macOS cannot hold them, and they are
 | `domain/diff/patch-serializer.test.ts` | one row per block kind with uneven id lengths, the zero id included; the `renderPatch` rows of shapes 1–6 move |
 | `domain/diff/hunk-heading.test.ts` (from `range-diff/funcname.test.ts`), `builtin-headings.test.ts` | default rule, cut, Latin-1; per driver one line per alternative and per skip word |
 | `domain/regex/extended-regex.test.ts` | span rows taken from the `compat/regex` oracle, GNU escapes and an empty repeated group included |
-| `application/commands/rebase.test.ts:407` | the test that pins the false recursion flips; a clean interactive pick reads no blob |
+| `application/commands/rebase.test.ts:411` | the test that pins the false recursion flips; a clean interactive pick reads no blob |
 
 Properties: the 7-character style equals `renderPatch`; `unquoteCStyle` reads back `quoteCStyle`; a span found
 is inside the subject, and exists exactly when `compileExtendedRegex` matches; `basicToExtended` keeps a pattern
