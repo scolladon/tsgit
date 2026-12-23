@@ -14,7 +14,8 @@ import {
   rebaseTodoInvalid,
   workingTreeDirty,
 } from '../../domain/commands/error.js';
-import { type DiffChange, renderPatch, sortedRecordedPaths } from '../../domain/diff/index.js';
+import { type DiffChange, sortedRecordedPaths } from '../../domain/diff/index.js';
+import { renderPatchAbbreviated } from '../../domain/diff/patch-serializer.js';
 import { TsgitError } from '../../domain/error.js';
 import type { IndexEntry } from '../../domain/git-index/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
@@ -31,6 +32,7 @@ import {
   type ObjectId,
   type ObjectType,
   type RefName,
+  zeroOid,
 } from '../../domain/objects/index.js';
 import {
   buildCombinedMessage,
@@ -540,6 +542,19 @@ const isDirectoryChange = (change: DiffChange): boolean =>
   ('oldMode' in change && isDirectory(change.oldMode)) ||
   ('newMode' in change && isDirectory(change.newMode));
 
+/** Both sides of every change, and the zero id that stands for a missing one, abbreviated against
+ *  the store as it stands now: the stopped merge has written its blobs by then. */
+const patchAbbreviations = (
+  ctx: Context,
+  changes: ReadonlyArray<DiffChange>,
+): Promise<KnownAbbreviations> => {
+  const ids = changes.flatMap((change) => [
+    ...('oldId' in change ? [change.oldId] : []),
+    ...('newId' in change ? [change.newId] : []),
+  ]);
+  return abbreviateAll(ctx, [zeroOid(ctx.hashConfig), ...ids]);
+};
+
 /** Render the failed pick's `parent..commit` diff for `.git/rebase-merge/patch`;
  *  git's log-tree shows no diff for a root commit, so its patch is empty. */
 const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<string> => {
@@ -550,8 +565,9 @@ const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<strin
   // git lists the top level only; a sub-tree would also be hydrated as a blob.
   const changes = diff.changes.filter((change) => !isDirectoryChange(change));
   const files = await materialiseQuotedPatchFiles(ctx, changes);
-  // Stryker disable next-line ObjectLiteral: equivalent — `renderPatch`'s defaults are exactly `contextLines: 3` + `{ old: 'a/', new: 'b/' }`, so passing `{}` produces byte-identical output.
-  return renderPatch(files, { contextLines: 3, pathPrefix: { old: 'a/', new: 'b/' } });
+  const known = await patchAbbreviations(ctx, changes);
+  const abbreviate = (id: string): string => known.get(id as ObjectId) ?? id;
+  return renderPatchAbbreviated(files, { abbreviate }).text;
 };
 
 /** What finishing a rebase moves: the branch (none when detached) from its original tip. */

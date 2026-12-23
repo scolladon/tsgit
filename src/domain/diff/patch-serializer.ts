@@ -50,13 +50,24 @@ export interface PatchOptions {
   readonly ignoreBlankLines?: boolean;
 }
 
+/** How one rendering writes the parts of a patch git takes from the repository. */
+interface RenderStyle extends PatchPathPrefix {
+  /** The length git gives an id on an `index` line; the zero id goes through it too. */
+  readonly abbreviate: (id: string) => string;
+}
+
+type PatchStyle = Pick<RenderStyle, 'abbreviate'>;
+
+interface RenderedPatch {
+  readonly text: string;
+}
+
 interface EmitOptions {
   readonly lineKey?: LineKey;
   readonly ignoreBlankLines?: boolean;
 }
 
 const OID_ABBREV_LENGTH = 7;
-const ZERO_OID_ABBREV = '0000000';
 const DEFAULT_PREFIX: PatchPathPrefix = { old: 'a/', new: 'b/' };
 const DEFAULT_CONTEXT_LINES = 3;
 const NO_NEWLINE_MARKER = '\\ No newline at end of file';
@@ -123,6 +134,15 @@ function stripTrailingLf(bytes: Uint8Array): string {
 
 function shortOid(oid: string): string {
   return oid.slice(0, OID_ABBREV_LENGTH);
+}
+
+/** The missing side's id, as long as the ids of the repository the other side comes from. */
+function zeroOidLike(id: string): string {
+  return '0'.repeat(id.length);
+}
+
+function indexRange(oldId: string, newId: string, style: RenderStyle): string {
+  return `index ${style.abbreviate(oldId)}..${style.abbreviate(newId)}`;
 }
 
 function diffGitHeader(oldPath: string, newPath: string, prefix: PatchPathPrefix): string {
@@ -414,15 +434,15 @@ function renderHunkBody(body: ReadonlyArray<BodyLine>): string[] {
 function renderAddBlock(
   change: AddChange,
   content: Uint8Array | undefined,
-  prefix: PatchPathPrefix,
+  style: RenderStyle,
 ): string[] {
   const split = splitContentLines(content);
   const out: string[] = [];
-  out.push(diffGitHeader(change.newPath, change.newPath, prefix));
+  out.push(diffGitHeader(change.newPath, change.newPath, style));
   out.push(`new file mode ${change.newMode}`);
-  out.push(`index ${ZERO_OID_ABBREV}..${shortOid(change.newId)}`);
+  out.push(indexRange(zeroOidLike(change.newId), change.newId, style));
   out.push('--- /dev/null');
-  out.push(`+++ ${prefix.new}${change.newPath}`);
+  out.push(`+++ ${style.new}${change.newPath}`);
   if (split.lines.length === 0) return out;
   out.push(formatHunkHeader(0, 0, 1, split.lines.length));
   for (const line of split.lines) out.push(`+${line}`);
@@ -433,14 +453,14 @@ function renderAddBlock(
 function renderDeleteBlock(
   change: DeleteChange,
   content: Uint8Array | undefined,
-  prefix: PatchPathPrefix,
+  style: RenderStyle,
 ): string[] {
   const split = splitContentLines(content);
   const out: string[] = [];
-  out.push(diffGitHeader(change.oldPath, change.oldPath, prefix));
+  out.push(diffGitHeader(change.oldPath, change.oldPath, style));
   out.push(`deleted file mode ${change.oldMode}`);
-  out.push(`index ${shortOid(change.oldId)}..${ZERO_OID_ABBREV}`);
-  out.push(`--- ${prefix.old}${change.oldPath}`);
+  out.push(indexRange(change.oldId, zeroOidLike(change.oldId), style));
+  out.push(`--- ${style.old}${change.oldPath}`);
   out.push('+++ /dev/null');
   if (split.lines.length === 0) return out;
   out.push(formatHunkHeader(1, split.lines.length, 0, 0));
@@ -467,25 +487,25 @@ function changeToCommon(change: ModifyChange): SameKindChange {
   };
 }
 
-function modePreamble(common: SameKindChange): string[] {
+function modePreamble(common: SameKindChange, style: RenderStyle): string[] {
   if (common.oldMode === common.newMode) {
-    return [`index ${shortOid(common.oldId)}..${shortOid(common.newId)} ${common.newMode}`];
+    return [`${indexRange(common.oldId, common.newId, style)} ${common.newMode}`];
   }
   return [
     `old mode ${common.oldMode}`,
     `new mode ${common.newMode}`,
-    `index ${shortOid(common.oldId)}..${shortOid(common.newId)}`,
+    indexRange(common.oldId, common.newId, style),
   ];
 }
 
 function renderBinaryBody(
   common: SameKindChange,
-  prefix: PatchPathPrefix,
+  style: RenderStyle,
   oldBytes: Uint8Array,
   newBytes: Uint8Array,
 ): string[] {
-  const oldLabel = oldBytes.length === 0 ? '/dev/null' : `${prefix.old}${common.path}`;
-  const newLabel = newBytes.length === 0 ? '/dev/null' : `${prefix.new}${common.path}`;
+  const oldLabel = oldBytes.length === 0 ? '/dev/null' : `${style.old}${common.path}`;
+  const newLabel = newBytes.length === 0 ? '/dev/null' : `${style.new}${common.path}`;
   return [`Binary files ${oldLabel} and ${newLabel} differ`];
 }
 
@@ -515,7 +535,7 @@ export function computeHunks(
 
 function renderTextBody(
   common: SameKindChange,
-  prefix: PatchPathPrefix,
+  style: RenderStyle,
   oldBytes: Uint8Array,
   newBytes: Uint8Array,
   contextLines: number,
@@ -526,8 +546,8 @@ function renderTextBody(
   // whole file (empty document). A non-suppressed empty diff still emits ---/+++.
   if (hunks.length === 0 && emit?.ignoreBlankLines === true) return [];
   const out: string[] = [];
-  out.push(`--- ${prefix.old}${common.path}`);
-  out.push(`+++ ${prefix.new}${common.path}`);
+  out.push(`--- ${style.old}${common.path}`);
+  out.push(`+++ ${style.new}${common.path}`);
   for (const hunk of hunks) {
     out.push(formatHunkHeader(hunk.oldStart, hunk.oldLen, hunk.newStart, hunk.newLen));
     for (const line of renderHunkBody(hunk.body)) out.push(line);
@@ -537,7 +557,7 @@ function renderTextBody(
 
 function renderSameKindBlock(
   common: SameKindChange,
-  prefix: PatchPathPrefix,
+  style: RenderStyle,
   oldBytes: Uint8Array,
   newBytes: Uint8Array,
   contextLines: number,
@@ -549,19 +569,19 @@ function renderSameKindBlock(
     !sideIsBinary(oldBytes, override) &&
     !sideIsBinary(newBytes, override)
   ) {
-    const body = renderTextBody(common, prefix, oldBytes, newBytes, contextLines, emit);
+    const body = renderTextBody(common, style, oldBytes, newBytes, contextLines, emit);
     if (body.length === 0) return [];
     const out: string[] = [];
-    out.push(diffGitHeader(common.path, common.path, prefix));
-    for (const line of modePreamble(common)) out.push(line);
+    out.push(diffGitHeader(common.path, common.path, style));
+    for (const line of modePreamble(common, style)) out.push(line);
     for (const line of body) out.push(line);
     return out;
   }
   const out: string[] = [];
-  out.push(diffGitHeader(common.path, common.path, prefix));
-  for (const line of modePreamble(common)) out.push(line);
+  out.push(diffGitHeader(common.path, common.path, style));
+  for (const line of modePreamble(common, style)) out.push(line);
   if (common.oldId === common.newId) return out;
-  for (const line of renderBinaryBody(common, prefix, oldBytes, newBytes)) out.push(line);
+  for (const line of renderBinaryBody(common, style, oldBytes, newBytes)) out.push(line);
   return out;
 }
 
@@ -574,7 +594,7 @@ function renderBrokenModifyBlock(
   change: ModifyChange & { readonly broken: NonNullable<ModifyChange['broken']> },
   oldBytes: Uint8Array,
   newBytes: Uint8Array,
-  prefix: PatchPathPrefix,
+  style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
   override?: 'binary' | 'text',
@@ -582,15 +602,15 @@ function renderBrokenModifyBlock(
   const broken = change.broken;
   const common = changeToCommon(change);
   const out: string[] = [];
-  out.push(diffGitHeader(common.path, common.path, prefix));
+  out.push(diffGitHeader(common.path, common.path, style));
   out.push(`dissimilarity index ${toSimilarityPercent(broken.score)}%`);
   // Index line: with mode suffix when oldMode === newMode, without when they differ.
-  const base = `index ${shortOid(common.oldId)}..${shortOid(common.newId)}`;
+  const base = indexRange(common.oldId, common.newId, style);
   out.push(common.oldMode === common.newMode ? `${base} ${common.newMode}` : base);
   const body =
     sideIsBinary(oldBytes, override) || sideIsBinary(newBytes, override)
-      ? renderBinaryBody(common, prefix, oldBytes, newBytes)
-      : renderTextBody(common, prefix, oldBytes, newBytes, contextLines, emit);
+      ? renderBinaryBody(common, style, oldBytes, newBytes)
+      : renderTextBody(common, style, oldBytes, newBytes, contextLines, emit);
   for (const line of body) out.push(line);
   return out;
 }
@@ -599,7 +619,7 @@ function renderModifyBlock(
   change: ModifyChange,
   oldBytes: Uint8Array,
   newBytes: Uint8Array,
-  prefix: PatchPathPrefix,
+  style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
   override?: 'binary' | 'text',
@@ -609,7 +629,7 @@ function renderModifyBlock(
       change as ModifyChange & { readonly broken: NonNullable<ModifyChange['broken']> },
       oldBytes,
       newBytes,
-      prefix,
+      style,
       contextLines,
       emit,
       override,
@@ -617,7 +637,7 @@ function renderModifyBlock(
   }
   return renderSameKindBlock(
     changeToCommon(change),
-    prefix,
+    style,
     oldBytes,
     newBytes,
     contextLines,
@@ -630,7 +650,7 @@ function renderTypeChangeBlock(
   change: TypeChangeChange,
   oldBytes: Uint8Array,
   newBytes: Uint8Array,
-  prefix: PatchPathPrefix,
+  style: RenderStyle,
   override?: 'binary' | 'text',
 ): string[] {
   // Real git renders a type-change as two separate diff --git blocks:
@@ -648,11 +668,11 @@ function renderTypeChangeBlock(
     newMode: change.newMode,
   };
   const deleteBlock = sideIsBinary(oldBytes, override)
-    ? renderDeleteBinary(deleteChange, prefix)
-    : renderDeleteBlock(deleteChange, oldBytes, prefix);
+    ? renderDeleteBinary(deleteChange, style)
+    : renderDeleteBlock(deleteChange, oldBytes, style);
   const addBlock = sideIsBinary(newBytes, override)
-    ? renderAddBinary(addChange, prefix)
-    : renderAddBlock(addChange, newBytes, prefix);
+    ? renderAddBinary(addChange, style)
+    : renderAddBlock(addChange, newBytes, style);
   return [...deleteBlock, ...addBlock];
 }
 
@@ -666,8 +686,8 @@ interface TwoPathChange {
   readonly similarity: { readonly score: number };
 }
 
-function twoPathIndexLine(change: TwoPathChange): string {
-  const base = `index ${shortOid(change.oldId)}..${shortOid(change.newId)}`;
+function twoPathIndexLine(change: TwoPathChange, style: RenderStyle): string {
+  const base = indexRange(change.oldId, change.newId, style);
   // Mode suffix is present ONLY when old and new modes are equal; a rename that
   // also changes the mode carries its modes in the preamble instead.
   return change.oldMode === change.newMode ? `${base} ${change.newMode}` : base;
@@ -677,17 +697,15 @@ function renderTwoPathBody(
   change: TwoPathChange,
   oldBytes: Uint8Array,
   newBytes: Uint8Array,
-  prefix: PatchPathPrefix,
+  style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
   override?: 'binary' | 'text',
 ): string[] {
   const out: string[] = [];
-  out.push(twoPathIndexLine(change));
+  out.push(twoPathIndexLine(change, style));
   if (sideIsBinary(oldBytes, override) || sideIsBinary(newBytes, override)) {
-    out.push(
-      `Binary files ${prefix.old}${change.oldPath} and ${prefix.new}${change.newPath} differ`,
-    );
+    out.push(`Binary files ${style.old}${change.oldPath} and ${style.new}${change.newPath} differ`);
     return out;
   }
   const hunks = computeHunks(oldBytes, newBytes, contextLines, emit);
@@ -695,8 +713,8 @@ function renderTwoPathBody(
   // rename/copy header + index when the body vanishes). A non-suppressed empty diff
   // still emits ---/+++.
   if (hunks.length === 0 && emit?.ignoreBlankLines === true) return out;
-  out.push(`--- ${prefix.old}${change.oldPath}`);
-  out.push(`+++ ${prefix.new}${change.newPath}`);
+  out.push(`--- ${style.old}${change.oldPath}`);
+  out.push(`+++ ${style.new}${change.newPath}`);
   for (const hunk of hunks) {
     out.push(formatHunkHeader(hunk.oldStart, hunk.oldLen, hunk.newStart, hunk.newLen));
     for (const line of renderHunkBody(hunk.body)) out.push(line);
@@ -708,12 +726,12 @@ function renderTwoPathBlock(
   change: TwoPathChange,
   keyword: 'rename' | 'copy',
   file: PatchFile,
-  prefix: PatchPathPrefix,
+  style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
 ): string[] {
   const header: string[] = [];
-  header.push(diffGitHeader(change.oldPath, change.newPath, prefix));
+  header.push(diffGitHeader(change.oldPath, change.newPath, style));
   // The mode preamble PRECEDES the similarity line when the modes differ.
   if (change.oldMode !== change.newMode) {
     header.push(`old mode ${change.oldMode}`);
@@ -728,7 +746,7 @@ function renderTwoPathBlock(
     change,
     file.oldContent ?? new Uint8Array(0),
     file.newContent ?? new Uint8Array(0),
-    prefix,
+    style,
     contextLines,
     emit,
     file.patchBinaryOverride,
@@ -739,44 +757,44 @@ function renderTwoPathBlock(
 function renderRenameBlock(
   change: RenameChange,
   file: PatchFile,
-  prefix: PatchPathPrefix,
+  style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
 ): string[] {
-  return renderTwoPathBlock(change, 'rename', file, prefix, contextLines, emit);
+  return renderTwoPathBlock(change, 'rename', file, style, contextLines, emit);
 }
 
 function renderCopyBlock(
   change: CopyChange,
   file: PatchFile,
-  prefix: PatchPathPrefix,
+  style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
 ): string[] {
-  return renderTwoPathBlock(change, 'copy', file, prefix, contextLines, emit);
+  return renderTwoPathBlock(change, 'copy', file, style, contextLines, emit);
 }
 
-function renderAddBinary(change: AddChange, prefix: PatchPathPrefix): string[] {
+function renderAddBinary(change: AddChange, style: RenderStyle): string[] {
   return [
-    diffGitHeader(change.newPath, change.newPath, prefix),
+    diffGitHeader(change.newPath, change.newPath, style),
     `new file mode ${change.newMode}`,
-    `index ${ZERO_OID_ABBREV}..${shortOid(change.newId)}`,
-    `Binary files /dev/null and ${prefix.new}${change.newPath} differ`,
+    indexRange(zeroOidLike(change.newId), change.newId, style),
+    `Binary files /dev/null and ${style.new}${change.newPath} differ`,
   ];
 }
 
-function renderDeleteBinary(change: DeleteChange, prefix: PatchPathPrefix): string[] {
+function renderDeleteBinary(change: DeleteChange, style: RenderStyle): string[] {
   return [
-    diffGitHeader(change.oldPath, change.oldPath, prefix),
+    diffGitHeader(change.oldPath, change.oldPath, style),
     `deleted file mode ${change.oldMode}`,
-    `index ${shortOid(change.oldId)}..${ZERO_OID_ABBREV}`,
-    `Binary files ${prefix.old}${change.oldPath} and /dev/null differ`,
+    indexRange(change.oldId, zeroOidLike(change.oldId), style),
+    `Binary files ${style.old}${change.oldPath} and /dev/null differ`,
   ];
 }
 
 function renderFile(
   file: PatchFile,
-  prefix: PatchPathPrefix,
+  style: RenderStyle,
   contextLines: number,
   emit?: EmitOptions,
 ): string[] {
@@ -784,22 +802,22 @@ function renderFile(
   const override = file.patchBinaryOverride;
   if (change.type === 'add') {
     const newBytes = file.newContent ?? new Uint8Array(0);
-    if (sideIsBinary(newBytes, override)) return renderAddBinary(change, prefix);
-    return renderAddBlock(change, file.newContent, prefix);
+    if (sideIsBinary(newBytes, override)) return renderAddBinary(change, style);
+    return renderAddBlock(change, file.newContent, style);
   }
   if (change.type === 'delete') {
     const oldBytes = file.oldContent ?? new Uint8Array(0);
-    if (sideIsBinary(oldBytes, override)) return renderDeleteBinary(change, prefix);
-    return renderDeleteBlock(change, file.oldContent, prefix);
+    if (sideIsBinary(oldBytes, override)) return renderDeleteBinary(change, style);
+    return renderDeleteBlock(change, file.oldContent, style);
   }
-  if (change.type === 'rename') return renderRenameBlock(change, file, prefix, contextLines, emit);
-  if (change.type === 'copy') return renderCopyBlock(change, file, prefix, contextLines, emit);
+  if (change.type === 'rename') return renderRenameBlock(change, file, style, contextLines, emit);
+  if (change.type === 'copy') return renderCopyBlock(change, file, style, contextLines, emit);
   if (change.type === 'type-change') {
     return renderTypeChangeBlock(
       change,
       file.oldContent ?? new Uint8Array(0),
       file.newContent ?? new Uint8Array(0),
-      prefix,
+      style,
       override,
     );
   }
@@ -808,7 +826,7 @@ function renderFile(
     change,
     file.oldContent ?? new Uint8Array(0),
     file.newContent ?? new Uint8Array(0),
-    prefix,
+    style,
     contextLines,
     emit,
     override,
@@ -835,33 +853,19 @@ function buildEmitOptions(opts: PatchOptions | undefined): EmitOptions | undefin
   return undefined;
 }
 
-export function renderPatch(files: ReadonlyArray<PatchFile>, opts?: PatchOptions): string {
-  return renderPatchWithBound(files, opts, MAX_PATCH_TEXT_CHARS);
-}
-
-// Test-only seam: every production call site goes through `renderPatch` above,
-// which always runs at the engine's own string ceiling. This direct-bound entry
-// lets unit tests pin the refusal — and the running character count feeding it —
-// at a small bound, instead of rendering the half a gigabyte of patch text the
-// real ceiling would take. Deliberately not re-exported from
-// domain/diff/index.ts or public-types.ts: it must never become public API.
-export function renderPatchWithBound(
+function renderBlocks(
   files: ReadonlyArray<PatchFile>,
-  opts: PatchOptions | undefined,
+  style: RenderStyle,
+  contextLines: number,
+  emit: EmitOptions | undefined,
   maxChars: number,
 ): string {
-  const contextLines = resolveContextLines(opts?.contextLines);
-  // Stryker disable next-line ConditionalExpression: equivalent — an empty `files` array leaves `lines` empty after the loop below, and the `lines.length === 0` guard further down returns `''` regardless of this early return.
-  if (files.length === 0) return '';
-  const prefix = opts?.pathPrefix ?? DEFAULT_PREFIX;
-  for (const file of files) assertSafePaths(file.change, prefix);
-  const emit: EmitOptions | undefined = buildEmitOptions(opts);
   const lines: string[] = [];
   // Each line carries its own '\n' separator, and the trailing '' pushed below
   // consumes the last one — so this running sum is exactly the joined length.
   let chars = 0;
   for (const file of files) {
-    const block = renderFile(file, prefix, contextLines, emit);
+    const block = renderFile(file, style, contextLines, emit);
     for (const line of block) {
       lines.push(line);
       chars += joinedLineLength(line);
@@ -878,4 +882,39 @@ export function renderPatchWithBound(
   if (lines.length === 0) return '';
   lines.push('');
   return lines.join('\n');
+}
+
+export function renderPatch(files: ReadonlyArray<PatchFile>, opts?: PatchOptions): string {
+  return renderPatchWithBound(files, opts, MAX_PATCH_TEXT_CHARS);
+}
+
+// Test-only seam: every production call site goes through `renderPatch` above,
+// which always runs at the engine's own string ceiling. This direct-bound entry
+// lets unit tests pin the refusal — and the running character count feeding it —
+// at a small bound, instead of rendering the half a gigabyte of patch text the
+// real ceiling would take. Deliberately not re-exported from
+// domain/diff/index.ts or public-types.ts: it must never become public API.
+export function renderPatchWithBound(
+  files: ReadonlyArray<PatchFile>,
+  opts: PatchOptions | undefined,
+  maxChars: number,
+): string {
+  const contextLines = resolveContextLines(opts?.contextLines);
+  // Stryker disable next-line ConditionalExpression: equivalent — an empty `files` array leaves `lines` empty in `renderBlocks`, whose `lines.length === 0` guard returns `''` regardless of this early return.
+  if (files.length === 0) return '';
+  const prefix = opts?.pathPrefix ?? DEFAULT_PREFIX;
+  for (const file of files) assertSafePaths(file.change, prefix);
+  const style: RenderStyle = { ...prefix, abbreviate: shortOid };
+  return renderBlocks(files, style, contextLines, buildEmitOptions(opts), maxChars);
+}
+
+/** `renderPatch` with git's repository-dependent choices handed in by a command. */
+export function renderPatchAbbreviated(
+  files: ReadonlyArray<PatchFile>,
+  style: PatchStyle,
+): RenderedPatch {
+  for (const file of files) assertSafePaths(file.change, DEFAULT_PREFIX);
+  const render: RenderStyle = { ...DEFAULT_PREFIX, ...style };
+  const text = renderBlocks(files, render, DEFAULT_CONTEXT_LINES, undefined, MAX_PATCH_TEXT_CHARS);
+  return { text };
 }

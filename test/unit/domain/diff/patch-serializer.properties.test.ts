@@ -2,7 +2,10 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { diffLines } from '../../../../src/domain/diff/line-diff.js';
 import type { PatchFile } from '../../../../src/domain/diff/patch-serializer.js';
-import { renderPatch } from '../../../../src/domain/diff/patch-serializer.js';
+import {
+  renderPatch,
+  renderPatchAbbreviated,
+} from '../../../../src/domain/diff/patch-serializer.js';
 import { MAX_SCORE } from '../../../../src/domain/diff/similarity.js';
 import type { FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
@@ -341,6 +344,26 @@ describe('patch-serializer (properties)', () => {
                 expect(block.some((line) => line.startsWith('@@ '))).toBe(false);
               }
             }
+          }),
+          { numRuns: 100 },
+        );
+      });
+    });
+  });
+
+  describe('Given any list of files and a 7-character abbreviation', () => {
+    describe('When renderPatchAbbreviated is called', () => {
+      it('Then its text is the text renderPatch gives', () => {
+        fc.assert(
+          fc.property(fc.array(arbAnyShape(), { maxLength: 4 }), (files) => {
+            // Arrange
+            const sut = renderPatchAbbreviated;
+
+            // Act
+            const result = sut(files, { abbreviate: (id) => id.slice(0, 7) });
+
+            // Assert
+            expect(result.text).toBe(renderPatch(files));
           }),
           { numRuns: 100 },
         );

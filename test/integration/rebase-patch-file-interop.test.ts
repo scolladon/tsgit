@@ -9,11 +9,18 @@
  *   interopSurface: rebaseMerge
  */
 
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, symlinkSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { openRepository } from '../../src/index.node.js';
-import { GIT_AVAILABLE, tryRunGitWithExit } from './interop-helpers.js';
+import {
+  findObjectWithPrefix,
+  GIT_AVAILABLE,
+  packTinyBlobs,
+  runGit,
+  tryRunGitWithExit,
+} from './interop-helpers.js';
 import {
   commitAll,
   DATED_ENV,
@@ -436,6 +443,131 @@ const headersOf = (patch: Buffer): ReadonlyArray<string> =>
     .split('\n')
     .filter((line) => line.startsWith('diff --git '));
 
+/** The id git gives a blob of `body`. */
+const blobId = (body: string): string =>
+  createHash('sha1')
+    .update(`blob ${Buffer.byteLength(body)}\0${body}`)
+    .digest('hex');
+
+/** A modified, an added and a deleted file beside `c`. */
+const EVERY_SIDE: PatchRow = {
+  label: 'a modified, an added and a deleted file',
+  base: (dir) => {
+    write(dir, 't', '1\n');
+    write(dir, 'gone', '1\n');
+  },
+  side: (dir) => {
+    write(dir, 't', '2\n');
+    write(dir, 'new', '3\n');
+    remove(dir, 'gone');
+  },
+};
+
+/** The two ids of each `index` line. */
+const indexLinesOf = (patch: Buffer): ReadonlyArray<ReadonlyArray<string>> =>
+  [...patch.toString('latin1').matchAll(/^index ([0-9a-f]+)\.\.([0-9a-f]+)/gm)].map((found) =>
+    found.slice(1),
+  );
+
+interface LengthRow {
+  readonly label: string;
+  readonly row: PatchRow;
+  /** The one length every id of git's `index` lines has. */
+  readonly length: number;
+}
+
+const configuredLength = (value: string, length: number): LengthRow => ({
+  label: `core.abbrev set to ${value}`,
+  row: { ...EVERY_SIDE, config: [['core.abbrev', value]] },
+  length,
+});
+
+const packedLength = (count: number, length: number): LengthRow => ({
+  label: `${count} packed objects`,
+  row: {
+    ...EVERY_SIDE,
+    base: (dir) => {
+      packTinyBlobs(dir, count);
+      EVERY_SIDE.base?.(dir);
+    },
+  },
+  length,
+});
+
+const LENGTH_ROWS: ReadonlyArray<LengthRow> = [
+  configuredLength('12', 12),
+  configuredLength('no', 40),
+  configuredLength('40', 40),
+  configuredLength('4', 4),
+  configuredLength('auto', 7),
+  { label: 'core.abbrev unset', row: EVERY_SIDE, length: 7 },
+  packedLength(16_383, 7),
+  packedLength(16_384, 8),
+];
+
+/** Stores a loose blob, unreferenced, whose id starts with `prefix`. */
+const writeRival = (dir: string, prefix: string): void => {
+  const { body } = findObjectWithPrefix(prefix, (counter) => ({
+    type: 'blob',
+    body: `rival ${counter}\n`,
+  }));
+  runGit(['-C', dir, 'hash-object', '-w', '--stdin'], { input: body });
+};
+
+interface RivalRow {
+  readonly label: string;
+  readonly row: PatchRow;
+  /** git's `index` line that the rival lengthens. */
+  readonly line: string;
+}
+
+const short = (body: string, length = 4): string => blobId(body).slice(0, length);
+
+const rivalRow = (label: string, prefix: string, line: string): RivalRow => ({
+  label,
+  row: {
+    ...EVERY_SIDE,
+    base: (dir) => {
+      writeRival(dir, prefix);
+      EVERY_SIDE.base?.(dir);
+    },
+    config: [['core.abbrev', '4']],
+  },
+  line,
+});
+
+const NINE_LINES = '1\n2\n3\n4\n5\n6\n7\n8\n9\n';
+const SIDE_MERGED = NINE_LINES.replace('9\n', 'nine\n');
+const mergedWith = (counter: number): string => SIDE_MERGED.replace('1\n', `${counter}\n`);
+
+/** A first line for main whose clean merge with side writes a blob sharing side's prefix.
+ *  The count starts past 1, which would merge into side's own blob. */
+const mergeRivalCounter = (): number => {
+  const { body } = findObjectWithPrefix(short(SIDE_MERGED), (counter) => ({
+    type: 'blob',
+    body: mergedWith(counter + 2),
+  }));
+  return Number(body.slice(0, body.indexOf('\n')));
+};
+
+/** The rival is the blob the stopped merge itself writes for `m`, so it appears at the stop. */
+const writtenByTheMerge = (): PatchRow => {
+  const counter = mergeRivalCounter();
+  return {
+    label: 'a rival the stopped merge writes',
+    base: (dir) => write(dir, 'm', NINE_LINES),
+    main: (dir) => write(dir, 'm', NINE_LINES.replace('1\n', `${counter}\n`)),
+    side: (dir) => write(dir, 'm', SIDE_MERGED),
+    config: [['core.abbrev', '4']],
+  };
+};
+
+const RIVAL_ROWS: ReadonlyArray<RivalRow> = [
+  rivalRow('the new id', short('2\n'), `index ${short('1\n')}..${short('2\n', 5)} 100644`),
+  rivalRow('the old id', short('1\n'), `index ${short('1\n', 5)}..${short('2\n')} 100644`),
+  rivalRow('the zero id', '00004', `index 00000..${short('3\n')}\n`),
+];
+
 afterAll(disposeStops);
 
 afterEach(() => {
@@ -509,6 +641,100 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file interop', () => {
             expect(result.exitCode).toBe(exitCode);
             expect(result.outcome).toBe(outcome);
             expect(headersOf(patchOf(result.theirs))).toContain('diff --git a/t b/t');
+            expectSamePatch(result);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each(LENGTH_ROWS)('Given a repository with $label', ({ row, length }) => {
+    describe('When both tools stop a plain rebase on it', () => {
+      it(
+        `Then every id on the index lines has ${length} characters, as git writes`,
+        async () => {
+          // Arrange
+          const sut = stopBoth;
+
+          // Act
+          const result = await sut(row, PLAIN);
+
+          // Assert
+          expect(result.outcome).toBe('conflict');
+          const widths = indexLinesOf(patchOf(result.theirs))
+            .flat()
+            .map((id) => id.length);
+          expect(new Set(widths)).toEqual(new Set([length]));
+          expectSamePatch(result);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(RIVAL_ROWS)('Given a blob sharing four characters with $label', ({ row, line }) => {
+    describe('When both tools stop a plain rebase with core.abbrev set to 4', () => {
+      it(
+        'Then tsgit lengthens that id alone, as git does',
+        async () => {
+          // Arrange
+          const sut = stopBoth;
+
+          // Act
+          const result = await sut(row, PLAIN);
+
+          // Assert
+          expect(result.outcome).toBe('conflict');
+          expect(patchOf(result.theirs).includes(text(line))).toBe(true);
+          expectSamePatch(result);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a merged blob sharing four characters with a patch blob', () => {
+    describe('When both tools stop a plain rebase whose merge writes it', () => {
+      it(
+        'Then tsgit sees it at the stop and lengthens the id, as git does',
+        async () => {
+          // Arrange
+          const row = writtenByTheMerge();
+          const sut = stopBoth;
+
+          // Act
+          const result = await sut(row, PLAIN);
+
+          // Assert
+          expect(result.outcome).toBe('conflict');
+          const lengthened = `..${short(SIDE_MERGED, 5)} 100644`;
+          expect(patchOf(result.theirs).includes(text(lengthened))).toBe(true);
+          expectSamePatch(result);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(STOP_KINDS.filter(({ stop }) => stop !== PLAIN && stop !== REBASE_MERGES))(
+    'Given core.abbrev set to 12, at $stop.name',
+    ({ stop, outcome }) => {
+      describe('When both tools stop there', () => {
+        it(
+          'Then tsgit writes ids of 12 characters, as git does',
+          async () => {
+            // Arrange
+            const row: PatchRow = { ...BESIDE_NESTED, config: [['core.abbrev', '12']] };
+            const sut = stopBoth;
+
+            // Act
+            const result = await sut(row, stop);
+
+            // Assert
+            expect(result.outcome).toBe(outcome);
+            const ids = indexLinesOf(patchOf(result.theirs)).flat();
+            expect(new Set(ids.map((id) => id.length))).toEqual(new Set([12]));
             expectSamePatch(result);
           },
           ROW_TIMEOUT,

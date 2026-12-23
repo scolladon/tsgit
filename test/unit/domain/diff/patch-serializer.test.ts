@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import type { ModifyChange } from '../../../../src/domain/diff/diff-change.js';
 import type { PatchFile, PatchOptions } from '../../../../src/domain/diff/patch-serializer.js';
 import {
   computeHunks,
   renderPatch,
+  renderPatchAbbreviated,
   renderPatchWithBound,
 } from '../../../../src/domain/diff/patch-serializer.js';
 import { MAX_SCORE } from '../../../../src/domain/diff/similarity.js';
@@ -2925,6 +2927,90 @@ describe('patch-serializer', () => {
             '',
           ].join('\n'),
         );
+      });
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // The internal entry: every id of an `index` line, the zero id included, is
+  // abbreviated by the caller, one id at a time.
+  // ---------------------------------------------------------------------------
+
+  describe('Given an abbreviation whose length differs per id', () => {
+    const LENGTHS: Readonly<Record<string, number>> = { a: 5, b: 9, '0': 11 };
+    const uneven = (id: string): string => id.slice(0, LENGTHS[id.charAt(0)]);
+    const OLD = 'a'.repeat(5);
+    const NEW = 'b'.repeat(9);
+    const ZERO = '0'.repeat(11);
+    const binaryText = '\u0000\u0001';
+    const modify = modifyFile('f', 'one\n', 'two\n');
+    const modifyChange = modify.change as ModifyChange;
+
+    const rows: ReadonlyArray<{
+      readonly label: string;
+      readonly file: PatchFile;
+      readonly lines: ReadonlyArray<string>;
+    }> = [
+      { label: 'a modify', file: modify, lines: [`index ${OLD}..${NEW} 100644`] },
+      {
+        label: 'a mode and content change',
+        file: { ...modify, change: { ...modifyChange, newMode: FILE_MODE.EXECUTABLE } },
+        lines: [`index ${OLD}..${NEW}`],
+      },
+      { label: 'an add', file: addFile('f', 'one\n', OID_B), lines: [`index ${ZERO}..${NEW}`] },
+      { label: 'a delete', file: deleteFile('f', 'one\n'), lines: [`index ${OLD}..${ZERO}`] },
+      {
+        label: 'a binary add',
+        file: addFile('f', binaryText, OID_B),
+        lines: [`index ${ZERO}..${NEW}`],
+      },
+      {
+        label: 'a binary delete',
+        file: deleteFile('f', binaryText),
+        lines: [`index ${OLD}..${ZERO}`],
+      },
+      {
+        label: 'a type change',
+        file: typeChangeFile('f', 'one\n', 'two'),
+        lines: [`index ${OLD}..${ZERO}`, `index ${ZERO}..${NEW}`],
+      },
+      {
+        label: 'a rename with an edit',
+        file: {
+          ...modify,
+          change: {
+            type: 'rename',
+            oldPath: 'f' as FilePath,
+            newPath: 'g' as FilePath,
+            oldId: OID_A,
+            newId: OID_B,
+            oldMode: FILE_MODE.REGULAR,
+            newMode: FILE_MODE.REGULAR,
+            similarity: { score: MAX_SCORE - 1, maxScore: MAX_SCORE },
+          },
+        },
+        lines: [`index ${OLD}..${NEW} 100644`],
+      },
+      {
+        label: 'a broken modify',
+        file: {
+          ...modify,
+          change: { ...modifyChange, broken: { score: MAX_SCORE - 1, maxScore: MAX_SCORE } },
+        },
+        lines: [`index ${OLD}..${NEW} 100644`],
+      },
+    ];
+
+    describe.each(rows)('When renderPatchAbbreviated renders $label', ({ file, lines }) => {
+      it('Then each id on the index line has the length the caller gave it', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+
+        // Act
+        const result = sut([file], { abbreviate: uneven });
+
+        // Assert
+        expect(result.text.split('\n').filter((line) => line.startsWith('index '))).toEqual(lines);
       });
     });
   });
