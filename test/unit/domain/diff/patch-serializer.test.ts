@@ -3393,7 +3393,7 @@ describe('patch-serializer', () => {
       newContent: utf8.encode('two\n'),
     };
 
-    describe.each<{ label: string; file: DrivenPatchFile; binary: string }>([
+    const BINARY_SIDES: ReadonlyArray<{ label: string; file: DrivenPatchFile; binary: string }> = [
       {
         label: 'a modify whose old side is binary',
         file: { ...modifyFile('f', 'one\n', 'two\n'), oldKind: 'binary' },
@@ -3429,19 +3429,24 @@ describe('patch-serializer', () => {
         file: { ...renamed, oldKind: 'binary' },
         binary: 'Binary files a/f and b/g differ\n',
       },
-    ])('When renderPatchAbbreviated renders $label', ({ file, binary }) => {
-      it('Then it prints the binary line and no hunk', () => {
-        // Arrange
-        const sut = render;
+    ];
 
-        // Act
-        const result = sut(file);
+    describe.each(BINARY_SIDES)(
+      'When renderPatchAbbreviated renders $label',
+      ({ file, binary }) => {
+        it('Then it prints the binary line and no hunk', () => {
+          // Arrange
+          const sut = render;
 
-        // Assert
-        expect(result).toContain(binary);
-        expect(result).not.toContain('@@');
-      });
-    });
+          // Act
+          const result = sut(file);
+
+          // Assert
+          expect(result).toContain(binary);
+          expect(result).not.toContain('@@');
+        });
+      },
+    );
 
     describe('When both sides are said to be text over NUL bytes and a binary override', () => {
       it('Then the side verdicts win and it prints the hunk', () => {
@@ -3462,7 +3467,7 @@ describe('patch-serializer', () => {
       });
     });
 
-    describe.each<{ label: string; file: DrivenPatchFile; header: string }>([
+    const EMPTY_SIDES: ReadonlyArray<{ label: string; file: DrivenPatchFile; header: string }> = [
       {
         label: 'an empty add',
         file: { ...addFile('f', ''), newKind: 'binary', absentKind: 'binary' },
@@ -3473,25 +3478,34 @@ describe('patch-serializer', () => {
         file: { ...deleteFile('f', ''), oldKind: 'binary', absentKind: 'binary' },
         header: 'deleted file mode 100644',
       },
-    ])('When renderPatchAbbreviated renders $label said to be binary', ({ file, header }) => {
-      it('Then it stops at the index line', () => {
-        // Arrange
-        const sut = render;
+    ];
 
-        // Act
-        const result = sut(file);
+    describe.each(EMPTY_SIDES)(
+      'When renderPatchAbbreviated renders $label said to be binary',
+      ({ file, header }) => {
+        it('Then it stops at the index line', () => {
+          // Arrange
+          const sut = render;
 
-        // Assert
-        expect(result.split('\n')).toEqual([
-          'diff --git a/f b/f',
-          header,
-          expect.stringMatching(/^index /),
-          '',
-        ]);
-      });
-    });
+          // Act
+          const result = sut(file);
 
-    describe.each<{ label: string; file: DrivenPatchFile; blocks: ReadonlyArray<boolean> }>([
+          // Assert
+          expect(result.split('\n')).toEqual([
+            'diff --git a/f b/f',
+            header,
+            expect.stringMatching(/^index /),
+            '',
+          ]);
+        });
+      },
+    );
+
+    const TYPE_CHANGES: ReadonlyArray<{
+      label: string;
+      file: DrivenPatchFile;
+      blocks: ReadonlyArray<boolean>;
+    }> = [
       {
         label: 'whose old side is binary',
         file: { ...typeChangeFile('f', 'one\n', 'two'), oldKind: 'binary' },
@@ -3507,19 +3521,24 @@ describe('patch-serializer', () => {
         file: { ...typeChangeFile('f', 'one\n', 'two'), absentKind: 'binary' },
         blocks: [true, true],
       },
-    ])('When renderPatchAbbreviated renders a type change $label', ({ file, blocks }) => {
-      it('Then each block is judged by its own sides', () => {
-        // Arrange
-        const sut = render;
+    ];
 
-        // Act
-        const result = sut(file);
+    describe.each(TYPE_CHANGES)(
+      'When renderPatchAbbreviated renders a type change $label',
+      ({ file, blocks }) => {
+        it('Then each block is judged by its own sides', () => {
+          // Arrange
+          const sut = render;
 
-        // Assert
-        const binary = result.split('diff --git ').slice(1);
-        expect(binary.map((block) => block.includes('Binary files '))).toEqual(blocks);
-      });
-    });
+          // Act
+          const result = sut(file);
+
+          // Assert
+          const binary = result.split('diff --git ').slice(1);
+          expect(binary.map((block) => block.includes('Binary files '))).toEqual(blocks);
+        });
+      },
+    );
   });
 });
 
@@ -3768,23 +3787,32 @@ describe('patch-serializer refusal of a heading pattern git cannot compile', () 
   describe('Given a binary block with a pattern git cannot compile', () => {
     const nul = '\u0000\n';
     const binary = modifyFile('f', nul, `${nul}x`);
-    describe.each<{ readonly label: string; readonly file: DrivenPatchFile }>([
-      { label: 'a modify', file: binary },
-      {
-        label: 'a mode-only change',
-        file: { ...binary, change: { ...modeChanged, newId: OID_A } },
-      },
-      { label: 'an add', file: addFile('f', nul) },
-      { label: 'a delete', file: deleteFile('f', nul) },
-      { label: 'an empty add said to be binary', file: { ...addFile('f', ''), newKind: 'binary' } },
-      {
-        label: 'an empty delete whose missing side is said to be binary',
-        file: { ...deleteFile('f', ''), absentKind: 'binary' },
-      },
-      { label: 'an exact rename', file: { ...renamed(exact), oldContent: utf8.encode(nul) } },
-      { label: 'a rename with an edit', file: { ...renamed(half), newContent: utf8.encode(nul) } },
-      { label: 'a type change', file: typeChangeFile('f', nul, nul) },
-    ])('When $label is rendered', ({ file }) => {
+    const BINARY_BLOCKS: ReadonlyArray<{ readonly label: string; readonly file: DrivenPatchFile }> =
+      [
+        { label: 'a modify', file: binary },
+        {
+          label: 'a mode-only change',
+          file: { ...binary, change: { ...modeChanged, newId: OID_A } },
+        },
+        { label: 'an add', file: addFile('f', nul) },
+        { label: 'a delete', file: deleteFile('f', nul) },
+        {
+          label: 'an empty add said to be binary',
+          file: { ...addFile('f', ''), newKind: 'binary' },
+        },
+        {
+          label: 'an empty delete whose missing side is said to be binary',
+          file: { ...deleteFile('f', ''), absentKind: 'binary' },
+        },
+        { label: 'an exact rename', file: { ...renamed(exact), oldContent: utf8.encode(nul) } },
+        {
+          label: 'a rename with an edit',
+          file: { ...renamed(half), newContent: utf8.encode(nul) },
+        },
+        { label: 'a type change', file: typeChangeFile('f', nul, nul) },
+      ];
+
+    describe.each(BINARY_BLOCKS)('When $label is rendered', ({ file }) => {
       it('Then it is written as without a pattern and nothing is refused', () => {
         // Arrange
         const sut = renderPatchAbbreviated;

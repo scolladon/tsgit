@@ -1417,10 +1417,11 @@ describe('hidesGitlink', () => {
       it(`Then it answers ${hidden}`, async () => {
         // Arrange
         const ctx = await hiding({ gitmodules: moduleRow('sub', row) });
-        const sut = submoduleIgnoreModes(ctx);
+        const modes = submoduleIgnoreModes(ctx);
+        const sut = modes.hidesGitlink;
 
         // Act
-        const result = await sut.hidesGitlink('sub' as FilePath);
+        const result = await sut('sub' as FilePath);
 
         // Assert
         expect(result).toBe(hidden);
@@ -1437,10 +1438,11 @@ describe('hidesGitlink', () => {
         // Arrange
         const gitmodules = moduleRow('sub', row);
         const ctx = await hiding({ gitmodules, config: ownIgnore(own) });
-        const sut = submoduleIgnoreModes(ctx);
+        const modes = submoduleIgnoreModes(ctx);
+        const sut = modes.hidesGitlink;
 
         // Act
-        const result = await sut.hidesGitlink('sub' as FilePath);
+        const result = await sut('sub' as FilePath);
 
         // Assert
         expect(result).toBe(hidden);
@@ -1454,10 +1456,11 @@ describe('hidesGitlink', () => {
         // Arrange
         const gitmodules = moduleRow('other', 'all');
         const ctx = await hiding({ gitmodules, config: ownIgnore('all') });
-        const sut = submoduleIgnoreModes(ctx);
+        const modes = submoduleIgnoreModes(ctx);
+        const sut = modes.hidesGitlink;
 
         // Act
-        const result = await sut.hidesGitlink('sub' as FilePath);
+        const result = await sut('sub' as FilePath);
 
         // Assert
         expect(result).toBe(false);
@@ -1474,13 +1477,14 @@ describe('hidesGitlink', () => {
       it(`Then it answers ${hidden}`, async () => {
         // Arrange
         const ctx = await hiding({ gitmodules: moduleRow('sub', row) });
-        const sut = submoduleIgnoreModes(ctx);
-        await sut.ignoreOf('sub' as FilePath);
+        const modes = submoduleIgnoreModes(ctx);
+        const sut = modes.hidesGitlink;
+        await modes.ignoreOf('sub' as FilePath);
         await writeFramedIndex(ctx, UNMERGED_GITMODULES);
         invalidateIndexCache(ctx);
 
         // Act
-        const result = await sut.hidesGitlink('sub' as FilePath);
+        const result = await sut('sub' as FilePath);
 
         // Assert
         expect(result).toBe(hidden);
@@ -1493,13 +1497,14 @@ describe('hidesGitlink', () => {
       it('Then it is not', async () => {
         // Arrange
         const ctx = await hiding({ gitmodules: moduleRow('other') });
-        const sut = submoduleIgnoreModes(ctx);
-        await sut.ignoreOf('sub' as FilePath);
+        const modes = submoduleIgnoreModes(ctx);
+        const sut = modes.hidesGitlink;
+        await modes.ignoreOf('sub' as FilePath);
         await writeFramedIndex(ctx, UNMERGED_GITMODULES);
         invalidateIndexCache(ctx);
 
         // Act
-        const result = await sut.hidesGitlink('sub' as FilePath);
+        const result = await sut('sub' as FilePath);
 
         // Assert
         expect(result).toBe(false);
@@ -1513,10 +1518,11 @@ describe('hidesGitlink', () => {
         // Arrange
         const gitmodules = moduleRow('sub', 'all');
         const ctx = await hiding({ gitmodules, index: UNMERGED_GITMODULES });
-        const sut = submoduleIgnoreModes(ctx);
+        const modes = submoduleIgnoreModes(ctx);
+        const sut = modes.hidesGitlink;
 
         // Act
-        const result = await sut.hidesGitlink('sub' as FilePath);
+        const result = await sut('sub' as FilePath);
 
         // Assert
         expect(result).toBe(false);
@@ -1530,10 +1536,11 @@ describe('hidesGitlink', () => {
         // Arrange
         const ctx = await hiding({ gitmodules: moduleRow('sub', 'all') });
         const { workDir: _, ...layout } = ctx.layout;
-        const sut = submoduleIgnoreModes({ ...ctx, layout: { ...layout, bare: true } });
+        const modes = submoduleIgnoreModes({ ...ctx, layout: { ...layout, bare: true } });
+        const sut = modes.hidesGitlink;
 
         // Act
-        const result = await sut.hidesGitlink('sub' as FilePath);
+        const result = await sut('sub' as FilePath);
 
         // Assert
         expect(result).toBe(false);

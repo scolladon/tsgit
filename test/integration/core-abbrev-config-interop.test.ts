@@ -249,30 +249,29 @@ const DIFF_ORDERS = [
   },
 ] as const;
 
-const expectBothRefuse = async (
-  lines: string,
-  section: string,
-  { args, run, prepare }: Command,
-): Promise<void> => {
-  // Arrange
+/** Runs `command` with git and with tsgit, each in its own copy holding the bad lines. */
+const runBoth = async (lines: string, section: string, { args, run, prepare }: Command) => {
   const gitDir = copyWith(lines, section);
   const ourDir = copyWith(lines, section);
   prepare?.(gitDir);
   prepare?.(ourDir);
-  const gitBefore = listing(gitDir);
-  const ourBefore = listing(ourDir);
+  const before = [listing(gitDir), listing(ourDir)];
   const git = tryRunGitWithExit(['-C', gitDir, ...args]);
-  const sut = refusalOf;
+  const refusal = await refusalOf(ourDir, run);
+  return { git, refusal, ourDir, before, after: [listing(gitDir), listing(ourDir)] };
+};
 
-  // Act
-  const result = await sut(ourDir, run);
-
-  // Assert
+const expectSameRefusal = ({
+  git,
+  refusal,
+  ourDir,
+  before,
+  after,
+}: Awaited<ReturnType<typeof runBoth>>): void => {
   expect(git.exitCode).toBe(128);
-  expect(result).toBeDefined();
-  expect(git.stderr).toContain(gitTextOf(ourDir, result as Refusal));
-  expect(listing(gitDir)).toEqual(gitBefore);
-  expect(listing(ourDir)).toEqual(ourBefore);
+  expect(refusal).toBeDefined();
+  expect(git.stderr).toContain(gitTextOf(ourDir, refusal as Refusal));
+  expect(after).toEqual(before);
 };
 
 describe.skipIf(!GIT_AVAILABLE)(
@@ -282,7 +281,16 @@ describe.skipIf(!GIT_AVAILABLE)(
       describe.each(COMMANDS)('When git and tsgit run $name', (command) => {
         it(
           'Then both refuse with the same text and write nothing',
-          () => expectBothRefuse(line, 'core', command),
+          async () => {
+            // Arrange
+            const sut = runBoth;
+
+            // Act
+            const result = await sut(line, 'core', command);
+
+            // Assert
+            expectSameRefusal(result);
+          },
           ROW_TIMEOUT,
         );
       });
@@ -315,7 +323,16 @@ describe.skipIf(!GIT_AVAILABLE)(
       describe.each(DIFF_COMMANDS)('When git and tsgit run $name', (command) => {
         it(
           'Then both refuse with the same text and write nothing',
-          () => expectBothRefuse(line, 'diff', command),
+          async () => {
+            // Arrange
+            const sut = runBoth;
+
+            // Act
+            const result = await sut(line, 'diff', command);
+
+            // Assert
+            expectSameRefusal(result);
+          },
           ROW_TIMEOUT,
         );
       });
@@ -325,7 +342,16 @@ describe.skipIf(!GIT_AVAILABLE)(
       describe('When git and tsgit run blame', () => {
         it(
           'Then both refuse with the same text and write nothing',
-          () => expectBothRefuse('\tindentHeuristic = maybe\n', 'diff', BLAME),
+          async () => {
+            // Arrange
+            const sut = runBoth;
+
+            // Act
+            const result = await sut('\tindentHeuristic = maybe\n', 'diff', BLAME);
+
+            // Assert
+            expectSameRefusal(result);
+          },
           ROW_TIMEOUT,
         );
       });
@@ -357,7 +383,16 @@ describe.skipIf(!GIT_AVAILABLE)(
       describe.each([...pick('status'), BLAME])('When git and tsgit run $name', (command) => {
         it(
           'Then both refuse with the same text and write nothing',
-          () => expectBothRefuse(`\t${key}\n`, 'diff "x"', command),
+          async () => {
+            // Arrange
+            const sut = runBoth;
+
+            // Act
+            const result = await sut(`\t${key}\n`, 'diff "x"', command);
+
+            // Assert
+            expectSameRefusal(result);
+          },
           ROW_TIMEOUT,
         );
       });

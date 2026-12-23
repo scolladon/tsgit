@@ -149,10 +149,11 @@ describe('diffDriverReader', () => {
         // Arrange
         const ctx = await contextWith(row.attributes, row.config);
         const file = modified(row.size ?? 1, row.mode);
-        const sut = diffDriverReader(ctx);
+        const reader = diffDriverReader(ctx);
+        const sut = reader.drive;
 
         // Act
-        const [result] = await sut.drive([file]);
+        const [result] = await sut([file]);
 
         // Assert
         expect([result?.oldKind, result?.newKind]).toEqual([row.kind, row.kind]);
@@ -171,10 +172,11 @@ describe('diffDriverReader', () => {
           change: { type: 'add', newPath: 'f' as FilePath, newId: OID_A, newMode: '100644' },
           newContent: utf8.encode('x\n'),
         };
-        const sut = diffDriverReader(ctx);
+        const reader = diffDriverReader(ctx);
+        const sut = reader.drive;
 
         // Act
-        const [result] = await sut.drive([file]);
+        const [result] = await sut([file]);
 
         // Assert
         expect(result).toEqual({ ...file, newKind: 'text', absentKind: 'binary' });
@@ -189,10 +191,11 @@ describe('diffDriverReader', () => {
           change: { type: 'delete', oldPath: 'f' as FilePath, oldId: OID_A, oldMode: '100644' },
           oldContent: utf8.encode('x\n'),
         };
-        const sut = diffDriverReader(ctx);
+        const reader = diffDriverReader(ctx);
+        const sut = reader.drive;
 
         // Act
-        const [result] = await sut.drive([file]);
+        const [result] = await sut([file]);
 
         // Assert
         expect(result).toEqual({ ...file, oldKind: 'text', absentKind: 'binary' });
@@ -219,10 +222,11 @@ describe('diffDriverReader', () => {
           oldContent: utf8.encode('x\n'),
           newContent: utf8.encode('y\n'),
         };
-        const sut = diffDriverReader(ctx);
+        const reader = diffDriverReader(ctx);
+        const sut = reader.drive;
 
         // Act
-        const [result] = await sut.drive([file]);
+        const [result] = await sut([file]);
 
         // Assert
         expect([result?.oldKind, result?.newKind]).toEqual(['binary', 'text']);
@@ -247,10 +251,11 @@ describe('diffDriverReader', () => {
             similarity: { score: MAX_SCORE, maxScore: MAX_SCORE },
           },
         };
-        const sut = diffDriverReader(ctx);
+        const reader = diffDriverReader(ctx);
+        const sut = reader.drive;
 
         // Act
-        const [result] = await sut.drive([file]);
+        const [result] = await sut([file]);
 
         // Assert
         expect(result).toEqual(file);
@@ -324,10 +329,11 @@ describe('diffDriverReader hunk headings', () => {
       it('Then the file takes the patterns git would read by', async () => {
         // Arrange
         const ctx = await contextWith(row.attributes, HEADINGS);
-        const sut = diffDriverReader(ctx);
+        const reader = diffDriverReader(ctx);
+        const sut = reader.drive;
 
         // Act
-        const [result] = await sut.drive([modified(1, row.mode)]);
+        const [result] = await sut([modified(1, row.mode)]);
 
         // Assert
         const expected = row.patterns === undefined ? undefined : patternsOf(row.patterns);
@@ -341,10 +347,11 @@ describe('diffDriverReader hunk headings', () => {
       it('Then the file takes the built-in patterns', async () => {
         // Arrange
         const ctx = await contextWith('f diff=python\n', row.config);
-        const sut = diffDriverReader(ctx);
+        const reader = diffDriverReader(ctx);
+        const sut = reader.drive;
 
         // Act
-        const [result] = await sut.drive([modified(1)]);
+        const [result] = await sut([modified(1)]);
 
         // Assert
         expect(result?.heading).toStrictEqual(BUILTIN_HEADINGS.get('python'));
@@ -357,10 +364,11 @@ describe('diffDriverReader hunk headings', () => {
       it('Then the configured patterns replace the built-in ones', async () => {
         // Arrange
         const ctx = await contextWith('f diff=python\n', driverHeading('python'));
-        const sut = diffDriverReader(ctx);
+        const reader = diffDriverReader(ctx);
+        const sut = reader.drive;
 
         // Act
-        const [result] = await sut.drive([modified(1)]);
+        const [result] = await sut([modified(1)]);
 
         // Assert
         expect(result?.heading).toStrictEqual(patternsOf('python'));
@@ -373,10 +381,11 @@ describe('diffDriverReader hunk headings', () => {
       it("Then the old side's patterns win, else the new side's", async () => {
         // Arrange
         const ctx = await contextWith(row.attributes, HEADINGS);
-        const sut = diffDriverReader(ctx);
+        const reader = diffDriverReader(ctx);
+        const sut = reader.drive;
 
         // Act
-        const [result] = await sut.drive([renamed]);
+        const [result] = await sut([renamed]);
 
         // Assert
         expect(result?.heading).toStrictEqual(patternsOf(row.patterns));
@@ -486,10 +495,11 @@ describe('diffDriverReader hunk headings of a block with one side', () => {
       it('Then the missing side is read as the default driver, the old side first', async () => {
         // Arrange
         const ctx = await contextWith(row.attributes, row.config);
-        const sut = diffDriverReader(ctx);
+        const reader = diffDriverReader(ctx);
+        const sut = reader.drive;
 
         // Act
-        const [result] = await sut.drive([row.file]);
+        const [result] = await sut([row.file]);
 
         // Assert
         const expected = [row.heading, row.addedHeading].map((name) =>
@@ -548,10 +558,11 @@ describe('diffDriverReader line matching', () => {
       it('Then the file takes the algorithm git would match by', async () => {
         // Arrange
         const ctx = await contextWith(row.attributes, ALGORITHMS);
-        const sut = diffDriverReader(ctx);
+        const reader = diffDriverReader(ctx);
+        const sut = reader.drive;
 
         // Act
-        const [result] = await sut.drive([modified(1)]);
+        const [result] = await sut([modified(1)]);
 
         // Assert
         expect(result?.algorithm).toBe(row.algorithm);
@@ -564,10 +575,11 @@ describe('diffDriverReader line matching', () => {
       it('Then the old side’s algorithm comes before the new side’s', async () => {
         // Arrange
         const ctx = await contextWith(row.attributes, ALGORITHMS);
-        const sut = diffDriverReader(ctx);
+        const reader = diffDriverReader(ctx);
+        const sut = reader.drive;
 
         // Act
-        const [result] = await sut.drive([renamedFile]);
+        const [result] = await sut([renamedFile]);
 
         // Assert
         expect(result?.algorithm).toBe(row.algorithm);

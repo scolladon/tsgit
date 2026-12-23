@@ -605,9 +605,8 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file with an invalid heading patte
     });
   });
 
-  describe.skipIf(process.platform === 'win32').each(MODE_BLOCKS)(
-    'Given the pattern fails on $label',
-    (row) => {
+  describe.skipIf(process.platform === 'win32')('where files have an executable bit', () => {
+    describe.each(MODE_BLOCKS)('Given the pattern fails on $label', (row) => {
       describe('When both tools stop on the commit', () => {
         it(
           "Then both refuse and leave git's state",
@@ -625,8 +624,8 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch file with an invalid heading patte
           ROW_TIMEOUT,
         );
       });
-    },
-  );
+    });
+  });
 
   describe.each(UNREACHED)('Given $label', (row) => {
     describe('When both tools stop on the commit', () => {

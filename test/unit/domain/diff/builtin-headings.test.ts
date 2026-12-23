@@ -609,10 +609,10 @@ describe.each(DRIVERS)('Given the built-in %s pattern', (driver, rows) => {
   describe.each(rows)('When it reads $label', ({ line, heading }) => {
     it("Then it gives the driver's heading", () => {
       // Arrange
-      const sut = ruleOf(driver);
+      const sut = ruleOf;
 
       // Act
-      const result = sut(utf8.encode(`${line}\n`));
+      const result = sut(driver)(utf8.encode(`${line}\n`));
 
       // Assert
       expect(result).toBe(heading);
