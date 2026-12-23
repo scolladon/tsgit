@@ -3511,7 +3511,7 @@ describe("patch-serializer headings by a driver's patterns", () => {
       .filter((line) => line.startsWith('@@'));
   const oldText = 'int main\n  def f\n1\n2\n3\n4\n';
   const newText = 'int main\n  def f\n1\n2\n3\nfour\n';
-  const heading = { patterns: '^ +(def .*)' };
+  const heading = { patterns: '^ +(def .*)', dialect: 'extended' } as const;
   const renamed: PatchFile = {
     change: {
       type: 'rename',
@@ -3566,11 +3566,32 @@ describe("patch-serializer headings by a driver's patterns", () => {
     });
   });
 
+  describe('Given one pattern text read in each dialect', () => {
+    describe('When both files are rendered together', () => {
+      it('Then each is compiled in its own dialect', () => {
+        // Arrange
+        const extended = { ...modifyFile('a', oldText, newText), heading };
+        const basic = {
+          ...modifyFile('b', oldText, newText),
+          heading: { ...heading, dialect: 'basic' } as const,
+        };
+        const sut = render;
+
+        // Act
+        const result = sut([extended, basic]);
+
+        // Assert
+        expect(result).toEqual(['@@ -3,4 +3,4 @@ def f', '@@ -3,4 +3,4 @@']);
+      });
+    });
+  });
+
   describe('Given heading patterns git refuses', () => {
     describe('When the file is rendered', () => {
       it('Then its hunk has no heading', () => {
         // Arrange
-        const file = { ...modifyFile('f', oldText, newText), heading: { patterns: '(' } };
+        const refused = { patterns: '(', dialect: 'extended' } as const;
+        const file = { ...modifyFile('f', oldText, newText), heading: refused };
         const sut = render;
 
         // Act

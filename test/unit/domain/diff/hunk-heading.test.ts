@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compileHeading,
   findFuncLine,
+  type HeadingRule,
   hunkHeadings,
   matchFuncRec,
 } from '../../../../src/domain/diff/hunk-heading.js';
@@ -245,8 +246,12 @@ describe('findFuncLine', () => {
 });
 
 /** The heading the patterns give a line; `invalid` where they do not compile. */
-const headingBy = (patterns: string, bytes: Uint8Array): string | undefined => {
-  const compiled = compileHeading(patterns);
+const headingBy = (
+  patterns: string,
+  bytes: Uint8Array,
+  dialect: HeadingRule['dialect'] = 'extended',
+): string | undefined => {
+  const compiled = compileHeading({ patterns, dialect });
   return compiled.kind === 'compiled' ? compiled.headingOf(bytes) : 'invalid';
 };
 
@@ -416,7 +421,90 @@ describe('compileHeading', () => {
           const sut = compileHeading;
 
           // Act
-          const result = sut(patterns);
+          const result = sut({ patterns, dialect: 'extended' });
+
+          // Assert
+          expect(result).toEqual({ kind: 'invalid', pattern, reason });
+        },
+      );
+    });
+  });
+});
+
+describe('compileHeading in the basic dialect', () => {
+  describe('Given a basic pattern', () => {
+    describe('When a line is read', () => {
+      it.each([
+        { patterns: String.raw`^x \(def\)`, text: 'x def', heading: 'def' },
+        { patterns: String.raw`a\{2\}`, text: 'x aab', heading: 'aa' },
+        { patterns: String.raw`zz\|b`, text: 'abc', heading: 'b' },
+        { patterns: String.raw`a\+`, text: 'x aaa', heading: 'aaa' },
+        { patterns: String.raw`ab\?`, text: 'abb', heading: 'ab' },
+        { patterns: 'a{2}', text: 'xa{2}', heading: 'a{2}' },
+        { patterns: '(a|b)+?', text: 'x(a|b)+?', heading: '(a|b)+?' },
+        { patterns: String.raw`a\}`, text: 'xa}', heading: 'a}' },
+        { patterns: String.raw`a\}*`, text: 'xa}}', heading: 'a}}' },
+        { patterns: '-a*', text: 'x-aaa', heading: '-aaa' },
+        { patterns: '*a', text: 'x*a', heading: '*a' },
+        { patterns: '**a', text: 'x**a', heading: '**a' },
+        { patterns: String.raw`\(*a\)`, text: 'x*a', heading: '*a' },
+        { patterns: String.raw`b\|*a`, text: 'x*a', heading: '*a' },
+        { patterns: '^*a', text: '*a', heading: '*a' },
+        { patterns: String.raw`\b*a`, text: 'x*a', heading: '*a' },
+        { patterns: String.raw`\+a`, text: 'x+a', heading: '+a' },
+        { patterns: String.raw`^\?a`, text: '?a', heading: '?a' },
+        { patterns: 'a^b', text: 'xa^b', heading: 'a^b' },
+        { patterns: '^^a', text: '^a', heading: '^a' },
+        { patterns: String.raw`\(^a\)`, text: 'ab', heading: 'a' },
+        { patterns: String.raw`x\|^a`, text: 'ab', heading: 'a' },
+        { patterns: 'a$b', text: 'xa$b', heading: 'a$b' },
+        { patterns: 'a$$', text: 'xa$', heading: 'a$' },
+        { patterns: String.raw`\(a$\)`, text: 'ba', heading: 'a' },
+        { patterns: String.raw`a$\|zz`, text: 'ba', heading: 'a' },
+        { patterns: '[(]', text: 'x(', heading: '(' },
+        { patterns: String.raw`[]a]\+`, text: 'x]a]', heading: ']a]' },
+        { patterns: String.raw`x[^]|]\?`, text: 'xy', heading: 'xy' },
+        { patterns: String.raw`[[:digit:](]\+`, text: 'x1(2', heading: '1(2' },
+        { patterns: String.raw`a\.`, text: 'xa.', heading: 'a.' },
+        { patterns: String.raw`\(a\)\1`, text: 'xaa', heading: 'a' },
+        { patterns: String.raw`a\{2\}\+`, text: 'x aaaa', heading: 'aaaa' },
+      ])('Then $patterns gives $heading for $text', ({ patterns, text, heading }) => {
+        // Arrange
+        const sut = headingBy;
+
+        // Act
+        const result = sut(patterns, line(text), 'basic');
+
+        // Assert
+        expect(result).toBe(heading);
+      });
+    });
+  });
+
+  describe('Given a basic value git refuses', () => {
+    describe('When it is compiled', () => {
+      it.each([
+        { patterns: 'a**', pattern: 'a**', reason: 'syntax' },
+        { patterns: String.raw`a\+*`, pattern: String.raw`a\+*`, reason: 'syntax' },
+        { patterns: String.raw`a*\{2\}`, pattern: String.raw`a*\{2\}`, reason: 'syntax' },
+        { patterns: String.raw`a\{2\}*`, pattern: String.raw`a\{2\}*`, reason: 'syntax' },
+        { patterns: String.raw`a\{2}`, pattern: String.raw`a\{2}`, reason: 'syntax' },
+        { patterns: String.raw`\{1\}`, pattern: String.raw`\{1\}`, reason: 'syntax' },
+        { patterns: String.raw`^\{1\}`, pattern: String.raw`^\{1\}`, reason: 'syntax' },
+        { patterns: String.raw`a\)`, pattern: String.raw`a\)`, reason: 'syntax' },
+        { patterns: String.raw`\(a`, pattern: String.raw`\(a`, reason: 'syntax' },
+        { patterns: 'a\\', pattern: 'a\\', reason: 'syntax' },
+        { patterns: '[a', pattern: '[a', reason: 'syntax' },
+        { patterns: '!a**\n^x', pattern: 'a**', reason: 'syntax' },
+        { patterns: String.raw`!\(a`, pattern: String.raw`!\(a`, reason: 'negated-last' },
+      ])(
+        'Then $patterns is refused as $reason, naming $pattern',
+        ({ patterns, pattern, reason }) => {
+          // Arrange
+          const sut = compileHeading;
+
+          // Act
+          const result = sut({ patterns, dialect: 'basic' });
 
           // Assert
           expect(result).toEqual({ kind: 'invalid', pattern, reason });

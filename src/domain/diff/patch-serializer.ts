@@ -11,7 +11,7 @@ import type {
   TypeChangeChange,
 } from './diff-change.js';
 import { invalidDiffInput } from './error.js';
-import { compileHeading, hunkHeadings, type LineRule } from './hunk-heading.js';
+import { compileHeading, type HeadingRule, hunkHeadings, type LineRule } from './hunk-heading.js';
 import { diffLines, type LineDiff, type LineHunk, splitLines } from './line-diff.js';
 import { assertPatchTextFits, joinedLineLength, MAX_PATCH_TEXT_CHARS } from './patch-length.js';
 import { MAX_SCORE, toSimilarityPercent } from './similarity.js';
@@ -48,11 +48,6 @@ export interface DrivenPatchFile extends PatchFile {
   readonly absentKind?: BinaryOverride;
   /** The patterns of the diff driver that names the hunk headings; git's default rule without. */
   readonly heading?: HeadingRule;
-}
-
-/** A diff driver's heading patterns, one per line. */
-interface HeadingRule {
-  readonly patterns: string;
 }
 
 interface SideVerdicts {
@@ -950,14 +945,15 @@ function buildEmitOptions(opts: PatchOptions | undefined): EmitOptions | undefin
 const NO_HEADING: LineRule = () => undefined;
 
 /** Compiles each distinct value once, when a text block first asks for it. */
-function headingRules(): (patterns: string) => LineRule {
+function headingRules(): (heading: HeadingRule) => LineRule {
   const compiled = new Map<string, LineRule>();
-  return (patterns) => {
-    const known = compiled.get(patterns);
+  return (heading) => {
+    const key = `${heading.dialect}:${heading.patterns}`;
+    const known = compiled.get(key);
     if (known !== undefined) return known;
-    const compilation = compileHeading(patterns);
+    const compilation = compileHeading(heading);
     const rule = compilation.kind === 'compiled' ? compilation.headingOf : NO_HEADING;
-    compiled.set(patterns, rule);
+    compiled.set(key, rule);
     return rule;
   };
 }
@@ -965,10 +961,10 @@ function headingRules(): (patterns: string) => LineRule {
 function styleOf(
   { heading }: DrivenPatchFile,
   style: RenderStyle,
-  ruleOf: (patterns: string) => LineRule,
+  ruleOf: (heading: HeadingRule) => LineRule,
 ): RenderStyle {
   if (heading === undefined) return style;
-  return { ...style, lineRule: () => ruleOf(heading.patterns) };
+  return { ...style, lineRule: () => ruleOf(heading) };
 }
 
 function renderBlocks(

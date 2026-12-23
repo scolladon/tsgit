@@ -63,6 +63,122 @@ export const matchFuncRec = (line: Uint8Array): string | undefined => {
 /** The heading a line gives, `undefined` where it is not a function line. */
 export type LineRule = (line: Uint8Array) => string | undefined;
 
+/** A diff driver's heading patterns, one per line, and the regex dialect they are written in. */
+export interface HeadingRule {
+  readonly patterns: string;
+  readonly dialect: 'basic' | 'extended';
+}
+
+/**
+ * A token of a basic pattern: a bracket expression, kept whole so that nothing
+ * inside it is read as an operator, an escape, or one character.
+ */
+const BASIC_TOKEN =
+  /\\\{(?:[\d,]*\\\})?|\[\^?\]?(?:\[:.*?:\]|\[\..*?\.\]|\[=.*?=\]|[^\]])*\]|\\.|./gsu;
+
+const GROUP_OPEN = '\\(';
+const GROUP_CLOSE = '\\)';
+const ALTERNATIVE = '\\|';
+const UNCLOSED_INTERVAL = '\\{';
+/** Characters an extended regex reads as operators and a basic one as themselves. */
+const LITERAL_WHEN_BARE: ReadonlySet<string> = new Set(['(', ')', '{', '}', '|', '+', '?']);
+const ESCAPED_ANCHORS: ReadonlySet<string> = new Set(['\\<', '\\>', '\\b', '\\B', '\\`', "\\'"]);
+
+/** What the next token follows: a place a match may open, an anchor, an atom or a repetition. */
+type Position = 'opening' | 'anchored' | 'atom' | 'repeated';
+
+interface Translated {
+  readonly extended: string;
+  readonly position: Position;
+}
+
+const isRepetition = (token: string): boolean =>
+  token === '*' || token === '\\+' || token === '\\?' || token.startsWith(UNCLOSED_INTERVAL);
+
+/**
+ * With nothing to repeat, an operator is its own character and an interval is
+ * refused. git also refuses `*` or an interval after a repetition.
+ */
+const translateRepetition = (token: string, position: Position): Translated | undefined => {
+  const interval = token.startsWith(UNCLOSED_INTERVAL);
+  if (position === 'opening' || position === 'anchored') {
+    return interval ? undefined : { extended: `\\${token.at(-1)}`, position: 'atom' };
+  }
+  if (position === 'repeated' && (interval || token === '*')) return undefined;
+  const extended = interval ? `{${token.slice(2, -2)}}` : token.slice(-1);
+  return { extended, position: 'repeated' };
+};
+
+/** `^` anchors only where a match may open, `$` only where one may end. */
+const translateAnchor = (
+  token: string,
+  position: Position,
+  endsBranch: boolean,
+): Translated | undefined => {
+  if (ESCAPED_ANCHORS.has(token)) return { extended: token, position: 'anchored' };
+  if (token === '^' && position === 'opening') return { extended: token, position: 'anchored' };
+  if (token === '$' && endsBranch) return { extended: token, position: 'atom' };
+  return undefined;
+};
+
+const translateAtom = (token: string): Translated => {
+  if (token === GROUP_OPEN) return { extended: '(', position: 'opening' };
+  if (token === ALTERNATIVE) return { extended: '|', position: 'opening' };
+  if (token === GROUP_CLOSE) return { extended: ')', position: 'atom' };
+  if (token === '\\}') return { extended: '}', position: 'atom' };
+  const escaped = LITERAL_WHEN_BARE.has(token) || token === '^' || token === '$';
+  return { extended: escaped ? `\\${token}` : token, position: 'atom' };
+};
+
+const translateToken = (
+  token: string,
+  position: Position,
+  endsBranch: boolean,
+): Translated | undefined => {
+  if (token === UNCLOSED_INTERVAL) return undefined;
+  if (isRepetition(token)) return translateRepetition(token, position);
+  return translateAnchor(token, position, endsBranch) ?? translateAtom(token);
+};
+
+/** Whether what follows `end` closes the branch a `$` before it would anchor. */
+const endsBranchAt = (pattern: string, end: number): boolean =>
+  end === pattern.length ||
+  pattern.startsWith(GROUP_CLOSE, end) ||
+  pattern.startsWith(ALTERNATIVE, end);
+
+const depthChange = (token: string): number => {
+  if (token === GROUP_OPEN) return 1;
+  return token === GROUP_CLOSE ? -1 : 0;
+};
+
+/**
+ * A basic pattern spelt as an extended one, `undefined` where git refuses it
+ * and the extended spelling would not.
+ */
+export const basicToExtended = (pattern: string): string | undefined => {
+  let extended = '';
+  let position: Position = 'opening';
+  let depth = 0;
+  for (const { 0: token, index } of pattern.matchAll(BASIC_TOKEN)) {
+    depth += depthChange(token);
+    const step = translateToken(token, position, endsBranchAt(pattern, index + token.length));
+    // A `)` that closes nothing is an ordinary character to an extended regex.
+    if (step === undefined || depth < 0) return undefined;
+    extended += step.extended;
+    position = step.position;
+  }
+  return extended;
+};
+
+/** The finder of one pattern, as the dialect reads it. */
+const finderOf = (
+  pattern: string,
+  dialect: HeadingRule['dialect'],
+): LinePattern['find'] | undefined => {
+  const extended = dialect === 'basic' ? basicToExtended(pattern) : pattern;
+  return extended === undefined ? undefined : compileSpanFinder(extended);
+};
+
 type HeadingCompilation =
   | { readonly kind: 'compiled'; readonly headingOf: LineRule }
   | {
@@ -100,10 +216,10 @@ const headingByPatterns =
   };
 
 /**
- * A diff driver's heading patterns, one per line of `value`, or the first of
- * them git refuses, named as git names it.
+ * A diff driver's heading patterns, or the first of them git refuses, named as
+ * git names it.
  */
-export const compileHeading = (value: string): HeadingCompilation => {
+export const compileHeading = ({ patterns: value, dialect }: HeadingRule): HeadingCompilation => {
   const sources = value.split('\n');
   const patterns: LinePattern[] = [];
   for (const [index, source] of sources.entries()) {
@@ -112,7 +228,7 @@ export const compileHeading = (value: string): HeadingCompilation => {
       return { kind: 'invalid', pattern: source, reason: 'negated-last' };
     }
     const pattern = negated ? source.slice(NEGATION.length) : source;
-    const find = compileSpanFinder(pattern);
+    const find = finderOf(pattern, dialect);
     if (find === undefined) return { kind: 'invalid', pattern, reason: 'syntax' };
     patterns.push({ negated, find });
   }
