@@ -15,7 +15,7 @@ import {
   workingTreeDirty,
 } from '../../domain/commands/error.js';
 import { type DiffChange, sortedRecordedPaths } from '../../domain/diff/index.js';
-import { renderPatchAbbreviated } from '../../domain/diff/patch-serializer.js';
+import { type RenderedPatch, renderPatchAbbreviated } from '../../domain/diff/patch-serializer.js';
 import { TsgitError } from '../../domain/error.js';
 import type { IndexEntry } from '../../domain/git-index/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
@@ -556,11 +556,46 @@ const patchAbbreviations = (
   return abbreviateAll(ctx, [zeroOid(ctx.hashConfig), ...ids]);
 };
 
+const NO_PATCH: RenderedPatch = { text: '' };
+
+/** What a stopped pick has written before git makes the patch, so a refusal over it leaves them. */
+interface PickLeftovers {
+  readonly cherryPickHead?: ObjectId;
+  readonly squashMsg?: string;
+}
+
+const writePickLeftovers = async (
+  ctx: Context,
+  { cherryPickHead, squashMsg }: PickLeftovers,
+): Promise<void> => {
+  if (cherryPickHead !== undefined) await writeCherryPickHead(ctx, cherryPickHead);
+  if (squashMsg !== undefined) await writeSquashMsg(ctx, squashMsg);
+};
+
+/** A stop as git writes it when nothing is wrong with its patch. */
+type WholeStop = RebaseStop & { readonly message: string };
+
+/** git dies over a heading pattern while it makes the patch: an `amend` is never written then, nor
+ *  the `message` of a fast-forwarded commit, which no pick wrote before. */
+const writeStopOrRefuse = async (
+  ctx: Context,
+  stop: WholeStop,
+  { refusal }: RenderedPatch,
+  leftovers: PickLeftovers,
+): Promise<void> => {
+  await writePickLeftovers(ctx, leftovers);
+  if (refusal === undefined) return writeRebaseStop(ctx, stop);
+  const { amend, message, ...reached } = stop;
+  const fastForwarded = amend === stop.stoppedSha;
+  await writeRebaseStop(ctx, fastForwarded ? reached : { ...reached, message });
+  throw refusal;
+};
+
 /** Render the failed pick's `parent..commit` diff for `.git/rebase-merge/patch`;
  *  git's log-tree shows no diff for a root commit, so its patch is empty. */
-const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<string> => {
+const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<RenderedPatch> => {
   const parentId = cData.parents[0];
-  if (parentId === undefined) return '';
+  if (parentId === undefined) return NO_PATCH;
   const parentTree = await treeOf(ctx, parentId);
   const diff = await diffTopLevelEscaped(ctx, parentTree, cData.tree);
   // git lists the top level only; a sub-tree would also be hydrated as a blob.
@@ -570,7 +605,7 @@ const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<strin
   const abbreviate = (id: string): string => known.get(id as ObjectId) ?? id;
   const quotePath = (await readConfig(ctx)).core?.quotePath ?? true;
   const highBytes = quotePath ? 'escape' : 'keep';
-  return renderPatchAbbreviated(files, { abbreviate, highBytes }).text;
+  return renderPatchAbbreviated(files, { abbreviate, highBytes });
 };
 
 /** What finishing a rebase moves: the branch (none when detached) from its original tip. */
@@ -658,11 +693,18 @@ const persistStop = async (
   ctx: Context,
   rc: ReplayContext,
   index: number,
-  stopped: { readonly source: ObjectId; readonly cData: CommitData; readonly message: string },
+  stopped: {
+    readonly source: ObjectId;
+    readonly cData: CommitData;
+    readonly message: string;
+    readonly cherryPickHead?: ObjectId;
+  },
   rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]>,
 ): Promise<void> => {
   const { source, cData, message } = stopped;
-  const stop: RebaseStop = {
+  // git's patch of a merge commit shows no diff.
+  const patch = cData.parents.length > 1 ? NO_PATCH : await renderCommitPatch(ctx, cData);
+  const stop: WholeStop = {
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
@@ -675,12 +717,11 @@ const persistStop = async (
     stoppedAuthor: cData.author,
     message,
     rewritten,
-    // git's patch of a merge commit shows no diff.
-    patch: cData.parents.length > 1 ? '' : await renderCommitPatch(ctx, cData),
+    patch: patch.text,
     ...policyOf(rc),
     ...(cData.parents.length > 1 ? {} : { mergeMsg: message }),
   };
-  await writeRebaseStop(ctx, stop);
+  await writeStopOrRefuse(ctx, stop, patch, stopped);
 };
 
 /**
@@ -1017,9 +1058,9 @@ const stopOnPick = async (
 ): Promise<PlannedPick> => {
   const line = rc.todo[index] as PlannedPick;
   const cData = await readCommitData(ctx, line.oid);
-  const stopped = { source: line.oid, cData, message: cData.message };
+  const { message } = cData;
+  const stopped = { source: line.oid, cData, message, cherryPickHead: line.oid };
   await persistStop(ctx, rc, index, stopped, flat.rewritten);
-  await writeCherryPickHead(ctx, line.oid);
   return line;
 };
 
@@ -2190,6 +2231,8 @@ interface StopFields {
   readonly messageSquash?: string;
   readonly messageFixup?: string;
   readonly mergeMsg?: string;
+  readonly cherryPickHead?: ObjectId;
+  readonly squashMsg?: string;
 }
 
 /** Persist a byte-faithful interactive stop. `done` is `doneBefore` + the
@@ -2200,7 +2243,8 @@ const persistInteractiveStop = async (
   stopIndex: number,
   fields: StopFields,
 ): Promise<void> => {
-  await writeRebaseStop(ctx, {
+  const patch = await renderCommitPatch(ctx, fields.cData);
+  const stop: WholeStop = {
     headName: ic.branch ?? 'detached HEAD',
     onto: ic.onto,
     origHead: ic.origHead,
@@ -2213,10 +2257,11 @@ const persistInteractiveStop = async (
     stoppedAuthor: fields.author,
     message: fields.message,
     rewritten: fields.rewritten,
-    patch: await renderCommitPatch(ctx, fields.cData),
+    patch: patch.text,
     ...policyOf(ic),
     ...optionalStopFields(fields),
-  });
+  };
+  await writeStopOrRefuse(ctx, stop, patch, fields);
 };
 
 /** The stop fields only some stops carry, each present only when set. */
@@ -2522,10 +2567,13 @@ const persistMeldStop = async (
   replay: InteractiveReplay,
 ): Promise<void> => {
   const files = meldGroupFiles(line, replay);
-  await persistInteractiveStop(ctx, line.ic, line.index, meldStopFields(line, replay, files));
-  if (meldContinues(line.ic.todo, line.index)) return;
-  if (!files.currentFixups.some((member) => member.action === 'squash')) return;
-  await writeSquashMsg(ctx, files.messageSquash);
+  const squashed =
+    !meldContinues(line.ic.todo, line.index) &&
+    files.currentFixups.some((member) => member.action === 'squash');
+  await persistInteractiveStop(ctx, line.ic, line.index, {
+    ...meldStopFields(line, replay, files),
+    ...(squashed ? { squashMsg: files.messageSquash } : {}),
+  });
 };
 
 /** git commits a group holding a `squash` through its message editor, by a `git commit` that drops
@@ -2751,7 +2799,6 @@ const stopOnPickRefusal = async (
   error: TsgitError,
 ): Promise<never> => {
   await persistPickStop(ctx, line, replay);
-  await writeCherryPickHead(ctx, line.inst.oid);
   throw error;
 };
 
@@ -2764,6 +2811,7 @@ const persistPickStop = (
     ...stoppedLineFields(line, line.cData.message),
     rewritten: replay.rewritten,
     mergeMsg: line.cData.message,
+    cherryPickHead: line.inst.oid,
   });
 
 /** The clean replay left HEAD's tree: persist the stop first, as git's commit child
@@ -2774,13 +2822,8 @@ const stopOnEmptyPick = async (
   replay: InteractiveReplay,
 ): Promise<RebaseResult> => {
   await persistPickStop(ctx, line, replay);
-  await concludeEmptyStop(ctx, line.inst.oid);
-  return { kind: 'empty', commit: line.inst.oid, remaining: remainingAfter(line) };
-};
-
-const concludeEmptyStop = async (ctx: Context, source: ObjectId): Promise<void> => {
-  await writeCherryPickHead(ctx, source);
   await assertDiffConfigValid(ctx, 'status');
+  return { kind: 'empty', commit: line.inst.oid, remaining: remainingAfter(line) };
 };
 
 const stopForEdit = async (

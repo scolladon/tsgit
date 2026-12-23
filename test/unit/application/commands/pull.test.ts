@@ -2966,6 +2966,33 @@ describe('pull rebasing onto the fetched head', () => {
   });
 });
 
+describe('pull rebasing over an invalid heading pattern', () => {
+  describe('Given a conflicting rebase whose patch pattern does not compile', () => {
+    describe('When pull rebases', () => {
+      it('Then the refusal reaches the caller with its data', async () => {
+        // Arrange
+        const { ctx } = await divergedPull({ path: 'c.txt', content: 'theirs\n' });
+        await ctx.fs.appendUtf8(
+          `${ctx.layout.gitDir}/config`,
+          '[diff "default"]\n\txfuncname = (\n',
+        );
+        invalidateConfigCache(ctx);
+        const sut = pull;
+
+        // Act
+        const result = await pullError(() => sut(ctx, { rebase: true }));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_HUNK_HEADING_PATTERN',
+          pattern: '(',
+          reason: 'syntax',
+        });
+      });
+    });
+  });
+});
+
 describe('pull rebasing, edge states', () => {
   const seed = async () => {
     const ctx = createMemoryContext();

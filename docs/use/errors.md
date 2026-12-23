@@ -151,6 +151,7 @@ Codes are grouped by domain. Within each group, alphabetical.
 | Code | Payload | Raised when |
 |---|---|---|
 | `INVALID_DIFF_INPUT` | `reason` | `diff` / `diffTrees` arguments invalid. |
+| `INVALID_HUNK_HEADING_PATTERN` | `pattern, reason` | `rebase` reaches a stop whose patch needs a diff driver's `xfuncname` / `funcname` pattern that does not compile (`syntax`) or ends on a `!` line (`negated-last`). The stop is already written; `rebase.continue` / `skip` / `abort` work from it. |
 | `INVALID_MERGE_INPUT` | `reason` | `merge` arguments invalid. |
 | `INVALID_MERGE_TREE` | `reason` | Three-way merge encountered structurally invalid trees. |
 | `INVALID_TREE_FOR_DIFF` | `id` | Caller passed a non-tree id to a tree-diff path. |

@@ -145,6 +145,39 @@ const seedDivergent = async (): Promise<{
   return { ctx, mainTip, t1Author: FEAT_AUTHOR };
 };
 
+/** Base `f.txt`, edited by topic and by main; `diff.default.xfuncname` does not compile. */
+const seedInvalidHeading = async (): Promise<{
+  ctx: Context;
+  base: ObjectId;
+  topic: ObjectId;
+}> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  await setUser(ctx);
+  const base = await writeAddCommit(ctx, 'f.txt', 'l1\nBASE\n', 'base');
+  await branchCreate(ctx, { name: 'topic' });
+  await checkout(ctx, { rev: 'topic' });
+  const topic = await writeAddCommit(ctx, 'f.txt', 'l1\nTOPIC\n', 't1');
+  await checkout(ctx, { rev: 'main' });
+  await writeAddCommit(ctx, 'f.txt', 'l1\nMAIN\n', 'm1');
+  await checkout(ctx, { rev: 'topic' });
+  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '[diff "default"]\n\txfuncname = (\n');
+  invalidateConfigCache(ctx);
+  return { ctx, base, topic };
+};
+
+const errorDataOf = async (run: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    await run();
+    return undefined;
+  } catch (err) {
+    return (err as TsgitError).data;
+  }
+};
+
+const stopFiles = (ctx: Context, names: ReadonlyArray<string>): Promise<ReadonlyArray<boolean>> =>
+  Promise.all(names.map((name) => ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/${name}`)));
+
 describe('rebaseRun', () => {
   describe('Given a topic branch diverged from an advanced main', () => {
     describe('When rebased onto main', () => {
@@ -434,6 +467,70 @@ describe('rebaseRun', () => {
         const patch = await readMerge(ctx, 'patch');
         expect(patch).toContain('diff --git a/f.txt b/f.txt');
         expect(patch).not.toContain('sub/g.txt');
+      });
+    });
+  });
+
+  describe('Given an invalid heading pattern and a pick that conflicts', () => {
+    describe('When rebased', () => {
+      it('Then it refuses the pattern after writing the patch', async () => {
+        // Arrange
+        const { ctx } = await seedInvalidHeading();
+        const sut = rebaseRun;
+
+        // Act
+        const result = await errorDataOf(() => sut(ctx, { upstream: 'main' }));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_HUNK_HEADING_PATTERN',
+          pattern: '(',
+          reason: 'syntax',
+        });
+        expect(await stopFiles(ctx, ['patch', 'message'])).toEqual([true, true]);
+      });
+    });
+  });
+
+  describe('Given an invalid heading pattern and an edit of a replayed commit', () => {
+    describe('When rebased', () => {
+      it('Then it leaves the message and no amend', async () => {
+        // Arrange
+        const { ctx, base, topic } = await seedInvalidHeading();
+        await checkout(ctx, { rev: 'main' });
+        await branchCreate(ctx, { name: 'beside', startPoint: base });
+        await checkout(ctx, { rev: 'beside' });
+        await writeAddCommit(ctx, 'beside.txt', 'beside\n', 'beside');
+        await checkout(ctx, { rev: 'topic' });
+        const sut = rebaseRun;
+
+        // Act
+        const result = await errorDataOf(() =>
+          sut(ctx, { upstream: 'beside', interactive: [{ action: 'edit', oid: topic }] }),
+        );
+
+        // Assert
+        expect(result).toMatchObject({ code: 'INVALID_HUNK_HEADING_PATTERN' });
+        expect(await stopFiles(ctx, ['patch', 'message', 'amend'])).toEqual([true, true, false]);
+      });
+    });
+  });
+
+  describe('Given an invalid heading pattern and an edit of a fast-forwarded commit', () => {
+    describe('When rebased', () => {
+      it('Then it leaves neither a message nor an amend', async () => {
+        // Arrange
+        const { ctx, base, topic } = await seedInvalidHeading();
+        const sut = rebaseRun;
+
+        // Act
+        const result = await errorDataOf(() =>
+          sut(ctx, { upstream: base, interactive: [{ action: 'edit', oid: topic }] }),
+        );
+
+        // Assert
+        expect(result).toMatchObject({ code: 'INVALID_HUNK_HEADING_PATTERN' });
+        expect(await stopFiles(ctx, ['patch', 'message', 'amend'])).toEqual([true, false, false]);
       });
     });
   });

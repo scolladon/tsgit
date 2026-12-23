@@ -86,7 +86,7 @@ interface PatchStyle extends Pick<RenderStyle, 'abbreviate'> {
   readonly highBytes: 'keep' | 'escape';
 }
 
-interface RenderedPatch {
+export interface RenderedPatch {
   readonly text: string;
   /** Why the text ends early: the pattern git stops at, where it stops. */
   readonly refusal?: TsgitError;

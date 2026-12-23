@@ -85,7 +85,8 @@ export interface RebaseStop {
   readonly remaining: ReadonlyArray<RebaseTodoLine>;
   readonly stoppedSha: ObjectId;
   readonly stoppedAuthor: AuthorIdentity;
-  readonly message: string;
+  /** Absent where git dies before writing it: a previous stop's file goes. */
+  readonly message?: string;
   /** `old new` oid pairs for the picks that committed cleanly before the stop. */
   readonly rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]>;
   readonly patch: string;
@@ -250,7 +251,7 @@ export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<v
     await write('git-rebase-todo.backup', rebaseTodoBackup(stop.backup.todo, stop.backup.header));
   }
   await write('done', withConsumedTodo(serializeRebaseTodo(stop.done), remaining, previous));
-  await write('message', stop.message);
+  await writeOrRemove(ctx, 'message', stop.message);
   await write('author-script', serializeAuthorScript(stop.stoppedAuthor));
   await write('end', `${fullTodo.length}\n`);
   await write('msgnum', `${stop.done.length}\n`);
