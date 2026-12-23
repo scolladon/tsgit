@@ -1438,6 +1438,13 @@ describe('compileSpanFinder', () => {
         },
         { label: 'an empty match', pattern: 'x*', subject: 'ab', start: 0, end: 0 },
         {
+          label: 'a group whose last copy is empty but which held nothing before',
+          pattern: '^(b?)*c',
+          subject: 'c',
+          start: 0,
+          end: 0,
+        },
+        {
           label: 'a span counted in code units',
           pattern: '(b)',
           subject: '\u{1f600}b',
@@ -1619,20 +1626,33 @@ describe('compileSpanFinder', () => {
     });
   });
 
-  describe('Given more ways to a match than the step budget can try', () => {
+  describe('Given a long subject a pattern can split in many ways', () => {
+    const end = 3000;
+    const run = (text: string): string => text.repeat(end);
+
     describe('When the span is looked for', () => {
-      it('Then it is that of the longest match seen', () => {
+      it.each([
+        { pattern: '^(a|aa)+', subject: `${run('a')}b`, start: end - 1, end },
+        { pattern: '^(a|aa)+c', subject: `${run('a')}c`, start: end - 1, end },
+        { pattern: '^a*a*a*b', subject: `${run('a')}b`, start: 0, end: end + 1 },
+        { pattern: '^x *y? *z? *', subject: `x${run(' ')}-`, start: 0, end: end + 1 },
+        { pattern: '(a*b?a*)c', subject: `${run('a')}ba${run('a')}c`, start: 0, end: 2 * end + 2 },
+        { pattern: 'a*a*(c)', subject: `${run('a')}bc`, start: end + 1, end: end + 2 },
+        { pattern: '^é*é*(b)', subject: `${run('é')}b`, start: end, end: end + 1 },
+      ])('Then $pattern is settled inside the step budget', ({ pattern, subject, start, end }) => {
         // Arrange
         const sut = spanOf;
 
         // Act
-        const result = sut('^(a|aa)+', `${'a'.repeat(LONG_RUN)}b`);
+        const result = sut(pattern, subject);
 
         // Assert
-        expect(result).toEqual({ start: LONG_RUN - 1, end: LONG_RUN });
+        expect(result).toEqual({ start, end });
       });
     });
+  });
 
+  describe('Given more ways to a match than the step budget can try', () => {
     describe('When the budget is spent before any match', () => {
       it('Then there is none', () => {
         // Arrange

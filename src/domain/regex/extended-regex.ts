@@ -18,7 +18,9 @@
  * them answers no match. A back-reference reads the text its group
  * last captured on the path, which a later repetition copy that skips the
  * group leaves in place; one to a group no copy has captured matches nothing,
- * as glibc's `regexec` has it. The automaton
+ * as glibc's `regexec` has it. Finding where a match lies backtracks too: without
+ * back-references it tries no instruction twice at a position, so its time
+ * stays linear in the subject. The automaton
  * first refuses, in linear time, a subject such a pattern cannot match even
  * with each back-reference read as any text.
  * A subject lacking text every match must contain is refused before the
@@ -1229,6 +1231,10 @@ const advance = (
 const UNSET = -1;
 /** From the end of an unbounded repetition's copy to the instruction after the repetition. */
 const PAST_JUMP_BACK = 2;
+/** Steps a search for a span takes before it records what it tried: most subjects end sooner. */
+const UNRECORDED_STEPS = 1 << 12;
+/** Most instruction and position pairs recorded — 32 MiB of bits. */
+const MAX_TRIED = 1 << 28;
 /** The skip of a copy that fails where it reads nothing. */
 const FAILS = 0;
 
@@ -1254,19 +1260,37 @@ interface Budget {
   readonly limit: number;
   nextCheck: number;
   readonly check: MatchCheck;
+  /** Set once a search worth recording has passed its first check. */
+  tried?: Tried | undefined;
+}
+
+/**
+ * The instructions tried at each position of one subject, a bit each. Trying
+ * one again reaches no match the first try did not: only a back-reference and
+ * a copy still empty read more than the instruction and the position.
+ */
+interface Tried {
+  readonly bits: Int32Array;
+  readonly size: number;
 }
 
 interface Backtracker extends Layout {
   readonly path: Path;
+  /** Set where the program has back-references, whose text a pair does not tell. */
+  readonly rereads: boolean;
 }
 
 /** How a run from one position ends. */
 type Outcome = 'matched' | 'failed' | 'exhausted';
 
-const machineOf = (fragment: Fragment, starts: Starts, slots: number): Backtracker => ({
-  ...layOutMachine(fragment, starts),
-  path: { pc: START, at: 0, memory: new Int32Array(slots), trail: [], choices: [] },
-});
+const machineOf = (fragment: Fragment, starts: Starts, slots: number): Backtracker => {
+  const layout = layOutMachine(fragment, starts);
+  return {
+    ...layout,
+    path: { pc: START, at: 0, memory: new Int32Array(slots), trail: [], choices: [] },
+    rereads: layout.program.ops.includes(BACKREF),
+  };
+};
 
 /** Ends the run at a match it accepts; `false` goes on through the ways back. */
 type Accept = (path: Path, from: number) => boolean;
@@ -1316,7 +1340,8 @@ const backtrack = (
   settled: () => boolean,
 ): boolean => {
   const limit = MAX_BACKTRACK_STEPS + STEPS_PER_CODE_UNIT * subject.length;
-  const budget: Budget = { steps: 0, limit, nextCheck: CHECK_INTERVAL, check };
+  const nextCheck = machine.rereads ? CHECK_INTERVAL : UNRECORDED_STEPS;
+  const budget: Budget = { steps: 0, limit, nextCheck, check };
   const { path } = machine;
   path.memory.fill(UNSET);
   path.trail.length = 0;
@@ -1354,8 +1379,8 @@ const attempt = (
   for (;;) {
     const matched = program.ops[path.pc] === MATCH;
     if (matched && accept(path, from)) return 'matched';
-    if (!matched && !spend(budget, path)) return 'exhausted';
-    const stuck = matched || !execute(machine, subject, budget);
+    if (!matched && !spend(machine, subject, budget)) return 'exhausted';
+    const stuck = matched || isRetry(budget.tried, path) || !execute(machine, subject, budget);
     if (stuck && !backUp(path, subject)) return 'failed';
   }
 };
@@ -1364,13 +1389,37 @@ const attempt = (
  * Takes a step, consulting the check every interval; `false` once the steps
  * or the path's records are past their bounds.
  */
-const spend = (budget: Budget, path: Path): boolean => {
+const spend = (machine: Backtracker, subject: string, budget: Budget): boolean => {
   budget.steps += 1;
   if (budget.steps < budget.nextCheck) return true;
+  const { path } = machine;
   budget.nextCheck += CHECK_INTERVAL;
   budget.check();
+  budget.tried ??= recordFor(machine, subject);
   return budget.steps < budget.limit && path.trail.length + path.choices.length < MAX_PATH_ENTRIES;
 };
+
+const recordFor = ({ program, rereads }: Backtracker, subject: string): Tried | undefined => {
+  const size = program.ops.length;
+  const pairs = size * (subject.length + 1);
+  if (rereads || pairs > MAX_TRIED) return undefined;
+  return { bits: new Int32Array((pairs >>> 5) + 1), size };
+};
+
+/** Records the pair; `false` where it was recorded before. */
+const recordTry = ({ bits, size }: Tried, pc: number, at: number): boolean => {
+  const pair = at * size + pc;
+  const word = bits[pair >>> 5] as number;
+  const recorded = word | (1 << (pair & 31));
+  bits[pair >>> 5] = recorded;
+  return recorded !== word;
+};
+
+/** Whether the path is where an earlier one was. A copy still empty is told apart by its register, so it never is. */
+const isRetry = (tried: Tried | undefined, path: Path): boolean =>
+  tried !== undefined && !inEmptyCopy(path) && !recordTry(tried, path.pc, path.at);
+
+const inEmptyCopy = ({ memory, at }: Path): boolean => memory.indexOf(at, CAPTURE_SLOTS) !== -1;
 
 /**
  * Returns to the last way back, undoing the writes since; `false` where none
@@ -1433,7 +1482,10 @@ const branch: Executor = ({ path, program }) => {
   return true;
 };
 
-/** Each code point read is a step. */
+/**
+ * Each code point read is a step. The run stops where the same span was tried:
+ * every later end was reached from there.
+ */
 const span: Executor = ({ path, program }, subject, budget) => {
   const charClass = program.classes[program.operand[path.pc] as number] as CharClass;
   const start = path.at;
@@ -1441,6 +1493,7 @@ const span: Executor = ({ path, program }, subject, budget) => {
   for (let code = subject.codePointAt(at); code !== undefined; code = subject.codePointAt(at)) {
     if (!accepts(charClass, code, subject, at)) break;
     at += code < SURROGATE_PAIR ? 1 : 2;
+    if (budget.tried !== undefined && !recordTry(budget.tried, path.pc, at)) break;
   }
   budget.steps += at - start;
   path.pc += 1;

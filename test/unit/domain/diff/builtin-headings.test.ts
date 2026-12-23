@@ -56,6 +56,7 @@ const DRIVERS: ReadonlyArray<readonly [driver: string, rows: ReadonlyArray<Drive
       names('blanks around the parentheses', '\t_a1 ( ) {', '_a1 ( ) {'),
       names('function and parentheses', 'function foo () {'),
       names('function and a blank', '  function foo {', 'function foo {'),
+      names('blanks between the parentheses of a function', 'function foo( ) {'),
       skips('a word alone', 'foo {'),
       skips('function glued to its brace', 'function foo{'),
       skips('a word led by a digit', '1foo() {'),
@@ -175,6 +176,7 @@ const DRIVERS: ReadonlyArray<readonly [driver: string, rows: ReadonlyArray<Drive
     'dts',
     [
       names('the root node', '/ {'),
+      names('the root node glued to its brace', '/{'),
       names('a reference', '&uart0 {'),
       names('an indented node', '\tcpu@0 {', 'cpu@0 {'),
       skips('a property', 'status = "okay";'),
@@ -293,6 +295,7 @@ const DRIVERS: ReadonlyArray<readonly [driver: string, rows: ReadonlyArray<Drive
       names('a hyphenated modifier', 'non-sealed interface I'),
       names('an enum', 'enum E {'),
       names('a record', 'record R(int a)'),
+      names('a generic record', 'record R<T> {'),
       names('a skip word later in the line', 'try x('),
       skips('the word catch', '  catch x('),
       skips('the word do', '  do x('),
@@ -565,6 +568,7 @@ const DRIVERS: ReadonlyArray<readonly [driver: string, rows: ReadonlyArray<Drive
         '  @objc(name) @a() final class A',
         '@objc(name) @a() final class A',
       ),
+      names('an attribute without parentheses', '@objc func f()'),
       names('the keyword func', 'func x'),
       names('the keyword init', 'init x'),
       names('the keyword deinit', 'deinit x'),
@@ -631,6 +635,30 @@ describe('Given a name no built-in driver has', () => {
 
       // Assert
       expect(result).toBeUndefined();
+    });
+  });
+});
+
+const LONG = 2000;
+const HEADING_LIMIT = 80;
+
+describe('built-in patterns over a long line', () => {
+  describe.each([
+    { driver: 'csharp', line: `a a<a> ${'a'.repeat(LONG)},a>` },
+    { driver: 'perl', line: `sub a:a${'\t'.repeat(LONG)}{b:a` },
+    { driver: 'bibtex', line: `@a${' '.repeat(LONG)}@` },
+  ])('Given a line $driver can split in many ways', ({ driver, line }) => {
+    describe('When its heading is looked for', () => {
+      it('Then it is found', () => {
+        // Arrange
+        const sut = ruleOf;
+
+        // Act
+        const result = sut(driver)(utf8.encode(line));
+
+        // Assert
+        expect(result).toEqual(line.slice(0, HEADING_LIMIT).trimEnd());
+      });
     });
   });
 });
