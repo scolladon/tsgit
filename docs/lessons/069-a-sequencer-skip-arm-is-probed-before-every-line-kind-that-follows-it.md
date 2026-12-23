@@ -11,7 +11,7 @@ evidence:
 source: { run: interactive-rebase-empty-pick-stop, phase: review, date: 2026-11-30 }
 status: active
 supersedes: []
-last-verified: 2026-11-30
+last-verified: 2026-12-23
 ---
 # 069 — A sequencer skip arm is probed before every line kind that follows it
 
@@ -41,7 +41,7 @@ Pin each combination that reads state the arm writes or skips as its own interop
 
 ## Evidence
 
-`src/application/commands/rebase.ts` — `dropMeldMember` and `noteMeldMessage`: a dropped member
+`src/application/commands/rebase.ts` — `dropMeldMember` and `withMeldMember`: a dropped member
 still joins the group's message and stays out of `pending`; `stopForDroppedEdit`.
 `test/integration/rebase-empty-pick-stop-interop.test.ts` — rows "Given a git --empty=drop rebase -i
 stopped before an emptied $label line" for edit, squash, fixup, last squash, last fixup, squash then

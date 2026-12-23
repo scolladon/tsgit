@@ -10,7 +10,7 @@ evidence:
 source: { run: status-gitlink-parity, phase: review, date: 2026-10-24 }
 status: active
 supersedes: []
-last-verified: 2026-10-24
+last-verified: 2026-12-23
 ---
 # 012 — A row counting passes over racily clean entries needs a still clock
 

@@ -10,10 +10,12 @@ evidence:
   - src/application/commands/stash.ts
   - test/integration/rebase-interop.test.ts
   - docs/RULINGS.md:1336
+  - src/application/commands/internal/replay-sequence.ts
+  - test/integration/cherry-pick-interop.test.ts
 source: { run: sequencer-pick-commit-hooks, phase: review, date: 2026-12-04 }
 status: active
 supersedes: []
-last-verified: 2026-12-04
+last-verified: 2026-12-23
 ---
 # 074 — A new refusal is placed where git dies and pinned on the state git leaves
 
@@ -53,3 +55,6 @@ the index lock before any stash commit is written.
 autostash kept", "refuses --skip of %s stop after the reset", "lets an unstaged change refuse --continue first".
 `test/integration/rebase-interop.test.ts` — "a broken %s refuses an autostash run over a dirty tree before stashing".
 `R-1330` — rewritten from "up front" to git's die points.
+`src/application/commands/internal/replay-sequence.ts` — `movesAbortSafety`: a refused pick moves `sequencer/abort-safety`
+only when git returns from the failure (dirty tree, held lock, missing root tree), not when it dies. It took three
+passes, because each probe covered one failure. `test/integration/cherry-pick-interop.test.ts` holds one row per cause.

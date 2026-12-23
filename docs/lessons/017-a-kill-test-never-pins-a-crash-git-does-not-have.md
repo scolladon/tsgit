@@ -14,7 +14,7 @@ evidence:
 source: { run: forced-checkout-displace-occupant, phase: validation, date: 2026-10-25 }
 status: active
 supersedes: []
-last-verified: 2026-11-30
+last-verified: 2026-12-23
 ---
 # 017 — A kill test never pins a crash git does not have
 
