@@ -303,6 +303,10 @@ A few points worth noting:
 attribute, `diff=default`, or a `diff=<name>` that names neither a built-in driver
 nor a configured one. A `[diff "<name>"]` section with no keys is no driver.
 
+It also decides for a side that is missing (an added or deleted path) or is not a regular
+file (a symlink or a submodule), whatever the path's own attribute says. One binary side is
+enough: with `diff.default.binary = true`, an added file marked `diff` is binary.
+
 A named driver's own `[diff "<name>"].binary` key is a tristate — `true` / `false` /
 `auto` (case-insensitive) or unset — that overrides the `diff=<name>` row of the table
 above, on **both** surfaces, whether or not a `textconv` is configured for that driver:

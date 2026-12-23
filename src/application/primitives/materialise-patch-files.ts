@@ -4,6 +4,7 @@ import type { DiffChange, PatchFile } from '../../domain/diff/index.js';
 import { isGitlink } from '../../domain/diff/index.js';
 import { isBinary } from '../../domain/diff/line-diff.js';
 import { MAX_SCORE } from '../../domain/diff/similarity.js';
+import { isRegularFileMode } from '../../domain/objects/file-mode.js';
 import type { FileMode, FilePath, ObjectId } from '../../domain/objects/index.js';
 import type { CommandRunner } from '../../ports/command-runner.js';
 import type { Context } from '../../ports/context.js';
@@ -148,6 +149,19 @@ async function maybeTextconv(
   if (isGitlink(mode)) return raw;
   return applyTextconv(ctx, runner, command, raw, sidePath(change, side));
 }
+
+const BOTH_BINARY: BinaryOverridePair = { patch: 'binary', numstat: 'binary' };
+
+const hasTwoRegularSides = (change: DiffChange): boolean =>
+  'oldMode' in change &&
+  'newMode' in change &&
+  isRegularFileMode(change.oldMode) &&
+  isRegularFileMode(change.newMode);
+
+/** git asks the `default` driver about a side that is missing or no regular file. One binary side
+ *  makes the pair binary, whatever the path's own attribute says of the other. */
+const defaultDriverSaysBinary = async (ctx: Context, change: DiffChange): Promise<boolean> =>
+  !hasTwoRegularSides(change) && (await resolveDriverBinary(ctx, 'unspecified')) === true;
 
 /** Spread `BinaryOverridePair` fields into a `PatchFile` conditionally. */
 function withOverride(base: PatchFile, pair: BinaryOverridePair): PatchFile {
@@ -385,7 +399,17 @@ export async function materialiseOne(
   // `config` is the sole gate: callers that want textconv/override must supply it.
   // materialiseOne never auto-infers from ctx.command so the caller
   // controls the opt-in (materialisePatchFiles gates it via options.applyTextconv).
+  if (config !== undefined && (await defaultDriverSaysBinary(ctx, change))) {
+    return withOverride(await hydrate(ctx, change, undefined), BOTH_BINARY);
+  }
+  return hydrate(ctx, change, config);
+}
 
+async function hydrate(
+  ctx: Context,
+  change: DiffChange,
+  config: OverrideConfig | undefined,
+): Promise<PatchFile> {
   if (change.type === 'add') return materialiseAdd(ctx, change, config);
   if (change.type === 'delete') return materialiseDelete(ctx, change, config);
   if (change.type === 'rename' || change.type === 'copy') {

@@ -695,6 +695,7 @@ describe.skipIf(!GIT_AVAILABLE)('diff.default.binary interop', () => {
   let repo = '';
   let edit: CommitPair;
   let crlfRename: CommitPair;
+  let sideMissing: ReadonlyArray<readonly [string, CommitPair]> = [];
 
   const commitAll = (message: string): string => {
     git(repo, 'add', '-A');
@@ -705,6 +706,39 @@ describe.skipIf(!GIT_AVAILABLE)('diff.default.binary interop', () => {
   const writeEdited = async (content: string, nulTail: string): Promise<void> => {
     for (const name of EDITED) await writeFile(path.join(repo, name), content);
     await writeFile(path.join(repo, 'nul'), `x\0${nulTail}\n`);
+  };
+
+  /** Stages `id` at each name: no symlink or submodule has to exist in the work tree. */
+  const stage = (mode: string, id: string, ...names: ReadonlyArray<string>): void => {
+    for (const name of names)
+      git(repo, 'update-index', '--add', '--cacheinfo', `${mode},${id},${name}`);
+  };
+
+  const commitStaged = (message: string): string => {
+    runGit(['-C', repo, 'commit', '-q', '-m', message], { env: dateEnv(1_700_050_000) });
+    return git(repo, 'rev-parse', 'HEAD').trim();
+  };
+
+  /** Adds, turns, retargets then deletes entries whose attributes alone would call them text. */
+  const buildSideMissing = (): ReadonlyArray<readonly [string, CommitPair]> => {
+    const start = git(repo, 'rev-parse', 'HEAD').trim();
+    const [one, two] = ['HEAD:bare', 'HEAD~2:bare'].map((rev) =>
+      git(repo, 'rev-parse', rev).trim(),
+    );
+    stage('100644', one!, 'new.bare', 'new.py', 'new.none', 'turned.bare');
+    stage('120000', one!, 'link.bare');
+    stage('160000', start, 'sub.bare');
+    const added = commitStaged('add');
+    stage('120000', two!, 'turned.bare', 'link.bare');
+    stage('160000', added, 'sub.bare');
+    const turned = commitStaged('turn and retarget');
+    git(repo, 'rm', '-q', '--cached', 'new.bare', 'new.py', 'new.none', 'link.bare', 'sub.bare');
+    const deleted = commitStaged('delete');
+    return [
+      ['added', { from: start, to: added }],
+      ['turned or retargeted', { from: added, to: turned }],
+      ['deleted', { from: turned, to: deleted }],
+    ];
   };
 
   const configureDefault = (setting: string): void => {
@@ -719,7 +753,7 @@ describe.skipIf(!GIT_AVAILABLE)('diff.default.binary interop', () => {
     await appendFile(path.join(repo, '.git', 'config'), '[diff "emp"]\n');
     await writeFile(
       path.join(repo, '.gitattributes'),
-      'plain diff=default\nnosuch diff=nosuch\nbare diff\npy diff=python\nemp diff=emp\n',
+      'plain diff=default\nnosuch diff=nosuch\nbare diff\npy diff=python\nemp diff=emp\n*.bare diff\n*.py diff=python\n',
     );
     await writeEdited('a b\n', 'y');
     await writeFile(path.join(repo, 'before'), `${LINES.join('\n')}\n`);
@@ -730,6 +764,7 @@ describe.skipIf(!GIT_AVAILABLE)('diff.default.binary interop', () => {
     git(repo, 'rm', '-q', 'before');
     await writeFile(path.join(repo, 'after'), `${LINES.join('\r\n')}\r\n`);
     crlfRename = { from: edited, to: commitAll('rename to CRLF') };
+    sideMissing = buildSideMissing();
   }, SETUP_TIMEOUT);
 
   afterAll(async () => {
@@ -757,6 +792,31 @@ describe.skipIf(!GIT_AVAILABLE)('diff.default.binary interop', () => {
 
         // Assert
         expect(numstatRowsFrom(result as StatTreeDiff)).toEqual(expected);
+      });
+    });
+
+    describe('When diff lists entries with a side missing or not a regular file', () => {
+      it('Then numstat and the binary markers of the patch match live git', async () => {
+        for (const [label, { from, to }] of sideMissing) {
+          // Arrange
+          const range = ['--no-ext-diff', '--no-renames', from, to];
+          const rows = git(repo, 'diff', '--numstat', ...range)
+            .trim()
+            .split('\n');
+          const markers = git(repo, 'diff', ...range).match(/^Binary files .*$/gm);
+          const context = createNodeContext({ workDir: repo });
+          const sut = diff;
+
+          // Act
+          const result = await sut(context, { from, to, withStat: true });
+          const files = await materialisePatchFiles(context, result.changes, {
+            applyTextconv: true,
+          });
+
+          // Assert
+          expect(numstatRowsFrom(result as StatTreeDiff), label).toEqual(rows);
+          expect(renderPatch(files).match(/^Binary files .*$/gm), label).toEqual(markers);
+        }
       });
     });
 
