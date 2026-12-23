@@ -30,6 +30,7 @@ import {
   settle,
   type TwinFactory,
   tagsOf,
+  unsettle,
   writeFiles,
 } from './skip-worktree-present-files-fixtures.js';
 
@@ -236,6 +237,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
             const twins = await factory.make({ ignorecase });
             await writeFiles(twins.gitRepo, { 'a/f': 'hi\n' });
             await writeFiles(twins.tsgitRepo, { 'a/f': 'hi\n' });
+            await Promise.all([unsettle(twins.gitRepo), unsettle(twins.tsgitRepo)]);
 
             // Act
             gitIn(twins.gitRepo, ['status', '--porcelain']);
