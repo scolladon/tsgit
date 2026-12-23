@@ -49,7 +49,7 @@ import type {
 } from '../../../../src/domain/objects/index.js';
 import { FilePath as FilePathFactory } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
-import type { Context } from '../../../../src/ports/context.js';
+import { type Context, createContext } from '../../../../src/ports/context.js';
 import type { HookRunner } from '../../../../src/ports/hook-runner.js';
 import {
   asBareContext,
@@ -408,10 +408,10 @@ describe('rebaseRun', () => {
 
   describe('Given a conflicting pick whose commit also touches a sub-directory', () => {
     describe('When rebased', () => {
-      it('Then the rebase-merge/patch file recurses into the sub-directory', async () => {
+      it('Then the rebase-merge/patch file lists the top-level file only', async () => {
         // Arrange — base has `f.txt`; topic's only commit edits `f.txt`
         // (conflicting with main) AND adds `sub/g.txt`. Rendering the failed
-        // pick's patch must recurse, not throw on the nested add.
+        // pick's patch must skip the sub-tree, not throw on it.
         const ctx = createMemoryContext();
         await init(ctx);
         await setUser(ctx);
@@ -429,12 +429,40 @@ describe('rebaseRun', () => {
         // Act
         const result = await rebaseRun(ctx, { upstream: 'main' });
 
-        // Assert — stops on the f.txt conflict; the patch file carries the
-        // nested add as a per-file hunk (full path).
+        // Assert — stops on the f.txt conflict; git lists no nested change.
         expect(result.kind).toBe('conflict');
         const patch = await readMerge(ctx, 'patch');
-        expect(patch).toContain('diff --git a/sub/g.txt b/sub/g.txt');
-        expect(patch).toContain('+nested');
+        expect(patch).toContain('diff --git a/f.txt b/f.txt');
+        expect(patch).not.toContain('sub/g.txt');
+      });
+    });
+  });
+
+  describe('Given a conflicting pick whose commit also removes a whole sub-directory', () => {
+    describe('When rebased', () => {
+      it('Then the rebase-merge/patch file leaves the removed sub-directory out', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await ctx.fs.writeUtf8(work(ctx, 'sub/g.txt'), 'nested\n');
+        await add(ctx, ['sub/g.txt']);
+        await writeAddCommit(ctx, 'f.txt', 'l1\nBASE\n', 'base');
+        await branchCreate(ctx, { name: 'topic' });
+        await checkout(ctx, { rev: 'topic' });
+        await rm(ctx, ['sub/g.txt']);
+        await writeAddCommit(ctx, 'f.txt', 'l1\nTOPIC\n', 't1');
+        await checkout(ctx, { rev: 'main' });
+        await writeAddCommit(ctx, 'f.txt', 'l1\nMAIN\n', 'm1');
+        await checkout(ctx, { rev: 'topic' });
+
+        // Act
+        await rebaseRun(ctx, { upstream: 'main' });
+
+        // Assert
+        const patch = await readMerge(ctx, 'patch');
+        expect(patch).toContain('diff --git a/f.txt b/f.txt');
+        expect(patch).not.toContain('sub/g.txt');
       });
     });
   });
@@ -2096,6 +2124,45 @@ describe('rebaseRun (interactive)', () => {
         expect(head[1]).toBe(`rebase (start): checkout ${base}`);
         // The branch never moved, so the no-op ref update writes no reflog entry.
         expect(await reflogMessages(ctx, 'refs/heads/main')).toEqual(branchBefore);
+      });
+    });
+  });
+
+  describe('Given an edit stop followed by a pick whose parent-side blob only a patch would read', () => {
+    describe('When the rebase is continued with nothing left to stop on', () => {
+      it('Then it finishes without reading that blob', async () => {
+        // Arrange — the pick fast-forwards from the edited commit, so only its new side is written.
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        const base = await writeAddCommit(ctx, 'f.txt', 'base\n', 'base');
+        const edited = await writeAddCommit(ctx, 'f.txt', 'parent side\n', 'c1 subject');
+        const picked = await writeAddCommit(ctx, 'f.txt', 'picked\n', 'c2 subject');
+        await rebaseRun(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'edit', oid: edited },
+            { action: 'pick', oid: picked },
+          ],
+        });
+        const blob = await writeObject(ctx, {
+          type: 'blob',
+          content: new TextEncoder().encode('parent side\n'),
+          id: '' as ObjectId,
+        });
+        await ctx.fs.rm(`${ctx.layout.gitDir}/objects/${blob.slice(0, 2)}/${blob.slice(2)}`);
+        const sut = rebaseContinue;
+
+        // Act — a new context, as a new process: no object cache from the stop.
+        const result = await sut(
+          createContext({ ...ctx, deltaCache: createMemoryContext().deltaCache }),
+        );
+
+        // Assert
+        expect(result).toEqual({
+          kind: 'rebased',
+          commits: [{ source: picked, created: picked }],
+        });
       });
     });
   });

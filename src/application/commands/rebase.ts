@@ -14,7 +14,7 @@ import {
   rebaseTodoInvalid,
   workingTreeDirty,
 } from '../../domain/commands/error.js';
-import { renderPatch, sortedRecordedPaths } from '../../domain/diff/index.js';
+import { type DiffChange, renderPatch, sortedRecordedPaths } from '../../domain/diff/index.js';
 import { TsgitError } from '../../domain/error.js';
 import type { IndexEntry } from '../../domain/git-index/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
@@ -26,6 +26,7 @@ import {
   emptyTreeOid,
   type FileMode,
   type FilePath,
+  isDirectory,
   isOid,
   type ObjectId,
   type ObjectType,
@@ -534,16 +535,21 @@ const commitPick = async (
   return id;
 };
 
+/** Whether either side of the change is a sub-tree. */
+const isDirectoryChange = (change: DiffChange): boolean =>
+  ('oldMode' in change && isDirectory(change.oldMode)) ||
+  ('newMode' in change && isDirectory(change.newMode));
+
 /** Render the failed pick's `parent..commit` diff for `.git/rebase-merge/patch`;
  *  git's log-tree shows no diff for a root commit, so its patch is empty. */
 const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<string> => {
   const parentId = cData.parents[0];
   if (parentId === undefined) return '';
   const parentTree = await treeOf(ctx, parentId);
-  // Recurse like git: the patch file must render nested changes per-file, not
-  // choke on a sub-tree the patch hydration would read as a blob.
-  const diff = await diffTrees(ctx, parentTree, cData.tree, { recursive: true });
-  const files = await materialiseQuotedPatchFiles(ctx, diff.changes);
+  const diff = await diffTrees(ctx, parentTree, cData.tree);
+  // git lists the top level only; a sub-tree would also be hydrated as a blob.
+  const changes = diff.changes.filter((change) => !isDirectoryChange(change));
+  const files = await materialiseQuotedPatchFiles(ctx, changes);
   // Stryker disable next-line ObjectLiteral: equivalent — `renderPatch`'s defaults are exactly `contextLines: 3` + `{ old: 'a/', new: 'b/' }`, so passing `{}` produces byte-identical output.
   return renderPatch(files, { contextLines: 3, pathPrefix: { old: 'a/', new: 'b/' } });
 };
@@ -2154,7 +2160,7 @@ interface StopFields {
   readonly stoppedSha: ObjectId;
   readonly author: CommitData['author'];
   readonly message: string;
-  readonly patch: string;
+  readonly cData: CommitData;
   readonly rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]>;
   readonly amend?: ObjectId;
   readonly currentFixups?: ReadonlyArray<{
@@ -2188,7 +2194,7 @@ const persistInteractiveStop = async (
     stoppedAuthor: fields.author,
     message: fields.message,
     rewritten: fields.rewritten,
-    patch: fields.patch,
+    patch: await renderCommitPatch(ctx, fields.cData),
     ...policyOf(ic),
     ...optionalStopFields(fields),
   });
@@ -2410,13 +2416,12 @@ interface InteractiveReplay {
 type InteractiveLineOutcome =
   { readonly stop: RebaseResult } | { readonly next: InteractiveReplay };
 
-/** One todo line under replay, with the commit it names and its rendered patch. */
+/** One todo line under replay, with the commit it names. */
 interface ReplayedLine {
   readonly ic: InteractiveContext;
   readonly index: number;
   readonly inst: PlannedInstruction;
   readonly cData: CommitData;
-  readonly patch: string;
 }
 
 /** A meld group opened on `base`, its message the group's `# 1st commit message`. */
@@ -2443,7 +2448,7 @@ const replayInstruction = async (
   if (!isDropsOnly(ic.todo)) await removeAutoMerge(ctx);
   if (inst.action === 'drop') return { next: replay };
   const cData = await readCommitData(ctx, inst.oid);
-  const line: ReplayedLine = { ic, index, inst, cData, patch: await renderCommitPatch(ctx, cData) };
+  const line: ReplayedLine = { ic, index, inst, cData };
   if (inst.action === 'squash' || inst.action === 'fixup') return replayMeld(ctx, line, replay);
   return replayStep(ctx, line, replay);
 };
@@ -2540,12 +2545,12 @@ const flushMeldGroup = (replay: InteractiveReplay): InteractiveReplay => {
   };
 };
 
-/** The fields every interactive stop records: the stopped commit, its author, a message, the patch. */
+/** The fields every interactive stop records: the stopped commit, its author and data, a message. */
 const stoppedLineFields = (line: ReplayedLine, message: string) => ({
   stoppedSha: line.inst.oid,
   author: line.cData.author,
   message,
-  patch: line.patch,
+  cData: line.cData,
 });
 
 /** git holds a group's rewrites in `rewritten-pending`, under the original oids, until the group ends:

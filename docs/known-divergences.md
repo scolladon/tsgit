@@ -652,16 +652,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit, both settings:                  d/n/x=new and e/n/x=A, both at stage 0
   ```
 
-- **(rebase)** `rebase-merge/patch` lists changes below the top level, which git leaves out — pre-existing, pinned against git 2.56.1 (2.55.0 alike), default config. At the filing bar, over the rename-against-type-change run's net-zero cap. At any stop whose commit changes a path inside a directory, git writes only the top-level files, and an empty patch when there are none. The other state files compared, the index and the work tree match. Locus: `renderCommitPatch` in `src/application/commands/rebase.ts:530`, which diffs with `recursive: true` (`:536`). Not folded: out of scope.
-  ```
-  base: c=1 d/y=1    main: c=2 d/y=1    side: c=3 d/y=2    (git rebase main, on side)
-  git   rebase-merge/patch: diff --git a/c b/c
-  tsgit rebase-merge/patch: diff --git a/c b/c, diff --git a/d/y b/d/y
-  base: q=1    main: q=1 n=file    side: q=1 n/x=x
-  git   rebase-merge/patch: empty
-  tsgit rebase-merge/patch: diff --git a/n/x b/n/x
-  ```
-
 - **(stash)** `stash apply` runs over an intent-to-add entry where git refuses — pre-existing, pinned against git 2.56.1. At the filing bar, over the rename-against-type-change run's net-zero cap. One `git add -N` entry is enough, even at a path the stash does not touch. tsgit applies the stash, or stops on a conflict and replaces the entry with unmerged stages when the stash puts a file over the entry's directory. Some shapes match, such as an entry at a path the stash adds. tsgit writes the entry into our side's tree as an empty blob: `synthesizeTreeFromIndex` (`src/application/primitives/synthesize-tree-from-index.ts:96`) does not skip it, called from `src/application/commands/stash.ts:1441`. Same file as 32.8. Not folded: out of scope.
   ```
   base: a=1    stash: a=2    then: echo mine > u; git add -N u
