@@ -189,6 +189,24 @@ describe('computePatchId', () => {
     });
   });
 
+  describe.each(['^(.*)$', '('])('Given a driver whose xfuncname is %j', (pattern) => {
+    describe('When one edit is made to two bases', () => {
+      it('Then both patch-ids are the one computed without it', async () => {
+        // Arrange
+        const plain = await contextWith('f diff=a\n');
+        const ctx = await contextWith('f diff=a\n', `[diff "a"]\n\txfuncname = ${pattern}\n`);
+        const [expected] = await idsOfOneEdit(plain, 'head');
+        const sut = idsOfOneEdit;
+
+        // Act
+        const result = await sut(ctx, 'head');
+
+        // Assert
+        expect(result).toEqual([expected, expected]);
+      });
+    });
+  });
+
   describe('Given an attribute on the real name of a path holding a space', () => {
     describe('When one edit of a file holding a NUL is made to two bases', () => {
       it('Then the patch-ids are equal', async () => {

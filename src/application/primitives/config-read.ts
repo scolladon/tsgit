@@ -20,6 +20,8 @@ import {
   parseRenameDetection,
   type RenameDetection,
 } from '../../domain/config/rename-detection.js';
+import type { HeadingRule } from '../../domain/diff/hunk-heading.js';
+import type { DiffAlgorithm } from '../../domain/diff/line-diff.js';
 import { TsgitError } from '../../domain/error.js';
 import type { FsckConfiguredSeverity } from '../../domain/fsck/index.js';
 import { CONFIGURABLE_MSG_IDS, FATAL_MSG_IDS, parseFsckSeverity } from '../../domain/fsck/index.js';
@@ -173,10 +175,17 @@ export interface ParsedConfig {
   >;
   /** `[diff "<name>"]` configured diff/textconv drivers. `binary` is the
    *  driver's own tristate binary-vs-text override, read by similarity/break
-   *  scoring for a `diff=<name>` attribute (`resolveSimilarityOverride`). */
+   *  scoring for a `diff=<name>` attribute (`resolveSimilarityOverride`).
+   *  `heading` holds the later of `funcname` and `xfuncname`. */
   readonly diff?: ReadonlyMap<
     string,
-    { readonly textconv?: string; readonly cachetextconv?: boolean; readonly binary?: boolean }
+    {
+      readonly textconv?: string;
+      readonly cachetextconv?: boolean;
+      readonly binary?: boolean;
+      readonly heading?: HeadingRule;
+      readonly algorithm?: DiffAlgorithm;
+    }
   >;
   /** `[filter "<name>"]` configured clean/smudge filter drivers. */
   readonly filter?: ReadonlyMap<
@@ -1423,7 +1432,7 @@ interface MutableParsedConfig {
   >;
   submodule?: Map<string, { url?: string; active?: boolean; update?: string }>;
   merge?: Map<string, { name?: string; driver?: string; recursive?: string }>;
-  diff?: Map<string, { textconv?: string; cachetextconv?: boolean; binary?: boolean }>;
+  diff?: Map<string, DiffDriverEntry>;
   filter?: Map<string, { clean?: string; smudge?: string; process?: string; required?: boolean }>;
   extensions?: { partialClone?: string };
   commit?: { gpgSign?: boolean; cleanup?: string };
@@ -2020,7 +2029,13 @@ const mergeMergeDriver = (
   acc.merge.set(name, next);
 };
 
-type DiffDriverEntry = { textconv?: string; cachetextconv?: boolean; binary?: boolean };
+type DiffDriverEntry = {
+  textconv?: string;
+  cachetextconv?: boolean;
+  binary?: boolean;
+  heading?: HeadingRule;
+  algorithm?: DiffAlgorithm;
+};
 
 /**
  * `diff.<name>.binary`'s tristate: `auto` (case-insensitively) resets the
@@ -2042,6 +2057,20 @@ const applyDiffBinaryEntry = (next: DiffDriverEntry, value: string | null): void
   if (parsed.ok) next.binary = parsed.value;
 };
 
+/** An unknown name is not refused here: the field keeps what it held. */
+const applyDiffAlgorithmEntry = (next: DiffDriverEntry, value: string | null): void => {
+  const parsed = value === null ? undefined : diffAlgorithmValue(value);
+  if (parsed !== undefined) next.algorithm = parsed;
+};
+
+const applyDiffHeadingEntry = (
+  next: DiffDriverEntry,
+  dialect: HeadingRule['dialect'],
+  value: string | null,
+): void => {
+  if (value !== null) next.heading = { patterns: value, dialect };
+};
+
 const applyDiffDriverEntry = (next: DiffDriverEntry, key: string, value: string | null): void => {
   const lowered = key.toLowerCase();
   if (lowered === 'textconv') {
@@ -2053,6 +2082,12 @@ const applyDiffDriverEntry = (next: DiffDriverEntry, key: string, value: string 
     if (parsed.ok) next.cachetextconv = parsed.value;
   } else if (lowered === 'binary') {
     applyDiffBinaryEntry(next, value);
+  } else if (lowered === 'funcname') {
+    applyDiffHeadingEntry(next, 'basic', value);
+  } else if (lowered === 'xfuncname') {
+    applyDiffHeadingEntry(next, 'extended', value);
+  } else if (lowered === 'algorithm') {
+    applyDiffAlgorithmEntry(next, value);
   }
 };
 

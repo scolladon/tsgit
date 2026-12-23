@@ -752,3 +752,71 @@ describe('readConfig diff driver sections', () => {
     });
   });
 });
+
+interface HeadingConfigRow {
+  readonly label: string;
+  readonly config: string;
+  readonly driver: object;
+}
+
+const HEADING_CONFIG_ROWS: ReadonlyArray<HeadingConfigRow> = [
+  {
+    label: 'an xfuncname',
+    config: '[diff "a"]\n\txfuncname = ^(x)$\n',
+    driver: { heading: { patterns: '^(x)$', dialect: 'extended' } },
+  },
+  {
+    label: 'a funcname',
+    config: '[diff "a"]\n\tfuncname = ^x$\n',
+    driver: { heading: { patterns: '^x$', dialect: 'basic' } },
+  },
+  {
+    label: 'a funcname after an xfuncname',
+    config: '[diff "a"]\n\txfuncname = e\n\tFuncName = b\n',
+    driver: { heading: { patterns: 'b', dialect: 'basic' } },
+  },
+  {
+    label: 'an xfuncname after a funcname, in a second section',
+    config: '[diff "a"]\n\tfuncname = b\n[diff "a"]\n\tXFuncName = e\n',
+    driver: { heading: { patterns: 'e', dialect: 'extended' } },
+  },
+  {
+    label: 'a valueless xfuncname after a funcname',
+    config: '[diff "a"]\n\tfuncname = b\n\txfuncname\n',
+    driver: { heading: { patterns: 'b', dialect: 'basic' } },
+  },
+  {
+    label: 'a known algorithm',
+    config: '[diff "a"]\n\talgorithm = Histogram\n',
+    driver: { algorithm: 'histogram' },
+  },
+  {
+    label: 'an unknown algorithm after a known one',
+    config: '[diff "a"]\n\talgorithm = patience\n\talgorithm = bogus\n',
+    driver: { algorithm: 'patience' },
+  },
+  {
+    label: 'a valueless algorithm',
+    config: '[diff "a"]\n\talgorithm\n',
+    driver: {},
+  },
+];
+
+describe('readConfig diff driver heading and algorithm', () => {
+  describe.each(HEADING_CONFIG_ROWS)('Given $label', (row) => {
+    describe('When the config is read', () => {
+      it('Then the driver holds what git would use', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, row.config);
+        const sut = readConfig;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.diff?.get('a')).toStrictEqual(row.driver);
+      });
+    });
+  });
+});

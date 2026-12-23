@@ -257,3 +257,91 @@ describe('diffDriverReader', () => {
     });
   });
 });
+
+const patternsOf = (patterns: string) => ({ patterns, dialect: 'extended' });
+const driverHeading = (name: string): string => `[diff "${name}"]\n\txfuncname = ${name}\n`;
+const HEADINGS = `${driverHeading('a')}${driverHeading('b')}${driverHeading('default')}[diff "none"]\n\tbinary = false\n[diff "emp"]\n`;
+
+interface HeadingRow {
+  readonly label: string;
+  readonly attributes: string;
+  readonly patterns: string | undefined;
+  readonly mode?: FileMode;
+}
+
+const HEADING_ROWS: ReadonlyArray<HeadingRow> = [
+  { label: 'a driver with a pattern', attributes: 'f diff=a\n', patterns: 'a' },
+  { label: 'no attribute', attributes: '', patterns: 'default' },
+  { label: 'an unknown driver', attributes: 'f diff=nosuch\n', patterns: 'default' },
+  { label: 'an empty driver section', attributes: 'f diff=emp\n', patterns: 'default' },
+  { label: 'diff=default', attributes: 'f diff=default\n', patterns: 'default' },
+  { label: 'a symlink', attributes: 'f diff=a\n', patterns: 'default', mode: FILE_MODE.SYMLINK },
+  { label: 'a bare diff', attributes: 'f diff\n', patterns: undefined },
+  { label: '-diff', attributes: 'f -diff\n', patterns: undefined },
+  { label: 'a driver with no pattern', attributes: 'f diff=none\n', patterns: undefined },
+  { label: 'a builtin driver with no config', attributes: 'f diff=python\n', patterns: undefined },
+];
+
+const renamed: PatchFile = {
+  change: {
+    type: 'rename',
+    oldPath: 'old' as FilePath,
+    newPath: 'new' as FilePath,
+    oldId: OID_A,
+    newId: OID_B,
+    oldMode: '100644',
+    newMode: '100644',
+    similarity: { score: MAX_SCORE / 2, maxScore: MAX_SCORE },
+  },
+  oldContent: utf8.encode('x\n'),
+  newContent: utf8.encode('y\n'),
+};
+
+const SIDE_ROWS: ReadonlyArray<{
+  readonly label: string;
+  readonly attributes: string;
+  readonly patterns: string;
+}> = [
+  { label: 'two drivers with patterns', attributes: 'old diff=a\nnew diff=b\n', patterns: 'a' },
+  {
+    label: 'a pattern on the new side only',
+    attributes: 'old diff=none\nnew diff=b\n',
+    patterns: 'b',
+  },
+  { label: 'a pattern on the old side only', attributes: 'old diff=a\nnew diff\n', patterns: 'a' },
+];
+
+describe('diffDriverReader hunk headings', () => {
+  describe.each(HEADING_ROWS)('Given $label', (row) => {
+    describe('When a modify is driven', () => {
+      it('Then the file takes the patterns git would read by', async () => {
+        // Arrange
+        const ctx = await contextWith(row.attributes, HEADINGS);
+        const sut = diffDriverReader(ctx);
+
+        // Act
+        const [result] = await sut.drive([modified(1, row.mode)]);
+
+        // Assert
+        const expected = row.patterns === undefined ? undefined : patternsOf(row.patterns);
+        expect(result?.heading).toStrictEqual(expected);
+      });
+    });
+  });
+
+  describe.each(SIDE_ROWS)('Given a rename with $label', (row) => {
+    describe('When it is driven', () => {
+      it("Then the old side's patterns win, else the new side's", async () => {
+        // Arrange
+        const ctx = await contextWith(row.attributes, HEADINGS);
+        const sut = diffDriverReader(ctx);
+
+        // Act
+        const [result] = await sut.drive([renamed]);
+
+        // Assert
+        expect(result?.heading).toStrictEqual(patternsOf(row.patterns));
+      });
+    });
+  });
+});

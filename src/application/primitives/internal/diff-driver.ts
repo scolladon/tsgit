@@ -1,14 +1,18 @@
-import { resolveAttribute } from '../../../domain/attributes/index.js';
+import { type AttributeValue, resolveAttribute } from '../../../domain/attributes/index.js';
 import type { BinaryOverride } from '../../../domain/diff/binary-decision.js';
 import { primaryPath } from '../../../domain/diff/change-path.js';
 import type { DiffChange } from '../../../domain/diff/diff-change.js';
+import type { HeadingRule } from '../../../domain/diff/hunk-heading.js';
 import { isGitlink } from '../../../domain/diff/mode-kind.js';
 import type { DrivenPatchFile, PatchFile } from '../../../domain/diff/patch-serializer.js';
-import { userdiffBinaryOverride } from '../../../domain/diff/userdiff-binary.js';
+import {
+  userdiffBinaryOverride,
+  userdiffDriverName,
+} from '../../../domain/diff/userdiff-binary.js';
 import { isRegularFileMode } from '../../../domain/objects/file-mode.js';
 import type { FileMode, FilePath } from '../../../domain/objects/index.js';
 import type { Context } from '../../../ports/context.js';
-import { readConfig } from '../config-read.js';
+import { type ParsedConfig, readConfig } from '../config-read.js';
 import { readBigFileThreshold } from './big-file-threshold.js';
 import { lazily } from './lazily.js';
 import { type AttributeProvider, buildCheckinAttributeProvider } from './read-gitattributes.js';
@@ -34,15 +38,31 @@ const sizeVerdict = async (ctx: Context, side: Side): Promise<BinaryOverride | u
   return side.content.byteLength > (await readBigFileThreshold(ctx)) ? 'binary' : undefined;
 };
 
-const sideVerdict = async (
+interface SideReading {
+  readonly verdict?: BinaryOverride | undefined;
+  readonly heading?: HeadingRule | undefined;
+}
+
+const headingOf = (
+  value: AttributeValue,
+  drivers: ParsedConfig['diff'],
+): HeadingRule | undefined => {
+  const name = userdiffDriverName(value, drivers);
+  return name === undefined ? undefined : drivers?.get(name)?.heading;
+};
+
+const readSide = async (
   ctx: Context,
   provider: ProviderOf,
   side: Side | undefined,
-): Promise<BinaryOverride | undefined> => {
-  if (side === undefined) return undefined;
+): Promise<SideReading> => {
+  if (side === undefined) return {};
   const value = await attributeOf(provider, side);
   const drivers = (await readConfig(ctx)).diff;
-  return userdiffBinaryOverride(value, drivers) ?? sizeVerdict(ctx, side);
+  return {
+    verdict: userdiffBinaryOverride(value, drivers) ?? (await sizeVerdict(ctx, side)),
+    heading: headingOf(value, drivers),
+  };
 };
 
 const absentVerdict = async (
@@ -65,20 +85,32 @@ const newSideOf = ({ change, newContent }: PatchFile): Side | undefined => {
   return { path: primaryPath(change), mode: change.newMode, content: newContent };
 };
 
+/** The old side's driver names the headings; the new side's where the old one has no pattern. */
+const sidesOf = (
+  older: SideReading,
+  newer: SideReading,
+): Pick<DrivenPatchFile, 'oldKind' | 'newKind' | 'heading'> => {
+  const heading = older.heading ?? newer.heading;
+  return {
+    ...(older.verdict === undefined ? {} : { oldKind: older.verdict }),
+    ...(newer.verdict === undefined ? {} : { newKind: newer.verdict }),
+    ...(heading === undefined ? {} : { heading }),
+  };
+};
+
 const driveFile = async (
   ctx: Context,
   provider: ProviderOf,
   file: PatchFile,
 ): Promise<DrivenPatchFile> => {
-  const [oldKind, newKind, absentKind] = await Promise.all([
-    sideVerdict(ctx, provider, oldSideOf(file)),
-    sideVerdict(ctx, provider, newSideOf(file)),
+  const [older, newer, absentKind] = await Promise.all([
+    readSide(ctx, provider, oldSideOf(file)),
+    readSide(ctx, provider, newSideOf(file)),
     absentVerdict(ctx, file.change),
   ]);
   return {
     ...file,
-    ...(oldKind === undefined ? {} : { oldKind }),
-    ...(newKind === undefined ? {} : { newKind }),
+    ...sidesOf(older, newer),
     ...(absentKind === undefined ? {} : { absentKind }),
   };
 };
@@ -86,7 +118,8 @@ const driveFile = async (
 export interface DiffDriverReader {
   /**
    * Take git's binary-or-text verdict for each side of each file: the `diff` attribute's driver
-   * first, then `core.bigFileThreshold`; a side neither settles is left to the NUL sniff.
+   * first, then `core.bigFileThreshold`; a side neither settles is left to the NUL sniff. The
+   * driver's heading patterns come with them, not compiled.
    */
   readonly drive: (files: ReadonlyArray<PatchFile>) => Promise<ReadonlyArray<DrivenPatchFile>>;
 }
