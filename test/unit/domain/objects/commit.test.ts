@@ -983,3 +983,143 @@ describe.each([
     });
   });
 });
+
+/** The bytes of the lines, one byte per character, so `\xE9` is the single byte e9. */
+const rawCommit = (lines: ReadonlyArray<string>): Uint8Array =>
+  Buffer.from(lines.join('\n'), 'latin1');
+
+const RAW_TEXT_COMMIT = rawCommit([
+  `tree ${'b'.repeat(40)}`,
+  'author A\xE9 <a\xE9@x> 1700000000 +0000',
+  'committer C\xE9 <c\xE9@x> 1700000000 +0000',
+  'mergetag tag\xE9',
+  'gpgsig -----BEGIN PGP SIGNATURE-----',
+  ' sig\xE9',
+  ' -----END PGP SIGNATURE-----',
+  '',
+  'caf\xE9\n',
+]);
+
+describe('commit text that is not UTF-8', () => {
+  describe('Given a commit holding the byte e9 in its text', () => {
+    describe('When parseCommitContent reads it', () => {
+      it.each<{ field: string; read: (data: Commit['data']) => unknown; expected: string }>([
+        { field: 'author name', read: (data) => data.author.name, expected: 'A\uDCE9' },
+        { field: 'author mail', read: (data) => data.author.email, expected: 'a\uDCE9@x' },
+        { field: 'committer name', read: (data) => data.committer.name, expected: 'C\uDCE9' },
+        { field: 'committer mail', read: (data) => data.committer.email, expected: 'c\uDCE9@x' },
+        { field: 'message', read: (data) => data.message, expected: 'caf\uDCE9\n' },
+        {
+          field: 'extra header value',
+          read: (data) => data.extraHeaders[0]?.value,
+          expected: 'tag\uDCE9',
+        },
+        {
+          field: 'folded signature line',
+          read: (data) => data.gpgSignature,
+          expected: '-----BEGIN PGP SIGNATURE-----\nsig\uDCE9\n-----END PGP SIGNATURE-----',
+        },
+      ])('Then the $field keeps the byte as an escape', ({ read, expected }) => {
+        // Arrange
+        const sut = parseCommitContent;
+
+        // Act
+        const result = sut(DUMMY_ID, RAW_TEXT_COMMIT);
+
+        // Assert
+        expect(read(result.data)).toBe(expected);
+      });
+    });
+  });
+});
+
+describe('commit text that is not UTF-8 written back', () => {
+  describe('Given a parsed commit holding the byte e9 in its text', () => {
+    describe('When serializeCommitContent writes it', () => {
+      it('Then the bytes are the ones parsed', () => {
+        // Arrange
+        const commit = parseCommitContent(DUMMY_ID, RAW_TEXT_COMMIT);
+        const sut = serializeCommitContent;
+
+        // Act
+        const result = sut(commit);
+
+        // Assert
+        expect(Buffer.compare(result, RAW_TEXT_COMMIT)).toBe(0);
+      });
+    });
+  });
+});
+
+const BOM = '\uFEFF';
+const PERSON = 'A <a@x> 1700000000 +0000';
+const SIGNATURE_LINES = [
+  'gpgsig -----BEGIN PGP SIGNATURE-----',
+  ' c2ln',
+  ' -----END PGP SIGNATURE-----',
+];
+
+const utf8Commit = (headers: ReadonlyArray<string>, message = 'm\n', person = PERSON): Uint8Array =>
+  commitText([
+    `tree ${TREE_ID}`,
+    `author ${person}`,
+    `committer ${person}`,
+    ...headers,
+    '',
+    message,
+  ]);
+
+describe('commit text that is UTF-8', () => {
+  describe('Given optional headers in several shapes', () => {
+    describe('When parseCommitContent reads them', () => {
+      it.each([
+        { label: 'no optional header', headers: [], extra: [], signature: undefined },
+        {
+          label: 'one optional header',
+          headers: ['encoding UTF-8'],
+          extra: [{ key: 'encoding', value: 'UTF-8' }],
+          signature: undefined,
+        },
+        {
+          label: 'a folded signature',
+          headers: SIGNATURE_LINES,
+          extra: [],
+          signature: '-----BEGIN PGP SIGNATURE-----\nc2ln\n-----END PGP SIGNATURE-----',
+        },
+        {
+          label: 'a header line starting with a BOM',
+          headers: [`${BOM}key v`],
+          extra: [{ key: `${BOM}key`, value: 'v' }],
+          signature: undefined,
+        },
+      ])('Then $label is read as written', ({ headers, extra, signature }) => {
+        // Arrange
+        const sut = parseCommitContent;
+
+        // Act
+        const result = sut(DUMMY_ID, utf8Commit(headers));
+
+        // Assert
+        expect(result.data.extraHeaders).toEqual(extra);
+        expect(result.data.gpgSignature).toBe(signature);
+      });
+    });
+  });
+
+  describe('Given a BOM leading the message and the name', () => {
+    describe('When parseCommitContent reads them', () => {
+      it('Then both keep it', () => {
+        // Arrange
+        const content = utf8Commit([], `${BOM}m\n`, `${BOM}${PERSON}`);
+        const sut = parseCommitContent;
+
+        // Act
+        const result = sut(DUMMY_ID, content);
+
+        // Assert
+        expect(result.data.message).toBe(`${BOM}m\n`);
+        expect(result.data.author.name).toBe(`${BOM}A`);
+      });
+    });
+  });
+});

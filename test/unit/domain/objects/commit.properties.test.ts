@@ -75,3 +75,42 @@ describe('commit properties', () => {
     });
   });
 });
+
+const NAME_STOPPERS: ReadonlySet<number> = new Set(Buffer.from('\0\n\r<>', 'latin1'));
+
+const arbNameBytes = fc
+  .uint8Array({ maxLength: 40 })
+  .map((bytes) => bytes.filter((byte) => !NAME_STOPPERS.has(byte)));
+
+const commitOver = (name: Uint8Array, message: Uint8Array): Buffer => {
+  const person = Buffer.concat([name, Buffer.from(' <a@x> 1700000000 +0000')]);
+  return Buffer.concat([
+    Buffer.from(`tree ${'b'.repeat(40)}\nauthor `),
+    person,
+    Buffer.from('\ncommitter '),
+    person,
+    Buffer.from('\n\n'),
+    message,
+  ]);
+};
+
+describe('commit properties over raw bytes', () => {
+  describe('Given any name the serialiser accepts and any message bytes', () => {
+    describe('When parsed then serialized', () => {
+      it('Then the bytes come back unchanged', () => {
+        // Arrange
+        const sut = serializeCommitContent;
+
+        // Act + Assert
+        fc.assert(
+          fc.property(arbNameBytes, fc.uint8Array({ maxLength: 80 }), (name, message) => {
+            const content = commitOver(name, message);
+            const result = sut(parseCommitContent(DUMMY_ID, content));
+            expect(Buffer.compare(result, content)).toBe(0);
+          }),
+          { numRuns: 200 },
+        );
+      });
+    });
+  });
+});

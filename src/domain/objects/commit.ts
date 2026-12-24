@@ -12,8 +12,9 @@
 import type { AuthorIdentity } from './author-identity.js';
 import { parseIdentity, serializeIdentity } from './author-identity.js';
 import {
+  decodeEscapingInvalid,
   decodePreservingBom,
-  encode,
+  encodeEscaped,
   formatContinuationHeader,
   indexOf,
   parseOptionalHeaderBlock,
@@ -105,6 +106,11 @@ function decodeLineValue(bytes: Uint8Array, [start, end]: LineRange, skip: numbe
   return decodePreservingBom(bytes.subarray(start + skip, end));
 }
 
+// An identity may be written in any encoding: its bytes survive as escapes.
+function decodeIdentityValue(bytes: Uint8Array, [start, end]: LineRange, skip: number): string {
+  return decodeEscapingInvalid(bytes.subarray(start + skip, end));
+}
+
 // With no blank line, the last header's own newline closes the headers.
 function withoutFinalNewline(content: Uint8Array): Uint8Array {
   return content[content.length - 1] === NEWLINE ? content.subarray(0, -1) : content;
@@ -115,7 +121,7 @@ function headerBlock(content: Uint8Array, blankLineStart: number): Uint8Array {
 }
 
 function messageAfter(content: Uint8Array, blankLineStart: number): string {
-  return blankLineStart === -1 ? '' : decodePreservingBom(content.subarray(blankLineStart + 2));
+  return blankLineStart === -1 ? '' : decodeEscapingInvalid(content.subarray(blankLineStart + 2));
 }
 
 export function parseCommitContent(id: ObjectId, content: Uint8Array): Commit {
@@ -164,16 +170,21 @@ function parseRequiredFields(
   if (i >= lines.length || !lineStartsWithAscii(bytes, lines[i]!, AUTHOR_PREFIX)) {
     throw invalidCommit('missing author');
   }
-  const author = parseIdentity(decodeLineValue(bytes, lines[i]!, AUTHOR_PREFIX.length));
+  const author = parseIdentity(decodeIdentityValue(bytes, lines[i]!, AUTHOR_PREFIX.length));
   i++;
 
   if (i >= lines.length || !lineStartsWithAscii(bytes, lines[i]!, COMMITTER_PREFIX)) {
     throw invalidCommit('missing committer');
   }
-  const committer = parseIdentity(decodeLineValue(bytes, lines[i]!, COMMITTER_PREFIX.length));
+  const committer = parseIdentity(decodeIdentityValue(bytes, lines[i]!, COMMITTER_PREFIX.length));
   i++;
 
   return { tree, parents, author, committer, nextIndex: i };
+}
+
+// One decode for the whole run of lines: a line feed is never part of an escape or of a sequence.
+function optionalHeaderLines(bytes: Uint8Array, first: LineRange | undefined): string[] {
+  return first === undefined ? [] : decodeEscapingInvalid(bytes.subarray(first[0])).split('\n');
 }
 
 function parseOptionalHeaders(
@@ -184,11 +195,8 @@ function parseOptionalHeaders(
   readonly gpgSignature: string | undefined;
   readonly extraHeaders: ReadonlyArray<ExtraHeader>;
 } {
-  const remainingLines = lines
-    .slice(startIndex)
-    .map(([start, end]) => decodePreservingBom(bytes.subarray(start, end)));
   return parseOptionalHeaderBlock(
-    remainingLines,
+    optionalHeaderLines(bytes, lines[startIndex]),
     0,
     (msg) => {
       throw invalidCommit(msg);
@@ -202,7 +210,7 @@ function parseOptionalHeaders(
 export function serializeCommitContent(commit: Commit): Uint8Array {
   const { data } = commit;
   const headerText = commitHeaderLines(data).join('\n');
-  return encode(`${headerText}\n\n${data.message}`);
+  return encodeEscaped(`${headerText}\n\n${data.message}`);
 }
 
 function commitHeaderLines(data: CommitData): string[] {
