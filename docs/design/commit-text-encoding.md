@@ -157,7 +157,7 @@ Twin runs, header and raw. Author `J e9 <a e9 @x>`, message `caf e9`. `FFFD` mea
 | `SQUASH_MSG` of `merge --squash`; the commit made from it | `c3 a9` | `e9`; `c3 a9` | `FFFD` | same |
 | `commit` concluding a stopped pick (git's `commit -C` arm) | `c3 a9` | `c3 a9` | `FFFD` | same |
 | `cherry-pick -n`, `revert` stop: `MERGE_MSG` | `c3 a9` | `e9` | `FFFD` | same |
-| `merge --log`: shortlog lines | `c3 a9` | `c3 a9` | `FFFD` | same |
+| `merge --log`: shortlog lines, in `MERGE_MSG` at a stop; in the merge commit | `e9`; `c3 a9` | `e9`; `c3 a9` | `FFFD` | not converted (R-1511): the escape alone gives git's bytes |
 | `stash push`: `WIP on` commit; reflog | `c3 a9` | `c3 a9`; `e9` | `FFFD` | same; raw reflog `FFFD` |
 | reflog subjects | `c3 a9` | `e9`; `c3 a9` after a meld | `FFFD` | header: same; raw: `FFFD`, as on main (R-1507) |
 | `COMMIT_EDITMSG` | `c3 a9` | `e9` | `FFFD` | same, without the template (R-1322) |
@@ -186,7 +186,16 @@ raw, edit stop, staged change, --continue
     proto   COMMIT_EDITMSG   caf c3 a9     from the commit already repaired
 ```
 
-`amendEditStop` takes `state.message` now.
+`amendEditStop` takes `state.message` now, with its blank runs stripped as git strips them before the hook: a
+fast-forwarded `edit` writes one extra line feed into that file.
+
+**`merge --log` is not converted** (R-1511). git writes the stored bytes of each subject, header or not:
+
+| Commit merged with `--log` | git, `MERGE_MSG` at a stop | git, merge commit |
+|---|---|---|
+| `ISO-8859-1` header, `caf e9` | `caf e9` | `caf c3 a9` |
+| `Shift_JIS` header, `caf 83 65` | `caf 83 65` | `caf c2 83 65` (the repair, not the converted character) |
+| no header, `caf e9` | `caf e9` | `caf c3 a9` |
 
 ### Readers and writers of commit text
 
@@ -195,7 +204,8 @@ There is no single reader (lesson 038). Every consumer of the message and the na
 | Consumer | Gets the text through |
 |---|---|
 | rebase, cherry-pick, revert, `commit` concluding a pick, blame | `readCommitData` (`primitives/internal/read-commit-data.ts`) → converted there |
-| `rebaseMergesTodo`, `merge-log` `subjectOf`, `buildSquashMessage`, stash `subject` (`stash.ts:222`), bundle `makePrerequisites` | their own `Commit` → each calls `commitText` |
+| `rebaseMergesTodo`, `buildSquashMessage`, stash `subject` (`stash.ts:222`), bundle `makePrerequisites` | their own `Commit` → each calls `commitText` |
+| `merge-log` `subjectOf` (`merge --log`) | its own `Commit`, **not converted** (R-1511): the escape alone makes the row right |
 | `log`, `show`, `whatchanged`, `shortlog`, `range-diff` | their own `Commit` → each calls `commitText` (table below) |
 | the candidates of an ambiguous short id (`ambiguous-candidates.ts:146`) | `readObject`, **not converted**: git prints `e9` there, header or not (pinned). The escape alone makes the row right |
 | `:/text` and `^{/text}` (`commit-message-search.ts`) | the raw bytes of the commit; not changed |
@@ -383,12 +393,13 @@ Files that hold only ids keep `readUtf8` and `writeUtf8`. The bytes of an all-UT
 **Part 5. Replay readers.**
 
 - `readCommitData`: returns the grafted data with the three fields of `commitText`.
-- `rebase-merges-todo.ts:65`, `merge-log.ts:97`, `stash.ts:222`, `bundle-create.ts:310`: `commitText(commit.data).message`.
+- `rebase-merges-todo.ts:65`, `stash.ts:222`, `bundle-create.ts:310`: `commitText(commit.data).message`. `merge-log.ts` is
+  not edited (R-1511).
 - `serializeBundleHeader` (`src/domain/bundle/serialize-bundle-header.ts`): `encodeEscaped`.
 - `commands/internal/squash-message.ts` `squashed`: passes `commitTextReader(commit.data)` as a new `read` field of
   `SquashedCommit`; `authorLines` (`src/domain/merge/squash-message.ts`) uses it in place of `decoder`. The raw `author`
   line stays the source, because git reads its date with `split_ident_line`.
-- `rebase.ts` `amendEditStop` (`:3104`): `commitResolutionMessage(ctx, state.message)`. It decides which message is
+- `rebase.ts` `amendEditStop` (`:3103`): `commitResolutionMessage` takes `state.message` with its blank runs stripped. It decides which message is
   committed, so it stays here although the reflog part left.
 - `merge.ts:412`: `given` is `opts.message` (R-1502). The unit row "MERGE_MSG carries U+FFFD bytes for it"
   (`test/unit/application/commands/merge.test.ts:1683`) flips: the file holds `ff`.
@@ -439,7 +450,7 @@ No signature narrows, no member becomes required, and no returning method starts
 | 7 | Which returning commands convert | **a** `log` (and `blame`, which shares the reader) · **b** `show`, `whatchanged`, `shortlog`, `range-diff` too · **c** none | b | One command would return `é` where the next returns an escape for the same commit. Each is one call. `range-diff` on main even gives the wrong status. The first round recommended a, for scope. Trade-off: returning-readers-converted -> every-reader. Settled: R-1506. |
 | 8 | `encoding UTF-16` on ASCII bytes | **a** keep the commit raw, so the replay succeeds; ledger row · **b** refuse as git does, with its stop state | a | git's refusal depends on the byte count. 182 bytes: `unable to parse commit author`, a stop with an empty `message` and no `author-script`. 183 bytes: the conversion fails and the replay succeeds. b needs a commit with no author through every stop writer, about 150 lines. No data is lost with a. Trade-off: utf16-label-on-ascii-commit -> keep-raw-ledger. Settled: R-1509. |
 | 9 | The stderr warning | **a** `ctx.logger?.warn` with git's lines · **b** a result field · **c** nothing | a | b changes seven result types for a line of text. Trade-off: structured output -> a. Settled: R-1505. |
-| 10 | The other copies of the same text: tag text, bundle comment, stash subject, `merge --log` lines, squash message | **a** fold them · **b** ledger | a | Same decoder, same writer, damage proven for each. Trade-off: data integrity -> a. Settled: R-1508. |
+| 10 | The other copies of the same text: tag text, bundle comment, stash subject, `merge --log` lines, squash message | **a** fold them · **b** ledger | a | Same decoder, same writer, damage proven for each. Trade-off: data integrity -> a. Settled: R-1508, and R-1511 for the `merge --log` lines, which keep their bytes and are not converted. |
 | 11 | The `encoding` header in the commit `show` returns, once its text is converted | **a** keep it as stored · **b** drop it when the conversion succeeds, as `git show --format=raw` does | a | git gives out both views: `raw` drops the line, `%e` still prints the label. With b, `%e` cannot be rebuilt from the fields. The header is on main's result too, and the comment on `ShowCommitResult.commit` already says never to write this data back. Trade-off: converted-commit-encoding-header -> keep-as-stored. Basis: R-1500 (names and message convert, nothing else), R-249 (ship the fields). |
 
 Number 6, how a raw reflog line reaches the disk, left with its part (R-1507). Row 11 is new in this revision; the sources
