@@ -44,14 +44,17 @@ interface ShortlogCommit {
 - **Grouping key — name only.** Commits sharing the chosen identity's *name* merge
   into one group regardless of email (git's default); each commit keeps its own
   `email`. Grouping is case- and byte-sensitive (`Alice` ≠ `alice`).
-- **Group order — byte-wise ascending by name** (git's `strcmp` over UTF-8 bytes,
-  not JS UTF-16 sort).
+- **Commit text.** Names, emails and subjects are converted as
+  [`log`'s commit text](log.md#commit-text) describes.
+- **Group order — byte-wise ascending by name** (git's `strcmp` over the bytes of
+  each name, not JS UTF-16 sort). Two names whose bytes differ are two groups,
+  even when the difference is one raw byte.
 - **Within a group — oldest first** (the reverse of the default `git log` walk).
 - **Merges are included** (like `git log`).
 - **Subject — git's cleaned oneline.** The leading paragraph is folded to one
   space-joined line (git's `%s`), then a leading `[PATCH…]` prefix is stripped
   through its first `]` (case-sensitive — `[BUGFIX]` / `[patch]` are kept). This
-  is the defining `shortlog` datum; use [`log`](log.md) for the raw message.
+  is the defining `shortlog` datum; use [`log`](log.md) for the whole message.
 - **Caller projections** (the library ships data, not rendering):
   - **`-s` (summary):** `group.commits.length`.
   - **`-n` (numbered):** re-sort groups by `commits.length` descending.

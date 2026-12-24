@@ -63,6 +63,9 @@ interface RangeDiffEntry {
   `changed` (`!`) — paired, patch differs; `only-old` (`<`) — dropped; `only-new`
   (`>`) — added. A pair whose diff is identical but whose message or author
   differs is `changed`.
+- **Commit text.** The author and the message are compared and returned as
+  [`log`'s commit text](log.md#commit-text) describes, so the status follows the
+  converted text: a commit and its UTF-8 twin are `unchanged`.
 - **Order.** Entries are emitted in **new-range order**, with dropped old commits
   slotted in once their predecessors are shown (git's `output` order).
 - **Subject** is the folded subject (`%s`) of the old commit when present, else

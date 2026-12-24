@@ -39,7 +39,29 @@ interface LogEntry {
 - **`topoOrder`:** re-sorts the walked commits so no commit precedes all its children. `'graph'` keeps each line of history together (`--topo-order`); `'commit-date'` (`--date-order`) and `'author-date'` (`--author-date-order`) show the newest ready commit first.
 - **`reverse`:** returns the result newest-last (`--reverse`). It applies after `limit`, so `{ limit: 3, reverse: true }` is the three newest commits, oldest of the three first.
 - **`minParents` / `maxParents` — parent-count filter:** an output filter, not a traversal pruner — the walk still follows all parents, so `maxParents: 0` from a multi-root tip returns every reachable root. A commit is kept iff `parents.length >= minParents` (when set) and `parents.length <= maxParents` (when set); `minParents > maxParents` yields empty. The filter applies **before** `limit` (filter-then-limit), matching git's `--max-parents=1 -n 1` → newest non-merge semantics. Common cases: roots = `{ maxParents: 0 }`, merges only = `{ minParents: 2 }`, no merges = `{ maxParents: 1 }`, no roots = `{ minParents: 1 }`.
-- **Message:** the raw commit-object body, returned verbatim. Since the `commit` porcelain applies git's `stripspace` normalization, a message written via [`repo.commit`](commit.md) ends with exactly one trailing `\n` (e.g. `'fix bug\n'`). Fold it yourself (e.g. first line) for a subject.
+- **Message:** the commit-object body, converted as [Commit text](#commit-text) describes. There is no subject folding. Since the `commit` porcelain applies git's `stripspace` normalization, a message written via [`repo.commit`](commit.md) ends with exactly one trailing `\n` (e.g. `'fix bug\n'`). Fold it yourself (e.g. first line) for a subject.
+
+### Commit text
+
+`author`, `committer` and `message` hold the text git prints.
+
+- **`encoding` header.** Names, emails and message are converted through the commit's `encoding` header. The conversion covers the whole commit or none of it: if one byte anywhere in the commit does not convert, every field stays unconverted. A commit with no header, or with a UTF-8 header, is not converted. Neither is a commit whose label does not convert, such as an unknown or a UTF-16 label. The platform's charset tables differ from git's `iconv` on some bytes of some encodings.
+- **Raw bytes.** A byte that no charset names, and that is not part of a UTF-8 sequence, comes back as a lone surrogate, `U+DC00 + byte`. The Latin-1 byte `e9` after `caf` reads as `'caf\uDCE9'`. `charCode - 0xDC00` gives the byte back.
+- **Escapes in output.** `TextEncoder` writes `U+FFFD` for a lone surrogate. `JSON.stringify` writes it as a `\u` sequence, which strict parsers refuse. `encodeURIComponent` throws `URIError`. Encode the escapes yourself to get the bytes:
+
+```ts
+const bytesOf = (text: string): Uint8Array => {
+  const utf8 = new TextEncoder();
+  return Uint8Array.from(
+    Array.from(text).flatMap((char) => {
+      const code = char.charCodeAt(0);
+      return code >= 0xdc80 && code <= 0xdcff ? [code - 0xdc00] : [...utf8.encode(char)];
+    }),
+  );
+};
+```
+
+For a converted commit, these are the UTF-8 bytes of the converted text, not the bytes stored in the object.
 
 ## Examples
 
