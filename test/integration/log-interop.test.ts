@@ -34,12 +34,7 @@ import type { LogOptions } from '../../src/application/commands/log.js';
 import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import type { ObjectId } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
-import {
-  amendWith,
-  cleanHistory,
-  expectSameBytes,
-  utf8CleanHistory,
-} from './commit-text-fixtures.js';
+import { expectSameBytes, TEXT_HISTORIES } from './commit-text-fixtures.js';
 import { buildEqualDateHistory } from './equal-date-history-fixture.js';
 import {
   GIT_AVAILABLE,
@@ -436,34 +431,6 @@ const LOG_OID_SEQUENCE_MATRIX: ReadonlyArray<LogOidSequenceScenario> = [
     gitArgs: () => ['rev-list', '--first-parent', '--min-parents=2', 'HEAD'],
     opts: () => ({ order: 'first-parent', minParents: 2 }),
   },
-];
-
-/** `cleanHistory` whose tip is Shift_JIS: its bytes `83 65` are the one character U+30C6. */
-const shiftJisTip = (dir: string): void => {
-  cleanHistory('raw')(dir);
-  amendWith(dir, {
-    headers: 'encoding Shift_JIS\n',
-    message: '\x83\x65\n',
-    person: 'A <a@x> 1700000000 +0000',
-  });
-};
-
-/** `utf8CleanHistory` whose tip also names its encoding. */
-const utf8HeaderTip = (dir: string): void => {
-  utf8CleanHistory(dir);
-  amendWith(dir, {
-    headers: 'encoding UTF-8\n',
-    message: 'caf\xC3\xA9\n',
-    person: 'J\xC3\xA9 <a\xC3\xA9@x> 1700000000 +0000',
-  });
-};
-
-const TEXT_HISTORIES = [
-  { label: 'two commits with an ISO-8859-1 header', build: cleanHistory('header') },
-  { label: 'a commit with a Shift_JIS header', build: shiftJisTip },
-  { label: 'raw commits that are not UTF-8', build: cleanHistory('raw') },
-  { label: 'UTF-8 commits without an encoding header', build: utf8CleanHistory },
-  { label: 'a commit with a UTF-8 header', build: utf8HeaderTip },
 ];
 
 const TEXT_FORMAT = '--format=%an%n%ae%n%cn%n%ce%n%B';

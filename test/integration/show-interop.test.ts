@@ -22,7 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
 import { show } from '../../src/application/commands/show.js';
 import type { Context } from '../../src/ports/context.js';
-import { cleanHistory, expectSameBytes, utf8CleanHistory } from './commit-text-fixtures.js';
+import { expectSameBytes, TEXT_HISTORIES } from './commit-text-fixtures.js';
 import { GIT_AVAILABLE, git, runGit, runGitBytes, runGitEnv } from './interop-helpers.js';
 import { buildTwins, disposeStops } from './rebase-patch-fixtures.js';
 import { reconstructShow } from './show-render/reconstruct.js';
@@ -148,12 +148,6 @@ const buildRepo = async (dir: string): Promise<Built> => {
     octopus,
   };
 };
-
-const TEXT_HISTORIES = [
-  { label: 'two commits with an ISO-8859-1 header', build: cleanHistory('header') },
-  { label: 'raw commits that are not UTF-8', build: cleanHistory('raw') },
-  { label: 'UTF-8 commits without an encoding header', build: utf8CleanHistory },
-];
 
 describe.skipIf(!GIT_AVAILABLE)('show interop', () => {
   let dir: string;

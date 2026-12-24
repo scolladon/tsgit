@@ -147,6 +147,35 @@ export const utf8CleanHistory: Build = cleanOf(amendUtf8, [UTF8_MESSAGE, 's\xC3\
 /** `conflictHistory` in UTF-8 throughout. */
 export const utf8ConflictHistory: Build = conflictOf(amendUtf8, [UTF8_MESSAGE, 'n\xC3\xA9xt\n']);
 
+/** `cleanHistory` whose tip is Shift_JIS: its bytes `83 65` are the one character U+30C6. */
+const shiftJisTip: Build = (dir) => {
+  cleanHistory('raw')(dir);
+  amendWith(dir, {
+    headers: 'encoding Shift_JIS\n',
+    message: '\x83\x65\n',
+    person: 'A <a@x> 1700000000 +0000',
+  });
+};
+
+/** `utf8CleanHistory` whose tip also names its encoding. */
+const utf8HeaderTip: Build = (dir) => {
+  utf8CleanHistory(dir);
+  amendWith(dir, {
+    headers: 'encoding UTF-8\n',
+    message: 'caf\xC3\xA9\n',
+    person: 'J\xC3\xA9 <a\xC3\xA9@x> 1700000000 +0000',
+  });
+};
+
+/** The histories a reader of commit text is compared with git on. */
+export const TEXT_HISTORIES: ReadonlyArray<{ readonly label: string; readonly build: Build }> = [
+  { label: 'two commits with an ISO-8859-1 header', build: cleanHistory('header') },
+  { label: 'a commit with a Shift_JIS header', build: shiftJisTip },
+  { label: 'raw commits that are not UTF-8', build: cleanHistory('raw') },
+  { label: 'UTF-8 commits without an encoding header', build: utf8CleanHistory },
+  { label: 'a commit with a UTF-8 header', build: utf8HeaderTip },
+];
+
 export const onMain =
   (build: Build): Build =>
   (dir) => {

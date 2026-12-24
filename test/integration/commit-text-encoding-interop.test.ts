@@ -236,6 +236,30 @@ const WRITTEN: ReadonlyArray<Row> = [
   mergeLog('a merge --log over raw commits', onMain(cleanHistory('raw'))),
   mergeLog('a merge --log over header commits', onMain(cleanHistory('header'))),
   mergeLog('a merge --log over a Shift_JIS commit', onMain(shiftJisSide)),
+  {
+    label: 'a clean cherry-pick of a Shift_JIS commit',
+    build: onMain(shiftJisSide),
+    theirs: (dir, { second }) => git(dir, 'cherry-pick', second),
+    ours: (repo, { second }) => repo.cherryPick.run({ commits: [second] }),
+    read: headCommit,
+  },
+  {
+    label: 'a clean revert of a Shift_JIS commit',
+    build: shiftJisSide,
+    theirs: (dir, { second }) => git(dir, 'revert', '--no-edit', second),
+    ours: (repo, { second }) => repo.revert.run({ commits: [second] }),
+    read: headCommit,
+  },
+  {
+    label: 'a stash over a Shift_JIS commit',
+    build: (dir) => {
+      shiftJisSide(dir);
+      write(dir, 'a', 'changed\n');
+    },
+    theirs: (dir) => git(dir, 'stash', 'push', '-q'),
+    ours: (repo) => repo.stash.push(),
+    read: stashCommit,
+  },
 ];
 
 const leftByReplay = (source: Source): ReadonlyArray<Row> => [
@@ -476,7 +500,7 @@ const REPAIRED: ReadonlyArray<Rewritten> = [
   raw('a US-ASCII label over a high byte', '\x80\n', 'encoding US-ASCII\n'),
   raw('a truncated Shift_JIS character', '\xE9\n', 'encoding Shift_JIS\n'),
   raw('a bad Shift_JIS byte in another header', '\x83\x65\n', 'encoding Shift_JIS\nx-note \x81\n'),
-  raw('a label with spaces', '\xE9\n', 'encoding  ISO-8859-1 \n'),
+  raw('a label with spaces', '\x83\x65\n', 'encoding  Shift_JIS \n'),
   raw('a lone lead byte', '\xE9\n'),
   raw('an overlong two-byte form', '\xC0\x80\n'),
   raw('an overlong three-byte form', '\xE0\x80\x80\n'),
@@ -684,41 +708,45 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
     let twins: Twins;
 
     beforeAll(async () => {
-      twins = await run();
+      // Arrange
+      const sut = run;
+
+      // Act
+      twins = await sut();
     }, SETUP_TIMEOUT);
 
     describe('When git and tsgit each run it', () => {
       it('Then tsgit writes the commit git writes', () => {
         // Arrange
-        const sut = commitOf;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours);
+        const result = commitOf(ours);
 
         // Assert
-        expectSameBytes(result, sut(twins.theirs));
+        expectSameBytes(result, commitOf(theirs));
       });
 
       it('Then tsgit leaves the state git leaves', () => {
         // Arrange
-        const sut = textStateOf;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours, source);
+        const result = textStateOf(ours, source);
 
         // Assert
-        expect(result).toEqual(sut(twins.theirs, source));
+        expect(result).toEqual(textStateOf(theirs, source));
       });
 
       it('Then tsgit leaves the COMMIT_EDITMSG git leaves', () => {
         // Arrange
-        const sut = editMsgOf;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours);
+        const result = editMsgOf(ours);
 
         // Assert
-        expect(result).toBe(sut(twins.theirs));
+        expect(result).toBe(editMsgOf(theirs));
       });
     });
   });
@@ -727,7 +755,11 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
     let twins: Twins;
 
     beforeAll(async () => {
-      twins = await runBoth({
+      // Arrange
+      const sut = runBoth;
+
+      // Act
+      twins = await sut({
         build: rowsSide(rows),
         theirs: (dir) => git(dir, 'rebase', '-q', 'main'),
         ours: (repo) => repo.rebase.run({ upstream: 'main' }),
@@ -739,13 +771,13 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
         'Then they are the same for $label',
         ({ back }) => {
           // Arrange
-          const sut = commitOf;
+          const { ours, theirs } = twins;
 
           // Act
-          const result = sut(twins.ours, `side~${back}`);
+          const result = commitOf(ours, `side~${back}`);
 
           // Assert
-          expectSameBytes(result, sut(twins.theirs, `side~${back}`));
+          expectSameBytes(result, commitOf(theirs, `side~${back}`));
         },
       );
     });

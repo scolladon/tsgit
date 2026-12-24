@@ -557,30 +557,34 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
     let twins: Twins;
 
     beforeAll(async () => {
-      twins = await stop();
+      // Arrange
+      const sut = stop;
+
+      // Act
+      twins = await sut();
     }, SETUP_TIMEOUT);
 
     describe('When git and tsgit each stop on it', () => {
       it('Then tsgit leaves the state git leaves', () => {
         // Arrange
-        const sut = readState;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours);
+        const result = readState(ours);
 
         // Assert
-        expect(result).toEqual(sut(twins.theirs));
+        expect(result).toEqual(readState(theirs));
       });
 
       it('Then the conflicted file is the one git writes', () => {
         // Arrange
-        const sut = conflicted;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours);
+        const result = conflicted(ours);
 
         // Assert
-        expectSameBytes(result, sut(twins.theirs));
+        expectSameBytes(result, conflicted(theirs));
       });
     });
   });
@@ -589,19 +593,23 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
     let twins: Twins;
 
     beforeAll(async () => {
-      twins = await stop();
+      // Arrange
+      const sut = stop;
+
+      // Act
+      twins = await sut();
     }, SETUP_TIMEOUT);
 
     describe('When git and tsgit each stop on it', () => {
       it('Then tsgit leaves the state git leaves', () => {
         // Arrange
-        const sut = readState;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours);
+        const result = readState(ours);
 
         // Assert
-        expect(result).toEqual(sut(twins.theirs));
+        expect(result).toEqual(readState(theirs));
       });
     });
   });
@@ -610,19 +618,23 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
     let twins: Twins;
 
     beforeAll(async () => {
-      twins = await stop();
+      // Arrange
+      const sut = stop;
+
+      // Act
+      twins = await sut();
     }, SETUP_TIMEOUT);
 
     describe('When git and tsgit each stop on it', () => {
       it('Then tsgit leaves the state git leaves', () => {
         // Arrange
-        const sut = readState;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours);
+        const result = readState(ours);
 
         // Assert
-        expect(result).toEqual(sut(twins.theirs));
+        expect(result).toEqual(readState(theirs));
       });
     });
   });
@@ -631,30 +643,34 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
     let twins: Twins;
 
     beforeAll(async () => {
-      twins = await continued(row);
+      // Arrange
+      const sut = continued;
+
+      // Act
+      twins = await sut(row);
     }, SETUP_TIMEOUT);
 
     describe('When git and tsgit each continue', () => {
       it.each(row.made)('Then tsgit writes the commit git writes at %s', (rev) => {
         // Arrange
-        const sut = commitOf;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours, rev);
+        const result = commitOf(ours, rev);
 
         // Assert
-        expectSameBytes(result, sut(twins.theirs, rev));
+        expectSameBytes(result, commitOf(theirs, rev));
       });
 
       it('Then tsgit leaves the state git leaves', () => {
         // Arrange
-        const sut = textStateOf;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours, row.source);
+        const result = textStateOf(ours, row.source);
 
         // Assert
-        expect(result).toEqual(sut(twins.theirs, row.source));
+        expect(result).toEqual(textStateOf(theirs, row.source));
       });
     });
   });
@@ -663,7 +679,11 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
     let twins: Twins;
 
     beforeAll(async () => {
-      twins = await concluded(RAW_HEADER_EDIT_STOP);
+      // Arrange
+      const sut = concluded;
+
+      // Act
+      twins = await sut(RAW_HEADER_EDIT_STOP);
     }, SETUP_TIMEOUT);
 
     describe('When git and tsgit each amend it and go on', () => {
@@ -685,41 +705,45 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
     let twins: Twins;
 
     beforeAll(async () => {
-      twins = await concluded(row);
+      // Arrange
+      const sut = concluded;
+
+      // Act
+      twins = await sut(row);
     }, SETUP_TIMEOUT);
 
     describe('When git and tsgit each go on', () => {
       it('Then tsgit writes the commit git writes', () => {
         // Arrange
-        const sut = commitOf;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours);
+        const result = commitOf(ours);
 
         // Assert
-        expectSameBytes(result, sut(twins.theirs));
+        expectSameBytes(result, commitOf(theirs));
       });
 
       it('Then tsgit leaves the state git leaves', () => {
         // Arrange
-        const sut = textStateOf;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours, row.source);
+        const result = textStateOf(ours, row.source);
 
         // Assert
-        expect(result).toEqual(sut(twins.theirs, row.source));
+        expect(result).toEqual(textStateOf(theirs, row.source));
       });
 
       it('Then tsgit leaves the COMMIT_EDITMSG git leaves', () => {
         // Arrange
-        const sut = editMsgOf;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours);
+        const result = editMsgOf(ours);
 
         // Assert
-        expect(result).toBe(sut(twins.theirs));
+        expect(result).toBe(editMsgOf(theirs));
       });
     });
   });
@@ -729,29 +753,33 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
       let twins: Twins;
 
       beforeAll(async () => {
-        twins = await handedOver(row, direction);
+        // Arrange
+        const sut = handedOver;
+
+        // Act
+        twins = await sut(row, direction);
       }, SETUP_TIMEOUT);
 
       it.each(row.made)('Then the commit at %s is the one git alone makes', (rev) => {
         // Arrange
-        const sut = commitOf;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours, rev);
+        const result = commitOf(ours, rev);
 
         // Assert
-        expectSameBytes(result, sut(twins.theirs, rev));
+        expectSameBytes(result, commitOf(theirs, rev));
       });
 
       it('Then the logs are those git alone writes', () => {
         // Arrange
-        const sut = logsOf;
+        const { ours, theirs } = twins;
 
         // Act
-        const result = sut(twins.ours, row.source);
+        const result = logsOf(ours, row.source);
 
         // Assert
-        expect(result).toEqual(sut(twins.theirs, row.source));
+        expect(result).toEqual(logsOf(theirs, row.source));
       });
     });
   });

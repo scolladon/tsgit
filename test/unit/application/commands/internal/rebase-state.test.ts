@@ -1457,6 +1457,46 @@ describe('rebase-state text that is not UTF-8', () => {
     });
   });
 
+  describe('Given a live todo that ends in a comment holding a byte outside UTF-8', () => {
+    const KEPT_TODO = `${serializeRebaseTodo(REMAINING)}# caf\uDCE9\n`;
+
+    const withLiveTodo = async (): Promise<Context> => {
+      const ctx = createMemoryContext();
+      await ctx.fs.write(`${ctx.layout.gitDir}/rebase-merge/git-rebase-todo`, bytesOf(KEPT_TODO));
+      return ctx;
+    };
+
+    describe('When writeRebaseStop replaces the todo', () => {
+      it('Then the comment is copied on with its byte', async () => {
+        // Arrange
+        const ctx = await withLiveTodo();
+        const sut = writeRebaseStop;
+
+        // Act
+        await sut(ctx, RAW_STOP);
+
+        // Assert
+        const result = await bytesOnDisk(ctx, 'git-rebase-todo');
+        expect(Buffer.compare(result, bytesOf(KEPT_TODO))).toBe(0);
+      });
+    });
+
+    describe('When writeRescheduledPick replaces the todo', () => {
+      it('Then the comment is copied on with its byte', async () => {
+        // Arrange
+        const ctx = await withLiveTodo();
+        const sut = writeRescheduledPick;
+
+        // Act
+        await sut(ctx, RAW_REFUSAL);
+
+        // Assert
+        const result = await bytesOnDisk(ctx, 'git-rebase-todo');
+        expect(Buffer.compare(result, bytesOf(KEPT_TODO))).toBe(0);
+      });
+    });
+  });
+
   describe('Given a refused pick whose text holds a byte outside UTF-8', () => {
     describe('When writeRescheduledPick persists it', () => {
       it.each([
