@@ -739,6 +739,45 @@ A well-formed repository, but a configuration, layout or argument shape few call
   git commit -m q:        rc=128 "cannot lock ref 'HEAD'"      tsgit: commits
   ```
 
+- **(rebase)** `rebase --rebase-merges` fails when the replayed range holds a root commit, where git recreates it as a root — pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the rebase-patch-file run. A branch that merged an unrelated history is enough, as is an orphan branch. tsgit writes the right todo, then looks `[new root]` up as a label, so `rebase.run({ upstream: 'main', rebaseMerges: true })` throws with HEAD detached on `main` and `rebase-merge/` present; `abort()` restores the branch. A plain `rebase` of both histories matches. Locus: `resetToLabel` in `src/application/commands/internal/rebase-merges-steps.ts:132`, which has no arm for the `[new root]` line that `src/domain/rebase/merges-script.ts` emits. Not folded: out of scope.
+  ```
+  main: base, m2    side: base, s1, merge of the unrelated root "lib root"    rebase --rebase-merges main, on side
+    git:   rc=0; "Merge branch 'lib2'" over s1 (on m2) and "lib root", still a root; tree f g lib s
+    tsgit: REF_NOT_FOUND "[new root]"; HEAD detached at m2; todo "label onto / reset [new root] / pick <lib root> / label lib2 / …"
+  side: an orphan branch with one commit c
+    git:   rc=0; c alone, a root
+    tsgit: REF_NOT_FOUND "[new root]"
+  ```
+
+- **(rebase)** `REBASE_HEAD` stays after a rebase whose last line is a `fixup` following a resolved `squash` — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the rebase-patch-file run. The tree and message match, and a later `merge` runs. With `squash C` last both tools leave the ref; with `pick C` last neither does. Locus: `closeSquashGroup` in `src/application/commands/rebase.ts`, which looks for any `squash` in the group, including one that `continue()` has already committed. Not folded: out of scope.
+  ```
+  todo: edit A / squash B (conflicts) / fixup C; continue, resolve, continue
+                   git                    tsgit
+  REBASE_HEAD      absent                 the id of C
+  HEAD message     "A\n\nB\n"             "A\n\nB\n"
+  rebase-merge/    absent                 absent
+  ```
+
+- **(rebase)** A skipped `squash` leaves no `rebase-merge/current-fixups` at the next stop, where git leaves an empty file — pre-existing, pinned against git 2.56.1. The other file names in `rebase-merge/` match. Nothing depends on it in the shapes tried: each tool finishes the other's stop with the same history and tree, and a `fixup` or `squash` line after the stop gives the same commit in both. Locus: `skipMeldMember` in `src/application/commands/rebase.ts`. Not folded: out of scope.
+  ```
+  todo: edit A / squash B (conflicts) / edit C; continue, then skip; at the stop on C
+    git:   current-fixups present, 0 bytes
+    tsgit: current-fixups absent
+  continue, by the same tool or by the other one: C / A / base, same tree
+  ```
+
+- **(range-diff)** `rangeDiff` ignores the `diff` attribute and the `diff.<driver>.binary` settings, so it reports a pair as `changed` where git reports it equal — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the rebase-patch-file run. git reduces a path marked `-diff` or `binary` to one `Binary files … differ` line, so two versions of a commit that differ only there are equal. A lock file marked `-diff` is the common case. A file binary by its content (a NUL byte) matches. Locus: two places. `hydrate` in `src/application/commands/range-diff.ts:88` asks for no attribute verdict, and `src/domain/range-diff/patch-text.ts:123` decides by content alone. Passing the verdict from the first place only changes nothing (tried). `docs/use/commands/range-diff.md` does not list the difference. Not folded: out of scope.
+  ```
+  branches A and B each add n over x, same message: "n1\n" on A, "n1\nn2\n" on B
+  range-diff --creation-factor=100 x..A x..B            git   tsgit
+    .gitattributes "* -diff"                            =     changed
+    .gitattributes "* binary"                           =     changed
+    .gitattributes "* diff=foo", diff.foo.binary=true   =     changed
+    no attribute, diff.default.binary=true              =     changed
+    no attribute, no setting                            !     changed
+    n holds a NUL byte                                  =     unchanged
+  ```
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
