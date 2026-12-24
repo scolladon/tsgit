@@ -93,3 +93,10 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Rule:** copy git; a destructive edge git itself has is not a reason to diverge, and the PR states the edge.
 - **Evidence:** R-1485
 - **Counter-cases:** none
+
+## D-14 — A second mechanism the first does not need ships as its own change when the design outgrows its row
+
+- **Trigger:** the design of a row comes out well above the row's size, and one of its parts is a second mechanism with its own port member, codec and pins; the first mechanism works without it, and leaving it out changes nothing that is right on main.
+- **Rule:** split that part into its own change, ranked right after, with a ruling that names what stays wrong until it ships; the change keeps every row the first mechanism already makes right, and compares the rest only where the text converts.
+- **Evidence:** R-1507
+- **Counter-cases:** none
