@@ -473,11 +473,11 @@ describe('verifyCommitSignature', () => {
 
   describe('Given an ssh signature whose verification fails', () => {
     describe('When the signature is verified', () => {
-      it('Then the result is B with the never trust and both outputs', async () => {
+      it('Then the result is B with the never trust, and the search errors sit between both outputs', async () => {
         // Arrange
         const rig = harness((request) =>
           commandLine(request).includes('find-principals')
-            ? { stdout: 'a@b.c\n' }
+            ? { stdout: 'a@b.c\n', stderr: 'search warned\n' }
             : {
                 exitCode: 255,
                 stdout: 'Could not verify signature.\n',
@@ -499,7 +499,7 @@ describe('verifyCommitSignature', () => {
           signer: '',
           key: '',
           output:
-            'Could not verify signature.\nSignature verification failed: incorrect signature\n',
+            'Could not verify signature.\nsearch warned\nSignature verification failed: incorrect signature\n',
         });
       });
     });
@@ -507,7 +507,7 @@ describe('verifyCommitSignature', () => {
 
   describe('Given an ssh signature whose key matches no principal', () => {
     describe('When the signature is verified', () => {
-      it('Then the key is reported with the undefined trust and the no-principal notice', async () => {
+      it('Then the key is reported with the undefined trust and no notice is added to what the verifier wrote', async () => {
         // Arrange
         const rig = harness((request) => {
           if (commandLine(request).includes('find-principals')) {
@@ -531,7 +531,7 @@ describe('verifyCommitSignature', () => {
           key: FPR,
           fingerprint: FPR,
           primaryKeyFingerprint: '',
-          output: `Good "git" signature with ED25519 key ${FPR}\nsig_find_principals: not found\nNo principal matched.\n`,
+          output: `Good "git" signature with ED25519 key ${FPR}\nsig_find_principals: not found\n`,
         });
         expect(rig.requests[1]).toMatchObject({
           command: 'ssh-keygen',
@@ -544,11 +544,11 @@ describe('verifyCommitSignature', () => {
 
   describe('Given an ssh signature that no key check accepts', () => {
     describe('When the signature is verified', () => {
-      it('Then the result is B with the never trust', async () => {
+      it('Then the result is B with the never trust, and the search errors sit between both outputs', async () => {
         // Arrange
         const rig = harness((request) =>
           commandLine(request).includes('find-principals')
-            ? { stdout: '' }
+            ? { stdout: '', stderr: 'search warned\n' }
             : { exitCode: 255, stdout: 'Could not verify signature.\n', stderr: 'bad\n' },
         );
 
@@ -563,7 +563,7 @@ describe('verifyCommitSignature', () => {
         expect(result).toMatchObject({
           result: 'B',
           trust: 'never',
-          output: 'Could not verify signature.\nbad\n',
+          output: 'Could not verify signature.\nsearch warned\nbad\n',
         });
       });
     });

@@ -5572,10 +5572,11 @@ describe('merge default message', () => {
         command: {
           run: async (request) => {
             commands.push(request.command);
+            const step = request.args?.includes('find-principals') ? 'search' : 'check';
             return {
               exitCode: 1,
               stdout: new Uint8Array(0),
-              stderr: new TextEncoder().encode('ssh: stub\n'),
+              stderr: new TextEncoder().encode(`${step}: stub\n`),
             };
           },
         },
@@ -5615,7 +5616,7 @@ describe('merge default message', () => {
     });
 
     describe('When it is merged and an allowed signers file is configured', () => {
-      it("Then the verifier runs and its report follows the signature, without git's own note", async () => {
+      it('Then both verifier runs are recorded beneath the signature, the search first', async () => {
         // Arrange
         const { ctx, commands } = await sshTaggedRepo(
           '[gpg "ssh"]\n  program = stub-keygen\n  allowedSignersFile = /signers\n',
@@ -5626,8 +5627,9 @@ describe('merge default message', () => {
         const result = await sut(ctx, 'st');
 
         // Assert
-        expect(result).not.toContain('gpg verification failed.');
-        expect(result).toContain(`${SSH_COMMENTED}# ssh: stub\n`);
+        expect(result).toBe(
+          `Merge tag 'st'\n\nsigned body\n\n${SSH_COMMENTED}# search: stub\n# check: stub\n`,
+        );
         expect(commands).toEqual(['stub-keygen', 'stub-keygen']);
       });
     });

@@ -564,6 +564,54 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — default message', () => {
       });
     });
 
+    /** Writes one line per step to its error stream; the search names `principal` and exits `find`, the last step reports a key and exits `last`. */
+    const sshStub = (find: number, principal: string, last: number): string =>
+      [
+        '#!/bin/sh',
+        'echo "err $2" >&2',
+        `[ "$2" = find-principals ] && { printf '%s' '${principal}'; exit ${find}; }`,
+        `echo 'Good "git" signature with ED25519 key SHA256:x'`,
+        `exit ${last}`,
+        '',
+      ].join('\n');
+
+    describe.each([
+      { label: 'fails and the key check passes', find: 1, principal: '', last: 0 },
+      { label: 'names no signer and the key check fails', find: 0, principal: '', last: 1 },
+      { label: 'names a signer and the verification passes', find: 0, principal: 'who\n', last: 0 },
+      { label: 'names a signer and the verification fails', find: 0, principal: 'who\n', last: 1 },
+    ])(
+      'When both tools merge a tag signed with ssh whose signer search $label',
+      ({ find, principal, last }) => {
+        it('Then both record the search errors between the two outputs of the last step', async () => {
+          // Arrange
+          await tagBoth();
+          const keygen = path.join(pair.peer, '.git', 'stub-keygen');
+          await writeFile(keygen, sshStub(find, principal, last), { mode: 0o755 });
+          for (const dir of [pair.peer, pair.ours]) {
+            signedTag(dir, 't7', 's1', TAGGER, 'SSH');
+            git(dir, 'config', 'gpg.ssh.program', keygen);
+            git(dir, 'config', 'gpg.ssh.allowedSignersFile', '/signers');
+          }
+          const repo = await openRepository({ cwd: pair.ours });
+          const sut = repo.merge.run;
+          const merged = (dir: string): string => git(dir, 'cat-file', 'commit', 'HEAD');
+          const lastStep = principal === '' ? 'check-novalidate' : 'verify';
+
+          // Act
+          git(pair.peer, 'merge', '-q', '--no-edit', 't7');
+          await sut({ rev: 't7', author: IDENTITY, committer: IDENTITY });
+          await repo.dispose();
+
+          // Assert
+          expect(merged(pair.peer)).toContain(
+            `# Good "git" signature with ED25519 key SHA256:x\n# err find-principals\n# err ${lastStep}`,
+          );
+          expect(merged(pair.ours)).toBe(merged(pair.peer));
+        });
+      },
+    );
+
     describe('When both tools sign the merge of a signed tag', () => {
       it('Then the signature follows the mergetag and the merge commits are identical', async () => {
         // Arrange

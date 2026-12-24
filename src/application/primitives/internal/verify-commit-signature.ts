@@ -33,7 +33,6 @@ const SHELL_NOT_EXECUTABLE = 126;
 const SHELL_NOT_FOUND = 127;
 const GNUPG_PREFIX = '[GNUPG:] ';
 const VALIDSIG_PRIMARY_FIELD = 9;
-const NO_PRINCIPAL_NOTICE = 'No principal matched.\n';
 const SSH_USAGE_MARKER = 'usage:';
 const SSH_GOOD_FOR = 'Good "git" signature for ';
 const SSH_GOOD_WITH = 'Good "git" signature with ';
@@ -290,9 +289,12 @@ const firstLine = (tool: ToolRun, principalsStderr: string): string => {
   return text.slice(0, indexOrEnd(text, '\n', 0));
 };
 
-/** git's `parse_ssh_output`: "Good "git" signature [for <principal>] with <algo> key <fingerprint>". */
+/**
+ * git's `parse_ssh_output`: "Good "git" signature [for <principal>] with <algo> key <fingerprint>".
+ * The recorded output is the last step's, with what the signer search wrote to its error stream in between.
+ */
 const parseSshOutput = (tool: ToolRun, principalsStderr: string): SignatureVerdict => {
-  const output = tool.stdout + tool.stderr;
+  const output = tool.stdout + principalsStderr + tool.stderr;
   const line = firstLine(tool, principalsStderr);
   const withPrincipal = line.startsWith(SSH_GOOD_FOR);
   if (!withPrincipal && !line.startsWith(SSH_GOOD_WITH)) return { ...BAD_SSH, output };
@@ -346,9 +348,7 @@ const verifyWithoutPrincipal = async (
   principalsStderr: string,
 ): Promise<SignatureVerdict> => {
   const tool = await run(program, ['-Y', 'check-novalidate', '-n', 'git', '-s', sigPath], payload);
-  const verdict = parseSshOutput(tool, principalsStderr);
-  if (tool.exitCode !== 0) return verdict;
-  return { ...verdict, output: tool.stdout + principalsStderr + NO_PRINCIPAL_NOTICE + tool.stderr };
+  return parseSshOutput(tool, principalsStderr);
 };
 
 const verifyWithSsh = async (
