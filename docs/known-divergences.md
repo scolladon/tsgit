@@ -795,6 +795,8 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
 - **(commit encoding, UTF-16)** A UTF-16 label on an ASCII commit: tsgit keeps the commit raw and the replay succeeds — pinned against git 2.56.1. git refuses at an even byte count (182 bytes: `unable to parse commit author`, a stop with an empty message and no author script) and replays at an odd one (183 bytes). Locus: `src/domain/objects/charset.ts`. See [R-1509](RULINGS.md). Not folded: replicating the refusal and its stop state was refused.
 
+- **(signed tag, signature outside the message)** A hand-built tag whose header block holds a line that opens a signature, or that has no blank line before its signature: git looks for the signature in the whole tag, so it runs the verifier over the header lines and, on a merge, records the report and a `mergetag` header — pinned against git 2.56.1. tsgit looks for the signature in the message only. The first shape reads as an unsigned tag with one more header: no verifier runs and the merge records no report. The second is refused with `INVALID_TAG`. tsgit never reports a good signature here that git refuses, and `git tag -s` writes neither shape. Locus: `src/domain/objects/tag.ts`. Not folded: the headers of every tag would have to end at the signature, a change to how each tag parses and serialises back.
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
