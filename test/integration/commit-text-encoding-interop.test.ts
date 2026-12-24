@@ -30,8 +30,10 @@ import {
   rebaseBoth,
   runBoth,
   type Scenario,
+  SOURCES,
   type Source,
   type Twins,
+  textStateOf,
   utf8CleanHistory,
   writeRawObject,
 } from './commit-text-fixtures.js';
@@ -503,7 +505,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
     disposeStops();
   });
 
-  describe.each<Source>(['header', 'raw'])('Given a %s commit git wrote', (source) => {
+  describe.each(SOURCES)('Given a %s commit git wrote', (source) => {
     describe('When tsgit reads it and writes it back', () => {
       it('Then the id is the one git gave it', async () => {
         // Arrange
@@ -584,7 +586,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
     });
   });
 
-  describe.each<Source>(['header', 'raw'])('Given a squash merge of %s commits', (source) => {
+  describe.each(SOURCES)('Given a squash merge of %s commits', (source) => {
     describe('When git and tsgit each run it', () => {
       it(
         'Then tsgit leaves the SQUASH_MSG git leaves',
@@ -624,10 +626,13 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
 
       it('Then tsgit leaves the state git leaves', () => {
         // Arrange
-        const sut = expectSameTextState;
+        const sut = textStateOf;
 
-        // Act + Assert
-        sut(twins, source);
+        // Act
+        const result = sut(twins.ours, source);
+
+        // Assert
+        expect(result).toEqual(sut(twins.theirs, source));
       });
 
       it('Then tsgit leaves the COMMIT_EDITMSG git leaves', () => {
@@ -671,29 +676,26 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
     });
   });
 
-  describe.each<Source>(['header', 'raw'])(
-    'Given a bundle whose prerequisite is a %s commit',
-    (source) => {
-      describe('When git and tsgit each create it', () => {
-        it(
-          'Then tsgit writes the header git writes',
-          async () => {
-            // Arrange
-            const sut = bundleHeaders;
+  describe.each(SOURCES)('Given a bundle whose prerequisite is a %s commit', (source) => {
+    describe('When git and tsgit each create it', () => {
+      it(
+        'Then tsgit writes the header git writes',
+        async () => {
+          // Arrange
+          const sut = bundleHeaders;
 
-            // Act
-            const result = await sut(source);
+          // Act
+          const result = await sut(source);
 
-            // Assert
-            expectSameBytes(result.ours, result.theirs);
-          },
-          ROW_TIMEOUT,
-        );
-      });
-    },
-  );
+          // Assert
+          expectSameBytes(result.ours, result.theirs);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 
-  describe.each<Source>(['header', 'raw'])('Given a stash push of a %s commit', (source) => {
+  describe.each(SOURCES)('Given a stash push of a %s commit', (source) => {
     describe('When git and tsgit each run it', () => {
       it(
         'Then tsgit leaves the state git leaves',

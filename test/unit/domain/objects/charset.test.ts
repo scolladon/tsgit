@@ -73,12 +73,14 @@ describe('charset', () => {
     describe('When decoding', () => {
       it('Then there is no text', () => {
         // Arrange
-        const sut = charsetDecoder('shift_jis') as (bytes: Uint8Array) => string | undefined;
+        const sut = charsetDecoder;
 
         // Act
-        const result = sut(bytesOf(0x83));
+        const decode = sut('shift_jis');
+        const result = decode?.(bytesOf(0x83));
 
         // Assert
+        expect(decode).toBeDefined();
         expect(result).toBeUndefined();
       });
     });

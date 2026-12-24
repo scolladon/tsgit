@@ -50,8 +50,8 @@ describe('charset properties', () => {
         // Arrange + Act + Assert
         fc.assert(
           fc.property(arbLabel, arbBytes, (label, bytes) => {
-            const sut = charsetDecoder(label);
-            expect(() => sut?.(bytes)).not.toThrow();
+            const sut = charsetDecoder;
+            expect(() => sut(label)?.(bytes)).not.toThrow();
           }),
           { numRuns: 100 },
         );
@@ -65,8 +65,8 @@ describe('charset properties', () => {
         // Arrange + Act + Assert
         fc.assert(
           fc.property(fc.constantFrom(...LATIN1_LABELS), arbBytes, (label, bytes) => {
-            const sut = charsetDecoder(label);
-            const result = sut?.(bytes);
+            const sut = charsetDecoder;
+            const result = sut(label)?.(bytes);
             expect(Array.from(result ?? '', (char) => char.charCodeAt(0))).toEqual([...bytes]);
             expect(result).toBeDefined();
           }),

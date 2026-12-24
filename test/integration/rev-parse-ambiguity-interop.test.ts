@@ -31,7 +31,7 @@ import type { AmbiguousCandidate } from '../../src/domain/objects/ambiguous-cand
 import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import { showDate } from '../../src/domain/pretty/date.js';
 import type { Context } from '../../src/ports/context.js';
-import { commitBytes, type Source, writeRawObject } from './commit-text-fixtures.js';
+import { commitBytes, SOURCES, type Source, writeRawObject } from './commit-text-fixtures.js';
 import {
   disableAutoMaintenance,
   GIT_AVAILABLE,
@@ -545,31 +545,28 @@ describe.skipIf(!GIT_AVAILABLE)(
       await Promise.all(repos.map((repo) => rm(repo, { recursive: true, force: true })));
     });
 
-    describe.each<Source>(['header', 'raw'])(
-      'Given two %s commits with a raw subject sharing a prefix',
-      (source) => {
-        describe('When git rev-parse and revParse read the prefix', () => {
-          it('Then both list the subjects byte for byte', async () => {
-            // Arrange
-            const repo = await mkdtemp(
-              path.join(os.tmpdir(), 'tsgit-rev-parse-raw-subject-interop-'),
-            );
-            repos.push(repo);
-            const prefix = buildRawSubjectRepository(repo, source);
-            const peer = gitDiagnosticBytes(repo, ['rev-parse', prefix]);
-            const sut = revParse;
+    describe.each(SOURCES)('Given two %s commits with a raw subject sharing a prefix', (source) => {
+      describe('When git rev-parse and revParse read the prefix', () => {
+        it('Then both list the subjects byte for byte', async () => {
+          // Arrange
+          const repo = await mkdtemp(
+            path.join(os.tmpdir(), 'tsgit-rev-parse-raw-subject-interop-'),
+          );
+          repos.push(repo);
+          const prefix = buildRawSubjectRepository(repo, source);
+          const peer = gitDiagnosticBytes(repo, ['rev-parse', prefix]);
+          const sut = revParse;
 
-            // Act
-            const outcome = await tsgitOutcome(repo, repo, (ctx) => sut(ctx, prefix));
-            const result = outcome.diagnostics.map((line) =>
-              Buffer.from(encodeEscaped(line)).toString('latin1'),
-            );
+          // Act
+          const outcome = await tsgitOutcome(repo, repo, (ctx) => sut(ctx, prefix));
+          const result = outcome.diagnostics.map((line) =>
+            Buffer.from(encodeEscaped(line)).toString('latin1'),
+          );
 
-            // Assert
-            expect(result).toEqual(peer);
-          });
+          // Assert
+          expect(result).toEqual(peer);
         });
-      },
-    );
+      });
+    });
   },
 );

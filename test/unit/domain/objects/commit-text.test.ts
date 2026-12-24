@@ -208,10 +208,11 @@ describe('commitTextReader', () => {
     describe('When reading later bytes the charset accepts', () => {
       it('Then they are converted', () => {
         // Arrange
-        const sut = commitTextReader(shiftJisCommit({}));
+        const sut = commitTextReader;
+        const commit = shiftJisCommit({});
 
         // Act
-        const result = sut(Uint8Array.of(0x82, 0xa0));
+        const result = sut(commit)(Uint8Array.of(0x82, 0xa0));
 
         // Assert
         expect(result).toBe(SHIFT_JIS_TEXT);
@@ -221,10 +222,11 @@ describe('commitTextReader', () => {
     describe('When reading later bytes the charset refuses', () => {
       it('Then they come back as escapes', () => {
         // Arrange
-        const sut = commitTextReader(shiftJisCommit({}));
+        const sut = commitTextReader;
+        const commit = shiftJisCommit({});
 
         // Act
-        const result = sut(Uint8Array.of(0x82));
+        const result = sut(commit)(Uint8Array.of(0x82));
 
         // Assert
         expect(result).toBe(TRUNCATED);
@@ -236,10 +238,11 @@ describe('commitTextReader', () => {
     describe('When reading bytes its charset would accept', () => {
       it('Then they come back as escapes', () => {
         // Arrange
-        const sut = commitTextReader(shiftJisCommit({ message: TRUNCATED }));
+        const sut = commitTextReader;
+        const commit = shiftJisCommit({ message: TRUNCATED });
 
         // Act
-        const result = sut(Uint8Array.of(0x82, 0xa0));
+        const result = sut(commit)(Uint8Array.of(0x82, 0xa0));
 
         // Assert
         expect(result).toBe(SHIFT_JIS_PAIR);

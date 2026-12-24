@@ -22,7 +22,6 @@ import {
   conflictHistory,
   editMsgOf,
   expectSameBytes,
-  expectSameTextState,
   forkedAt,
   onMain,
   RAW_MESSAGE,
@@ -32,6 +31,7 @@ import {
   type Source,
   type TodoLine,
   type Twins,
+  textStateOf,
   utf8CleanHistory,
   utf8ConflictHistory,
 } from './commit-text-fixtures.js';
@@ -42,7 +42,6 @@ import {
   commitAll,
   DATED_ENV,
   disposeStops,
-  expectSameState,
   git,
   resolveConflict,
   stateOf,
@@ -166,21 +165,23 @@ const editStop = async (build: (dir: string) => void): Promise<Twins> => {
   return twins;
 };
 
+type StateReader = (dir: string) => Readonly<Record<string, string>>;
+
 interface Row {
   readonly label: string;
-  readonly expectState: (twins: Twins) => void;
+  readonly readState: StateReader;
   readonly stop: () => Promise<Twins>;
 }
 
-const expectTextState =
-  (source: Source) =>
-  (twins: Twins): void =>
-    expectSameTextState(twins, source);
+const textStateReader =
+  (source: Source): StateReader =>
+  (dir) =>
+    textStateOf(dir, source);
 
 const conflictRows = (source: Source): ReadonlyArray<Row> => [
   {
     label: `a ${source} commit`,
-    expectState: expectTextState(source),
+    readState: textStateReader(source),
     stop: () => conflictStop(conflictHistory(source)),
   },
 ];
@@ -190,7 +191,7 @@ const CONFLICTS: ReadonlyArray<Row> = [
   ...conflictRows('header'),
   {
     label: 'a UTF-8 commit',
-    expectState: expectSameState,
+    readState: stateOf,
     stop: () => conflictStop(utf8ConflictHistory),
   },
 ];
@@ -198,7 +199,7 @@ const CONFLICTS: ReadonlyArray<Row> = [
 const editRows = (source: Source): ReadonlyArray<Row> => [
   {
     label: `a ${source} commit`,
-    expectState: expectTextState(source),
+    readState: textStateReader(source),
     stop: () => editStop(cleanHistory(source)),
   },
 ];
@@ -208,7 +209,7 @@ const EDITS: ReadonlyArray<Row> = [
   ...editRows('header'),
   {
     label: 'a UTF-8 commit',
-    expectState: expectSameState,
+    readState: stateOf,
     stop: () => editStop(utf8CleanHistory),
   },
 ];
@@ -216,22 +217,22 @@ const EDITS: ReadonlyArray<Row> = [
 const stoppedSequenceRows = (source: Source): ReadonlyArray<Row> => [
   {
     label: `a range of ${source} commits to cherry-pick`,
-    expectState: expectTextState(source),
+    readState: textStateReader(source),
     stop: () => rangePickStop(source),
   },
   {
     label: `a ${source} commit to revert`,
-    expectState: expectTextState(source),
+    readState: textStateReader(source),
     stop: () => revertStop(source),
   },
   {
     label: `a ${source} squash that conflicts`,
-    expectState: expectTextState(source),
+    readState: textStateReader(source),
     stop: () => squashStop(source),
   },
   {
     label: `a rebase -r of ${source} commits that conflicts`,
-    expectState: expectTextState(source),
+    readState: textStateReader(source),
     stop: () => mergesRebaseStop(source),
   },
 ];
@@ -511,17 +512,15 @@ const handedOver = async (handover: Handover, { starter, finisher }: Direction):
  * Every reflog. A raw commit's lines are cut before their subject, leaving the ids, who and when:
  * tsgit's reflog keeps U+FFFD for the bytes of the subject.
  */
-const loggedBy =
-  (source: Source) =>
-  (dir: string): Readonly<Record<string, string>> =>
-    Object.fromEntries(
-      Object.entries(stateOf(dir))
-        .filter(([name]) => name.startsWith('logs/'))
-        .map(([name, content]) => [
-          name,
-          source === 'raw' ? content.replace(/\t.*$/gm, '') : content,
-        ]),
-    );
+const logsOf = (dir: string, source: Source): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    Object.entries(stateOf(dir))
+      .filter(([name]) => name.startsWith('logs/'))
+      .map(([name, content]) => [
+        name,
+        source === 'raw' ? content.replace(/\t.*$/gm, '') : content,
+      ]),
+  );
 
 const conflicted = (dir: string): Uint8Array => readFileSync(path.join(dir, 'c'));
 
@@ -530,7 +529,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
     disposeStops();
   });
 
-  describe.each(CONFLICTS)('Given $label that conflicts', ({ expectState, stop }) => {
+  describe.each(CONFLICTS)('Given $label that conflicts', ({ readState, stop }) => {
     let twins: Twins;
 
     beforeAll(async () => {
@@ -540,10 +539,13 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
     describe('When git and tsgit each stop on it', () => {
       it('Then tsgit leaves the state git leaves', () => {
         // Arrange
-        const sut = expectState;
+        const sut = readState;
 
-        // Act + Assert
-        sut(twins);
+        // Act
+        const result = sut(twins.ours);
+
+        // Assert
+        expect(result).toEqual(sut(twins.theirs));
       });
 
       it('Then the conflicted file is the one git writes', () => {
@@ -559,7 +561,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
     });
   });
 
-  describe.each(EDITS)('Given $label to edit', ({ expectState, stop }) => {
+  describe.each(EDITS)('Given $label to edit', ({ readState, stop }) => {
     let twins: Twins;
 
     beforeAll(async () => {
@@ -569,15 +571,18 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
     describe('When git and tsgit each stop on it', () => {
       it('Then tsgit leaves the state git leaves', () => {
         // Arrange
-        const sut = expectState;
+        const sut = readState;
 
-        // Act + Assert
-        sut(twins);
+        // Act
+        const result = sut(twins.ours);
+
+        // Assert
+        expect(result).toEqual(sut(twins.theirs));
       });
     });
   });
 
-  describe.each(STOPPED_SEQUENCES)('Given $label', ({ expectState, stop }) => {
+  describe.each(STOPPED_SEQUENCES)('Given $label', ({ readState, stop }) => {
     let twins: Twins;
 
     beforeAll(async () => {
@@ -587,10 +592,13 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
     describe('When git and tsgit each stop on it', () => {
       it('Then tsgit leaves the state git leaves', () => {
         // Arrange
-        const sut = expectState;
+        const sut = readState;
 
-        // Act + Assert
-        sut(twins);
+        // Act
+        const result = sut(twins.ours);
+
+        // Assert
+        expect(result).toEqual(sut(twins.theirs));
       });
     });
   });
@@ -616,10 +624,13 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
 
       it('Then tsgit leaves the state git leaves', () => {
         // Arrange
-        const sut = expectTextState(row.source);
+        const sut = textStateOf;
 
-        // Act + Assert
-        sut(twins);
+        // Act
+        const result = sut(twins.ours, row.source);
+
+        // Assert
+        expect(result).toEqual(sut(twins.theirs, row.source));
       });
     });
   });
@@ -645,10 +656,13 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
 
       it('Then tsgit leaves the state git leaves', () => {
         // Arrange
-        const sut = expectTextState(row.source);
+        const sut = textStateOf;
 
-        // Act + Assert
-        sut(twins);
+        // Act
+        const result = sut(twins.ours, row.source);
+
+        // Assert
+        expect(result).toEqual(sut(twins.theirs, row.source));
       });
 
       it('Then tsgit leaves the COMMIT_EDITMSG git leaves', () => {
@@ -685,13 +699,13 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
 
       it('Then the logs are those git alone writes', () => {
         // Arrange
-        const sut = loggedBy(row.source);
+        const sut = logsOf;
 
         // Act
-        const result = sut(twins.ours);
+        const result = sut(twins.ours, row.source);
 
         // Assert
-        expect(result).toEqual(sut(twins.theirs));
+        expect(result).toEqual(sut(twins.theirs, row.source));
       });
     });
   });

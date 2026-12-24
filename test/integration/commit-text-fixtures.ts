@@ -22,6 +22,8 @@ import {
 /** An `encoding ISO-8859-1` header, or no encoding header. */
 export type Source = 'header' | 'raw';
 
+export const SOURCES: ReadonlyArray<Source> = ['header', 'raw'];
+
 const ENCODING_HEADER: Readonly<Record<Source, string>> = {
   header: 'encoding ISO-8859-1\n',
   raw: '',
@@ -212,7 +214,7 @@ const doneWithSubjects = (dir: string): Readonly<Record<string, string>> => {
 };
 
 /** git's reflog subjects are cut for raw commits: tsgit's reflog keeps U+FFFD for their bytes. */
-const comparableState = (dir: string, source: Source): Readonly<Record<string, string>> => {
+export const textStateOf = (dir: string, source: Source): Readonly<Record<string, string>> => {
   const state = { ...stateOf(dir), ...doneWithSubjects(dir) };
   if (source === 'header') return state;
   return Object.fromEntries(
@@ -224,7 +226,7 @@ const comparableState = (dir: string, source: Source): Readonly<Record<string, s
 };
 
 export const expectSameTextState = (run: Twins, source: Source): void => {
-  expect(comparableState(run.ours, source)).toEqual(comparableState(run.theirs, source));
+  expect(textStateOf(run.ours, source)).toEqual(textStateOf(run.theirs, source));
 };
 
 /** COMMIT_EDITMSG without git's template, which tsgit does not write. */

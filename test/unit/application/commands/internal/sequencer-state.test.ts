@@ -139,17 +139,19 @@ describe('sequencer-state', () => {
         // Arrange
         const ctx = createMemoryContext();
         const id = await writeObject(ctx, blobOf(1));
-        const subject = 'caf\uDCE9';
+        const todoSubject = 'caf\uDCE9';
         const sut = writeSequencerTodo;
 
         // Act
-        await sut(ctx, [{ command: 'pick', oid: id, subject }]);
+        await sut(ctx, [{ command: 'pick', oid: id, subject: todoSubject }]);
         const result = await readSequencerTodo(ctx);
 
         // Assert
         const onDisk = await ctx.fs.read(seqPath(ctx, 'todo'));
         expect(Array.from(onDisk.subarray(-5))).toEqual([0x63, 0x61, 0x66, 0xe9, 0x0a]);
-        expect(result).toEqual([{ command: 'pick', oid: id, subject, written: id.slice(0, 7) }]);
+        expect(result).toEqual([
+          { command: 'pick', oid: id, subject: todoSubject, written: id.slice(0, 7) },
+        ]);
       });
     });
 
