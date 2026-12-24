@@ -27,6 +27,48 @@ describe('reencode', () => {
     });
   });
 
+  describe.each([
+    'ISO-8859-1',
+    'iso8859-1',
+    'ISO_8859-1',
+    'ISO_8859-1:1987',
+    'ISO-IR-100',
+    'csISOLatin1',
+    'latin1',
+    'Latin-1',
+    'L1',
+    'CP819',
+    'IBM819',
+  ])('Given the Latin-1 label %s', (label) => {
+    describe('When decoding then encoding a C1 byte and a high byte', () => {
+      it('Then the two bytes come back, each through the code point of its value', () => {
+        // Arrange
+        const input = bytesOf(0x80, 0xe9);
+
+        // Act
+        const decoded = decodeToUtf8(label, input);
+        const result = encodeFromUtf8(label, decoded as Uint8Array, buildCharsetEncoder);
+
+        // Assert
+        expect(decoded).toEqual(utf8('\u0080\u00E9'));
+        expect(result).toEqual(input);
+      });
+    });
+
+    describe('When naming the charset its encoder is kept under', () => {
+      it('Then it is the label itself, not the charset a platform decoder maps it to', () => {
+        // Arrange
+        const sut = charsetIdentity;
+
+        // Act
+        const result = sut(label.toLowerCase());
+
+        // Assert
+        expect(result).toBe(label.toLowerCase());
+      });
+    });
+  });
+
   describe('Given the ISO-8859-1 label, When decoding a C1 byte', () => {
     it('Then it maps to the same code point as iconv, not windows-1252', () => {
       // Arrange
@@ -430,7 +472,7 @@ describe('reencode', () => {
   describe.each([
     ['sjis', 'shift_jis'],
     ['shift_jis', 'shift_jis'],
-    ['l1', 'windows-1252'],
+    ['cp1252', 'windows-1252'],
     ['latin1', 'latin1'],
     ['utf-16', 'utf-16'],
     ['utf-16le', 'utf-16le'],

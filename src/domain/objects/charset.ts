@@ -9,9 +9,9 @@ import { latin1Text } from './encoding.js';
 export type CharsetDecoder = (bytes: Uint8Array) => string | undefined;
 
 /** git skips the conversion altogether. */
-const UTF8_LABELS: ReadonlySet<string> = new Set(['utf-8', 'utf8']);
+export const UTF8_LABELS: ReadonlySet<string> = new Set(['utf-8', 'utf8']);
 /** WHATWG reads these as windows-1252, and does not know `latin-1`. */
-const LATIN1_LABELS: ReadonlySet<string> = new Set([
+export const LATIN1_LABELS: ReadonlySet<string> = new Set([
   'iso-8859-1',
   'iso8859-1',
   'iso_8859-1',
@@ -35,7 +35,7 @@ const REFUSED_LABELS: ReadonlySet<string> = new Set([
 ]);
 /** `TextDecoder` trims a label, git does not. */
 const WHITE_SPACE = /\s/;
-const UTF16_ENCODING_PREFIX = 'utf-16';
+export const UTF16_ENCODING_PREFIX = 'utf-16';
 
 const latin1Decoder: CharsetDecoder = latin1Text;
 

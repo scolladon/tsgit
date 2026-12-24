@@ -1325,6 +1325,19 @@ describe.skipIf(!GIT_AVAILABLE)('archive export-subst interop', () => {
       });
     });
 
+    describe.each([
+      { encoding: 'latin-1', slug: 'enc-latin-dash', byte: '\xe9' },
+      { encoding: 'cp819', slug: 'enc-cp819', byte: '\x80' },
+    ])('When the encoding is the Latin-1 alias $encoding', ({ encoding, slug, byte }) => {
+      it('Then the subject round-trips to the byte the commit holds', async () => {
+        // Arrange
+        const dir = await encodedRepo(slug, encoding, Buffer.from(`caf${byte} subj\n`, 'latin1'));
+
+        // Act / Assert
+        await expectSameExpansion(dir, 'HEAD', { subject: `[${encoding}|caf${byte} subj]` });
+      });
+    });
+
     describe('When the encoding is GBK and the subject holds the euro sign', () => {
       it('Then the euro sign round-trips to its two-byte form, not the single byte 0x80', async () => {
         // Arrange
