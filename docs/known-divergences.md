@@ -784,7 +784,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   |---|---|
   | `windows-1250`, `-1251`, `-1252`, `-1253`, `-1255`, `-1257`, `-1258`, `-874` | 1 to 31 bytes, unassigned for the most part: git keeps the commit raw, WHATWG maps them |
   | `iso-8859-9`, `latin5`, `iso-8859-11`, `tis-620` | bytes 80–9F (and FF for Thai): control characters in git, symbols in WHATWG |
-  | `shift_jis`, `euc-jp`, `euc-kr`, `big5` | a few punctuation signs; `shift_jis` `5c` is U+00A5 with macOS iconv; a lone byte 80–A0 (`83 65`) is a control character here where git keeps the commit raw |
+  | `shift_jis`, `euc-jp`, `euc-kr`, `big5` | a few punctuation signs; `shift_jis` `5c` is U+00A5 with macOS iconv; under `euc-jp` and `euc-kr` a lone byte 80–9F other than 8E and 8F (`83 65`) is a control character here where git keeps the commit raw, and so is the byte 80 under `big5` |
   | `gb2312` and its aliases | read as GBK: a pair outside GB 2312 (`83 65`) converts where git keeps the commit raw |
   | `cp850`, `cp437`, `iso-8859-16` on Node 22, and other labels the platform lacks | the text stays raw: `82` is written `c2 82` where git writes `c3 a9` |
   | a name the platform knows and macOS iconv refuses, among them `iso88592` to `iso885915`, `x-cp1250` to `x-cp1258`, `x-mac-roman`, `x-mac-cyrillic`, `koi`, `koi8_r`, `dos-874`, `logical`, `visual`, `chinese`, `gb_2312`, `x-gbk`, `x-x-big5`, `ksc5601`, `windows-949` | tsgit converts where git keeps the commit raw: `caf e9` under `x-cp1251` is written `caf d0 b9`, git writes `caf c3 a9`. Which names iconv refuses depends on the host; only macOS was measured |

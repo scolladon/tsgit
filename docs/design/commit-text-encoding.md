@@ -364,8 +364,10 @@ export const repairedCommitData = (data: CommitData): CommitData;               
 - `commitText` returns the three fields only, never the headers, so it is not applied twice by accident to a whole
   `CommitData`.
 - `latin1Repaired(text)` joins `encoding.ts`, next to `encodeEscaped`.
-- `reencode.ts`: `decodeText` calls `charsetDecoder` after its own UTF-16 branch, fixed-order labels included.
-  Its encoder tables stay, and it keeps trimming labels. `export-subst` gains the ASCII rows of the label table.
+- `reencode.ts`: `decodeText` reads `utf-16` and `utf16` itself, then calls `charsetDecoder`, then falls back to the
+  platform decoder for the fixed-order UTF-16 labels. Its encoder shares the Latin-1 label set of `charset.ts`, so the
+  eleven labels encode the way they decode, and it keeps trimming labels. `export-subst` gains the ASCII rows of the
+  label table.
 
 **Part 3. `src/application/primitives/create-commit.ts`, `commands/internal/sign-request.ts`.**
 
