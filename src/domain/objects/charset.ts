@@ -43,9 +43,18 @@ const latin1Decoder: CharsetDecoder = latin1Text;
 const isKeptRaw = (label: string): boolean =>
   UTF8_LABELS.has(label) || REFUSED_LABELS.has(label) || WHITE_SPACE.test(label);
 
+const UTF8_ENCODING = 'utf-8';
+
+/**
+ * Only a UTF-8 decoder has a byte order mark to keep: UTF-16 is never decoded here. Elsewhere
+ * the option buys nothing, and Node 22 drops a leading FF byte of windows-1252 text under it.
+ */
 const strictDecoder = (label: string): TextDecoder | undefined => {
   try {
-    return new TextDecoder(label, { fatal: true, ignoreBOM: true });
+    const decoder = new TextDecoder(label, { fatal: true });
+    return decoder.encoding === UTF8_ENCODING
+      ? new TextDecoder(label, { fatal: true, ignoreBOM: true })
+      : decoder;
   } catch {
     return undefined;
   }

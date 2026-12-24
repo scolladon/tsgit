@@ -51,6 +51,8 @@ describe('charset', () => {
   describe.each([
     ['shift_jis', [0x83, 0x65], '\u30C6'],
     ['windows-1252', [0x80], '\u20AC'],
+    ['windows-1252', [0xff, 0x41], '\u00FFA'],
+    ['cp1252', [0xff], '\u00FF'],
     ['ISO-8859-1', [0x80], '\u0080'],
     ['Latin-1', [0x80], '\u0080'],
     ['Shift_JIS', [0x83, 0x65], '\u30C6'],

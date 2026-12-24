@@ -520,6 +520,12 @@ const CONVERTED: ReadonlyArray<Rewritten> = [
   raw('a EUC-JP character', '\xA5\xC6\n', 'encoding EUC-JP\n'),
   raw('an ISO-2022-JP character', '\x1B$B%F\x1B(B\n', 'encoding ISO-2022-JP\n'),
   raw('a windows-1252 euro sign', '\x80\n', 'encoding windows-1252\n'),
+  raw(
+    'a windows-1252 message that opens with the last byte',
+    '\xFF\xE9\n',
+    'encoding windows-1252\n',
+  ),
+  raw('a cp1252 message that opens with the last byte', '\xFFa\n', 'encoding cp1252\n'),
   raw('a latin1 label over a control byte', '\x80\xE9\n', 'encoding latin1\n'),
   raw('a latin-1 label', '\xE9\n', 'encoding latin-1\n'),
   raw('the first of two labels', '\x83\x65\n', 'encoding Shift_JIS\nencoding ISO-8859-1\n'),
