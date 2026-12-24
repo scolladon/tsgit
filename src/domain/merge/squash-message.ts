@@ -3,6 +3,7 @@
  * commit that concludes it — every commit squashed, newest first, in the
  * `medium` pretty format.
  */
+import { decodeEscapingInvalid, encodeEscaped } from '../objects/encoding.js';
 import type { ObjectId } from '../objects/index.js';
 import { splitIdentLine } from '../pretty/ident.js';
 import { type DateClock, showIdentDate } from '../pretty/ident-date.js';
@@ -42,12 +43,17 @@ const indentedBody = (message: string): string => {
     .join('');
 };
 
-/** `pp_user_info` in `medium`: nothing for a missing ident or one `split_ident_line` rejects. */
+/**
+ * `pp_user_info` in `medium`: nothing for a missing ident or one `split_ident_line` rejects.
+ * The line is read before it is split, as git converts a commit before it prints it: in a
+ * stateful charset the bytes of one character may hold a less-than sign.
+ */
 const authorLines = ({ author, read }: SquashedCommit): string => {
   if (author === undefined) return '';
-  const { name = NO_NAME, mail, date = EPOCH, tz = UTC } = splitIdentLine(author);
+  const line = encodeEscaped(read(author));
+  const { name = NO_NAME, mail, date = EPOCH, tz = UTC } = splitIdentLine(line);
   if (!mail) return '';
-  const ident = `${read(name)} <${read(mail)}>`;
+  const ident = `${decodeEscapingInvalid(name)} <${decodeEscapingInvalid(mail)}>`;
   return `Author: ${ident}\nDate:   ${showIdentDate(date, tz, 'normal', NO_CLOCK)}\n`;
 };
 

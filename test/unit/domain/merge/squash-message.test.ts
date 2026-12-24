@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { squashMessage } from '../../../../src/domain/merge/squash-message.js';
+import { decodeEscapingInvalid } from '../../../../src/domain/objects/encoding.js';
 import type { ObjectId } from '../../../../src/domain/objects/index.js';
 
 const ident = (line: string): Uint8Array => new TextEncoder().encode(line);
@@ -200,19 +201,42 @@ describe('squashMessage', () => {
     });
   });
 
-  describe('Given a commit whose own reader marks what it reads', () => {
+  describe('Given an author name whose bytes hold a less-than sign inside one character', () => {
     describe('When rendered', () => {
-      it('Then the name and the mail are each read through it', () => {
+      it('Then the line is read through the commit reader before it is split', () => {
         // Arrange
-        const marking = (bytes: Uint8Array): string => `[${read(bytes)}]`;
+        const jis = Uint8Array.from(Buffer.from('\x1b$B<B\x1b(B <k@x> 1700000000 +0130', 'latin1'));
+        const readJis = (bytes: Uint8Array): string => new TextDecoder('iso-2022-jp').decode(bytes);
         const sut = squashMessage;
 
         // Act
-        const result = sut([{ id: ONE, mergeParents: [], read: marking, author, message: 'm\n' }]);
+        const result = sut([
+          { id: ONE, mergeParents: [], read: readJis, author: jis, message: 'm\n' },
+        ]);
 
         // Assert
         expect(result).toBe(
-          `Squashed commit of the following:\n\ncommit ${ONE}\nAuthor: [a] <[a@x]>\nDate:   Tue Nov 14 23:43:20 2023 +0130\n\n    m\n`,
+          `Squashed commit of the following:\n\ncommit ${ONE}\nAuthor: \u5B9F <k@x>\nDate:   Tue Nov 14 23:43:20 2023 +0130\n\n    m\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given an author line holding a byte the commit reader escapes', () => {
+    describe('When rendered', () => {
+      it('Then the name keeps the escape of that byte', () => {
+        // Arrange
+        const raw = Uint8Array.from(Buffer.from('J\xE9 <a\xE9@x> 1700000000 +0130', 'latin1'));
+        const sut = squashMessage;
+
+        // Act
+        const result = sut([
+          { id: ONE, mergeParents: [], read: decodeEscapingInvalid, author: raw, message: 'm\n' },
+        ]);
+
+        // Assert
+        expect(result).toBe(
+          `Squashed commit of the following:\n\ncommit ${ONE}\nAuthor: J\uDCE9 <a\uDCE9@x>\nDate:   Tue Nov 14 23:43:20 2023 +0130\n\n    m\n`,
         );
       });
     });

@@ -27,6 +27,7 @@ import {
   RAW_MESSAGE,
   RAW_NAME,
   type RawCommit,
+  rawCommitBytes,
   rebaseBoth,
   runBoth,
   type Scenario,
@@ -360,6 +361,27 @@ const squashMerge = (source: Source): Scenario => ({
 
 const squashMsg = (dir: string): Uint8Array => readFileSync(path.join(dir, '.git', 'SQUASH_MSG'));
 
+/** side's commit is ISO-2022-JP, its author one character whose bytes hold a less-than sign. */
+const jisAuthorSide = (dir: string): void => {
+  forkedAt(dir, 'm', 'm\n');
+  write(dir, 'a', 'a\n');
+  commitAll(dir, 'a');
+  const bytes = rawCommitBytes(dir, {
+    headers: 'encoding ISO-2022-JP\n',
+    message: 'subj\n',
+    person: '\x1b$B<B\x1b(B <k@x> 1700000000 +0000',
+  });
+  // git's own checks refuse the line: its first less-than sign follows no space.
+  const args = ['-C', dir, 'hash-object', '-t', 'commit', '-w', '--literally', '--stdin'];
+  git(dir, 'reset', '-q', '--hard', runGit(args, { input: Buffer.from(bytes, 'latin1') }).trim());
+};
+
+const jisAuthorSquash: Scenario = {
+  build: onMain(jisAuthorSide),
+  theirs: (dir) => git(dir, 'merge', '-q', '--squash', 'side'),
+  ours: (repo) => repo.merge.run({ rev: 'side', squash: true }),
+};
+
 const committedSquashMerge = (source: Source): Committed => {
   const { build, theirs, ours } = squashMerge(source);
   return {
@@ -630,6 +652,25 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
 
           // Act
           const result = await sut(squashMerge(source));
+
+          // Assert
+          expectSameBytes(squashMsg(result.ours), squashMsg(result.theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a squash merge of a commit whose author bytes hold a less-than sign inside one character', () => {
+    describe('When git and tsgit each run it', () => {
+      it(
+        'Then tsgit leaves the SQUASH_MSG git leaves',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(jisAuthorSquash);
 
           // Assert
           expectSameBytes(squashMsg(result.ours), squashMsg(result.theirs));
