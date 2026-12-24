@@ -916,7 +916,7 @@ describe('encoding', () => {
   describe('latin1Text', () => {
     describe('Given bytes of every value, shorter and longer than one chunk', () => {
       describe('When reading them', () => {
-        it.each([0, 1, 8191, 8192, 8193, 16385])(
+        it.each([0, 1, 8191, 8192, 8193, 16385, 1048577])(
           'Then %i bytes read as the code points of their values',
           (length) => {
             // Arrange

@@ -2325,11 +2325,12 @@ describe('mergeTrees — distinct-types add/add rename conflict', () => {
     describe('When mergeTrees moves the regular file aside', () => {
       it('Then the moved path holds the replacement character, a name the disk can carry', async () => {
         // Arrange
+        const sut = mergeTrees;
         const ours = tree([['f', entry(ID_A, FILE_MODE.SYMLINK)]]);
         const theirs = tree([['f', entry(ID_B, FILE_MODE.REGULAR)]]);
 
         // Act
-        const result = await mergeTrees(undefined, ours, theirs, noopMerger, {
+        const result = await sut(undefined, ours, theirs, noopMerger, {
           ours: 'HEAD',
           theirs: '4b74526 (caf\uDCE9)',
           base: '',

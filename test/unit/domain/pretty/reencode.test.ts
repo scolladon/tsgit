@@ -40,18 +40,29 @@ describe('reencode', () => {
     'CP819',
     'IBM819',
   ])('Given the Latin-1 label %s', (label) => {
-    describe('When decoding then encoding a C1 byte and a high byte', () => {
-      it('Then the two bytes come back, each through the code point of its value', () => {
+    describe('When decoding a C1 byte and a high byte', () => {
+      it('Then each byte reads as the code point of its value', () => {
         // Arrange
-        const input = bytesOf(0x80, 0xe9);
+        const sut = decodeToUtf8;
 
         // Act
-        const decoded = decodeToUtf8(label, input);
-        const result = encodeFromUtf8(label, decoded as Uint8Array, buildCharsetEncoder);
+        const result = sut(label, bytesOf(0x80, 0xe9));
 
         // Assert
-        expect(decoded).toEqual(utf8('\u0080\u00E9'));
-        expect(result).toEqual(input);
+        expect(result).toEqual(utf8('\u0080\u00E9'));
+      });
+    });
+
+    describe('When encoding the two code points back', () => {
+      it('Then the two bytes come back', () => {
+        // Arrange
+        const sut = encodeFromUtf8;
+
+        // Act
+        const result = sut(label, utf8('\u0080\u00E9'), buildCharsetEncoder);
+
+        // Assert
+        expect(result).toEqual(bytesOf(0x80, 0xe9));
       });
     });
 

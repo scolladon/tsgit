@@ -197,6 +197,7 @@ describe('makeScriptWithMerges', () => {
     describe('When two subjects name branches that differ by one byte that is not UTF-8', () => {
       it('Then the second label is suffixed, since both would name one ref file', () => {
         // Arrange
+        const sut = makeScriptWithMerges;
         const commits = [
           ...mergeOf("Merge branch 'caf\uDCE9'"),
           commit('s2', ['base']),
@@ -204,7 +205,7 @@ describe('makeScriptWithMerges', () => {
         ];
 
         // Act
-        const result = makeScriptWithMerges(input({ commits })).flatMap((line) =>
+        const result = sut(input({ commits })).flatMap((line) =>
           line.action === 'merge' ? line.labels : [],
         );
 
