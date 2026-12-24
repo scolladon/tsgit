@@ -742,18 +742,17 @@ function addsOrDropsBinary(
 }
 
 /**
- * Whether git calls the change of `file` binary, in either block of a type change. A patch id asks
- * this to know which object ids to add, and must answer as the rendered patch does.
+ * Whether git calls the change of `file` binary. A patch id asks this to know which object ids to add:
+ * git takes one for a type change as a single pair of sides, though it renders it as two blocks.
  */
 export function isBinaryChange(file: DrivenPatchFile): boolean {
   const verdicts = verdictsOf(file);
   const oldBytes = file.oldContent ?? new Uint8Array(0);
   const newBytes = file.newContent ?? new Uint8Array(0);
-  const addsBinary = () => addsOrDropsBinary(newBytes, verdicts.new, verdicts.absent);
-  const dropsBinary = () => addsOrDropsBinary(oldBytes, verdicts.old, verdicts.absent);
-  if (file.change.type === 'add') return addsBinary();
-  if (file.change.type === 'delete') return dropsBinary();
-  if (file.change.type === 'type-change') return dropsBinary() || addsBinary();
+  if (file.change.type === 'add') return addsOrDropsBinary(newBytes, verdicts.new, verdicts.absent);
+  if (file.change.type === 'delete') {
+    return addsOrDropsBinary(oldBytes, verdicts.old, verdicts.absent);
+  }
   return eitherSideIsBinary(oldBytes, newBytes, verdicts);
 }
 
@@ -975,6 +974,7 @@ function headingCompiler(): HeadingCompiler {
     const known = compiled.get(key);
     if (known !== undefined) return known;
     const compilation = compileHeading(heading);
+    // Stryker disable next-line CallExpression: equivalent — a rule compiled twice compiles to the same.
     compiled.set(key, compilation);
     return compilation;
   };

@@ -307,6 +307,34 @@ describe('computePatchId', () => {
     },
   );
 
+  describe.each([
+    { attributes: 'f -diff\n', verdict: 'differ', isEqual: false },
+    { attributes: '', verdict: 'are equal', isEqual: true },
+  ])(
+    'Given an empty file turned into a symlink under the attributes "$attributes"',
+    ({ attributes, verdict, isEqual }) => {
+      describe('When patch-ids of targets differing in a space are computed', () => {
+        it(`Then the patch-ids ${verdict}`, async () => {
+          // Arrange
+          const ctx = await contextWith(attributes);
+          const base = await commitEntry(ctx, { content: '' }, []);
+          const idOf = async (target: string): Promise<string> => {
+            const link = { content: target, mode: FILE_MODE.SYMLINK };
+            return computePatchId(ctx, await commitEntry(ctx, link, [base]));
+          };
+          const sut = idOf;
+
+          // Act
+          const result = await sut('a b');
+          const other = await sut('ab');
+
+          // Assert
+          expect(result === other).toBe(isEqual);
+        });
+      });
+    },
+  );
+
   describe('Given the same change with identical context at different line offsets, When patch-ids are computed', () => {
     it('Then the patch-ids are equal (hunk line numbers are ignored)', async () => {
       // Arrange — both change `target` -> CHANGED with the SAME 3-line context

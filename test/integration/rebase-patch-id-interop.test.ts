@@ -20,6 +20,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import * as os from 'node:os';
@@ -932,6 +933,38 @@ describe.skipIf(!GIT_AVAILABLE)('rebase patch id absent side interop', () => {
         ROW_TIMEOUT,
       );
     });
+  });
+});
+
+const commitLink = (dir: string, target: string, message: string): void => {
+  rmSync(path.join(dir, 'e'));
+  symlinkSync(target, path.join(dir, 'e'));
+  git(dir, 'add', 'e');
+  git(dir, 'commit', '-q', '-m', message);
+};
+
+/** Both sides turn the empty file `e` into a link, their targets differing only in a space. */
+const buildLinksOverEmpty =
+  (attributes: string) =>
+  (dir: string): void => {
+    writeFileSync(path.join(dir, '.git', 'info', 'attributes'), attributes);
+    commitBytes(dir, 'e', text(''), 'empty e');
+    git(dir, 'branch', 'side');
+    commitLink(dir, 'a b', 'main e');
+    git(dir, 'checkout', '-q', 'side');
+    commitLink(dir, 'ab', 'side f');
+  };
+
+describe.skipIf(!GIT_AVAILABLE)('rebase patch id empty file turned link interop', () => {
+  describeHistory({
+    label: 'an empty file turned into two links, under the attribute -diff',
+    fate: 'stopped',
+    build: buildLinksOverEmpty('e -diff\n'),
+  });
+  describeHistory({
+    label: 'an empty file turned into two links, under no attribute',
+    fate: 'dropped',
+    build: buildLinksOverEmpty(''),
   });
 });
 
