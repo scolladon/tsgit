@@ -457,6 +457,52 @@ describe('tag', () => {
         });
       });
     });
+    describe('Given a tag holding a byte outside a UTF-8 sequence in each of its texts', () => {
+      const bytes = Buffer.from(
+        [
+          `object ${'b'.repeat(40)}`,
+          'type commit',
+          'tag v\xE9',
+          'tagger J\xE9 <a\xE9@x> 1000 +0000',
+          'note n\xE9',
+          '',
+          'caf\xE9',
+          '',
+        ].join('\n'),
+        'latin1',
+      );
+
+      describe('When parsing', () => {
+        it('Then each text holds the escape of that byte', () => {
+          // Arrange
+          const sut = parseTagContent;
+
+          // Act
+          const result = sut(DUMMY_ID, bytes);
+
+          // Assert
+          expect(result.data).toMatchObject({
+            tagName: 'v\uDCE9',
+            tagger: { name: 'J\uDCE9', email: 'a\uDCE9@x' },
+            extraHeaders: [{ key: 'note', value: 'n\uDCE9' }],
+            message: 'caf\uDCE9\n',
+          });
+        });
+      });
+
+      describe('When parsing then serializing', () => {
+        it('Then the bytes are unchanged', () => {
+          // Arrange
+          const sut = serializeTagContent;
+
+          // Act
+          const result = sut(parseTagContent(DUMMY_ID, bytes));
+
+          // Assert
+          expect(Buffer.compare(result, bytes)).toBe(0);
+        });
+      });
+    });
   });
 
   describe('serializeTagContent', () => {

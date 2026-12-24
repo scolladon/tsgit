@@ -32,6 +32,47 @@ function arbSignedTagData(): fc.Arbitrary<TagData> {
 
 const buildSignedTag = (data: TagData): Tag => ({ type: 'tag', id: DUMMY_ID, data });
 
+/** Name bytes that leave the `name <email> time zone` line framed. */
+const arbNameBytes = (): fc.Arbitrary<Uint8Array> =>
+  fc.uint8Array({ maxLength: 20 }).filter(
+    (bytes) =>
+      !Buffer.from(bytes)
+        .toString('latin1')
+        .match(/[\0\n\r<>]/),
+  );
+
+const arbMessageBytes = (): fc.Arbitrary<Uint8Array> =>
+  fc
+    .uint8Array({ maxLength: 100 })
+    .filter((bytes) => !Buffer.from(bytes).toString('latin1').includes('-----BEGIN'));
+
+const tagBytesOf = (name: Uint8Array, message: Uint8Array): Uint8Array =>
+  Buffer.concat([
+    Buffer.from(`object ${'b'.repeat(40)}\ntype commit\ntag v1\ntagger `),
+    name,
+    Buffer.from(' <a@x> 1000 +0000\n\n'),
+    message,
+  ]);
+
+describe('tag byte properties', () => {
+  describe('Given any message and tagger name bytes', () => {
+    describe('When parsing then serializing', () => {
+      it('Then the bytes are unchanged', () => {
+        // Arrange + Act + Assert
+        fc.assert(
+          fc.property(arbNameBytes(), arbMessageBytes(), (name, message) => {
+            const bytes = tagBytesOf(name, message);
+            const sut = serializeTagContent;
+            const result = sut(parseTagContent(DUMMY_ID, bytes));
+            expect(Buffer.compare(result, bytes)).toBe(0);
+          }),
+          { numRuns: 200 },
+        );
+      });
+    });
+  });
+});
+
 describe('tag signature properties', () => {
   describe('Given an arbitrary signed tag', () => {
     describe('When parsing the serialized bytes', () => {

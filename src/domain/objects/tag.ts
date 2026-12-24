@@ -12,8 +12,8 @@ import type { AuthorIdentity } from './author-identity.js';
 import { parseIdentity, serializeIdentity } from './author-identity.js';
 import type { ExtraHeader } from './commit.js';
 import {
-  decodePreservingBom,
-  encode,
+  decodeEscapingInvalid,
+  encodeEscaped,
   formatContinuationHeader,
   parseHeaderLine,
   splitHeaderAndMessage,
@@ -60,7 +60,7 @@ function peelTagSignature(rawMessage: string): {
 }
 
 export function parseTagContent(id: ObjectId, content: Uint8Array): Tag {
-  const { headerPart, message: rawMessage } = splitHeaderAndMessage(decodePreservingBom(content));
+  const { headerPart, message: rawMessage } = splitHeaderAndMessage(decodeEscapingInvalid(content));
   const lines = headerPart.split('\n');
   const { object, objectType, tagName, nextIndex: requiredEnd } = parseRequiredTagFields(lines);
   const { tagger, nextIndex } = parseTaggerField(lines, requiredEnd);
@@ -176,5 +176,5 @@ export function serializeTagContent(tag: Tag): Uint8Array {
   // armor byte-for-byte with no separator and no header wrapping.
   const body =
     data.gpgSignature !== undefined ? `${data.message}${data.gpgSignature}` : data.message;
-  return encode(`${headerText}\n\n${body}`);
+  return encodeEscaped(`${headerText}\n\n${body}`);
 }

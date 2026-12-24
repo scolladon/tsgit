@@ -1682,7 +1682,7 @@ describe('merge.4b conflict persistence', () => {
 
   describe('Given a conflicting merge whose caller message holds a lone surrogate', () => {
     describe('When merge runs', () => {
-      it('Then .git/MERGE_MSG carries U+FFFD bytes for it, as a commit would', async () => {
+      it('Then .git/MERGE_MSG holds the byte the surrogate spells', async () => {
         // Arrange
         const ctx = createMemoryContext();
         await setupConflictingMerge(ctx);
@@ -1692,8 +1692,8 @@ describe('merge.4b conflict persistence', () => {
 
         // Assert
         const result = await ctx.fs.read(`${ctx.layout.gitDir}/MERGE_MSG`);
-        expect(new TextDecoder().decode(result).startsWith('msg \uFFFD end\n')).toBe(true);
-        expect(result.includes(0xff)).toBe(false);
+        expect(result.includes(0xff)).toBe(true);
+        expect(Buffer.from(result).toString('latin1').startsWith('msg \xFF end\n')).toBe(true);
       });
     });
   });
@@ -5560,6 +5560,7 @@ describe('merge default message', () => {
       name: string,
       target: ObjectId,
       signature?: string,
+      message: string = `${name} body\r\nline\n`,
     ): Promise<string> => {
       const tag = await writeObject(ctx, {
         type: 'tag',
@@ -5568,7 +5569,7 @@ describe('merge default message', () => {
           object: target,
           objectType: 'commit',
           tagName: name,
-          message: `${name} body\r\nline\n`,
+          message,
           extraHeaders: [],
           ...(signature === undefined ? {} : { gpgSignature: signature }),
         },
@@ -5611,6 +5612,22 @@ describe('merge default message', () => {
 
         // Assert
         expect(result).toEqual([{ key: 'mergetag', value: st.slice(0, -1) }]);
+      });
+    });
+
+    describe('When a signed tag whose message holds a byte that is not UTF-8 is merged', () => {
+      it('Then the mergetag header holds no U+FFFD', async () => {
+        // Arrange
+        const { ctx, feature } = await divergedRepo();
+        await annotatedTag(ctx, 'raw', feature, SIGNATURE, 'caf\uDCE9\n');
+        const sut = mergeHeaders;
+
+        // Act
+        const result = await sut(ctx, 'raw');
+
+        // Assert
+        expect(result.map((header) => header.key)).toEqual(['mergetag']);
+        expect(result[0]?.value).not.toContain('\uFFFD');
       });
     });
 
