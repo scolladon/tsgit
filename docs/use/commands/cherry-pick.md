@@ -3,7 +3,11 @@
 Apply the change introduced by one or more commits onto the current `HEAD`,
 creating one new **single-parent** commit per picked commit — faithful to
 `git cherry-pick`. Each new commit **preserves the source author and message**;
-the committer becomes the current identity. The patch is a 3-way merge
+the committer becomes the current identity. Names and message are converted to
+UTF-8 through the source commit's `encoding` header, as git does (see
+[`log`'s commit text](log.md#commit-text)); the new commit carries no `encoding`
+header, and a byte that stays unconverted is
+[repaired](../primitives/create-commit.md#behaviour). The patch is a 3-way merge
 (`base = parent(C)`, `ours = HEAD`, `theirs = C`). Conflicts and empty picks
 stop under a dedicated `CHERRY_PICK_HEAD` state machine (distinct from
 `MERGE_HEAD`), and a range / multi-arg run uses a git-byte-faithful,
