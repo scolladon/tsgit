@@ -1,5 +1,6 @@
 import { applyGraftToData } from '../../../domain/commit/graft.js';
 import type { CommitData } from '../../../domain/objects/commit.js';
+import { commitText } from '../../../domain/objects/commit-text.js';
 import { unexpectedObjectType } from '../../../domain/objects/error.js';
 import type { ObjectId } from '../../../domain/objects/index.js';
 import type { Context } from '../../../ports/context.js';
@@ -14,9 +15,14 @@ import { loadShallowSet } from './shallow-set.js';
  * one of those consumers and forgotten in the other. (Sites that need a
  * whole `Commit` — show, rev-parse, name-rev, bisect-midpoint — graft with
  * `applyGraft` at their own read.)
+ *
+ * The author, committer and message come converted through the commit's
+ * `encoding` header; the extra headers stay as stored, so this data must not
+ * be converted a second time.
  */
 export const readCommitData = async (ctx: Context, id: ObjectId): Promise<CommitData> => {
   const obj = await readObject(ctx, id);
   if (obj.type !== 'commit') throw unexpectedObjectType('commit', obj.type, id);
-  return applyGraftToData(id, obj.data, await loadShallowSet(ctx));
+  const data = applyGraftToData(id, obj.data, await loadShallowSet(ctx));
+  return { ...data, ...commitText(data) };
 };

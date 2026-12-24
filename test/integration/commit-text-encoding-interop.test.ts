@@ -32,6 +32,7 @@ import {
   type Scenario,
   type Source,
   type Twins,
+  utf8CleanHistory,
   writeRawObject,
 } from './commit-text-fixtures.js';
 import { GIT_AVAILABLE, runGit, tryRunGitWithExit } from './interop-helpers.js';
@@ -150,17 +151,17 @@ const stash = (source: Source): Row => ({
   read: stashCommit,
 });
 
-const WRITTEN: ReadonlyArray<Row> = [
+const replayedRows = (source: Source): ReadonlyArray<Row> => [
   {
-    label: 'a clean rebase',
-    build: cleanHistory('raw'),
+    label: `a clean rebase of ${source} commits`,
+    build: cleanHistory(source),
     theirs: (dir) => git(dir, 'rebase', '-q', 'main'),
     ours: (repo) => repo.rebase.run({ upstream: 'main' }),
     read: headCommit,
   },
   {
-    label: 'a fixup',
-    build: cleanHistory('raw'),
+    label: `a fixup of ${source} commits`,
+    build: cleanHistory(source),
     theirs: (dir, { first, second }) =>
       gitRebaseTodo(dir, 'main', [`pick ${first}`, `fixup ${second}`]),
     ours: (repo, { first, second }) =>
@@ -174,8 +175,8 @@ const WRITTEN: ReadonlyArray<Row> = [
     read: headCommit,
   },
   {
-    label: 'a reword',
-    build: cleanHistory('raw'),
+    label: `a reword of ${source} commits`,
+    build: cleanHistory(source),
     theirs: rewordFirst,
     ours: (repo, { first, second }) =>
       repo.rebase.run({
@@ -188,17 +189,29 @@ const WRITTEN: ReadonlyArray<Row> = [
     read: headCommit,
   },
   {
-    label: 'a clean cherry-pick',
-    build: onMain(cleanHistory('raw')),
+    label: `a clean cherry-pick of ${source} commits`,
+    build: onMain(cleanHistory(source)),
     theirs: (dir, { first, second }) => git(dir, 'cherry-pick', first, second),
     ours: (repo, { first, second }) => repo.cherryPick.run({ commits: [first, second] }),
     read: headCommit,
   },
   {
-    label: 'a clean revert',
-    build: cleanHistory('raw'),
+    label: `a clean revert of ${source} commits`,
+    build: cleanHistory(source),
     theirs: (dir, { first }) => git(dir, 'revert', '--no-edit', first),
     ours: (repo, { first }) => repo.revert.run({ commits: [first] }),
+    read: headCommit,
+  },
+];
+
+const WRITTEN: ReadonlyArray<Row> = [
+  ...replayedRows('raw'),
+  ...replayedRows('header'),
+  {
+    label: 'a clean rebase of UTF-8 commits',
+    build: utf8CleanHistory,
+    theirs: (dir) => git(dir, 'rebase', '-q', 'main'),
+    ours: (repo) => repo.rebase.run({ upstream: 'main' }),
     read: headCommit,
   },
   stash('raw'),
@@ -222,6 +235,23 @@ const WRITTEN: ReadonlyArray<Row> = [
   mergeLog('a merge --log over a Shift_JIS commit', onMain(shiftJisSide)),
 ];
 
+const leftByReplay = (source: Source): ReadonlyArray<Row> => [
+  {
+    label: `a cherry-pick -n of a ${source} commit`,
+    build: onMain(cleanHistory(source)),
+    theirs: (dir, { first }) => git(dir, 'cherry-pick', '-n', first),
+    ours: (repo, { first }) => repo.cherryPick.run({ commits: [first], noCommit: true }),
+    read: mergeMsg,
+  },
+  {
+    label: `a revert of a ${source} commit that stops`,
+    build: onMain(conflictHistory(source)),
+    theirs: (dir, { first }) => stopGit(dir, 'revert', '--no-edit', first),
+    ours: (repo, { first }) => repo.revert.run({ commits: [first] }),
+    read: mergeMsg,
+  },
+];
+
 const LEFT_IN_MERGE_MSG: ReadonlyArray<Row> = [
   {
     label: 'a merge with a message holding an escape that stops',
@@ -232,47 +262,44 @@ const LEFT_IN_MERGE_MSG: ReadonlyArray<Row> = [
   },
   stoppedMergeLog('header'),
   stoppedMergeLog('raw'),
-  {
-    label: 'a cherry-pick -n of a raw commit',
-    build: onMain(cleanHistory('raw')),
-    theirs: (dir, { first }) => git(dir, 'cherry-pick', '-n', first),
-    ours: (repo, { first }) => repo.cherryPick.run({ commits: [first], noCommit: true }),
-    read: mergeMsg,
-  },
-  {
-    label: 'a revert of a raw commit that stops',
-    build: onMain(conflictHistory('raw')),
-    theirs: (dir, { first }) => stopGit(dir, 'revert', '--no-edit', first),
-    ours: (repo, { first }) => repo.revert.run({ commits: [first] }),
-    read: mergeMsg,
-  },
+  ...leftByReplay('raw'),
+  ...leftByReplay('header'),
 ];
 
 /** `cleanHistory` under a `prepare-commit-msg` hook that appends to each message it is handed. */
-const appendingSide = (dir: string): void => {
-  cleanHistory('raw')(dir);
-  installHookLog(dir, ['prepare-commit-msg']);
-  setHookFlag(dir, 'append', 'prepare-commit-msg');
-};
+const appendingSide =
+  (source: Source) =>
+  (dir: string): void => {
+    cleanHistory(source)(dir);
+    installHookLog(dir, ['prepare-commit-msg']);
+    setHookFlag(dir, 'append', 'prepare-commit-msg');
+  };
 
 /** side merges a topic branch that is then deleted; only the merge's body holds a raw byte. */
-const mergedSide = (dir: string): void => {
-  forkedAt(dir, 'm', 'm\n');
-  git(dir, 'checkout', '-q', '-b', 'topic');
-  write(dir, 't', 't\n');
-  commitAll(dir, 't');
-  amendRaw(dir, 'raw', 't\xE9\n');
-  git(dir, 'checkout', '-q', 'side');
-  write(dir, 'a', 'a\n');
-  commitAll(dir, 'a');
-  amendRaw(dir, 'raw', RAW_MESSAGE);
-  git(dir, 'merge', '-q', '--no-ff', '-m', 'merge', 'topic');
-  amendWith(dir, {
-    headers: '',
-    message: "Merge branch 'topic'\n\nb\xE9\n",
-    person: ASCII_PERSON,
-  });
-  git(dir, 'branch', '-q', '-D', 'topic');
+const mergedSide =
+  (source: Source) =>
+  (dir: string): void => {
+    forkedAt(dir, 'm', 'm\n');
+    git(dir, 'checkout', '-q', '-b', 'topic');
+    write(dir, 't', 't\n');
+    commitAll(dir, 't');
+    amendRaw(dir, source, 't\xE9\n');
+    git(dir, 'checkout', '-q', 'side');
+    write(dir, 'a', 'a\n');
+    commitAll(dir, 'a');
+    amendRaw(dir, source, RAW_MESSAGE);
+    git(dir, 'merge', '-q', '--no-ff', '-m', 'merge', 'topic');
+    amendWith(dir, {
+      headers: MERGE_HEADERS[source],
+      message: "Merge branch 'topic'\n\nb\xE9\n",
+      person: ASCII_PERSON,
+    });
+    git(dir, 'branch', '-q', '-D', 'topic');
+  };
+
+const MERGE_HEADERS: Readonly<Record<Source, string>> = {
+  header: 'encoding ISO-8859-1\n',
+  raw: '',
 };
 
 /** A staged change, and the message file git reads for it. */
@@ -284,11 +311,12 @@ const stagedWithMessage = (dir: string): void => {
 
 interface Committed {
   readonly label: string;
+  readonly source: Source;
   readonly run: () => Promise<Twins>;
 }
 
-const squashSecond = async (): Promise<Twins> => {
-  const twins = buildTwins(cleanHistory('raw'));
+const squashSecond = async (source: Source): Promise<Twins> => {
+  const twins = buildTwins(cleanHistory(source));
   await rebaseBoth(twins, [
     { action: 'pick', rev: 'side~1' },
     { action: 'squash', rev: 'side' },
@@ -296,28 +324,36 @@ const squashSecond = async (): Promise<Twins> => {
   return twins;
 };
 
-const THROUGH_EDITMSG: ReadonlyArray<Committed> = [
+const replayedThroughEditMsg = (source: Source): ReadonlyArray<Committed> => [
   {
-    label: 'a rebase whose picks a hook appends to',
+    label: `a rebase of ${source} commits whose picks a hook appends to`,
+    source,
     run: () =>
       runBoth({
-        build: appendingSide,
+        build: appendingSide(source),
         theirs: (dir) => git(dir, 'rebase', '-q', 'main'),
         ours: (repo) => repo.rebase.run({ upstream: 'main' }),
       }),
   },
-  { label: 'a squash of raw commits', run: squashSecond },
+  { label: `a squash of ${source} commits`, source, run: () => squashSecond(source) },
   {
-    label: 'a rebase of a merge of raw commits',
+    label: `a rebase of a merge of ${source} commits`,
+    source,
     run: () =>
       runBoth({
-        build: mergedSide,
+        build: mergedSide(source),
         theirs: (dir) => git(dir, 'rebase', '-q', '-r', 'main'),
         ours: (repo) => repo.rebase.run({ upstream: 'main', rebaseMerges: true }),
       }),
   },
+];
+
+const THROUGH_EDITMSG: ReadonlyArray<Committed> = [
+  ...replayedThroughEditMsg('raw'),
+  ...replayedThroughEditMsg('header'),
   {
     label: 'a commit with a message holding an escape',
+    source: 'raw',
     run: () =>
       runBoth({
         build: stagedWithMessage,
@@ -365,6 +401,17 @@ const REPAIRED: ReadonlyArray<Rewritten> = [
 
 const REWRITTEN: ReadonlyArray<Rewritten> = [...KEPT, ...REPAIRED];
 
+/** Text git converts to UTF-8, through labels other than the ISO-8859-1 of the fixtures. */
+const CONVERTED: ReadonlyArray<Rewritten> = [
+  raw('a Shift_JIS character', '\x83\x65\n', 'encoding Shift_JIS\n'),
+  raw('a EUC-JP character', '\xA5\xC6\n', 'encoding EUC-JP\n'),
+  raw('an ISO-2022-JP character', '\x1B$B%F\x1B(B\n', 'encoding ISO-2022-JP\n'),
+  raw('a windows-1252 euro sign', '\x80\n', 'encoding windows-1252\n'),
+  raw('a latin1 label over a control byte', '\x80\xE9\n', 'encoding latin1\n'),
+  raw('a latin-1 label', '\xE9\n', 'encoding latin-1\n'),
+  raw('the first of two labels', '\x83\x65\n', 'encoding Shift_JIS\nencoding ISO-8859-1\n'),
+];
+
 /** One commit on side per row, so that one rebase rewrites them all. */
 const rowsSide =
   (rows: ReadonlyArray<Rewritten>) =>
@@ -376,6 +423,11 @@ const rowsSide =
       amendWith(dir, commit);
     });
   };
+
+const REBASED = [
+  { text: 'kept and of repaired', rows: REWRITTEN },
+  { text: 'converted', rows: CONVERTED },
+];
 
 const buildBase = (dir: string): void => {
   write(dir, 'f', 'a\n');
@@ -480,7 +532,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
     });
   });
 
-  describe.each(THROUGH_EDITMSG)('Given $label', ({ run }) => {
+  describe.each(THROUGH_EDITMSG)('Given $label', ({ source, run }) => {
     let twins: Twins;
 
     beforeAll(async () => {
@@ -504,7 +556,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
         const sut = expectSameTextState;
 
         // Act + Assert
-        sut(twins, 'raw');
+        sut(twins, source);
       });
 
       it('Then tsgit leaves the COMMIT_EDITMSG git leaves', () => {
@@ -520,19 +572,19 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
     });
   });
 
-  describe('Given one rebase over commits of kept and of repaired text', () => {
+  describe.each(REBASED)('Given one rebase over commits of $text text', ({ rows }) => {
     let twins: Twins;
 
     beforeAll(async () => {
       twins = await runBoth({
-        build: rowsSide(REWRITTEN),
+        build: rowsSide(rows),
         theirs: (dir) => git(dir, 'rebase', '-q', 'main'),
         ours: (repo) => repo.rebase.run({ upstream: 'main' }),
       });
     }, SETUP_TIMEOUT);
 
     describe('When the two rewritten commits of a row are compared', () => {
-      it.each(REWRITTEN.map(({ label }, index) => ({ label, back: REWRITTEN.length - 1 - index })))(
+      it.each(rows.map(({ label }, index) => ({ label, back: rows.length - 1 - index })))(
         'Then they are the same for $label',
         ({ back }) => {
           // Arrange
