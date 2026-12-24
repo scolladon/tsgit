@@ -10,6 +10,10 @@ export const SIGNATURE_MARKERS: ReadonlyArray<readonly [marker: string, format: 
     ['-----BEGIN SSH SIGNATURE-----', 'ssh'],
   ];
 
+/** The format of a signature, read off the line that opens it. */
+export const signatureFormat = (signature: string): SignatureFormat | undefined =>
+  SIGNATURE_MARKERS.find(([marker]) => signature.startsWith(marker))?.[1];
+
 const opensSignature = (text: string, at: number): boolean =>
   SIGNATURE_MARKERS.some(([marker]) => text.startsWith(marker, at));
 

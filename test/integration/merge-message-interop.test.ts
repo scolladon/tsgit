@@ -351,9 +351,15 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — default message', () => {
       '',
     ].join('\n');
 
-    const signedTag = (dir: string, name: string, target: string, tagger: string): void => {
+    const signedTag = (
+      dir: string,
+      name: string,
+      target: string,
+      tagger: string,
+      kind = 'PGP',
+    ): void => {
       const object = git(dir, 'rev-parse', target);
-      const raw = `object ${object}\ntype commit\ntag ${name}\n${tagger}\n${name} body\n-----BEGIN PGP SIGNATURE-----\n\nAAAA${name}\n-----END PGP SIGNATURE-----\n`;
+      const raw = `object ${object}\ntype commit\ntag ${name}\n${tagger}\n${name} body\n-----BEGIN ${kind} SIGNATURE-----\n\nAAAA${name}\n-----END ${kind} SIGNATURE-----\n`;
       const args = ['-C', dir, 'hash-object', '-t', 'tag', '-w', '--literally', '--stdin'];
       git(dir, 'update-ref', `refs/tags/${name}`, runGit(args, { input: raw }).trim());
     };
@@ -534,6 +540,28 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — default message', () => {
           expect(await kept(pair.ours, 'verified-signature')).toBe(armor);
         },
       );
+    });
+
+    describe('When both tools merge a tag signed with ssh and no allowed signers file is configured', () => {
+      it('Then both note the failed verification beneath the signature', async () => {
+        // Arrange
+        await tagBoth();
+        for (const dir of [pair.peer, pair.ours]) signedTag(dir, 't6', 's1', TAGGER, 'SSH');
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.merge.run;
+        const merged = (dir: string): string => git(dir, 'cat-file', 'commit', 'HEAD');
+
+        // Act
+        git(pair.peer, 'merge', '-q', '--no-edit', 't6');
+        await sut({ rev: 't6', author: IDENTITY, committer: IDENTITY });
+        await repo.dispose();
+
+        // Assert
+        expect(merged(pair.peer)).toContain(
+          '# -----END SSH SIGNATURE-----\n# gpg verification failed.',
+        );
+        expect(merged(pair.ours)).toBe(merged(pair.peer));
+      });
     });
 
     describe('When both tools sign the merge of a signed tag', () => {

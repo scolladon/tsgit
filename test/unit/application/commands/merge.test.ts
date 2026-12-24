@@ -5559,6 +5559,80 @@ describe('merge default message', () => {
     },
   );
 
+  describe('Given an annotated tag signed with ssh', () => {
+    const SSH_SIGNATURE = '-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n';
+    const SSH_COMMENTED =
+      '# -----BEGIN SSH SIGNATURE-----\n# AAAA\n# -----END SSH SIGNATURE-----\n';
+
+    const sshTaggedRepo = async (config: string) => {
+      const { ctx: base, feature } = await divergedRepo(config);
+      const commands: string[] = [];
+      const ctx: Context = {
+        ...base,
+        command: {
+          run: async (request) => {
+            commands.push(request.command);
+            return {
+              exitCode: 1,
+              stdout: new Uint8Array(0),
+              stderr: new TextEncoder().encode('ssh: stub\n'),
+            };
+          },
+        },
+      };
+      const tag = await writeObject(ctx, {
+        type: 'tag',
+        id: '' as ObjectId,
+        data: {
+          object: feature,
+          objectType: 'commit',
+          tagName: 'st',
+          message: 'signed body\n',
+          gpgSignature: SSH_SIGNATURE,
+          extraHeaders: [],
+          tagger: { ...author, name: 'T' },
+        },
+      });
+      await seedRef(ctx, 'refs/tags/st' as RefName, tag, { reflogMessage: 'seed' });
+      return { ctx, commands };
+    };
+
+    describe('When it is merged and no allowed signers file is configured', () => {
+      it('Then the failed verification is noted and no verifier runs', async () => {
+        // Arrange
+        const { ctx, commands } = await sshTaggedRepo('[gpg "ssh"]\n  program = stub-keygen\n');
+        const sut = mergedMessage;
+
+        // Act
+        const result = await sut(ctx, 'st');
+
+        // Assert
+        expect(result).toBe(
+          `Merge tag 'st'\n\nsigned body\n\n${SSH_COMMENTED}# gpg verification failed.\n`,
+        );
+        expect(commands).toEqual([]);
+      });
+    });
+
+    describe('When it is merged and an allowed signers file is configured', () => {
+      it("Then the verifier runs and its report follows the signature, without git's own note", async () => {
+        // Arrange
+        const { ctx, commands } = await sshTaggedRepo(
+          '[gpg "ssh"]\n  program = stub-keygen\n  allowedSignersFile = /signers\n',
+        );
+        const sut = mergedMessage;
+
+        // Act
+        const result = await sut(ctx, 'st');
+
+        // Assert
+        expect(result).not.toContain('gpg verification failed.');
+        expect(result).toContain(`${SSH_COMMENTED}# ssh: stub\n`);
+        expect(commands).toEqual(['stub-keygen', 'stub-keygen']);
+      });
+    });
+  });
+
   describe('Given a signed annotated tag that carries a signature header for another hash', () => {
     describe('When it is merged under a configured gpg.program', () => {
       it('Then the verifier is fed the tag object without that header and without its signature', async () => {

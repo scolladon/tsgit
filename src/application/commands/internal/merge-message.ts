@@ -9,10 +9,16 @@ import { shortlogOrigin } from '../../../domain/merge/merge-shortlog.js';
 import { formatTagMessages, type TagMessage } from '../../../domain/merge/merge-signatures.js';
 import { mergeTitle } from '../../../domain/merge/merge-title.js';
 import type { ObjectId, RefName, Tag } from '../../../domain/objects/index.js';
+import { signatureFormat } from '../../../domain/objects/signature-format.js';
 import { signedTagPayload } from '../../../domain/objects/tag.js';
 import { compilePathnameGlob } from '../../../domain/refs/ref-glob.js';
 import type { Context } from '../../../ports/context.js';
-import { findEntries, type LocatedConfigEntry, readConfig } from '../../primitives/config-read.js';
+import {
+  findEntries,
+  type LocatedConfigEntry,
+  type ParsedConfig,
+  readConfig,
+} from '../../primitives/config-read.js';
 import { verifyCommitSignature } from '../../primitives/internal/verify-commit-signature.js';
 import { readObject, readRawObject } from '../../primitives/read-object.js';
 import { refResolvesForReading } from '../../primitives/resolve-ref.js';
@@ -65,14 +71,20 @@ const destination = async (ctx: Context, branch: string): Promise<string | undef
 /** What `fmt_merge_msg_sigs` notes when `check_signature` gives no report. */
 const VERIFICATION_FAILED = 'gpg verification failed.\n';
 
+/** An ssh signature can only be checked against the signers `gpg.ssh.allowedSignersFile` names. */
+const lacksAllowedSigners = (signature: string, gpg: ParsedConfig['gpg']): boolean =>
+  signatureFormat(signature) === 'ssh' && gpg?.ssh?.allowedSignersFile === undefined;
+
 /**
  * git's `check_signature` over a signed tag: a tag naming no tagger fails
- * before any verifier runs; otherwise the verifier's own report.
+ * before any verifier runs, and so does an ssh signature with no allowed
+ * signers file configured; otherwise the verifier's own report.
  */
 const signatureReport = async (ctx: Context, tag: Tag, signature: string): Promise<string> => {
   if (tag.data.tagger === undefined) return VERIFICATION_FAILED;
-  const raw = (await readRawObject(ctx, tag.id)).content;
   const { gpg } = await readConfig(ctx);
+  if (lacksAllowedSigners(signature, gpg)) return VERIFICATION_FAILED;
+  const raw = (await readRawObject(ctx, tag.id)).content;
   const verdict = await verifyCommitSignature(ctx, {
     payload: signedTagPayload(raw),
     signature,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   SIGNATURE_MARKERS,
+  signatureFormat,
   signatureStart,
 } from '../../../../src/domain/objects/signature-format.js';
 
@@ -24,6 +25,46 @@ describe('signature-format', () => {
           'x509 -----BEGIN SIGNED MESSAGE-----',
           'ssh -----BEGIN SSH SIGNATURE-----',
         ]);
+      });
+    });
+  });
+
+  describe('Given a signature', () => {
+    describe('When reading its format off the line that opens it', () => {
+      it.each([
+        { signature: '-----BEGIN PGP SIGNATURE-----\nabc\n', expected: 'openpgp' },
+        { signature: '-----BEGIN PGP MESSAGE-----\nabc\n', expected: 'openpgp' },
+        { signature: '-----BEGIN SIGNED MESSAGE-----\nabc\n', expected: 'x509' },
+        { signature: '-----BEGIN SSH SIGNATURE-----\nabc\n', expected: 'ssh' },
+        { signature: '-----BEGIN SSH SIGNATURE-----tail', expected: 'ssh' },
+      ])('Then $signature is $expected', ({ signature, expected }) => {
+        // Arrange
+        const sut = signatureFormat;
+
+        // Act
+        const result = sut(signature);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+
+    describe('When no line that opens a signature comes first', () => {
+      it.each([
+        '',
+        'abc\n',
+        ' -----BEGIN PGP SIGNATURE-----\n',
+        'text\n-----BEGIN SSH SIGNATURE-----\n',
+        '-----begin pgp signature-----\n',
+      ])('Then %j has no format', (signature) => {
+        // Arrange
+        const sut = signatureFormat;
+
+        // Act
+        const result = sut(signature);
+
+        // Assert
+        expect(result).toBeUndefined();
       });
     });
   });

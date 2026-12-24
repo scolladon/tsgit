@@ -14,10 +14,7 @@
  *   format:  detached-signature-buffer
  */
 import { decodeEscapingInvalid, encodeEscaped } from '../../../domain/objects/encoding.js';
-import {
-  SIGNATURE_MARKERS,
-  type SignatureFormat,
-} from '../../../domain/objects/signature-format.js';
+import { type SignatureFormat, signatureFormat } from '../../../domain/objects/signature-format.js';
 import type { CommandRunner } from '../../../ports/command-runner.js';
 import type { Context } from '../../../ports/context.js';
 import type { ParsedConfig } from '../config-read.js';
@@ -379,9 +376,6 @@ const verifyWithSsh = async (
   return parseSshOutput(verified, found.stderr);
 };
 
-const detectFormat = (signature: string): SignatureFormat | undefined =>
-  SIGNATURE_MARKERS.find(([marker]) => signature.startsWith(marker))?.[1];
-
 const dispatch = (
   run: RunTool,
   format: SignatureFormat,
@@ -407,7 +401,7 @@ export const verifyCommitSignature = async (
   input: VerifyCommitSignatureInput,
 ): Promise<SignatureVerdict> => {
   const runner = ctx.command;
-  const format = detectFormat(input.signature);
+  const format = signatureFormat(input.signature);
   if (runner === undefined || format === undefined) return NOT_VERIFIED;
   const sigPath = await stageTempFile(
     ctx,
