@@ -2,9 +2,12 @@
  * Shared objects of the interop suites about commit text that is not UTF-8. Each one is written
  * byte for byte by git, from a string holding one character per byte.
  */
+import { expect, vi } from 'vitest';
 import type { ObjectId } from '../../src/domain/objects/index.js';
-import { runGit } from './interop-helpers.js';
-import { git } from './rebase-patch-fixtures.js';
+import { openRepository } from '../../src/index.node.js';
+import type { Repository } from '../../src/repository.js';
+import { runGit, runGitBytes } from './interop-helpers.js';
+import { buildTwins, commitAll, git, write } from './rebase-patch-fixtures.js';
 
 /** An `encoding ISO-8859-1` header, or no encoding header. */
 export type Source = 'header' | 'raw';
@@ -25,19 +28,137 @@ export const writeRawObject = (dir: string, type: 'commit' | 'tag', latin1: stri
     input: Buffer.from(latin1, 'latin1'),
   }).trim() as ObjectId;
 
+export interface RawCommit {
+  /** Header lines after `committer`, each ending in a line feed. */
+  readonly headers: string;
+  readonly message: string;
+  readonly person: string;
+}
+
 /** The bytes of a commit over HEAD's tree and parents. */
+export const rawCommitBytes = (dir: string, commit: RawCommit): string => {
+  const [tree, ...parents] = git(dir, 'log', '-1', '--format=%T %P').trim().split(' ');
+  const header = [
+    `tree ${tree}`,
+    ...parents.filter((parent) => parent !== '').map((parent) => `parent ${parent}`),
+    `author ${commit.person}`,
+    `committer ${commit.person}`,
+  ].join('\n');
+  return `${header}\n${commit.headers}\n${commit.message}`;
+};
+
 export const commitBytes = (
   dir: string,
   source: Source,
   message: string,
   name: string = RAW_NAME,
-): string => {
-  const [tree, ...parents] = git(dir, 'log', '-1', '--format=%T %P').trim().split(' ');
-  const header = [
-    `tree ${tree}`,
-    ...parents.filter((parent) => parent !== '').map((parent) => `parent ${parent}`),
-    `author ${person(name)}`,
-    `committer ${person(name)}`,
-  ].join('\n');
-  return `${header}\n${ENCODING_HEADER[source]}\n${message}`;
+): string =>
+  rawCommitBytes(dir, { headers: ENCODING_HEADER[source], message, person: person(name) });
+
+/** Rewrites the commit just made as the raw bytes of `commit`, and moves the branch to it. */
+export const amendWith = (dir: string, commit: RawCommit): void => {
+  const id = writeRawObject(dir, 'commit', rawCommitBytes(dir, commit));
+  git(dir, 'reset', '-q', '--hard', id);
+};
+
+export const amendRaw = (dir: string, source: Source, message: string, name?: string): void => {
+  const id = writeRawObject(dir, 'commit', commitBytes(dir, source, message, name));
+  git(dir, 'reset', '-q', '--hard', id);
+};
+
+type Build = (dir: string) => void;
+
+const commitFile = (dir: string, file: string, content: string, message: string): void => {
+  write(dir, file, content);
+  commitAll(dir, message);
+};
+
+/** base and main's own commit, with side branched off base and checked out. */
+export const forkedAt = (dir: string, file: string, content: string): void => {
+  commitFile(dir, 'c', 'x\n', 'base');
+  git(dir, 'branch', 'side');
+  commitFile(dir, file, content, 'main');
+  git(dir, 'checkout', '-q', 'side');
+};
+
+/** main adds `m`; side adds `a` and `b`, two raw commits, and stays checked out. */
+export const cleanHistory =
+  (source: Source): Build =>
+  (dir) => {
+    forkedAt(dir, 'm', 'm\n');
+    commitFile(dir, 'a', 'a\n', 'a');
+    amendRaw(dir, source, RAW_MESSAGE);
+    commitFile(dir, 'b', 'b\n', 'b');
+    amendRaw(dir, source, 's\xE9cond\n');
+  };
+
+/** main and side both edit `c`; side then adds `n`. side stays checked out. */
+export const conflictHistory =
+  (source: Source): Build =>
+  (dir) => {
+    forkedAt(dir, 'c', 'main\n');
+    commitFile(dir, 'c', 'side\n', 'side');
+    amendRaw(dir, source, RAW_MESSAGE);
+    commitFile(dir, 'n', 'n\n', 'next');
+    amendRaw(dir, source, 'n\xE9xt\n');
+  };
+
+export const onMain =
+  (build: Build): Build =>
+  (dir) => {
+    build(dir);
+    git(dir, 'checkout', '-q', 'main');
+  };
+
+/** side's last two commits, named before either tool moves a branch. */
+export interface Picked {
+  readonly first: ObjectId;
+  readonly second: ObjectId;
+}
+
+export interface Scenario {
+  readonly build: Build;
+  readonly theirs: (dir: string, picked: Picked) => void;
+  readonly ours: (repo: Repository, picked: Picked) => Promise<unknown>;
+}
+
+export interface Twins {
+  readonly theirs: string;
+  readonly ours: string;
+}
+
+const EPOCH_MILLIS = 1_700_000_000_000;
+
+const revParse = (dir: string, rev: string): ObjectId =>
+  git(dir, 'rev-parse', rev).trim() as ObjectId;
+
+/** Builds one history, runs git on one copy and tsgit on the other, under one clock. */
+export const runBoth = async ({ build, theirs, ours }: Scenario): Promise<Twins> => {
+  const twins = buildTwins(build);
+  const picked = {
+    first: revParse(twins.theirs, 'side~1'),
+    second: revParse(twins.theirs, 'side'),
+  };
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(EPOCH_MILLIS);
+  try {
+    theirs(twins.theirs, picked);
+    const repo = await openRepository({ cwd: twins.ours });
+    try {
+      await ours(repo, picked);
+    } finally {
+      await repo.dispose();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+  return twins;
+};
+
+export const commitOf = (dir: string, rev = 'HEAD'): Uint8Array =>
+  runGitBytes(['-C', dir, 'cat-file', 'commit', rev]);
+
+export const expectSameBytes = (ours: Uint8Array, theirs: Uint8Array): void => {
+  const dump = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
+  expect(Buffer.compare(ours, theirs), `git:\n${dump(theirs)}\ntsgit:\n${dump(ours)}`).toBe(0);
 };

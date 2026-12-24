@@ -1,5 +1,7 @@
+import { repairedCommitData } from '../../domain/objects/commit-text.js';
 import {
   type Commit,
+  type CommitData,
   type ExtraHeader,
   type HashConfig,
   invalidCommit,
@@ -23,6 +25,12 @@ import {
   REASON_PARENT_INVALID,
 } from './validators.js';
 import { writeObject } from './write-object.js';
+
+const NOT_UTF8_WARNING = [
+  'Warning: commit message did not conform to UTF-8.',
+  'You may want to amend it after fixing the message, or set the config',
+  'variable i18n.commitEncoding to the encoding your project uses.',
+].join('\n');
 
 /** `ObjectId` is a branded string, so a bad upstream cast could smuggle any
  *  value into a `parent <x>` header — this is the last gate before bytes.
@@ -94,19 +102,27 @@ function writeCommit(
   input: CreateCommitInput,
   extraHeaders: ReadonlyArray<ExtraHeader>,
 ): Promise<ObjectId> {
+  const data: CommitData = {
+    tree: input.tree,
+    parents: input.parents,
+    author: input.author,
+    committer: input.committer,
+    message: input.message,
+    // Stryker disable next-line ConditionalExpression: equivalent — when gpgSignature is undefined, spreading `{ gpgSignature: undefined }` vs `{}` is invisible to serializeCommitContent (it skips undefined gpgsig), so the written object id is identical
+    ...(input.gpgSignature !== undefined ? { gpgSignature: input.gpgSignature } : {}),
+    extraHeaders,
+  };
   const commit: Commit = {
     type: 'commit',
     id: '' as ObjectId,
-    data: {
-      tree: input.tree,
-      parents: input.parents,
-      author: input.author,
-      committer: input.committer,
-      message: input.message,
-      // Stryker disable next-line ConditionalExpression: equivalent — when gpgSignature is undefined, spreading `{ gpgSignature: undefined }` vs `{}` is invisible to serializeCommitContent (it skips undefined gpgsig), so the written object id is identical
-      ...(input.gpgSignature !== undefined ? { gpgSignature: input.gpgSignature } : {}),
-      extraHeaders,
-    },
+    data: repairedWithWarning(ctx, data),
   };
   return writeObject(ctx, commit);
+}
+
+/** The data git stores, warning as git does when it had to change the text. */
+function repairedWithWarning(ctx: Context, data: CommitData): CommitData {
+  const repaired = repairedCommitData(data);
+  if (repaired !== data) ctx.logger?.warn?.(NOT_UTF8_WARNING);
+  return repaired;
 }

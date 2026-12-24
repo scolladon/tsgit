@@ -1,6 +1,7 @@
 import { signerFailed, signingFailed } from '../../../domain/commands/error.js';
 import type { TsgitError } from '../../../domain/error.js';
 import type { Commit, CommitData } from '../../../domain/objects/commit.js';
+import { repairedCommitData } from '../../../domain/objects/commit-text.js';
 import {
   type AuthorIdentity,
   type ObjectId,
@@ -71,8 +72,9 @@ export const signOrThrow = async (
 
 /**
  * Sign the unsigned commit payload (the commit object without a `gpgsig`
- * header) as its committer. Throws `SIGNING_FAILED` atomically on any signer
- * refusal — the caller must not write the commit when this throws.
+ * header, its text repaired as the stored commit's is) as its committer. Throws
+ * `SIGNING_FAILED` atomically on any signer refusal — the caller must not write
+ * the commit when this throws.
  */
 export const signCommitData = async (
   ctx: Context,
@@ -81,7 +83,11 @@ export const signCommitData = async (
   signKey: string | undefined,
 ): Promise<string> => {
   const request = resolveSignRequest(config, data.committer, signKey);
-  const unsigned: Commit = { type: 'commit', id: '' as ObjectId, data };
+  const unsigned: Commit = {
+    type: 'commit',
+    id: '' as ObjectId,
+    data: repairedCommitData(data),
+  };
   const armor = await signOrThrow(ctx, serializeCommitContent(unsigned), request);
   // Signers end their armor with a newline the gpgsig header encoder would read as an extra line.
   return armor.endsWith('\n') ? armor.slice(0, -1) : armor;

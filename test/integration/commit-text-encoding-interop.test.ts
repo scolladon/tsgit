@@ -8,19 +8,291 @@
  *   unique:         a commit holding bytes that are not UTF-8 keeps its id when read and written back
  *   interopSurface: commit
  */
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openRepository } from '../../src/index.node.js';
 import {
+  amendWith,
+  cleanHistory,
   commitBytes,
+  commitOf,
+  conflictHistory,
+  expectSameBytes,
+  forkedAt,
+  onMain,
   RAW_MESSAGE,
   RAW_NAME,
+  type RawCommit,
+  runBoth,
+  type Scenario,
   type Source,
+  type Twins,
   writeRawObject,
 } from './commit-text-fixtures.js';
-import { GIT_AVAILABLE } from './interop-helpers.js';
-import { buildTwins, commitAll, disposeStops, git, write } from './rebase-patch-fixtures.js';
+import { GIT_AVAILABLE, runGit, tryRunGitWithExit } from './interop-helpers.js';
+import { gitRebaseTodo } from './rebase-hook-log.js';
+import {
+  buildTwins,
+  commitAll,
+  DATED_ENV,
+  disposeStops,
+  git,
+  write,
+} from './rebase-patch-fixtures.js';
 
 const SETUP_TIMEOUT = 60_000;
+const ROW_TIMEOUT = 60_000;
+
+/** The message a caller passes for the bytes `caf e9`. */
+const CALLER_MESSAGE = 'caf\uDCE9';
+
+/** git's editor opens with the repaired text, which a tsgit caller passes back. */
+const REWORDED = 'caf\u00E9\n\nb\u00E9\n';
+
+const REWORD_FIRST =
+  'sequence.editor=f() { LC_ALL=C sed \'1s/^pick/reword/\' "$1" > "$1.t" && mv "$1.t" "$1"; }; f';
+
+const rewordFirst = (dir: string): void => {
+  const { GIT_SEQUENCE_EDITOR: _ignored, ...env } = DATED_ENV;
+  runGit(['-C', dir, '-c', REWORD_FIRST, 'rebase', '-q', '-i', 'main'], { env });
+};
+
+/** A git command that stops, whose exit code is therefore not zero. */
+const stopGit = (dir: string, ...args: ReadonlyArray<string>): void => {
+  expect(tryRunGitWithExit(['-C', dir, ...args], { env: DATED_ENV }).exitCode).not.toBe(0);
+};
+
+/** The caller's message as the file `git merge -F` reads, without a final line feed. */
+const writeCallerMessage = (dir: string): string => {
+  const name = path.join('.git', 'caller-message');
+  write(dir, name, Buffer.from('caf\xE9', 'latin1'));
+  return path.join(dir, name);
+};
+
+const mergeWithFile = (dir: string): void => {
+  git(dir, 'merge', '-q', '-F', writeCallerMessage(dir), 'side');
+};
+
+const dirtied =
+  (source: Source) =>
+  (dir: string): void => {
+    cleanHistory(source)(dir);
+    write(dir, 'a', 'changed\n');
+  };
+
+const ASCII_PERSON = 'A <a@x> 1700000000 +0000';
+
+/** A history whose side commit is Shift_JIS, two bytes making one character. */
+const shiftJisSide = (dir: string): void => {
+  forkedAt(dir, 'm', 'm\n');
+  write(dir, 'z', 'z\n');
+  commitAll(dir, 'z');
+  write(dir, 'a', 'a\n');
+  commitAll(dir, 'a');
+  amendWith(dir, {
+    headers: 'encoding Shift_JIS\n',
+    message: '\x83\x65\n',
+    person: ASCII_PERSON,
+  });
+};
+
+const signedTagHistory = (dir: string): void => {
+  onMain(cleanHistory('raw'))(dir);
+  git(dir, 'config', 'gpg.program', 'false');
+  const signature = '-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n';
+  const headers = [
+    `object ${git(dir, 'rev-parse', 'side').trim()}`,
+    'type commit',
+    'tag sig',
+    `tagger ${RAW_NAME} <a\xE9@x> 1700000000 +0000`,
+  ].join('\n');
+  const tag = [headers, '', 'caf\xE9', signature].join('\n');
+  git(dir, 'update-ref', 'refs/tags/sig', writeRawObject(dir, 'tag', tag));
+};
+
+const headCommit = (dir: string): Uint8Array => commitOf(dir);
+
+const stashCommit = (dir: string): Uint8Array => commitOf(dir, 'refs/stash');
+
+const mergeMsg = (dir: string): Uint8Array => readFileSync(path.join(dir, '.git', 'MERGE_MSG'));
+
+interface Row extends Scenario {
+  readonly label: string;
+  readonly read: (dir: string) => Uint8Array;
+}
+
+const stoppedMergeLog = (source: Source): Row => ({
+  label: `a merge --log of ${source} commits that stops`,
+  build: onMain(conflictHistory(source)),
+  theirs: (dir) => stopGit(dir, 'merge', '--no-edit', '--log', 'side'),
+  ours: (repo) => repo.merge.run({ rev: 'side', log: true }),
+  read: mergeMsg,
+});
+
+const mergeLog = (label: string, build: Scenario['build']): Row => ({
+  label,
+  build,
+  theirs: (dir) => git(dir, 'merge', '-q', '--no-edit', '--log', 'side'),
+  ours: (repo) => repo.merge.run({ rev: 'side', log: true }),
+  read: headCommit,
+});
+
+const stash = (source: Source): Row => ({
+  label: `a stash of a ${source} commit`,
+  build: dirtied(source),
+  theirs: (dir) => git(dir, 'stash', 'push', '-q'),
+  ours: (repo) => repo.stash.push(),
+  read: stashCommit,
+});
+
+const WRITTEN: ReadonlyArray<Row> = [
+  {
+    label: 'a clean rebase',
+    build: cleanHistory('raw'),
+    theirs: (dir) => git(dir, 'rebase', '-q', 'main'),
+    ours: (repo) => repo.rebase.run({ upstream: 'main' }),
+    read: headCommit,
+  },
+  {
+    label: 'a fixup',
+    build: cleanHistory('raw'),
+    theirs: (dir, { first, second }) =>
+      gitRebaseTodo(dir, 'main', [`pick ${first}`, `fixup ${second}`]),
+    ours: (repo, { first, second }) =>
+      repo.rebase.run({
+        upstream: 'main',
+        interactive: [
+          { action: 'pick', oid: first },
+          { action: 'fixup', oid: second },
+        ],
+      }),
+    read: headCommit,
+  },
+  {
+    label: 'a reword',
+    build: cleanHistory('raw'),
+    theirs: rewordFirst,
+    ours: (repo, { first, second }) =>
+      repo.rebase.run({
+        upstream: 'main',
+        interactive: [
+          { action: 'reword', oid: first, message: REWORDED },
+          { action: 'pick', oid: second },
+        ],
+      }),
+    read: headCommit,
+  },
+  {
+    label: 'a clean cherry-pick',
+    build: onMain(cleanHistory('raw')),
+    theirs: (dir, { first, second }) => git(dir, 'cherry-pick', first, second),
+    ours: (repo, { first, second }) => repo.cherryPick.run({ commits: [first, second] }),
+    read: headCommit,
+  },
+  {
+    label: 'a clean revert',
+    build: cleanHistory('raw'),
+    theirs: (dir, { first }) => git(dir, 'revert', '--no-edit', first),
+    ours: (repo, { first }) => repo.revert.run({ commits: [first] }),
+    read: headCommit,
+  },
+  stash('raw'),
+  stash('header'),
+  {
+    label: 'a merge of a signed tag',
+    build: signedTagHistory,
+    theirs: (dir) => git(dir, 'merge', '-q', '--no-edit', 'sig'),
+    ours: (repo) => repo.merge.run({ rev: 'sig' }),
+    read: headCommit,
+  },
+  {
+    label: 'a merge with a message holding an escape',
+    build: onMain(cleanHistory('raw')),
+    theirs: mergeWithFile,
+    ours: (repo) => repo.merge.run({ rev: 'side', message: CALLER_MESSAGE }),
+    read: headCommit,
+  },
+  mergeLog('a merge --log over raw commits', onMain(cleanHistory('raw'))),
+  mergeLog('a merge --log over header commits', onMain(cleanHistory('header'))),
+  mergeLog('a merge --log over a Shift_JIS commit', onMain(shiftJisSide)),
+];
+
+const LEFT_IN_MERGE_MSG: ReadonlyArray<Row> = [
+  {
+    label: 'a merge with a message holding an escape that stops',
+    build: onMain(conflictHistory('raw')),
+    theirs: (dir) => stopGit(dir, 'merge', '-F', writeCallerMessage(dir), 'side'),
+    ours: (repo) => repo.merge.run({ rev: 'side', message: CALLER_MESSAGE }),
+    read: mergeMsg,
+  },
+  stoppedMergeLog('header'),
+  stoppedMergeLog('raw'),
+  {
+    label: 'a cherry-pick -n of a raw commit',
+    build: onMain(cleanHistory('raw')),
+    theirs: (dir, { first }) => git(dir, 'cherry-pick', '-n', first),
+    ours: (repo, { first }) => repo.cherryPick.run({ commits: [first], noCommit: true }),
+    read: mergeMsg,
+  },
+  {
+    label: 'a revert of a raw commit that stops',
+    build: onMain(conflictHistory('raw')),
+    theirs: (dir, { first }) => stopGit(dir, 'revert', '--no-edit', first),
+    ours: (repo, { first }) => repo.revert.run({ commits: [first] }),
+    read: mergeMsg,
+  },
+];
+
+interface Rewritten {
+  readonly label: string;
+  readonly commit: RawCommit;
+}
+
+const raw = (label: string, message: string, headers = ''): Rewritten => ({
+  label,
+  commit: { headers, message, person: ASCII_PERSON },
+});
+
+/** Text git keeps as it is. These come first, so that no rewritten parent reaches them. */
+const KEPT: ReadonlyArray<Rewritten> = [
+  raw('a literal replacement character', '\xEF\xBF\xBD\n'),
+  raw('the character after the non-character block', '\xEF\xB7\xB0\n'),
+  raw('plain UTF-8', '\xC3\xA9\n'),
+  raw('plain UTF-8 under a UTF-8 header', '\xC3\xA9\n', 'encoding UTF-8\n'),
+];
+
+const REPAIRED: ReadonlyArray<Rewritten> = [
+  raw('an unknown label', '\xE9\n', 'encoding X-NOPE\n'),
+  raw('a UTF-8 label over a byte that is not UTF-8', '\xE9\n', 'encoding UTF-8\n'),
+  raw('a US-ASCII label over a high byte', '\x80\n', 'encoding US-ASCII\n'),
+  raw('a truncated Shift_JIS character', '\xE9\n', 'encoding Shift_JIS\n'),
+  raw('a bad Shift_JIS byte in another header', '\x83\x65\n', 'encoding Shift_JIS\nx-note \x81\n'),
+  raw('a label with spaces', '\xE9\n', 'encoding  ISO-8859-1 \n'),
+  raw('a lone lead byte', '\xE9\n'),
+  raw('an overlong two-byte form', '\xC0\x80\n'),
+  raw('an overlong three-byte form', '\xE0\x80\x80\n'),
+  raw('a surrogate', '\xED\xA0\x80\n'),
+  raw('a code point above the range', '\xF4\x90\x80\x80\n'),
+  raw('a non-character of the first block', '\xEF\xB7\x90\n'),
+  raw('a non-character ending the plane', '\xEF\xBF\xBE\n'),
+  raw('a non-character of a higher plane', '\xF0\x9F\xBF\xBE\n'),
+  raw('a bad byte between good sequences', '\xC3\xA9\xE9\xC3\xA9\n'),
+];
+
+const REWRITTEN: ReadonlyArray<Rewritten> = [...KEPT, ...REPAIRED];
+
+/** One commit on side per row, so that one rebase rewrites them all. */
+const rowsSide =
+  (rows: ReadonlyArray<Rewritten>) =>
+  (dir: string): void => {
+    forkedAt(dir, 'm', 'm\n');
+    rows.forEach(({ commit }, index) => {
+      write(dir, `r${index}`, 'r\n');
+      commitAll(dir, 'row');
+      amendWith(dir, commit);
+    });
+  };
 
 const buildBase = (dir: string): void => {
   write(dir, 'f', 'a\n');
@@ -84,6 +356,72 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
           await sut.dispose();
         }
       });
+    });
+  });
+
+  describe.each(WRITTEN)('Given $label', ({ build, theirs, ours, read }) => {
+    describe('When git and tsgit each run it', () => {
+      it(
+        'Then tsgit writes the bytes git writes',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut({ build, theirs, ours });
+
+          // Assert
+          expectSameBytes(read(result.ours), read(result.theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(LEFT_IN_MERGE_MSG)('Given $label', ({ build, theirs, ours, read }) => {
+    describe('When git and tsgit each run it', () => {
+      it(
+        'Then tsgit leaves the MERGE_MSG git leaves',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut({ build, theirs, ours });
+
+          // Assert
+          expectSameBytes(read(result.ours), read(result.theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given one rebase over commits of kept and of repaired text', () => {
+    let twins: Twins;
+
+    beforeAll(async () => {
+      twins = await runBoth({
+        build: rowsSide(REWRITTEN),
+        theirs: (dir) => git(dir, 'rebase', '-q', 'main'),
+        ours: (repo) => repo.rebase.run({ upstream: 'main' }),
+      });
+    }, SETUP_TIMEOUT);
+
+    describe('When the two rewritten commits of a row are compared', () => {
+      it.each(REWRITTEN.map(({ label }, index) => ({ label, back: REWRITTEN.length - 1 - index })))(
+        'Then they are the same for $label',
+        ({ back }) => {
+          // Arrange
+          const sut = commitOf;
+
+          // Act
+          const result = sut(twins.ours, `side~${back}`);
+
+          // Assert
+          expectSameBytes(result, sut(twins.theirs, `side~${back}`));
+        },
+      );
     });
   });
 });
