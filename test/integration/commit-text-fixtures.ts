@@ -2,7 +2,7 @@
  * Shared objects of the interop suites about commit text that is not UTF-8. Each one is written
  * byte for byte by git, from a string holding one character per byte.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { expect, vi } from 'vitest';
 import type { ObjectId } from '../../src/domain/objects/index.js';
@@ -205,9 +205,15 @@ export const expectSameBytes = (ours: Uint8Array, theirs: Uint8Array): void => {
   expect(Buffer.compare(ours, theirs), `git:\n${dump(theirs)}\ntsgit:\n${dump(ours)}`).toBe(0);
 };
 
+/** `stateOf` drops the subjects of `done`. git edits its own todo here, so they compare too. */
+const doneWithSubjects = (dir: string): Readonly<Record<string, string>> => {
+  const done = path.join(dir, '.git', 'rebase-merge', 'done');
+  return existsSync(done) ? { 'done, subjects included': readFileSync(done, 'latin1') } : {};
+};
+
 /** git's reflog subjects are cut for raw commits: tsgit's reflog keeps U+FFFD for their bytes. */
 const comparableState = (dir: string, source: Source): Readonly<Record<string, string>> => {
-  const state = stateOf(dir);
+  const state = { ...stateOf(dir), ...doneWithSubjects(dir) };
   if (source === 'header') return state;
   return Object.fromEntries(
     Object.entries(state).map(([name, content]) => [
