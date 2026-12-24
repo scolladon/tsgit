@@ -10,6 +10,7 @@
  *   kind:    byte-identical
  *   format:  git-bundle-header
  */
+import { encodeEscaped } from '../objects/encoding.js';
 import type { BundleHashAlgorithm, BundlePrerequisite, BundleRef, BundleVersion } from './types.js';
 
 const MAGIC_V2 = '# v2 git bundle\n';
@@ -54,5 +55,5 @@ export const serializeBundleHeader = (input: {
   }
   parts.push('\n');
 
-  return new TextEncoder().encode(parts.join(''));
+  return encodeEscaped(parts.join(''));
 };

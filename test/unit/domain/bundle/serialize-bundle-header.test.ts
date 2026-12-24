@@ -181,4 +181,25 @@ describe('serializeBundleHeader', () => {
       expect(result).toEqual(expected);
     });
   });
+
+  describe('Given a prerequisite comment holding an escape', () => {
+    describe('When serialized', () => {
+      it('Then the header holds the byte the escape stands for', () => {
+        // Arrange
+        const sut = serializeBundleHeader;
+
+        // Act
+        const result = sut({
+          version: 2,
+          hashAlgorithm: 'sha1',
+          prerequisites: [{ oid: OID_A, comment: 'caf\uDCE9' }],
+          refs: [],
+        });
+
+        // Assert
+        const expected = Buffer.from(`# v2 git bundle\n-${OID_A} caf\xE9\n\n`, 'latin1');
+        expect(Buffer.compare(result, expected)).toBe(0);
+      });
+    });
+  });
 });

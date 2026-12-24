@@ -440,6 +440,27 @@ const tagBytes = (dir: string): string => {
   return `object ${head}\ntype commit\ntag raw\ntagger ${RAW_NAME} <a\xE9@x> 1700000000 +0000\n\n${RAW_MESSAGE}`;
 };
 
+/** The bytes of a bundle ahead of its first blank line: magic, prerequisites and refs. */
+const headerOf = (bundle: Uint8Array): Uint8Array =>
+  bundle.subarray(0, Buffer.from(bundle).indexOf('\n\n'));
+
+/** The header of a bundle of side's last commit, as each tool writes it. */
+const bundleHeaders = async (
+  source: Source,
+): Promise<{ readonly ours: Uint8Array; readonly theirs: Uint8Array }> => {
+  let created = new Uint8Array();
+  const twins = await runBoth({
+    build: cleanHistory(source),
+    theirs: (dir) => git(dir, 'bundle', 'create', '-q', 'x.bundle', 'side~1..side'),
+    ours: async (repo) => {
+      const { bytes } = await repo.bundle.create({ revs: [{ range: ['side~1', 'side'] }] });
+      created = new Uint8Array(bytes);
+    },
+  });
+  const written = readFileSync(path.join(twins.theirs, 'x.bundle'));
+  return { ours: headerOf(created), theirs: headerOf(written) };
+};
+
 describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 against git', () => {
   let repo = '';
 
@@ -596,6 +617,47 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
           // Assert
           expectSameBytes(result, sut(twins.theirs, `side~${back}`));
         },
+      );
+    });
+  });
+
+  describe.each<Source>(['header', 'raw'])(
+    'Given a bundle whose prerequisite is a %s commit',
+    (source) => {
+      describe('When git and tsgit each create it', () => {
+        it(
+          'Then tsgit writes the header git writes',
+          async () => {
+            // Arrange
+            const sut = bundleHeaders;
+
+            // Act
+            const result = await sut(source);
+
+            // Assert
+            expectSameBytes(result.ours, result.theirs);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each<Source>(['header', 'raw'])('Given a stash push of a %s commit', (source) => {
+    describe('When git and tsgit each run it', () => {
+      it(
+        'Then tsgit leaves the state git leaves',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(stash(source));
+
+          // Assert
+          expectSameTextState(result, source);
+        },
+        ROW_TIMEOUT,
       );
     });
   });
