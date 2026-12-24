@@ -2,6 +2,7 @@ import { TsgitError } from '../../../domain/error.js';
 import { carriedCacheTreeOf } from '../../../domain/git-index/cache-tree-update.js';
 import type { ObjectId } from '../../../domain/objects/index.js';
 import type { Context } from '../../../ports/context.js';
+import { readEscapedText, writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
 import { updateCacheTree } from '../../primitives/internal/update-cache-tree.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { hookExists, runBlockingHook, runHook } from '../../primitives/run-hook.js';
@@ -76,13 +77,13 @@ export const applyCommitMessageHooks = async (
 ): Promise<string> => {
   if (ctx.hooks === undefined) return noRunnerMessage(message, options);
   const messagePath = `${ctx.layout.gitDir}/${options.file ?? 'COMMIT_EDITMSG'}`;
-  await ctx.fs.writeUtf8(messagePath, message);
+  await writeEscapedText(ctx, messagePath, message);
   await runHook(ctx, 'prepare-commit-msg', { args: messageArgs(messagePath, options.source) });
-  if (options.edited !== undefined) await ctx.fs.writeUtf8(messagePath, options.edited);
+  if (options.edited !== undefined) await writeEscapedText(ctx, messagePath, options.edited);
   if (!options.noVerify) {
     await runHook(ctx, 'commit-msg', { args: [messagePath] });
   }
-  return cleaned(await ctx.fs.readUtf8(messagePath), options);
+  return cleaned(await readEscapedText(ctx, messagePath), options);
 };
 
 const SEQUENCER_MESSAGE_SOURCE: PrepareCommitMsgSource = 'message';
@@ -91,7 +92,7 @@ const PREPARE_COMMIT_MSG = 'prepare-commit-msg';
 
 const writeEditMsg = async (ctx: Context, message: string): Promise<string> => {
   const messagePath = `${ctx.layout.gitDir}/COMMIT_EDITMSG`;
-  await ctx.fs.writeUtf8(messagePath, message);
+  await writeEscapedText(ctx, messagePath, message);
   return messagePath;
 };
 
@@ -110,7 +111,7 @@ const hookedEditMsg = async (ctx: Context, message: string): Promise<string> => 
  */
 export const applyPickMessageHook = async (ctx: Context, message: string): Promise<string> => {
   if (!(await hookExists(ctx, PREPARE_COMMIT_MSG))) return message;
-  return ctx.fs.readUtf8(await hookedEditMsg(ctx, message));
+  return readEscapedText(ctx, await hookedEditMsg(ctx, message));
 };
 
 /**
@@ -125,8 +126,8 @@ export const applyEditorMessageHook = async (
 ): Promise<string> => {
   const hooked = await hookExists(ctx, PREPARE_COMMIT_MSG);
   const messagePath = hooked ? await hookedEditMsg(ctx, message) : await writeEditMsg(ctx, message);
-  if (edited === undefined) return ctx.fs.readUtf8(messagePath);
-  await ctx.fs.writeUtf8(messagePath, edited);
+  if (edited === undefined) return readEscapedText(ctx, messagePath);
+  await writeEscapedText(ctx, messagePath, edited);
   return edited;
 };
 

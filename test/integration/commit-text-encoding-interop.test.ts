@@ -13,17 +13,21 @@ import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openRepository } from '../../src/index.node.js';
 import {
+  amendRaw,
   amendWith,
   cleanHistory,
   commitBytes,
   commitOf,
   conflictHistory,
+  editMsgOf,
   expectSameBytes,
+  expectSameTextState,
   forkedAt,
   onMain,
   RAW_MESSAGE,
   RAW_NAME,
   type RawCommit,
+  rebaseBoth,
   runBoth,
   type Scenario,
   type Source,
@@ -31,7 +35,7 @@ import {
   writeRawObject,
 } from './commit-text-fixtures.js';
 import { GIT_AVAILABLE, runGit, tryRunGitWithExit } from './interop-helpers.js';
-import { gitRebaseTodo } from './rebase-hook-log.js';
+import { gitRebaseTodo, installHookLog, setHookFlag } from './rebase-hook-log.js';
 import {
   buildTwins,
   commitAll,
@@ -244,6 +248,85 @@ const LEFT_IN_MERGE_MSG: ReadonlyArray<Row> = [
   },
 ];
 
+/** `cleanHistory` under a `prepare-commit-msg` hook that appends to each message it is handed. */
+const appendingSide = (dir: string): void => {
+  cleanHistory('raw')(dir);
+  installHookLog(dir, ['prepare-commit-msg']);
+  setHookFlag(dir, 'append', 'prepare-commit-msg');
+};
+
+/** side merges a topic branch that is then deleted; only the merge's body holds a raw byte. */
+const mergedSide = (dir: string): void => {
+  forkedAt(dir, 'm', 'm\n');
+  git(dir, 'checkout', '-q', '-b', 'topic');
+  write(dir, 't', 't\n');
+  commitAll(dir, 't');
+  amendRaw(dir, 'raw', 't\xE9\n');
+  git(dir, 'checkout', '-q', 'side');
+  write(dir, 'a', 'a\n');
+  commitAll(dir, 'a');
+  amendRaw(dir, 'raw', RAW_MESSAGE);
+  git(dir, 'merge', '-q', '--no-ff', '-m', 'merge', 'topic');
+  amendWith(dir, {
+    headers: '',
+    message: "Merge branch 'topic'\n\nb\xE9\n",
+    person: ASCII_PERSON,
+  });
+  git(dir, 'branch', '-q', '-D', 'topic');
+};
+
+/** A staged change, and the message file git reads for it. */
+const stagedWithMessage = (dir: string): void => {
+  dirtied('raw')(dir);
+  git(dir, 'add', 'a');
+  writeCallerMessage(dir);
+};
+
+interface Committed {
+  readonly label: string;
+  readonly run: () => Promise<Twins>;
+}
+
+const squashSecond = async (): Promise<Twins> => {
+  const twins = buildTwins(cleanHistory('raw'));
+  await rebaseBoth(twins, [
+    { action: 'pick', rev: 'side~1' },
+    { action: 'squash', rev: 'side' },
+  ]);
+  return twins;
+};
+
+const THROUGH_EDITMSG: ReadonlyArray<Committed> = [
+  {
+    label: 'a rebase whose picks a hook appends to',
+    run: () =>
+      runBoth({
+        build: appendingSide,
+        theirs: (dir) => git(dir, 'rebase', '-q', 'main'),
+        ours: (repo) => repo.rebase.run({ upstream: 'main' }),
+      }),
+  },
+  { label: 'a squash of raw commits', run: squashSecond },
+  {
+    label: 'a rebase of a merge of raw commits',
+    run: () =>
+      runBoth({
+        build: mergedSide,
+        theirs: (dir) => git(dir, 'rebase', '-q', '-r', 'main'),
+        ours: (repo) => repo.rebase.run({ upstream: 'main', rebaseMerges: true }),
+      }),
+  },
+  {
+    label: 'a commit with a message holding an escape',
+    run: () =>
+      runBoth({
+        build: stagedWithMessage,
+        theirs: (dir) => git(dir, 'commit', '-q', '-F', path.join(dir, '.git', 'caller-message')),
+        ours: (repo) => repo.commit({ message: CALLER_MESSAGE }),
+      }),
+  },
+];
+
 interface Rewritten {
   readonly label: string;
   readonly commit: RawCommit;
@@ -394,6 +477,46 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
         },
         ROW_TIMEOUT,
       );
+    });
+  });
+
+  describe.each(THROUGH_EDITMSG)('Given $label', ({ run }) => {
+    let twins: Twins;
+
+    beforeAll(async () => {
+      twins = await run();
+    }, SETUP_TIMEOUT);
+
+    describe('When git and tsgit each run it', () => {
+      it('Then tsgit writes the commit git writes', () => {
+        // Arrange
+        const sut = commitOf;
+
+        // Act
+        const result = sut(twins.ours);
+
+        // Assert
+        expectSameBytes(result, sut(twins.theirs));
+      });
+
+      it('Then tsgit leaves the state git leaves', () => {
+        // Arrange
+        const sut = expectSameTextState;
+
+        // Act + Assert
+        sut(twins, 'raw');
+      });
+
+      it('Then tsgit leaves the COMMIT_EDITMSG git leaves', () => {
+        // Arrange
+        const sut = editMsgOf;
+
+        // Act
+        const result = sut(twins.ours);
+
+        // Assert
+        expect(result).toBe(sut(twins.theirs));
+      });
     });
   });
 

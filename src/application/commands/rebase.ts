@@ -24,6 +24,7 @@ import type { CommitData, ExtraHeader } from '../../domain/objects/commit.js';
 import {
   replaySubject,
   skipLeadingBlankLines,
+  stripspace,
   subjectLine,
 } from '../../domain/objects/commit-message.js';
 import {
@@ -3108,7 +3109,7 @@ const amendEditStop = async (
 ): Promise<ObjectId> => {
   await assertDiffConfigValid(ctx, 'status');
   const amendCommit = await readCommitData(ctx, editedHead);
-  const message = await commitResolutionMessage(ctx, amendCommit.message);
+  const message = await commitResolutionMessage(ctx, stripspace(state.message));
   const created = await commitAndAdvance(ctx, {
     tree,
     parent: amendCommit.parents[0],

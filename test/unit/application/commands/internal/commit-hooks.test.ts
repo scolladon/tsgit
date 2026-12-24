@@ -43,6 +43,25 @@ const hookedContext = (
 
 const opts = { noVerify: false, allowEmptyMessage: false, source: 'message' as const };
 
+/** The bytes of `caf`, a byte outside UTF-8 and a line feed; the escape is its text form. */
+const ESCAPED = 'caf\uDCE9\n';
+const ESCAPED_BYTES = Uint8Array.of(0x63, 0x61, 0x66, 0xe9, 0x0a);
+const EDITED = 'th\uDCE9\n';
+const EDITED_BYTES = Uint8Array.of(0x74, 0x68, 0xe9, 0x0a);
+
+/** A memory Context whose hooks record the bytes of the message file they are handed. */
+const byteReadingContext = (seen: Uint8Array[]): Context => {
+  let ctx!: Context;
+  const runner: HookRunner = {
+    run: async (request) => {
+      seen.push(await ctx.fs.read(request.args?.[0] as string));
+      return { kind: 'ran', exitCode: 0, stdout: '', stderr: '' };
+    },
+  };
+  ctx = createMemoryContext({ hooks: runner });
+  return ctx;
+};
+
 describe('commands/internal commit-hooks runPreCommitHook', () => {
   describe('Given noVerify true', () => {
     describe('When runPreCommitHook', () => {
@@ -504,6 +523,41 @@ describe('commands/internal commit-hooks applyCommitMessageHooks', () => {
       });
     });
   });
+  describe('Given a message holding a byte outside UTF-8', () => {
+    describe('When applyCommitMessageHooks', () => {
+      it('Then each hook reads the byte and the message comes back with its escape', async () => {
+        // Arrange
+        const seen: Uint8Array[] = [];
+        const ctx = byteReadingContext(seen);
+        const sut = applyCommitMessageHooks;
+
+        // Act
+        const result = await sut(ctx, ESCAPED, opts);
+
+        // Assert
+        expect(seen).toEqual([ESCAPED_BYTES, ESCAPED_BYTES]);
+        expect(result).toBe(ESCAPED);
+      });
+    });
+  });
+
+  describe('Given an edited text holding a byte outside UTF-8', () => {
+    describe('When applyCommitMessageHooks', () => {
+      it('Then commit-msg reads the byte and the edited text comes back with its escape', async () => {
+        // Arrange
+        const seen: Uint8Array[] = [];
+        const ctx = byteReadingContext(seen);
+        const sut = applyCommitMessageHooks;
+
+        // Act
+        const result = await sut(ctx, 'original', { ...opts, edited: EDITED });
+
+        // Assert
+        expect(seen[1]).toEqual(EDITED_BYTES);
+        expect(result).toBe(EDITED);
+      });
+    });
+  });
 });
 
 describe('commands/internal commit-hooks applyPickMessageHook', () => {
@@ -624,6 +678,23 @@ describe('commands/internal commit-hooks applyPickMessageHook', () => {
       });
     });
   });
+  describe('Given a message holding a byte outside UTF-8', () => {
+    describe('When applyPickMessageHook', () => {
+      it('Then the hook reads the byte and the message comes back with its escape', async () => {
+        // Arrange
+        const seen: Uint8Array[] = [];
+        const ctx = byteReadingContext(seen);
+        const sut = applyPickMessageHook;
+
+        // Act
+        const result = await sut(ctx, ESCAPED);
+
+        // Assert
+        expect(seen).toEqual([ESCAPED_BYTES]);
+        expect(result).toBe(ESCAPED);
+      });
+    });
+  });
 });
 
 describe('commands/internal commit-hooks applyEditorMessageHook', () => {
@@ -723,6 +794,39 @@ describe('commands/internal commit-hooks applyEditorMessageHook', () => {
         // Assert
         expect(result).toBe('edited\n');
         expect(await ctx.fs.readUtf8(editMsgOf(ctx))).toBe('edited\n');
+      });
+    });
+  });
+  describe('Given a message holding a byte outside UTF-8', () => {
+    describe('When applyEditorMessageHook', () => {
+      it('Then the hook reads the byte and the message comes back with its escape', async () => {
+        // Arrange
+        const seen: Uint8Array[] = [];
+        const ctx = byteReadingContext(seen);
+        const sut = applyEditorMessageHook;
+
+        // Act
+        const result = await sut(ctx, ESCAPED);
+
+        // Assert
+        expect(seen).toEqual([ESCAPED_BYTES]);
+        expect(result).toBe(ESCAPED);
+      });
+    });
+  });
+
+  describe('Given an edited text holding a byte outside UTF-8', () => {
+    describe('When applyEditorMessageHook', () => {
+      it('Then the file holds the byte of the edited text', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = applyEditorMessageHook;
+
+        // Act
+        await sut(ctx, 'c3\n', EDITED);
+
+        // Assert
+        expect(await ctx.fs.read(editMsgOf(ctx))).toEqual(EDITED_BYTES);
       });
     });
   });
