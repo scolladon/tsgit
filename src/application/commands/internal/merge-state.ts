@@ -16,7 +16,6 @@
  *   format:  git-merge-state-files
  */
 
-import { encodeEscaped } from '../../../domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../domain/objects/index.js';
 import { ObjectId as ObjectIdFactory } from '../../../domain/objects/index.js';
 import {
@@ -27,6 +26,7 @@ import {
   SQUASH_MSG,
 } from '../../../domain/refs/state-files.js';
 import type { Context } from '../../../ports/context.js';
+import { readEscapedText, writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
 import { removeIfPresent } from '../../primitives/internal/fs-probes.js';
 import { deleteRootRef, readRootRef, writeRootRef } from '../../primitives/internal/root-ref.js';
 import { clearCherryPickHead } from './cherry-pick-state.js';
@@ -73,7 +73,7 @@ export const readsNoFastForward = async (ctx: Context): Promise<boolean> => {
 
 /** Write `.git/MERGE_MSG` containing the merge message draft. */
 export const writeMergeMsg = async (ctx: Context, message: string): Promise<void> => {
-  await ctx.fs.write(mergeMsgPath(ctx), encodeEscaped(message));
+  await writeEscapedText(ctx, mergeMsgPath(ctx), message);
 };
 
 /** Drop `MERGE_HEAD`, `MERGE_MODE` and `MERGE_MSG` once the merge they describe is committed. */
@@ -126,7 +126,7 @@ export const readOrigHead = (ctx: Context): Promise<ObjectId | undefined> =>
 export const readMergeMsg = async (ctx: Context): Promise<string | undefined> => {
   const path = mergeMsgPath(ctx);
   if (!(await ctx.fs.exists(path))) return undefined;
-  return ctx.fs.readUtf8(path);
+  return readEscapedText(ctx, path);
 };
 
 /** Delete `.git/MERGE_MSG` only (cherry-pick / revert resolution). Idempotent. */
@@ -148,12 +148,12 @@ export const clearLeftoverPickState = async (ctx: Context): Promise<void> => {
 export const readSquashMsg = async (ctx: Context): Promise<string | undefined> => {
   const path = squashMsgPath(ctx);
   if (!(await ctx.fs.exists(path))) return undefined;
-  return ctx.fs.readUtf8(path);
+  return readEscapedText(ctx, path);
 };
 
 /** git's `squash_message` file, which the commit concluding a `--squash` merge starts from. */
 export const writeSquashMsg = async (ctx: Context, message: string): Promise<void> => {
-  await ctx.fs.writeUtf8(squashMsgPath(ctx), message);
+  await writeEscapedText(ctx, squashMsgPath(ctx), message);
 };
 
 /** Delete `.git/SQUASH_MSG`. Idempotent. */
