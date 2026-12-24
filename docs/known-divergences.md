@@ -778,6 +778,19 @@ A well-formed repository, but a configuration, layout or argument shape few call
     n holds a NUL byte                                  =     unchanged
   ```
 
+- **(commit encoding)** A commit's `encoding` label converts through the platform's WHATWG decoders, whose tables differ from git's `iconv` for some character sets — pinned against git 2.56.1 (macOS), each byte 80 to FF, double-byte character sets by sample. Locus: `src/domain/objects/charset.ts`. See [R-1503](RULINGS.md).
+
+  | Charset | Difference |
+  |---|---|
+  | `windows-1250`, `-1251`, `-1252`, `-1253`, `-1255`, `-1257`, `-1258`, `-874` | 1 to 31 bytes, unassigned for the most part: git keeps the commit raw, WHATWG maps them |
+  | `iso-8859-9`, `latin5`, `iso-8859-11`, `tis-620` | bytes 80–9F (and FF for Thai): control characters in git, symbols in WHATWG |
+  | `shift_jis`, `euc-jp`, `big5`, `gb2312` | a few punctuation signs; `shift_jis` `5c` is U+00A5 with macOS iconv |
+  | `cp850`, `cp437` and other labels the platform lacks | the text stays raw: `82` is written `c2 82` where git writes `c3 a9` |
+
+  Not folded: shipping charset tables was refused.
+
+- **(commit encoding, UTF-16)** A UTF-16 label on an ASCII commit: tsgit keeps the commit raw and the replay succeeds — pinned against git 2.56.1. git refuses at an even byte count (182 bytes: `unable to parse commit author`, a stop with an empty message and no author script) and replays at an odd one (183 bytes). Locus: `src/domain/objects/charset.ts`. See [R-1509](RULINGS.md). Not folded: replicating the refusal and its stop state was refused.
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
