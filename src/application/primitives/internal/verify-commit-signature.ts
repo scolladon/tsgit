@@ -13,7 +13,7 @@
  *   kind:    equivalent-under-readback
  *   format:  detached-signature-buffer
  */
-import { encodeEscaped } from '../../../domain/objects/encoding.js';
+import { decodeEscapingInvalid, encodeEscaped } from '../../../domain/objects/encoding.js';
 import {
   SIGNATURE_MARKERS,
   type SignatureFormat,
@@ -36,7 +36,6 @@ const SHELL_NOT_EXECUTABLE = 126;
 const SHELL_NOT_FOUND = 127;
 const GNUPG_PREFIX = '[GNUPG:] ';
 const VALIDSIG_PRIMARY_FIELD = 9;
-const DECODER = new TextDecoder();
 const NO_PRINCIPAL_NOTICE = 'No principal matched.\n';
 const SSH_USAGE_MARKER = 'usage:';
 const SSH_GOOD_FOR = 'Good "git" signature for ';
@@ -152,8 +151,8 @@ const makeRunTool =
     if (result === undefined || isCannotExec(result.exitCode)) return CANNOT_EXEC;
     return {
       exitCode: result.exitCode,
-      stdout: DECODER.decode(result.stdout ?? EMPTY),
-      stderr: DECODER.decode(result.stderr ?? EMPTY),
+      stdout: decodeEscapingInvalid(result.stdout ?? EMPTY),
+      stderr: decodeEscapingInvalid(result.stderr ?? EMPTY),
     };
   };
 

@@ -1230,6 +1230,30 @@ describe.skipIf(!GIT_AVAILABLE)('archive export-subst interop', () => {
     });
   });
 
+  describe('Given a signed commit and a verifier printing a byte that is not UTF-8', () => {
+    describe('When the signer and the report are expanded', () => {
+      it('Then both tools write that byte', async () => {
+        // Arrange
+        const dir = await makeSubstRepo('sig-raw-report', { f: '[$Format:%GS|%GG$]' });
+        commitRaw(dir, `gpgsig ${continuationLines(ARMORED_SIGNATURE)}\n`, Buffer.from('signed\n'));
+        const script = writeScript(
+          dir,
+          'raw-gpg',
+          [
+            'cat >/dev/null',
+            "printf '[GNUPG:] GOODSIG 0123456789ABCDEF T\\351 <t@x>\\n'",
+            "printf 'gpg: caf\\351\\n' >&2",
+            '',
+          ].join('\n'),
+        );
+        git(dir, 'config', 'gpg.program', script);
+
+        // Act / Assert
+        await expectSameExpansion(dir, 'HEAD', { f: '[T\xe9 <t@x>|gpg: caf\xe9\n]' });
+      });
+    });
+  });
+
   describe('Given a commit carrying both gpgsig and gpgsig-sha256 headers', () => {
     describe('When a verifier echoes the signature and payload it receives', () => {
       it('Then both tools hand it the same signature and payload', async () => {

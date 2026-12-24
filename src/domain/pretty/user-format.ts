@@ -1,4 +1,4 @@
-import { concatBytes } from '../objects/encoding.js';
+import { concatBytes, encodeEscaped } from '../objects/encoding.js';
 import { parseColorPlaceholder } from './color.js';
 import { type CommitView, skipBlankLines } from './commit-view.js';
 import {
@@ -420,8 +420,9 @@ const SIGNATURE_FIELDS: Readonly<Record<SignaturePart, (check: SignatureCheck) =
   T: (check) => check.trust,
 };
 
+/** A verifier prints in its locale: a byte that is not UTF-8 is written as it was printed. */
 const evalSignature = (part: SignaturePart, env: FormatEnv): Uint8Array =>
-  encodeUtf8(SIGNATURE_FIELDS[part](env.signature ?? UNVERIFIED));
+  encodeEscaped(SIGNATURE_FIELDS[part](env.signature ?? UNVERIFIED));
 
 const evalDescribe = (args: DescribeArgs | undefined, env: FormatEnv): Uint8Array | undefined =>
   args === undefined ? undefined : encodeUtf8(env.describe ?? '');

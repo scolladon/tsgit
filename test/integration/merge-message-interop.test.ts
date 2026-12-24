@@ -21,6 +21,7 @@ import {
   makePeerPair,
   type PeerPair,
   runGit,
+  runGitBytes,
   runGitEnv,
   tryRunGit,
 } from './interop-helpers.js';
@@ -424,6 +425,31 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — default message', () => {
         expect(await log(pair.peer)).toBe('start AAAAt1\nend AAAAt1\nstart AAAAt4\nend AAAAt4\n');
         expect(await log(pair.ours)).toBe(await log(pair.peer));
         expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
+      });
+    });
+
+    describe('When both tools merge a signed tag under a verifier whose report is not UTF-8', () => {
+      const RAW_REPORT_VERIFIER = "#!/bin/sh\nprintf 'gpg: caf\\351 report\\n' >&2\nexit 1\n";
+
+      it('Then the merge commits are identical, the report byte repaired as git repairs it', async () => {
+        // Arrange
+        await tagBoth();
+        const verifier = path.join(pair.peer, '.git', 'raw-report-gpg');
+        await writeFile(verifier, RAW_REPORT_VERIFIER, { mode: 0o755 });
+        for (const dir of [pair.peer, pair.ours]) git(dir, 'config', 'gpg.program', verifier);
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.merge.run;
+        const merged = (dir: string): string =>
+          Buffer.from(runGitBytes(['-C', dir, 'cat-file', 'commit', 'HEAD'])).toString('latin1');
+
+        // Act
+        git(pair.peer, 'merge', '-q', '--no-edit', 't1');
+        await sut({ rev: 't1', author: IDENTITY, committer: IDENTITY });
+        await repo.dispose();
+
+        // Assert
+        expect(merged(pair.peer)).toContain('gpg: caf\xC3\xA9 report');
+        expect(merged(pair.ours)).toBe(merged(pair.peer));
       });
     });
 

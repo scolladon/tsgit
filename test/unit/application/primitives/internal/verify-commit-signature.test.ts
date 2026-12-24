@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { verifyCommitSignature } from '../../../../../src/application/primitives/internal/verify-commit-signature.js';
 import { TsgitError } from '../../../../../src/domain/error.js';
+import { encodeEscaped } from '../../../../../src/domain/objects/encoding.js';
 import type {
   CommandRequest,
   CommandResult,
@@ -10,7 +11,8 @@ import type {
 } from '../../../../../src/ports/command-runner.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
-const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+/** UTF-8, with a lone U+DC80..U+DCFF written as its byte: how a test scripts raw verifier output. */
+const enc = encodeEscaped;
 
 const PGP_SIG = '-----BEGIN PGP SIGNATURE-----\n\nabc\n-----END PGP SIGNATURE-----\n';
 const SSH_SIG = '-----BEGIN SSH SIGNATURE-----\nabc\n-----END SSH SIGNATURE-----\n';
@@ -246,6 +248,26 @@ describe('verifyCommitSignature', () => {
         expect(rig.requests[0]?.stdin).toBe(PAYLOAD);
         expect(rig.requests[0]?.env).toEqual({ GIT_DIR: rig.ctx.layout.gitDir });
         expect(rig.seenBuffer).toEqual([PGP_SIG]);
+      });
+    });
+  });
+
+  describe('Given a verifier whose status line and report hold a byte that is not UTF-8', () => {
+    describe('When the signature is verified', () => {
+      it('Then the signer and the report keep the escape of that byte', async () => {
+        // Arrange
+        const rig = harness(() => ({
+          stdout: status('GOODSIG K T\uDCE9 <t@x>'),
+          stderr: 'gpg: caf\uDCE9\n',
+        }));
+        const sut = verifyCommitSignature;
+
+        // Act
+        const result = await sut(rig.ctx, { payload: PAYLOAD, signature: PGP_SIG });
+
+        // Assert
+        expect(result.signer).toBe('T\uDCE9 <t@x>');
+        expect(result.output).toBe('gpg: caf\uDCE9\n');
       });
     });
   });
