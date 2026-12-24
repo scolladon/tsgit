@@ -7,6 +7,7 @@
  * caller projections.
  */
 
+import { commitText } from '../../domain/objects/commit-text.js';
 import {
   cleanShortlogSubject,
   groupShortlog,
@@ -43,12 +44,13 @@ export const shortlog = async (
   const byCommitter = opts.by === 'committer';
   const entries: ShortlogEntry[] = [];
   for await (const commit of walkCommitsByDate(ctx, { from: [startId], until: exclude })) {
-    const who = byCommitter ? commit.data.committer : commit.data.author;
+    const text = commitText(commit.data);
+    const who = byCommitter ? text.committer : text.author;
     entries.push({
       name: who.name,
       email: who.email,
       id: commit.id,
-      subject: cleanShortlogSubject(commit.data.message),
+      subject: cleanShortlogSubject(text.message),
     });
   }
   return groupShortlog(entries);
