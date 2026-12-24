@@ -57,6 +57,7 @@ function peelTagSignature(rawMessage: string): {
 
 const LINE_STARTS = /(?<=\n)/;
 const BLANK_LINE = '\n';
+const LINE_THEN_BLANK_LINE = '\n\n';
 const CONTINUATION = ' ';
 const SIGNATURE_HEADER = 'gpgsig';
 /** The signature headers git drops with the lines they continue on. */
@@ -86,11 +87,17 @@ function withoutSignatureHeaders(headers: ReadonlyArray<string>): ReadonlyArray<
  */
 export function signedTagPayload(content: Uint8Array): Uint8Array {
   const text = decodeEscapingInvalid(content);
-  const lines = text.slice(0, signatureStart(text)).split(LINE_STARTS);
-  const blank = lines.indexOf(BLANK_LINE);
-  const headersEnd = blank === -1 ? lines.length : blank;
-  const headers = withoutSignatureHeaders(lines.slice(0, headersEnd));
-  return encodeEscaped([...headers, ...lines.slice(headersEnd)].join(''));
+  const signed = text.slice(0, signatureStart(text));
+  const headersEnd = headerBlockEnd(signed);
+  const headers = withoutSignatureHeaders(signed.slice(0, headersEnd).split(LINE_STARTS));
+  return encodeEscaped(headers.join('') + signed.slice(headersEnd));
+}
+
+// Only the header block is cut into lines: a message can hold millions of them.
+function headerBlockEnd(signed: string): number {
+  if (signed.startsWith(BLANK_LINE)) return 0;
+  const blank = signed.indexOf(LINE_THEN_BLANK_LINE);
+  return blank === -1 ? signed.length : blank + BLANK_LINE.length;
 }
 
 export function parseTagContent(id: ObjectId, content: Uint8Array): Tag {

@@ -921,6 +921,16 @@ describe('tag', () => {
             signed: `${REQUIRED}K v\n\ngpgsig a\n b\n\nmore\n`,
             payload: `${REQUIRED}K v\n\ngpgsig a\n b\n\nmore\n`,
           },
+          {
+            label: 'in a message that follows an empty header block',
+            signed: '\ngpgsig a\n b\nbody\n',
+            payload: '\ngpgsig a\n b\nbody\n',
+          },
+          {
+            label: 'after a message of many blank lines',
+            signed: `${REQUIRED}gpgsig a\n\n${'\n'.repeat(4096)}gpgsig b\n`,
+            payload: `${REQUIRED}\n${'\n'.repeat(4096)}gpgsig b\n`,
+          },
         ])('Then $label it is dropped from the header block only', ({ signed, payload }) => {
           // Arrange
           const sut = signedTagPayload;
