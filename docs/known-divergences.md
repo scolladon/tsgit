@@ -118,7 +118,7 @@ A damaged object, ref, index or state file, or a file the process cannot read.
   # main a9c5bcd5: same
   ```
 
-- **32.101** (rebase) An interactive rebase with an invalid `diff.algorithm` detaches HEAD and throws before it writes `rebase-merge/`, where git writes `rebase-merge/` and then dies at the first pick — pinned against git 2.56.1. git `rebase -i other` exits 128 (`fatal: unknown value for config 'diff.algorithm': bogus`), leaves HEAD detached at `other` and writes `rebase-merge/`; tsgit `rebase.run({ upstream: 'other', interactive: [...] })` throws `CONFIG_UNKNOWN_VALUE { key: 'diff.algorithm', value: 'bogus' }`, leaves HEAD detached at `other` and writes no `rebase-merge/` to abort. `rebaseRunInteractive` detaches before the first line reads the diff config. Pre-existing on main. Locus: `src/application/commands/rebase.ts`. A plain rebase differs too: git stops with the first pick recorded, tsgit with none.
+- **32.101** (rebase) An interactive rebase with an invalid `diff.algorithm` detaches HEAD and throws before it writes `rebase-merge/`, where git writes `rebase-merge/` and then dies at the first pick — pinned against git 2.56.1. git `rebase -i other` exits 128 (`fatal: unknown value for config 'diff.algorithm': bogus`), leaves HEAD detached at `other` and writes `rebase-merge/`; tsgit `rebase.run({ upstream: 'other', interactive: [...] })` throws `CONFIG_UNKNOWN_VALUE { key: 'diff.algorithm', value: 'bogus' }`, leaves HEAD detached at `other` and writes no `rebase-merge/` to abort. `rebaseRunInteractive` detaches before the first line reads the diff config. Pre-existing on main. Locus: `src/application/commands/rebase.ts`. A plain rebase differs too: git stops with the first pick recorded, tsgit with none. A malformed `core.bigFileThreshold` met mid-rebase, with every tracked file's stat data clean, leaves the same state gap: git has written `done`, `end`, `msgnum` and `author-script`, tsgit has not; index, HEAD and work tree match.
   ```
   diff.algorithm=bogus, rebase main, two commits to replay
   git    rc=128 "fatal: unknown value for config 'diff.algorithm': bogus"; rebase-merge/ holds done, msgnum, end and author-script
@@ -190,7 +190,7 @@ Exit codes and data match git; only the wording or the named path differs.
 
 - **32.2** Triage Tier 4 — message only: octopus info lines (A14) · blame warns once (A26) · `src refspec X does not match any` (B11) · `:path` diagnostics (C3) · stdin ambiguity warning (C9, **verify on main**) · `Promise.all` warnings past the first bad arg (C10) · ambiguity line before invalid type (C19, **verify on main**) · GDA2 misfit at parse (D3, **verify on main**) · `mark_tagged` logs (D7) · Bloom chunk warnings on read (D12) · midx error shape (D6). Evidence: [faithfulness-triage-2026-10](spike/faithfulness-triage-2026-10.md).
 
-- **COMMIT_EDITMSG editor template** (rebase) On the sequencer's editor paths (the group re-commit with a `squash` left in the chain, the last `squash` meld, and a `reword` amend) `prepare-commit-msg` receives a `COMMIT_EDITMSG` holding the message only; git writes the message, a line feed, then its editor template (help comment block, author, date, rebase progress, staged-change list). Commits, reflogs and hook arguments are byte-equal; only a hook that parses the comment block differs. Under `commit.cleanup` = `verbatim`, `whitespace` or `scissors` git's last-`squash` commit itself keeps that editor block, which tsgit does not write. Data-only. See [R-1322](RULINGS.md). Locus: `src/application/commands/rebase.ts`.
+- **COMMIT_EDITMSG editor template** (rebase) On the sequencer's editor paths (the group re-commit with a `squash` left in the chain, the last `squash` meld, and a `reword` amend) `prepare-commit-msg` receives a `COMMIT_EDITMSG` holding the message only; git writes the message, a line feed, then its editor template (help comment block, author, date, rebase progress, staged-change list). `rebase --continue` after a conflict shows the same gap (git 2.56.1 hands the hook 414 bytes, tsgit the 30 of the message and `# Conflicts:` block). Commits, reflogs and hook arguments are byte-equal; only a hook that parses the comment block differs. Under `commit.cleanup` = `verbatim`, `whitespace` or `scissors` git's last-`squash` commit itself keeps that editor block, which tsgit does not write. Data-only. See [R-1322](RULINGS.md). Locus: `src/application/commands/rebase.ts`.
   Not folded: the template is status display text.
   ```
   # pick t1, reword t2 with a squash left in the chain; GIT_EDITOR=true; prepare-commit-msg copies $1
@@ -257,10 +257,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
 - **31.9** Bare-repository attribute sources beyond git's default — tsgit reads `info/attributes` and `core.attributesFile` in a bare repository, which is git's default without `attr.tree`. `attr.tree` / `--attr-source` (reading `.gitattributes` from a named tree, e.g. `HEAD`) is not implemented. Also open from the same work:
   - an invalid `core.bigFileThreshold` (and `core.packedGitLimit` / `core.deltaBaseCacheLimit`) is fatal in git but read as absent by tsgit;
   - a loose size claim at or above the 2 GiB inflate ceiling is refused, and that case has not been probed against git. _(surfaced by the diff-core parity hardening review; R-907 amendment.)_
-
-- **32.56** (grep) — an empty `[diff "<name>"]` section is treated as a configured driver. Pinned against git 2.56.0: `g diff=emp`, a `[diff "emp"]` header with no keys and `diff.default.binary=true` ⇒ `git grep` prints `Binary file HEAD:g matches`; tsgit treats `emp` as a configured driver with `binary` unset and greps `g` as text. Edge: needs both an empty section and `diff.default.binary`.
-
-- **32.59** (diff) — `diff.default.binary` is ignored for a path with no `diff` attribute or with `diff=<name>` naming no configured or builtin driver. Pinned against git 2.56.0: with `diff.default.binary=true`, no `.gitattributes`, and `f1` changed `a\nb\nc\n` → `x\n` between `HEAD~1` and `HEAD`, git prints `-	-	f1` for `diff --numstat` and `Binary files a/f1 and b/f1 differ` for the patch (same for `f1 diff=nosuch`); tsgit `diff(ctx, { from: 'HEAD~1', to: 'HEAD', withStat: true })` returns `added: 1, deleted: 3, binary: false`. A named driver's `diff.<name>.binary`, builtin names included, already matches. `resolveDriverBinary` (`src/application/primitives/internal/resolve-similarity-content-kind.ts`) reads only `diff.<name>.binary` and never falls back to the `default` driver; its callers (numstat and patch in `materialise-patch-files.ts`, the staged binary override, similarity scoring) share the gap. Fix sketch: route them through `userdiffBinaryOverride` (`src/domain/diff/userdiff-binary.ts`). Edge: needs a non-default `diff.default.binary`.
 
 - **32.23** A non-fast-forward merge refuses whenever any tracked path lies beyond a symlink — git 2.55 (`merge` exits 128 with `'a/x' is beyond a symbolic link` / `Cannot save the current worktree state`) refuses even when the merge never touches `a/x` (theirs changes only `b`); tsgit refuses only when a CHANGED path lies beyond the link (`findTrackedBeyondSymlink`). The full rule needs a leading-path check per tracked directory on every non-fast-forward merge — measure the cost first. Refusal-mismatch.
 
@@ -479,7 +475,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit checkout({ rev: 'master' }) -> ok, branch refs/heads/master
   ```
 
-- **(diff config)** A malformed display-only diff key is accepted where git dies. Pinned against git 2.56.1 (design `diff-driver-config-lazy-read`, matrix K, K6–K9): each key set alone, malformed, makes git's `status` exit 128 (and `log`, `diff`, `show`, `commit`, `blame` or `stash` per the matrix); tsgit runs, because it has no reader for the key and R-1288 adds no validator without one. Keys: `diff.indentHeuristic`, `diff.suppressBlankEmpty`, `diff.wsErrorHighlight`, `diff.dirstat`, `color.diff.<slot>`, `color.diff`, `diff.context`, `diff.interHunkContext`, `diff.noprefix`, `diff.relative`, `diff.autoRefreshIndex`, `diff.trustExitCode`, `diff.colorMoved`, `diff.colorMovedWS`, `diff.statNameWidth`, `diff.orderFile`, `diff.external`, `diff.wordRegex`, `diff.submodule`, `diff.srcPrefix`. Example: `[diff] context = -1` ⇒ git `status` exit 128; tsgit `status` returns its result. Edge: needs a hand-edited malformed key.
+- **(diff config)** A malformed display-only diff key is accepted where git dies. Pinned against git 2.56.1 (design `diff-driver-config-lazy-read`, matrix K, K6–K9): each key set alone, malformed, makes git's `status` exit 128 (and `log`, `diff`, `show`, `commit`, `blame` or `stash` per the matrix); tsgit runs, because it has no reader for the key and R-1288 adds no validator without one. Keys: `diff.wsErrorHighlight`, `diff.dirstat`, `color.diff.<slot>`, `color.diff`, `diff.context`, `diff.interHunkContext`, `diff.noprefix`, `diff.relative`, `diff.autoRefreshIndex`, `diff.trustExitCode`, `diff.colorMoved`, `diff.colorMovedWS`, `diff.statNameWidth`, `diff.orderFile`, `diff.external`, `diff.wordRegex`, `diff.submodule`, `diff.srcPrefix`. Example: `[diff] context = -1` ⇒ git `status` exit 128; tsgit `status` returns its result. Edge: needs a hand-edited malformed key.
 
 - **32.94** `status` blocks forever when a tracked or intent-to-add path is replaced by a FIFO — git 2.56.1 `status --porcelain=v2` answers at once, reporting the FIFO path as added or deleted without opening it; tsgit `status()` opens the FIFO and never returns until a writer opens it. Pre-existing on main. Locus: `src/application/commands/status.ts`.
   Not folded: out of scope.
@@ -652,16 +648,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit, both settings:                  d/n/x=new and e/n/x=A, both at stage 0
   ```
 
-- **(rebase)** `rebase-merge/patch` lists changes below the top level, which git leaves out — pre-existing, pinned against git 2.56.1 (2.55.0 alike), default config. At the filing bar, over the rename-against-type-change run's net-zero cap. At any stop whose commit changes a path inside a directory, git writes only the top-level files, and an empty patch when there are none. The other state files compared, the index and the work tree match. Locus: `renderCommitPatch` in `src/application/commands/rebase.ts:530`, which diffs with `recursive: true` (`:536`). Not folded: out of scope.
-  ```
-  base: c=1 d/y=1    main: c=2 d/y=1    side: c=3 d/y=2    (git rebase main, on side)
-  git   rebase-merge/patch: diff --git a/c b/c
-  tsgit rebase-merge/patch: diff --git a/c b/c, diff --git a/d/y b/d/y
-  base: q=1    main: q=1 n=file    side: q=1 n/x=x
-  git   rebase-merge/patch: empty
-  tsgit rebase-merge/patch: diff --git a/n/x b/n/x
-  ```
-
 - **(stash)** `stash apply` runs over an intent-to-add entry where git refuses — pre-existing, pinned against git 2.56.1. At the filing bar, over the rename-against-type-change run's net-zero cap. One `git add -N` entry is enough, even at a path the stash does not touch. tsgit applies the stash, or stops on a conflict and replaces the entry with unmerged stages when the stash puts a file over the entry's directory. Some shapes match, such as an entry at a path the stash adds. tsgit writes the entry into our side's tree as an empty blob: `synthesizeTreeFromIndex` (`src/application/primitives/synthesize-tree-from-index.ts:96`) does not skip it, called from `src/application/commands/stash.ts:1441`. Same file as 32.8. Not folded: out of scope.
   ```
   base: a=1    stash: a=2    then: echo mine > u; git add -N u
@@ -751,6 +737,45 @@ A well-formed repository, but a configuration, layout or argument shape few call
   touch .git/HEAD.lock
   git cherry-pick side:   rc=1   "cannot lock ref 'HEAD'"      tsgit: kind=picked
   git commit -m q:        rc=128 "cannot lock ref 'HEAD'"      tsgit: commits
+  ```
+
+- **(rebase)** `rebase --rebase-merges` fails when the replayed range holds a root commit, where git recreates it as a root — pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the rebase-patch-file run. A branch that merged an unrelated history is enough, as is an orphan branch. tsgit writes the right todo, then looks `[new root]` up as a label, so `rebase.run({ upstream: 'main', rebaseMerges: true })` throws with HEAD detached on `main` and `rebase-merge/` present; `abort()` restores the branch. A plain `rebase` of both histories matches. Locus: `resetToLabel` in `src/application/commands/internal/rebase-merges-steps.ts:132`, which has no arm for the `[new root]` line that `src/domain/rebase/merges-script.ts` emits. Not folded: out of scope.
+  ```
+  main: base, m2    side: base, s1, merge of the unrelated root "lib root"    rebase --rebase-merges main, on side
+    git:   rc=0; "Merge branch 'lib2'" over s1 (on m2) and "lib root", still a root; tree f g lib s
+    tsgit: REF_NOT_FOUND "[new root]"; HEAD detached at m2; todo "label onto / reset [new root] / pick <lib root> / label lib2 / …"
+  side: an orphan branch with one commit c
+    git:   rc=0; c alone, a root
+    tsgit: REF_NOT_FOUND "[new root]"
+  ```
+
+- **(rebase)** `REBASE_HEAD` stays after a rebase whose last line is a `fixup` following a resolved `squash` — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the rebase-patch-file run. The tree and message match, and a later `merge` runs. With `squash C` last both tools leave the ref; with `pick C` last neither does. Locus: `closeSquashGroup` in `src/application/commands/rebase.ts`, which looks for any `squash` in the group, including one that `continue()` has already committed. Not folded: out of scope.
+  ```
+  todo: edit A / squash B (conflicts) / fixup C; continue, resolve, continue
+                   git                    tsgit
+  REBASE_HEAD      absent                 the id of C
+  HEAD message     "A\n\nB\n"             "A\n\nB\n"
+  rebase-merge/    absent                 absent
+  ```
+
+- **(rebase)** A skipped `squash` leaves no `rebase-merge/current-fixups` at the next stop, where git leaves an empty file — pre-existing, pinned against git 2.56.1. The other file names in `rebase-merge/` match. Nothing depends on it in the shapes tried: each tool finishes the other's stop with the same history and tree, and a `fixup` or `squash` line after the stop gives the same commit in both. Locus: `skipMeldMember` in `src/application/commands/rebase.ts`. Not folded: out of scope.
+  ```
+  todo: edit A / squash B (conflicts) / edit C; continue, then skip; at the stop on C
+    git:   current-fixups present, 0 bytes
+    tsgit: current-fixups absent
+  continue, by the same tool or by the other one: C / A / base, same tree
+  ```
+
+- **(range-diff)** `rangeDiff` ignores the `diff` attribute and the `diff.<driver>.binary` settings, so it reports a pair as `changed` where git reports it equal — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the rebase-patch-file run. git reduces a path marked `-diff` or `binary` to one `Binary files … differ` line, so two versions of a commit that differ only there are equal. A lock file marked `-diff` is the common case. A file binary by its content (a NUL byte) matches. Locus: two places. `hydrate` in `src/application/commands/range-diff.ts:88` asks for no attribute verdict, and `src/domain/range-diff/patch-text.ts:123` decides by content alone. Passing the verdict from the first place only changes nothing (tried). `docs/use/commands/range-diff.md` does not list the difference. Not folded: out of scope.
+  ```
+  branches A and B each add n over x, same message: "n1\n" on A, "n1\nn2\n" on B
+  range-diff --creation-factor=100 x..A x..B            git   tsgit
+    .gitattributes "* -diff"                            =     changed
+    .gitattributes "* binary"                           =     changed
+    .gitattributes "* diff=foo", diff.foo.binary=true   =     changed
+    no attribute, diff.default.binary=true              =     changed
+    no attribute, no setting                            !     changed
+    n holds a NUL byte                                  =     unchanged
   ```
 
 ## Performance off the hot path

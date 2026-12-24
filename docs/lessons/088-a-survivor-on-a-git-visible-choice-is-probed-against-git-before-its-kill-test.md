@@ -9,10 +9,11 @@ evidence:
   - test/integration/sparse-checkout-kept-directory-order-interop.test.ts
   - test/integration/hooks-coverage-interop.test.ts
   - src/application/commands/internal/apply-sparse-checkout.ts
+  - test/integration/rebase-patch-id-interop.test.ts
 source: { run: merge-conflict-over-ignored-directory, phase: validation, date: 2026-12-21 }
 status: active
 supersedes: []
-last-verified: 2026-12-21
+last-verified: 2026-12-24
 ---
 # 088 — A survivor on a git-visible choice is probed against git before its kill test
 
@@ -42,3 +43,6 @@ When git agrees, write the unit kill test as usual.
 `a`/`a.b` rows, red on the UTF-16 sort in `src/application/commands/internal/apply-sparse-checkout.ts`.
 `test/integration/hooks-coverage-interop.test.ts`: the prepare-commit-msg rows for each marker
 standing with no `MERGE_MSG`, red on the old `draftSourceOf`.
+`test/integration/rebase-patch-id-interop.test.ts`: the two rows of an empty file turned into a symlink.
+Four survivors sat on the binary test of a type change; git takes one patch id for the pair of sides,
+where the code weighed two blocks and dropped a commit git stops on.

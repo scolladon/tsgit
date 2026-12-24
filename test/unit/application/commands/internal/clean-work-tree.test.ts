@@ -11,6 +11,7 @@ import {
   indexDifferences,
   stagedChangePaths,
   stagedGitlinkChanges,
+  submoduleIgnoreModes,
   unstagedChangePaths,
 } from '../../../../../src/application/commands/internal/clean-work-tree.js';
 import { invalidateConfigCache } from '../../../../../src/application/primitives/config-read.js';
@@ -1344,6 +1345,377 @@ describe('cleanWorkTreePreflight lock', () => {
         // Assert
         expect(code).toBe('INVALID_INDEX_HEADER');
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`)).toBe(false);
+      });
+    });
+  });
+});
+
+const moduleRow = (path: string, ignore?: string): string =>
+  `[submodule "n-${path}"]\n\tpath = ${path}\n\turl = ./x\n${
+    ignore === undefined ? '' : `\tignore = ${ignore}\n`
+  }`;
+
+describe('the ignore modes a run keeps', () => {
+  describe('Given .gitmodules naming a path the pre-flight never met, changed on disk since', () => {
+    describe('When that path is asked for its mode', () => {
+      it('Then the value read at the pre-flight answers', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        const headTree = await gitlinkTree(ctx, A_COMMIT);
+        await writeFramedIndex(ctx, [gitlinkEntry(C_COMMIT)]);
+        const rows = (ignore: string): string => moduleRow('sub') + moduleRow('late', ignore);
+        await ctx.fs.writeUtf8(work(ctx, '.gitmodules'), rows('all'));
+        const sut = (await cleanWorkTreePreflight(ctx, headTree)).modes;
+        await ctx.fs.writeUtf8(work(ctx, '.gitmodules'), rows('none'));
+
+        // Act
+        const result = await sut.ignoreOf('late' as FilePath);
+
+        // Assert
+        expect(result).toBe('all');
+      });
+    });
+  });
+
+  describe('Given a gitlink the index holds as HEAD does and .gitmodules changed since', () => {
+    describe('When that gitlink is asked for its mode after the pre-flight', () => {
+      it('Then the changed value answers: the pre-flight had no need of it', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        const headTree = await gitlinkTree(ctx, A_COMMIT);
+        await writeFramedIndex(ctx, [gitlinkEntry(A_COMMIT)]);
+        await ctx.fs.writeUtf8(work(ctx, '.gitmodules'), moduleRow('sub', 'all'));
+        const sut = (await cleanWorkTreePreflight(ctx, headTree)).modes;
+        await ctx.fs.writeUtf8(work(ctx, '.gitmodules'), moduleRow('sub', 'none'));
+
+        // Act
+        const result = await sut.ignoreOf('sub' as FilePath);
+
+        // Assert
+        expect(result).toBe('none');
+      });
+    });
+  });
+});
+
+/** A context holding the given `.gitmodules`, repository config lines and index. */
+const hiding = async (setup: {
+  readonly gitmodules?: string;
+  readonly config?: string;
+  readonly index?: ReadonlyArray<IndexEntry>;
+}): Promise<Context> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  if (setup.gitmodules !== undefined) {
+    await ctx.fs.writeUtf8(work(ctx, '.gitmodules'), setup.gitmodules);
+  }
+  if (setup.config !== undefined) {
+    const path = `${ctx.layout.gitDir}/config`;
+    await ctx.fs.writeUtf8(path, `${await ctx.fs.readUtf8(path)}${setup.config}`);
+    invalidateConfigCache(ctx);
+  }
+  if (setup.index !== undefined) await writeFramedIndex(ctx, setup.index);
+  return ctx;
+};
+
+const BAD_IGNORE = {
+  code: 'CONFIG_INVALID_ENUM_VALUE',
+  key: 'submodule.n-sub.ignore',
+  value: 'bogus',
+};
+
+const INDEX_CHECKS = [
+  { check: 'the pre-flight', run: cleanWorkTreePreflight },
+  { check: 'the sequencer check', run: assertCleanIndex },
+  { check: 'the staged paths', run: stagedChangePaths },
+  { check: 'the staged gitlinks', run: stagedGitlinkChanges },
+];
+
+const dataOrNone = async (run: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    await run();
+    return undefined;
+  } catch (error) {
+    return (error as TsgitError).data;
+  }
+};
+
+describe('a repository ignore value git cannot read', () => {
+  const badValueOver = async (index: ReadonlyArray<IndexEntry>) => {
+    const ctx = await hiding({
+      gitmodules: moduleRow('sub'),
+      config: '[submodule "n-sub"]\n\tignore = bogus\n',
+      index,
+    });
+    return { ctx, headTree: await gitlinkTree(ctx, A_COMMIT) };
+  };
+
+  describe('Given a gitlink the index holds as HEAD does', () => {
+    describe.each(INDEX_CHECKS)('When $check runs', ({ run }) => {
+      it('Then the value is not read', async () => {
+        // Arrange
+        const { ctx, headTree } = await badValueOver([gitlinkEntry(A_COMMIT)]);
+        const sut = run;
+
+        // Act
+        const result = await dataOrNone(() => sut(ctx, headTree));
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+
+    describe('When a merge asks for the index differences', () => {
+      it('Then the value refuses, as git reads every gitlink there', async () => {
+        // Arrange
+        const { ctx, headTree } = await badValueOver([gitlinkEntry(A_COMMIT)]);
+        const sut = indexDifferences;
+
+        // Act
+        const result = await dataOrNone(() => sut(ctx, headTree));
+
+        // Assert
+        expect(result).toMatchObject(BAD_IGNORE);
+      });
+    });
+  });
+
+  describe('Given a gitlink unstaged from the index whose name is not UTF-8', () => {
+    describe('When the pre-flight runs', () => {
+      it('Then the value of the path a reader sees refuses', async () => {
+        // Arrange
+        const ctx = await hiding({
+          gitmodules: '[submodule "n-sub"]\n\tpath = sub\ufffd\n\turl = ./x\n',
+          config: '[submodule "n-sub"]\n\tignore = bogus\n',
+          index: [],
+        });
+        const name = Uint8Array.of(...new TextEncoder().encode('sub'), 0xe9);
+        const headTree = await writeObject(ctx, {
+          type: 'tree',
+          id: '' as ObjectId,
+          entries: [treeEntry(FILE_MODE.GITLINK, name, A_COMMIT)],
+        });
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        const result = await dataOrNone(() => sut(ctx, headTree));
+
+        // Assert
+        expect(result).toMatchObject(BAD_IGNORE);
+      });
+    });
+  });
+
+  describe('Given a gitlink the index holds unmerged', () => {
+    describe('When the pre-flight runs', () => {
+      it('Then the unmerged path refuses and the value is not read', async () => {
+        // Arrange
+        const { ctx, headTree } = await badValueOver([
+          { ...stageEntry('sub', C_COMMIT, 2), mode: FILE_MODE.GITLINK },
+        ]);
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        const result = await dataOrNone(() => sut(ctx, headTree));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+      });
+    });
+  });
+
+  describe.each([
+    { change: 'staged as a gitlink', index: [gitlinkEntry(A_COMMIT)] },
+    { change: 'unstaged from the index', index: [] },
+  ])('Given a file $change', ({ index }) => {
+    describe('When the pre-flight runs', () => {
+      it('Then the change refuses and the value is not read', async () => {
+        // Arrange
+        const { ctx } = await badValueOver(index);
+        const id = await writeObject(ctx, {
+          type: 'blob',
+          id: '' as ObjectId,
+          content: new Uint8Array(),
+        });
+        const headTree = await writeTree(ctx, [treeEntry(FILE_MODE.REGULAR, 'sub', id)]);
+        const sut = cleanWorkTreePreflight;
+
+        // Act
+        const result = await dataOrNone(() => sut(ctx, headTree));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+      });
+    });
+  });
+
+  describe.each([
+    { change: 'moved', index: [gitlinkEntry(C_COMMIT)] },
+    { change: 'unstaged from the index', index: [] },
+  ])('Given a gitlink $change', ({ index }) => {
+    describe.each(INDEX_CHECKS)('When $check runs', ({ run }) => {
+      it('Then the value refuses', async () => {
+        // Arrange
+        const { ctx, headTree } = await badValueOver(index);
+        const sut = run;
+
+        // Act
+        const result = await dataOrNone(() => sut(ctx, headTree));
+
+        // Assert
+        expect(result).toMatchObject(BAD_IGNORE);
+      });
+    });
+  });
+});
+
+const ownIgnore = (value: string): string => `[submodule "n-sub"]\n\tignore = ${value}\n`;
+
+const UNMERGED_GITMODULES = [stageEntry('.gitmodules', A_COMMIT, 2)];
+
+describe('hidesGitlink', () => {
+  describe.each([
+    { row: 'all', hidden: true },
+    { row: 'none', hidden: false },
+    { row: 'dirty', hidden: false },
+    { row: 'untracked', hidden: false },
+    { row: 'All', hidden: false },
+    { row: 'bogus', hidden: false },
+    { row: undefined, hidden: false },
+  ])('Given a .gitmodules row whose ignore value is $row', ({ row, hidden }) => {
+    describe('When asked whether the gitlink is hidden', () => {
+      it(`Then it answers ${hidden}`, async () => {
+        // Arrange
+        const ctx = await hiding({ gitmodules: moduleRow('sub', row) });
+        const modes = submoduleIgnoreModes(ctx);
+        const sut = modes.hidesGitlink;
+
+        // Act
+        const result = await sut('sub' as FilePath);
+
+        // Assert
+        expect(result).toBe(hidden);
+      });
+    });
+  });
+
+  describe.each([
+    { own: 'all', row: 'none', hidden: true },
+    { own: 'none', row: 'all', hidden: false },
+  ])('Given a repository value $own over a row value $row', ({ own, row, hidden }) => {
+    describe('When asked whether the gitlink is hidden', () => {
+      it(`Then the repository value answers ${hidden}`, async () => {
+        // Arrange
+        const gitmodules = moduleRow('sub', row);
+        const ctx = await hiding({ gitmodules, config: ownIgnore(own) });
+        const modes = submoduleIgnoreModes(ctx);
+        const sut = modes.hidesGitlink;
+
+        // Act
+        const result = await sut('sub' as FilePath);
+
+        // Assert
+        expect(result).toBe(hidden);
+      });
+    });
+  });
+
+  describe('Given a repository value for a path no row names', () => {
+    describe('When asked whether the gitlink is hidden', () => {
+      it('Then it is not', async () => {
+        // Arrange
+        const gitmodules = moduleRow('other', 'all');
+        const ctx = await hiding({ gitmodules, config: ownIgnore('all') });
+        const modes = submoduleIgnoreModes(ctx);
+        const sut = modes.hidesGitlink;
+
+        // Act
+        const result = await sut('sub' as FilePath);
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
+  describe.each([
+    { title: 'a row without a value', row: undefined, hidden: true },
+    { title: 'a row with an unknown value', row: 'bogus', hidden: true },
+    { title: 'a row saying none', row: 'none', hidden: false },
+  ])('Given $title and .gitmodules unmerged after the first read', ({ row, hidden }) => {
+    describe('When asked whether the gitlink is hidden', () => {
+      it(`Then it answers ${hidden}`, async () => {
+        // Arrange
+        const ctx = await hiding({ gitmodules: moduleRow('sub', row) });
+        const modes = submoduleIgnoreModes(ctx);
+        const sut = modes.hidesGitlink;
+        await modes.ignoreOf('sub' as FilePath);
+        await writeFramedIndex(ctx, UNMERGED_GITMODULES);
+        invalidateIndexCache(ctx);
+
+        // Act
+        const result = await sut('sub' as FilePath);
+
+        // Assert
+        expect(result).toBe(hidden);
+      });
+    });
+  });
+
+  describe('Given .gitmodules unmerged and no row for the path', () => {
+    describe('When asked whether the gitlink is hidden', () => {
+      it('Then it is not', async () => {
+        // Arrange
+        const ctx = await hiding({ gitmodules: moduleRow('other') });
+        const modes = submoduleIgnoreModes(ctx);
+        const sut = modes.hidesGitlink;
+        await modes.ignoreOf('sub' as FilePath);
+        await writeFramedIndex(ctx, UNMERGED_GITMODULES);
+        invalidateIndexCache(ctx);
+
+        // Act
+        const result = await sut('sub' as FilePath);
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
+  describe('Given .gitmodules already unmerged at the first read', () => {
+    describe('When asked whether the gitlink is hidden', () => {
+      it('Then it is not: no row was read', async () => {
+        // Arrange
+        const gitmodules = moduleRow('sub', 'all');
+        const ctx = await hiding({ gitmodules, index: UNMERGED_GITMODULES });
+        const modes = submoduleIgnoreModes(ctx);
+        const sut = modes.hidesGitlink;
+
+        // Act
+        const result = await sut('sub' as FilePath);
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a repository without a work tree', () => {
+    describe('When asked whether the gitlink is hidden', () => {
+      it('Then it is not', async () => {
+        // Arrange
+        const ctx = await hiding({ gitmodules: moduleRow('sub', 'all') });
+        const { workDir: _, ...layout } = ctx.layout;
+        const modes = submoduleIgnoreModes({ ...ctx, layout: { ...layout, bare: true } });
+        const sut = modes.hidesGitlink;
+
+        // Act
+        const result = await sut('sub' as FilePath);
+
+        // Assert
+        expect(result).toBe(false);
       });
     });
   });

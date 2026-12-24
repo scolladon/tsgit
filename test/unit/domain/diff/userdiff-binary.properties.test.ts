@@ -18,6 +18,7 @@ const BUILTIN_NAMES: ReadonlySet<string> = new Set([
   'fountain',
   'golang',
   'html',
+  'ini',
   'java',
   'kotlin',
   'markdown',

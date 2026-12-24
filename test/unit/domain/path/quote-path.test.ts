@@ -1,15 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { DiffChange } from '../../../../src/domain/diff/diff-change.js';
-import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
-import type { FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
-import { quoteChangePaths, quoteCStyle } from '../../../../src/domain/path/quote-path.js';
-
-const OID = 'a'.repeat(40) as ObjectId;
-const ODD = 'a\nb' as FilePath;
-const OTHER = 'c\td' as FilePath;
-const QUOTED = '"a\\nb"';
-const OTHER_QUOTED = '"c\\td"';
-const MODE = FILE_MODE.REGULAR;
+import { quoteCStyle } from '../../../../src/domain/path/quote-path.js';
 
 describe('quoteCStyle', () => {
   describe.each([
@@ -34,7 +24,7 @@ describe('quoteCStyle', () => {
         const sut = quoteCStyle;
 
         // Act
-        const result = sut(name);
+        const result = sut(name, 'keep');
 
         // Assert
         expect(result).toBe(quoted);
@@ -54,7 +44,7 @@ describe('quoteCStyle', () => {
         const sut = quoteCStyle;
 
         // Act
-        const result = sut(name);
+        const result = sut(name, 'keep');
 
         // Assert
         expect(result).toBe(name);
@@ -69,121 +59,33 @@ describe('quoteCStyle', () => {
         const sut = quoteCStyle;
 
         // Act
-        const result = sut('é\udce9\n');
+        const result = sut('é\udce9\n', 'keep');
 
         // Assert
         expect(result).toBe('"é\udce9\\n"');
       });
     });
   });
-});
-
-describe('quoteChangePaths', () => {
-  const cases: ReadonlyArray<{
-    readonly variant: DiffChange['type'];
-    readonly change: DiffChange;
-    readonly expected: DiffChange;
-  }> = [
+  describe.each([
+    { label: 'a two-byte character', name: 'é', quoted: '"\\303\\251"' },
+    { label: 'a lone surrogate standing for the byte e9', name: '\udce9', quoted: '"\\351"' },
     {
-      variant: 'add',
-      change: { type: 'add', newPath: ODD, newId: OID, newMode: MODE },
-      expected: { type: 'add', newPath: QUOTED as FilePath, newId: OID, newMode: MODE },
+      label: 'high bytes beside a space, a quote and a newline',
+      name: 'é "\n',
+      quoted: '"\\303\\251 \\"\\n"',
     },
-    {
-      variant: 'delete',
-      change: { type: 'delete', oldPath: ODD, oldId: OID, oldMode: MODE },
-      expected: { type: 'delete', oldPath: QUOTED as FilePath, oldId: OID, oldMode: MODE },
-    },
-    {
-      variant: 'modify',
-      change: { type: 'modify', path: ODD, oldId: OID, newId: OID, oldMode: MODE, newMode: MODE },
-      expected: {
-        type: 'modify',
-        path: QUOTED as FilePath,
-        oldId: OID,
-        newId: OID,
-        oldMode: MODE,
-        newMode: MODE,
-      },
-    },
-    {
-      variant: 'type-change',
-      change: {
-        type: 'type-change',
-        path: ODD,
-        oldId: OID,
-        newId: OID,
-        oldMode: MODE,
-        newMode: FILE_MODE.SYMLINK,
-      },
-      expected: {
-        type: 'type-change',
-        path: QUOTED as FilePath,
-        oldId: OID,
-        newId: OID,
-        oldMode: MODE,
-        newMode: FILE_MODE.SYMLINK,
-      },
-    },
-    {
-      variant: 'rename',
-      change: {
-        type: 'rename',
-        oldPath: ODD,
-        newPath: OTHER,
-        oldId: OID,
-        newId: OID,
-        oldMode: MODE,
-        newMode: MODE,
-        similarity: { score: 60000, maxScore: 60000 },
-      },
-      expected: {
-        type: 'rename',
-        oldPath: QUOTED as FilePath,
-        newPath: OTHER_QUOTED as FilePath,
-        oldId: OID,
-        newId: OID,
-        oldMode: MODE,
-        newMode: MODE,
-        similarity: { score: 60000, maxScore: 60000 },
-      },
-    },
-    {
-      variant: 'copy',
-      change: {
-        type: 'copy',
-        oldPath: ODD,
-        newPath: OTHER,
-        oldId: OID,
-        newId: OID,
-        oldMode: MODE,
-        newMode: MODE,
-        similarity: { score: 60000, maxScore: 60000 },
-      },
-      expected: {
-        type: 'copy',
-        oldPath: QUOTED as FilePath,
-        newPath: OTHER_QUOTED as FilePath,
-        oldId: OID,
-        newId: OID,
-        oldMode: MODE,
-        newMode: MODE,
-        similarity: { score: 60000, maxScore: 60000 },
-      },
-    },
-  ];
-
-  describe.each(cases)('Given a $variant change naming paths to escape', ({ change, expected }) => {
-    describe('When its paths are quoted', () => {
-      it('Then every path it names is quoted and the rest is kept', () => {
+    { label: 'only printable ASCII', name: 'dir/a b.txt', quoted: 'dir/a b.txt' },
+  ])('Given a name holding $label', ({ name, quoted }) => {
+    describe('When it is quoted with its high bytes escaped', () => {
+      it('Then every byte from 0x80 is three octal digits', () => {
         // Arrange
-        const sut = quoteChangePaths;
+        const sut = quoteCStyle;
 
         // Act
-        const result = sut(change);
+        const result = sut(name, 'escape');
 
         // Assert
-        expect(result).toEqual(expected);
+        expect(result).toBe(quoted);
       });
     });
   });

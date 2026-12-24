@@ -4,9 +4,12 @@ import {
   __resetConfigCacheForTests,
   findFirstInvalidDiffAlgorithm,
   findFirstInvalidIgnoreSubmodules,
+  findFirstInvalidIndentHeuristic,
   findFirstInvalidRenameLimit,
   findFirstInvalidRenames,
+  findFirstInvalidSuppressBlankEmpty,
   findFirstStatusRenameRefusal,
+  readConfig,
 } from '../../../../src/application/primitives/config-read.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -78,6 +81,82 @@ describe('findFirstInvalidRenames', () => {
       expect(result).toEqual({
         kind: 'boolean',
         entry: { key: 'diff.renames', source, line: 3, value: 'maybe' },
+      });
+    });
+  });
+});
+
+describe.each([
+  {
+    name: 'findFirstInvalidSuppressBlankEmpty',
+    find: findFirstInvalidSuppressBlankEmpty,
+    spelling: 'suppressBlankEmpty',
+    key: 'diff.suppressblankempty',
+  },
+  {
+    name: 'findFirstInvalidSuppressBlankEmpty (alias)',
+    find: findFirstInvalidSuppressBlankEmpty,
+    spelling: 'Suppress-Blank-Empty',
+    key: 'diff.suppress-blank-empty',
+  },
+  {
+    name: 'findFirstInvalidIndentHeuristic',
+    find: findFirstInvalidIndentHeuristic,
+    spelling: 'indentHeuristic',
+    key: 'diff.indentheuristic',
+  },
+])('$name', ({ find, spelling, key }) => {
+  describe(`Given diff.${spelling} = maybe`, () => {
+    describe('When the finder scans the config', () => {
+      it('Then it returns the refusal naming the spelling used', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const source = await seed(ctx, `[diff]\n\t${spelling} = maybe\n`);
+        const sut = find;
+        // Act
+        const result = await sut(ctx);
+        // Assert
+        expect(result).toEqual({
+          kind: 'boolean',
+          entry: { key, source, line: 2, value: 'maybe' },
+        });
+      });
+    });
+  });
+
+  describe(`Given a good diff.${spelling} then a bad one`, () => {
+    describe('When the finder scans the config', () => {
+      it('Then it returns the bad entry', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const source = await seed(ctx, `[diff]\n\t${spelling} = true\n\t${spelling} = maybe\n`);
+        const sut = find;
+        // Act
+        const result = await sut(ctx);
+        // Assert
+        expect(result).toEqual({
+          kind: 'boolean',
+          entry: { key, source, line: 3, value: 'maybe' },
+        });
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'a valueless entry', config: `[diff]\n\t${spelling}\n` },
+    { label: 'a good value', config: `[diff]\n\t${spelling} = false\n` },
+    { label: 'a bad value under a subsection', config: `[diff "x"]\n\t${spelling} = maybe\n` },
+  ])('Given $label', ({ config }) => {
+    describe('When the finder scans the config', () => {
+      it('Then it returns undefined', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, config);
+        const sut = find;
+        // Act
+        const result = await sut(ctx);
+        // Assert
+        expect(result).toBeUndefined();
       });
     });
   });
@@ -694,6 +773,127 @@ describe('the rename finders on mixed-case sections and keys', () => {
       expect(result).toEqual({
         kind: 'boolean',
         entry: { key, source, line: 2, value: 'maybe' },
+      });
+    });
+  });
+});
+
+describe('readConfig diff driver sections', () => {
+  describe('Given an empty [diff "emp"] section', () => {
+    describe('When the config is read', () => {
+      it('Then no driver is registered', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[diff "emp"]\n');
+        const sut = readConfig;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.diff).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a [diff "emp"] section with only an unknown key', () => {
+    describe('When the config is read', () => {
+      it('Then the driver is registered with no setting', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[diff "emp"]\n\tnoSuchKey = 1\n');
+        const sut = readConfig;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.diff).toEqual(new Map([['emp', {}]]));
+      });
+    });
+  });
+
+  describe('Given a [diff "a"] section with binary = false, then an empty one', () => {
+    describe('When the config is read', () => {
+      it('Then the driver keeps binary = false', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[diff "a"]\n\tbinary = false\n[diff "a"]\n');
+        const sut = readConfig;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.diff).toEqual(new Map([['a', { binary: false }]]));
+      });
+    });
+  });
+});
+
+interface HeadingConfigRow {
+  readonly label: string;
+  readonly config: string;
+  readonly driver: object;
+}
+
+const HEADING_CONFIG_ROWS: ReadonlyArray<HeadingConfigRow> = [
+  {
+    label: 'an xfuncname',
+    config: '[diff "a"]\n\txfuncname = ^(x)$\n',
+    driver: { heading: { patterns: '^(x)$', dialect: 'extended' } },
+  },
+  {
+    label: 'a funcname',
+    config: '[diff "a"]\n\tfuncname = ^x$\n',
+    driver: { heading: { patterns: '^x$', dialect: 'basic' } },
+  },
+  {
+    label: 'a funcname after an xfuncname',
+    config: '[diff "a"]\n\txfuncname = e\n\tFuncName = b\n',
+    driver: { heading: { patterns: 'b', dialect: 'basic' } },
+  },
+  {
+    label: 'an xfuncname after a funcname, in a second section',
+    config: '[diff "a"]\n\tfuncname = b\n[diff "a"]\n\tXFuncName = e\n',
+    driver: { heading: { patterns: 'e', dialect: 'extended' } },
+  },
+  {
+    label: 'a valueless xfuncname after a funcname',
+    config: '[diff "a"]\n\tfuncname = b\n\txfuncname\n',
+    driver: { heading: { patterns: 'b', dialect: 'basic' } },
+  },
+  {
+    label: 'a known algorithm',
+    config: '[diff "a"]\n\talgorithm = Histogram\n',
+    driver: { algorithm: 'histogram' },
+  },
+  {
+    label: 'an unknown algorithm after a known one',
+    config: '[diff "a"]\n\talgorithm = patience\n\talgorithm = bogus\n',
+    driver: {},
+  },
+  {
+    label: 'a valueless algorithm',
+    config: '[diff "a"]\n\talgorithm\n',
+    driver: {},
+  },
+];
+
+describe('readConfig diff driver heading and algorithm', () => {
+  describe.each(HEADING_CONFIG_ROWS)('Given $label', (row) => {
+    describe('When the config is read', () => {
+      it('Then the driver holds what git would use', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, row.config);
+        const sut = readConfig;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.diff?.get('a')).toStrictEqual(row.driver);
       });
     });
   });

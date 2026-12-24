@@ -16,7 +16,7 @@
  *   unique:         tsgit's grep data reconstructs canonical `git grep` target/binary/line decisions
  *   interopSurface: grep
  */
-import { mkdir, mkdtemp, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -928,12 +928,13 @@ describe.skipIf(!GIT_AVAILABLE)('grep diff attribute verdict', () => {
     defaultDriver = await initAttrRepo('tsgit-grep-attr-default-');
     await writeFile(
       path.join(defaultDriver, '.gitattributes'),
-      'ghost.txt diff=ghost\ncpp.txt diff=cpp\n',
+      'ghost.txt diff=ghost\ncpp.txt diff=cpp\nemp.txt diff=emp\n',
     );
-    for (const name of ['ghost', 'cpp', 'plain']) {
+    for (const name of ['ghost', 'cpp', 'emp', 'plain']) {
       await writeFile(path.join(defaultDriver, `${name}.txt`), TEXT_LINES);
     }
     git(defaultDriver, 'config', 'diff.default.binary', 'true');
+    await appendFile(path.join(defaultDriver, '.git', 'config'), '[diff "emp"]\n');
     commitAttrRepo(defaultDriver);
 
     indexOnly = await initAttrRepo('tsgit-grep-attr-index-');
@@ -1063,7 +1064,7 @@ describe.skipIf(!GIT_AVAILABLE)('grep diff attribute verdict', () => {
   });
 
   describe('Given --cached and diff.default.binary', () => {
-    describe('When a path names an unknown driver, a builtin driver or none', () => {
+    describe('When a path names an unknown driver, an empty section, a builtin driver or none', () => {
       it('Then -n rows equal git grep', async () => {
         // Arrange
         const sut = grepTarget;

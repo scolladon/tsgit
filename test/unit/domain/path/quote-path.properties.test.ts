@@ -26,42 +26,45 @@ const arbPart = fc.string({
 
 const arbName = fc.tuple(arbPart, arbEscaped, arbPart).map((parts) => parts.join(''));
 
-describe('quoteCStyle properties', () => {
-  describe('Given an arbitrary name holding a character to escape', () => {
-    describe('When it is quoted', () => {
-      it('Then the reader gives back its bytes', () => {
-        // Arrange
-        const sut = quoteCStyle;
+describe.each(['keep', 'escape'] as const)(
+  'quoteCStyle properties, high bytes: %s',
+  (highBytes) => {
+    describe('Given an arbitrary name holding a character to escape', () => {
+      describe('When it is quoted', () => {
+        it('Then the reader gives back its bytes', () => {
+          // Arrange
+          const sut = quoteCStyle;
 
-        // Act & Assert
-        fc.assert(
-          fc.property(arbName, (name) => {
-            const bytes = encodeEscaped(sut(name));
+          // Act & Assert
+          fc.assert(
+            fc.property(arbName, (name) => {
+              const bytes = encodeEscaped(sut(name, highBytes));
 
-            const result = unquoteCStyle(bytes, 0);
+              const result = unquoteCStyle(bytes, 0);
 
-            expect(result).toEqual({ value: encodeEscaped(name), end: bytes.length });
-          }),
-          { numRuns: NUM_RUNS },
-        );
-      });
+              expect(result).toEqual({ value: encodeEscaped(name), end: bytes.length });
+            }),
+            { numRuns: NUM_RUNS },
+          );
+        });
 
-      it('Then no control byte is left in it', () => {
-        // Arrange
-        const sut = quoteCStyle;
+        it('Then no control byte is left in it', () => {
+          // Arrange
+          const sut = quoteCStyle;
 
-        // Act & Assert
-        fc.assert(
-          fc.property(arbName, (name) => {
-            const result = encodeEscaped(sut(name));
+          // Act & Assert
+          fc.assert(
+            fc.property(arbName, (name) => {
+              const result = encodeEscaped(sut(name, highBytes));
 
-            expect(result.filter((byte) => byte < FIRST_PRINTABLE || byte === DELETE)).toHaveLength(
-              0,
-            );
-          }),
-          { numRuns: NUM_RUNS },
-        );
+              expect(
+                result.filter((byte) => byte < FIRST_PRINTABLE || byte === DELETE),
+              ).toHaveLength(0);
+            }),
+            { numRuns: NUM_RUNS },
+          );
+        });
       });
     });
-  });
-});
+  },
+);

@@ -155,9 +155,6 @@ interface GrepResult {
 - **`attr.tree`, `--attr-source` and `GIT_ATTR_SOURCE` are not implemented**: the `diff`
   attribute is never read from a named tree (see `31.9` in
   [known divergences](../../known-divergences.md)).
-- **A `[diff "<name>"]` section with no keys counts as a driver** (the NUL sniff
-  applies) where git routes it to the default driver; observable only under
-  `diff.default.binary` (see `32.56` in [known divergences](../../known-divergences.md)).
 
 ## Performance
 

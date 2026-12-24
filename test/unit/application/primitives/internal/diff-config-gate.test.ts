@@ -16,6 +16,9 @@ const K1 = '[diff "foo"]\n\talgorithm\n';
 const K11 = '[diff]\n\talgorithm = bogus\n';
 const K12 = '[diff]\n\tignoreSubmodules = bogus\n';
 const K4 = '[diff]\n\trenamelimit = abc\n';
+const SBE = '[diff]\n\tsuppressBlankEmpty = maybe\n';
+const SBE_ALIAS = '[diff]\n\tsuppress-blank-empty = maybe\n';
+const IH = '[diff]\n\tindentHeuristic = maybe\n';
 
 const seededCtx = async (config: string): Promise<Context> => {
   const ctx = createMemoryContext();
@@ -292,6 +295,53 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
 
         // Act
         const result = sut(ctx, { diff: 'status' });
+
+        // Assert
+        await expect(result).resolves.toBe(ctx.layout.workDir);
+      });
+    });
+  });
+
+  describe.each([
+    { config: SBE, key: 'diff.suppressblankempty', refusing: ['basic', 'ui', 'status'] },
+    { config: SBE_ALIAS, key: 'diff.suppress-blank-empty', refusing: ['basic', 'ui', 'status'] },
+    { config: IH, key: 'diff.indentheuristic', refusing: ['basic', 'ui', 'status', 'blame'] },
+  ] as const)('Given $key = maybe', ({ config, key, refusing }) => {
+    describe.each(refusing)('When the %s class gates', (diff) => {
+      it('Then it refuses with CONFIG_BAD_BOOLEAN_VALUE', async () => {
+        // Arrange
+        const ctx = await seededCtx(config);
+        const sut = assertOperationalRepositoryWithDiffConfig;
+
+        // Act
+        const caught = await catchTsgitError(() => sut(ctx, { diff }));
+
+        // Assert
+        expect(caught.data).toEqual({
+          code: 'CONFIG_BAD_BOOLEAN_VALUE',
+          key,
+          value: 'maybe',
+          source: `${ctx.layout.gitDir}/config`,
+        });
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'the none class and suppressBlankEmpty', diff: 'none', config: SBE },
+    { label: 'the none class and indentHeuristic', diff: 'none', config: IH },
+    { label: 'the userdiff class and suppressBlankEmpty', diff: 'userdiff', config: SBE },
+    { label: 'the userdiff class and indentHeuristic', diff: 'userdiff', config: IH },
+    { label: 'the blame class and suppressBlankEmpty', diff: 'blame', config: SBE },
+  ] as const)('Given $label', ({ diff, config }) => {
+    describe('When the gate runs', () => {
+      it('Then it resolves', async () => {
+        // Arrange
+        const ctx = await seededCtx(config);
+        const sut = assertOperationalRepositoryWithDiffConfig;
+
+        // Act
+        const result = sut(ctx, { diff });
 
         // Assert
         await expect(result).resolves.toBe(ctx.layout.workDir);

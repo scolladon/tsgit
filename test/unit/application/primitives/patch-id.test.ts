@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
+import { diffDriverReader } from '../../../../src/application/primitives/internal/diff-driver.js';
 import { readCommitData } from '../../../../src/application/primitives/internal/read-commit-data.js';
 import { computePatchId } from '../../../../src/application/primitives/patch-id.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
@@ -127,7 +128,213 @@ const commitNestedFile = async (
   });
 };
 
+/** A context whose work tree and repository config hold `attributes` and `config`. */
+const contextWith = async (attributes: string, config = ''): Promise<Context> => {
+  const ctx = await buildSeededContext();
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, attributes);
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+  return ctx;
+};
+
+/** The patch ids of one last-line edit, made to two bases that differ far above it. */
+const idsOfOneEdit = async (
+  ctx: Context,
+  head: string,
+  path = 'f',
+): Promise<readonly [string, string]> => {
+  const idOn = async (first: string): Promise<string> => {
+    const content = (last: string): string => `${first}\n${head}\n3\n4\n5\n6\n${last}\n`;
+    const base = await commitEntry(ctx, { content: content('7'), path }, []);
+    const edit = await commitEntry(ctx, { content: content('edit'), path }, [base]);
+    return computePatchId(ctx, edit);
+  };
+  return [await idOn('1'), await idOn('moved')];
+};
+
 describe('computePatchId', () => {
+  describe('Given a file holding a NUL under the attribute `diff`', () => {
+    describe('When one edit is made to two bases', () => {
+      it('Then the patch-ids are equal', async () => {
+        // Arrange
+        const ctx = await contextWith('f diff\n');
+        const sut = idsOfOneEdit;
+
+        // Act
+        const [result, other] = await sut(ctx, 'a\0');
+
+        // Assert
+        expect(result).toBe(other);
+      });
+    });
+  });
+  describe.each([
+    { label: 'the attribute `-diff`', attributes: 'f -diff\n', config: '' },
+    {
+      label: 'a size above core.bigFileThreshold',
+      attributes: '',
+      config: '[core]\n\tbigFileThreshold = 4\n',
+    },
+  ])('Given a text file with $label', ({ attributes, config }) => {
+    describe('When one edit is made to two bases', () => {
+      it('Then the patch-ids differ', async () => {
+        // Arrange
+        const ctx = await contextWith(attributes, config);
+        const sut = idsOfOneEdit;
+
+        // Act
+        const [result, other] = await sut(ctx, '2');
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe.each(['^(.*)$', '('])('Given a driver whose xfuncname is %j', (pattern) => {
+    describe('When one edit is made to two bases', () => {
+      it('Then both patch-ids are the one computed without it', async () => {
+        // Arrange
+        const plain = await contextWith('f diff=a\n');
+        const ctx = await contextWith('f diff=a\n', `[diff "a"]\n\txfuncname = ${pattern}\n`);
+        const [expected] = await idsOfOneEdit(plain, 'head');
+        const sut = idsOfOneEdit;
+
+        // Act
+        const result = await sut(ctx, 'head');
+
+        // Assert
+        expect(result).toEqual([expected, expected]);
+      });
+    });
+  });
+
+  describe('Given a default driver whose xfuncname git cannot compile', () => {
+    describe('When a symlink turns into a file', () => {
+      it('Then the patch-id is the one computed without it', async () => {
+        // Arrange
+        const idOfTurn = async (ctx: Context): Promise<string> => {
+          const link = { content: 'x', mode: FILE_MODE.SYMLINK };
+          const base = await commitEntry(ctx, link, []);
+          return computePatchId(ctx, await commitEntry(ctx, { content: 'one\n' }, [base]));
+        };
+        const expected = await idOfTurn(await contextWith(''));
+        const ctx = await contextWith('', '[diff "default"]\n\txfuncname = (\n');
+        const sut = idOfTurn;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given an attribute on the real name of a path holding a space', () => {
+    describe('When one edit of a file holding a NUL is made to two bases', () => {
+      it('Then the patch-ids are equal', async () => {
+        // Arrange
+        const ctx = await contextWith('"a b" diff\n');
+        const sut = idsOfOneEdit;
+
+        // Act
+        const [result, other] = await sut(ctx, 'a\0', 'a b');
+
+        // Assert
+        expect(result).toBe(other);
+      });
+    });
+  });
+
+  // Text that differs only in whitespace collides; only the object ids can tell these apart.
+  describe.each(['add', 'delete'] as const)(
+    'Given diff.default.binary and a text driver that knows the path, on the %s of it',
+    (kind) => {
+      describe('When patch-ids of contents differing in whitespace are computed', () => {
+        it('Then the patch-ids differ', async () => {
+          // Arrange
+          const ctx = await contextWith('f diff=python\n', '[diff "default"]\n\tbinary = true\n');
+          const empty = await commitTree(ctx, [], []);
+          const idOf = async (content: string): Promise<string> => {
+            const full = await commitFile(ctx, content, []);
+            const commit =
+              kind === 'add'
+                ? await commitFile(ctx, content, [empty])
+                : await commitTree(ctx, [], [full]);
+            return computePatchId(ctx, commit);
+          };
+          const sut = idOf;
+
+          // Act
+          const result = await sut('a b\n');
+          const other = await sut('a\tb\n');
+
+          // Assert
+          expect(result).not.toBe(other);
+        });
+      });
+    },
+  );
+
+  describe.each([
+    { side: 'old', oldMode: FILE_MODE.REGULAR, newMode: FILE_MODE.SYMLINK },
+    { side: 'new', oldMode: FILE_MODE.SYMLINK, newMode: FILE_MODE.REGULAR },
+  ])(
+    'Given a type change whose $side side alone is binary by the attribute `-diff`',
+    ({ side, oldMode, newMode }) => {
+      describe('When patch-ids of binary contents differing in whitespace are computed', () => {
+        it('Then the patch-ids differ', async () => {
+          // Arrange
+          const ctx = await contextWith('f -diff\n');
+          const idOf = async (content: string): Promise<string> => {
+            const contentOn = (here: string): string => (side === here ? content : 't\n');
+            const base = await commitEntry(ctx, { content: contentOn('old'), mode: oldMode }, []);
+            const change = await commitEntry(ctx, { content: contentOn('new'), mode: newMode }, [
+              base,
+            ]);
+            return computePatchId(ctx, change);
+          };
+          const sut = idOf;
+
+          // Act
+          const result = await sut('a b\n');
+          const other = await sut('a\tb\n');
+
+          // Assert
+          expect(result).not.toBe(other);
+        });
+      });
+    },
+  );
+
+  describe.each([
+    { attributes: 'f -diff\n', verdict: 'differ', isEqual: false },
+    { attributes: '', verdict: 'are equal', isEqual: true },
+  ])(
+    'Given an empty file turned into a symlink under the attributes "$attributes"',
+    ({ attributes, verdict, isEqual }) => {
+      describe('When patch-ids of targets differing in a space are computed', () => {
+        it(`Then the patch-ids ${verdict}`, async () => {
+          // Arrange
+          const ctx = await contextWith(attributes);
+          const base = await commitEntry(ctx, { content: '' }, []);
+          const idOf = async (target: string): Promise<string> => {
+            const link = { content: target, mode: FILE_MODE.SYMLINK };
+            return computePatchId(ctx, await commitEntry(ctx, link, [base]));
+          };
+          const sut = idOf;
+
+          // Act
+          const result = await sut('a b');
+          const other = await sut('ab');
+
+          // Assert
+          expect(result === other).toBe(isEqual);
+        });
+      });
+    },
+  );
+
   describe('Given the same change with identical context at different line offsets, When patch-ids are computed', () => {
     it('Then the patch-ids are equal (hunk line numbers are ignored)', async () => {
       // Arrange — both change `target` -> CHANGED with the SAME 3-line context
@@ -891,6 +1098,159 @@ describe('computePatchId', () => {
 
         // Assert
         expect(result).not.toBe(other);
+      });
+    });
+  });
+});
+
+/** The patch id of `old` becoming `next` in the file `f`. */
+const idOfEdit = async (ctx: Context, old: string, next: string): Promise<string> => {
+  const base = await commitFile(ctx, old, []);
+  return computePatchId(ctx, await commitFile(ctx, next, [base]));
+};
+
+describe('computePatchId line matching', () => {
+  describe('Given one change and its twin indented differently, which the indent heuristic places apart', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then the patch-ids match, as git ids are taken without the heuristic', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = idOfEdit;
+
+        // Act
+        const result = await sut(ctx, '}\n{\n}\na\n}\nb\na\n', '}\n}\n{\n}\na\n}\nb\na\n');
+        const twin = await sut(
+          ctx,
+          '  }\n    {\n  }\n    a\n  }\n    b\n    a\n',
+          '  }\n  }\n    {\n  }\n    a\n  }\n    b\n    a\n',
+        );
+
+        // Assert
+        expect(result).toBe(twin);
+      });
+    });
+  });
+
+  describe('Given a driver whose algorithm matches the change differently', () => {
+    describe('When the patch-id is computed with and without it', () => {
+      it('Then the patch-ids match, as git ids take no driver’s algorithm', async () => {
+        // Arrange
+        const oneCharacterALine = (text: string): string => `${text.split('').join('\n')}\n`;
+        const old = oneCharacterALine('b{{bc{d}{a');
+        const next = oneCharacterALine('{adc{bb}d{');
+        const driven = await contextWith('f diff=d\n', '[diff "d"]\n\talgorithm = histogram\n');
+        const plain = await contextWith('');
+        const sut = idOfEdit;
+
+        // Act
+        const result = await sut(driven, old, next);
+        const plainId = await sut(plain, old, next);
+
+        // Assert
+        expect(result).toBe(plainId);
+      });
+    });
+  });
+});
+
+const LINK_ONE = 'a'.repeat(40) as ObjectId;
+const LINK_TWO = 'b'.repeat(40) as ObjectId;
+const LINK_THREE = 'c'.repeat(40) as ObjectId;
+
+/** The patch ids of two bumps of the gitlink `sub`, from one base, with the gitlinks at `hidden` ignored. */
+const idsOfBumps = async (hidden: string): Promise<readonly [string, string]> => {
+  const ctx = await buildSeededContext();
+  const shared = {
+    drivers: diffDriverReader(ctx),
+    hidesGitlink: async (path: string) => path === hidden,
+  };
+  const base = await commitGitlink(ctx, LINK_ONE, []);
+  const one = await commitGitlink(ctx, LINK_TWO, [base]);
+  const other = await commitGitlink(ctx, LINK_THREE, [base]);
+  return [await computePatchId(ctx, one, shared), await computePatchId(ctx, other, shared)];
+};
+
+describe('computePatchId ignored submodules', () => {
+  describe('Given two commits bumping a hidden gitlink to different ids', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then they are equal, as the link is no part of either change', async () => {
+        // Arrange
+        const sut = idsOfBumps;
+
+        // Act
+        const [result, other] = await sut('sub');
+
+        // Assert
+        expect(result).toBe(other);
+      });
+    });
+  });
+
+  describe('Given two commits bumping a gitlink that is not hidden to different ids', () => {
+    describe('When patch-ids are computed', () => {
+      it('Then they differ', async () => {
+        // Arrange
+        const sut = idsOfBumps;
+
+        // Act
+        const [result, other] = await sut('elsewhere');
+
+        // Assert
+        expect(result).not.toBe(other);
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'edits a file', from: FILE_MODE.REGULAR },
+    { label: 'turns a gitlink into a file', from: FILE_MODE.GITLINK },
+  ])('Given a commit that $label at a path whose gitlink would be hidden', ({ from }) => {
+    describe('When its patch-id is compared with that of an empty commit', () => {
+      it('Then they differ, as only a change between gitlinks is left out', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const shared = { drivers: diffDriverReader(ctx), hidesGitlink: async () => true };
+        const entry =
+          from === FILE_MODE.GITLINK
+            ? treeEntry(FILE_MODE.GITLINK, 'f', LINK_ONE)
+            : treeEntry(FILE_MODE.REGULAR, 'f', await writeText(ctx, 'x\n'));
+        const base = await commitTree(ctx, [entry], []);
+        const edit = await commitEntry(ctx, { content: 'y\n' }, [base]);
+        const empty = await commitTree(ctx, [entry], [base]);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, edit, shared);
+
+        // Assert
+        expect(result).not.toBe(await sut(ctx, empty, shared));
+      });
+    });
+  });
+});
+
+describe('computePatchId added and removed submodules', () => {
+  const link = treeEntry(FILE_MODE.GITLINK, 'sub', LINK_ONE);
+
+  describe.each([
+    { label: 'adds', before: [], after: [link] },
+    { label: 'removes', before: [link], after: [] },
+  ])('Given a commit that $label a hidden gitlink', ({ before, after }) => {
+    describe('When its patch-id is compared with that of an empty commit', () => {
+      it('Then they are equal', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const shared = { drivers: diffDriverReader(ctx), hidesGitlink: async () => true };
+        const base = await commitTree(ctx, before, []);
+        const edit = await commitTree(ctx, after, [base]);
+        const empty = await commitTree(ctx, before, [base]);
+        const sut = computePatchId;
+
+        // Act
+        const result = await sut(ctx, edit, shared);
+
+        // Assert
+        expect(result).toBe(await sut(ctx, empty, shared));
       });
     });
   });

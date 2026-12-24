@@ -2048,3 +2048,74 @@ describe('Given an annotated tag tb of a blob', () => {
     });
   });
 });
+
+// git blames lines 1 to 9 as these commits under each setting of diff.indentHeuristic.
+const seedTwinBlock = async (): Promise<{
+  ctx: Context;
+  off: ReadonlyArray<ObjectId>;
+  on: ReadonlyArray<ObjectId>;
+}> => {
+  const ctx = await seed();
+  const c1 = await commitFile(ctx, 'c1', 'f.txt', 'x\n\nf {\na\n}\n');
+  const c2 = await commitFile(ctx, 'c2', 'f.txt', 'x\n\nf {\nb\n}\n\nf {\na\n}\n');
+  return {
+    ctx,
+    off: [c1, c1, c1, c2, c2, c2, c2, c1, c1],
+    on: [c1, c1, c2, c2, c2, c2, c1, c1, c1],
+  };
+};
+
+describe('Given a block added above its twin', () => {
+  describe.each([
+    { setting: 'no indentHeuristic', config: '', expected: 'on' },
+    { setting: 'indentHeuristic = false', config: '\tindentHeuristic = false\n', expected: 'off' },
+    {
+      setting: 'true then false',
+      config: '\tindentHeuristic = true\n\tindentHeuristic = false\n',
+      expected: 'off',
+    },
+    {
+      setting: 'false then a valueless key',
+      config: '\tindentHeuristic = false\n\tindentHeuristic\n',
+      expected: 'on',
+    },
+  ] as const)('When blaming with $setting', ({ config, expected }) => {
+    it.each([false, true])(
+      `Then the group sits where git puts it, heuristic ${expected} (worktree: %s)`,
+      async (worktree) => {
+        // Arrange
+        const fixture = await seedTwinBlock();
+        await write(fixture.ctx, '.git/config', `[diff]\n${config}`);
+
+        // Act
+        const result = await blame(fixture.ctx, 'f.txt', { worktree });
+
+        // Assert
+        expect(committedLines(result).map((l) => l.commit)).toEqual(fixture[expected]);
+      },
+    );
+  });
+});
+
+describe('Given a block added above its twin in the working tree alone', () => {
+  describe.each([
+    { value: 'true', first: 3 },
+    { value: 'false', first: 4 },
+  ])('When the working tree is blamed with indentHeuristic = $value', ({ value, first }) => {
+    it(`Then the four lines from line ${first} on are not committed`, async () => {
+      // Arrange
+      const ctx = await seed();
+      await commitFile(ctx, 'c1', 'f.txt', 'x\n\nf {\na\n}\n');
+      await write(ctx, 'f.txt', 'x\n\nf {\nb\n}\n\nf {\na\n}\n');
+      await write(ctx, '.git/config', `[diff]\n\tindentHeuristic = ${value}\n`);
+      const sut = blame;
+
+      // Act
+      const result = await sut(ctx, 'f.txt', { worktree: true });
+
+      // Assert
+      const added = result.lines.filter((line) => !line.committed).map((line) => line.finalLine);
+      expect(added).toEqual([first, first + 1, first + 2, first + 3]);
+    });
+  });
+});

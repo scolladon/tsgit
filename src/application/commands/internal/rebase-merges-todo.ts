@@ -12,6 +12,7 @@ import {
 } from '../../../domain/rebase/index.js';
 import type { Context } from '../../../ports/context.js';
 import { abbreviateObjectId } from '../../primitives/abbreviate-object-id.js';
+import type { HidesGitlink } from '../../primitives/internal/hidden-gitlinks.js';
 import { getRefStore } from '../../primitives/ref-store.js';
 import { readCommitData } from './history-rewrite.js';
 import { walkRebaseRange } from './rebase-replay.js';
@@ -22,6 +23,7 @@ export interface RebaseMergesTodoInput {
   readonly upstream: ObjectId;
   readonly head: ObjectId;
   readonly rebaseCousins: boolean;
+  readonly hidesGitlink: HidesGitlink;
 }
 
 /** `refs/heads/` decorations by commit; the last name in ref order wins, as git's list does. */

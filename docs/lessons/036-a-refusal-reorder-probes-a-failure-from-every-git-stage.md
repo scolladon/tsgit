@@ -12,7 +12,7 @@ evidence:
 source: { run: grep-blob-target, phase: review, date: 2026-11-12 }
 status: active
 supersedes: []
-last-verified: 2026-11-12
+last-verified: 2026-12-24
 ---
 # 036 — A refusal reorder probes a failure from every git stage
 

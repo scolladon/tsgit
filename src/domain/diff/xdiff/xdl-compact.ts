@@ -1,8 +1,8 @@
 // Transcribes git's xdiff/xdiffi.c `xdl_change_compact` (xdiffi.c:793) and its
 // indent-heuristic helpers (`get_indent` :404, `measure_split` :481,
 // `score_add_split` :588, `score_cmp` :666), git 2.55.0. The indent heuristic
-// is git's own default (`diff.indentHeuristic`), so it always runs here —
-// there is no flag to gate it.
+// is git's own default (`diff.indentHeuristic`), so it runs unless the caller
+// turns it off.
 
 interface Group {
   start: number;
@@ -338,6 +338,7 @@ function placeGroup(
   lines: ReadonlyArray<Uint8Array>,
   g: Group,
   go: Group,
+  { indentHeuristic = true }: CompactionOptions,
 ): void {
   const { earliestEnd, matchesOtherGroup } = slideGroupToExtremes(side, otherChanged, g, go);
   // Stryker disable next-line ConditionalExpression: equivalent — when g.end === earliestEnd, slideDownFully made zero slides, so matchesOtherGroup is unchanged from matchesAtEarliest and go's state is untouched since then; slideUpToMatch's while(go.end === go.start) and slideToIndentHeuristic's bestIndentShift(..., earliestEnd, g.end) with earliestEnd === g.end both degenerate to no-ops either way
@@ -346,6 +347,7 @@ function placeGroup(
     slideUpToMatch(side, otherChanged, g, go);
     return;
   }
+  if (!indentHeuristic) return;
   slideToIndentHeuristic(side, otherChanged, lines, g, go, earliestEnd);
 }
 
@@ -362,16 +364,23 @@ export interface GroupSpan {
  */
 export type GroupFallback = (group: GroupSpan, otherGroup: GroupSpan) => void;
 
+export interface CompactionOptions {
+  readonly fallback?: GroupFallback | undefined;
+  /** `diff.indentHeuristic`; on by default, as in git. */
+  readonly indentHeuristic?: boolean | undefined;
+}
+
 function compactGroup(
   side: CompactionSide,
   otherChanged: Uint8Array,
   lines: ReadonlyArray<Uint8Array>,
   walkers: { readonly g: Group; readonly go: Group },
-  fallback: GroupFallback | undefined,
+  options: CompactionOptions,
 ): void {
   const { g, go } = walkers;
+  const { fallback } = options;
   const original: GroupSpan = { start: g.start, end: g.end };
-  placeGroup(side, otherChanged, lines, g, go);
+  placeGroup(side, otherChanged, lines, g, go, options);
   if (fallback === undefined || go.end === go.start) return;
   if (g.start === original.start && g.end === original.end) return;
   fallback(g, go);
@@ -380,7 +389,7 @@ function compactGroup(
 /**
  * git's `xdl_change_compact`: slides each maximal run of changed lines in
  * `changed` up or down to align with matching content, merging runs it bumps
- * into, then places any still-free run by the indent heuristic. Mutates
+ * into, then places any still-free run by the indent heuristic when it is on. Mutates
  * `changed` in place — the hot path this module exists for, and the one
  * documented exception to this codebase's immutability rule.
  */
@@ -389,7 +398,7 @@ export function compactChanges(
   otherChanged: Uint8Array,
   ids: Int32Array,
   lines: ReadonlyArray<Uint8Array>,
-  fallback?: GroupFallback,
+  options: CompactionOptions = {},
 ): void {
   const side: CompactionSide = { changed, ids };
   const g: Group = { start: 0, end: 0 };
@@ -398,7 +407,7 @@ export function compactChanges(
   groupInit(otherChanged, go);
 
   while (true) {
-    if (g.end !== g.start) compactGroup(side, otherChanged, lines, { g, go }, fallback);
+    if (g.end !== g.start) compactGroup(side, otherChanged, lines, { g, go }, options);
     if (!groupNext(changed, g)) break;
     groupNext(otherChanged, go);
   }

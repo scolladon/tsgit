@@ -4,8 +4,8 @@ import type { DiffChange, PatchFile } from '../../domain/diff/index.js';
 import { isGitlink } from '../../domain/diff/index.js';
 import { isBinary } from '../../domain/diff/line-diff.js';
 import { MAX_SCORE } from '../../domain/diff/similarity.js';
+import { isRegularFileMode } from '../../domain/objects/file-mode.js';
 import type { FileMode, FilePath, ObjectId } from '../../domain/objects/index.js';
-import { quoteChangePaths } from '../../domain/path/quote-path.js';
 import type { CommandRunner } from '../../ports/command-runner.js';
 import type { Context } from '../../ports/context.js';
 import { applyTextconv } from './apply-textconv.js';
@@ -111,17 +111,11 @@ async function resolveOverrideAndCommand(
     macros,
   );
 
-  // Stryker disable next-line BooleanLiteral: equivalent — reassigned on every named-driver branch (the if below), and resolveBinaryOverride ignores textconvConfigured/driverBinary on the false/true/unspecified branches (identical guard), so the seed is never observed
-  let textconvConfigured = false;
-  let command: string | undefined;
-  let driverBinary: boolean | undefined;
-  if (diffAttr !== false && diffAttr !== true && diffAttr !== 'unspecified') {
-    [command, driverBinary] = await Promise.all([
-      resolveTextconvCommand(ctx, diffAttr.set),
-      resolveDriverBinary(ctx, diffAttr),
-    ]);
-    textconvConfigured = command !== undefined;
-  }
+  const [command, driverBinary] = await Promise.all([
+    typeof diffAttr === 'object' ? resolveTextconvCommand(ctx, diffAttr.set) : undefined,
+    resolveDriverBinary(ctx, diffAttr),
+  ]);
+  const textconvConfigured = command !== undefined;
 
   // The raw-content scan is only ever consumed by resolveBinaryOverride's own
   // driverBinary-unset + textconv-configured branch — every other state
@@ -155,6 +149,19 @@ async function maybeTextconv(
   if (isGitlink(mode)) return raw;
   return applyTextconv(ctx, runner, command, raw, sidePath(change, side));
 }
+
+const BOTH_BINARY: BinaryOverridePair = { patch: 'binary', numstat: 'binary' };
+
+const hasTwoRegularSides = (change: DiffChange): boolean =>
+  'oldMode' in change &&
+  'newMode' in change &&
+  isRegularFileMode(change.oldMode) &&
+  isRegularFileMode(change.newMode);
+
+/** git asks the `default` driver about a side that is missing or no regular file. One binary side
+ *  makes the pair binary, whatever the path's own attribute says of the other. */
+const defaultDriverSaysBinary = async (ctx: Context, change: DiffChange): Promise<boolean> =>
+  !hasTwoRegularSides(change) && (await resolveDriverBinary(ctx, 'unspecified')) === true;
 
 /** Spread `BinaryOverridePair` fields into a `PatchFile` conditionally. */
 function withOverride(base: PatchFile, pair: BinaryOverridePair): PatchFile {
@@ -384,18 +391,6 @@ export async function materialisePatchFiles(
   return boundedMapFor(ctx, 'ioBound', changes, (c) => materialiseOne(ctx, c, config));
 }
 
-/**
- * `materialisePatchFiles` over raw bytes, each path quoted: the renderer refuses
- * a path that would break the diff grammar, and git writes such a path quoted.
- */
-export async function materialiseQuotedPatchFiles(
-  ctx: Context,
-  changes: ReadonlyArray<DiffChange>,
-): Promise<ReadonlyArray<PatchFile>> {
-  const files = await materialisePatchFiles(ctx, changes);
-  return files.map((file) => ({ ...file, change: quoteChangePaths(file.change) }));
-}
-
 export async function materialiseOne(
   ctx: Context,
   change: DiffChange,
@@ -404,7 +399,17 @@ export async function materialiseOne(
   // `config` is the sole gate: callers that want textconv/override must supply it.
   // materialiseOne never auto-infers from ctx.command so the caller
   // controls the opt-in (materialisePatchFiles gates it via options.applyTextconv).
+  if (config !== undefined && (await defaultDriverSaysBinary(ctx, change))) {
+    return withOverride(await hydrate(ctx, change, undefined), BOTH_BINARY);
+  }
+  return hydrate(ctx, change, config);
+}
 
+async function hydrate(
+  ctx: Context,
+  change: DiffChange,
+  config: OverrideConfig | undefined,
+): Promise<PatchFile> {
   if (change.type === 'add') return materialiseAdd(ctx, change, config);
   if (change.type === 'delete') return materialiseDelete(ctx, change, config);
   if (change.type === 'rename' || change.type === 'copy') {

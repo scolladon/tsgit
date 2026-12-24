@@ -18,6 +18,9 @@
  *
  * numstat parity is verified against live `git diff --numstat`.
  *
+ * A second set of rows sets `diff.default.binary`, which decides for every path
+ * that no known driver claims: numstat, `-w` and rename scoring.
+ *
  * Isolation is load-bearing: `runGit` scrubs all `GIT_*` env vars, points `HOME`
  * at a non-existent path, and sets `GIT_CONFIG_NOSYSTEM=1`.
  *
@@ -27,7 +30,7 @@
  *   unique:         the -diff and binary attributes decide binary-vs-text classification exactly as git's own numstat does
  *   interopSurface: diff
  */
-import { chmod, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -35,6 +38,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createNodeContext } from '../../src/adapters/node/index.js';
 import { diff } from '../../src/application/commands/diff.js';
 import { materialisePatchFiles } from '../../src/application/primitives/materialise-patch-files.js';
+import { primaryPath } from '../../src/domain/diff/change-path.js';
 import type { DiffChangeType, StatDiffChange, StatTreeDiff } from '../../src/domain/diff/index.js';
 import { renderPatch, toSimilarityPercent } from '../../src/domain/diff/index.js';
 import { GIT_AVAILABLE, git, runGit, runGitEnv } from './interop-helpers.js';
@@ -100,6 +104,8 @@ let n4TextconvBoth: CommitPair;
 let rRenameForceBinary: CommitPair;
 let t3DriverBinaryTristate: CommitPair;
 let dSeriesPair: CommitPair;
+let emptyForcedAdd: CommitPair;
+let emptyForcedDelete: CommitPair;
 
 describe.skipIf(!GIT_AVAILABLE)('diff-attr binary-vs-text override interop', () => {
   beforeAll(async () => {
@@ -326,11 +332,42 @@ describe.skipIf(!GIT_AVAILABLE)('diff-attr binary-vs-text override interop', () 
     const dSeriesHead = doCommit('modify D1-D4');
     dSeriesPair = { from: dSeriesBase, to: dSeriesHead };
 
+    // An empty file under -diff, added then deleted
+    await writeFile(path.join(dir, 'empty.forced'), '');
+    git(dir, 'add', 'empty.forced');
+    const emptyHead = doCommit('add empty.forced');
+    emptyForcedAdd = { from: dSeriesHead, to: emptyHead };
+    git(dir, 'rm', '-q', 'empty.forced');
+    emptyForcedDelete = { from: emptyHead, to: doCommit('delete empty.forced') };
+
     ctx = createNodeContext({ workDir: dir });
   }, SETUP_TIMEOUT);
 
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true });
+  });
+
+  describe.each([
+    { change: 'added', getPair: () => emptyForcedAdd },
+    { change: 'deleted', getPair: () => emptyForcedDelete },
+  ])('Given an empty file under -diff is $change', ({ getPair }) => {
+    describe('When renderPatch renders it', () => {
+      it('Then the patch is the one git writes, with no binary line', async () => {
+        // Arrange
+        const { from, to } = getPair();
+        const gitPatch = git(dir, 'diff', '--no-ext-diff', from, to);
+        const treeDiff = await diff(ctx, { from, to });
+        const files = await materialisePatchFiles(ctx, treeDiff.changes, { applyTextconv: true });
+        const sut = renderPatch;
+
+        // Act
+        const result = sut(files);
+
+        // Assert
+        expect(gitPatch).not.toContain('Binary files');
+        expect(result).toBe(gitPatch);
+      });
+    });
   });
 
   // B1, Bn, Ba, Bd, Bmacro, T2, T2n, N1, N3, N3s, N4 — one numstat family: every
@@ -647,6 +684,184 @@ describe.skipIf(!GIT_AVAILABLE)('diff-attr binary-vs-text override interop', () 
           expect(tsgitPatch.includes('Binary files')).toBe(expectBinaryMarker);
         },
       );
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE)('diff.default.binary interop', () => {
+  const LINES = Array.from({ length: 40 }, (_, i) => `line ${i} of text`);
+  const EDITED = ['none', 'plain', 'nosuch', 'bare', 'py', 'emp'];
+  const SETTINGS = ['unset', 'true', 'false'];
+  let repo = '';
+  let edit: CommitPair;
+  let crlfRename: CommitPair;
+  let sideMissing: ReadonlyArray<readonly [string, CommitPair]> = [];
+
+  const commitAll = (message: string): string => {
+    git(repo, 'add', '-A');
+    runGit(['-C', repo, 'commit', '-q', '-m', message], { env: dateEnv(1_700_050_000) });
+    return git(repo, 'rev-parse', 'HEAD').trim();
+  };
+
+  const writeEdited = async (content: string, nulTail: string): Promise<void> => {
+    for (const name of EDITED) await writeFile(path.join(repo, name), content);
+    await writeFile(path.join(repo, 'nul'), `x\0${nulTail}\n`);
+  };
+
+  /** Stages `id` at each name: no symlink or submodule has to exist in the work tree. */
+  const stage = (mode: string, id: string, ...names: ReadonlyArray<string>): void => {
+    for (const name of names)
+      git(repo, 'update-index', '--add', '--cacheinfo', `${mode},${id},${name}`);
+  };
+
+  const commitStaged = (message: string): string => {
+    runGit(['-C', repo, 'commit', '-q', '-m', message], { env: dateEnv(1_700_050_000) });
+    return git(repo, 'rev-parse', 'HEAD').trim();
+  };
+
+  /** Adds, turns, retargets then deletes entries whose attributes alone would call them text. */
+  const buildSideMissing = (): ReadonlyArray<readonly [string, CommitPair]> => {
+    const start = git(repo, 'rev-parse', 'HEAD').trim();
+    const [one, two] = ['HEAD:bare', 'HEAD~2:bare'].map((rev) =>
+      git(repo, 'rev-parse', rev).trim(),
+    );
+    stage('100644', one!, 'new.bare', 'new.py', 'new.none', 'turned.bare');
+    stage('120000', one!, 'link.bare');
+    stage('160000', start, 'sub.bare');
+    const added = commitStaged('add');
+    stage('120000', two!, 'turned.bare', 'link.bare');
+    stage('160000', added, 'sub.bare');
+    const turned = commitStaged('turn and retarget');
+    git(repo, 'rm', '-q', '--cached', 'new.bare', 'new.py', 'new.none', 'link.bare', 'sub.bare');
+    const deleted = commitStaged('delete');
+    return [
+      ['added', { from: start, to: added }],
+      ['turned or retargeted', { from: added, to: turned }],
+      ['deleted', { from: turned, to: deleted }],
+    ];
+  };
+
+  const configureDefault = (setting: string): void => {
+    if (setting !== 'unset') git(repo, 'config', 'diff.default.binary', setting);
+  };
+
+  beforeAll(async () => {
+    repo = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-diff-default-binary-')));
+    runGit(['init', '-q', '-b', 'main', repo]);
+    runGit(['-C', repo, 'config', 'user.name', 'Ada']);
+    runGit(['-C', repo, 'config', 'user.email', 'ada@example.com']);
+    await appendFile(path.join(repo, '.git', 'config'), '[diff "emp"]\n');
+    await writeFile(
+      path.join(repo, '.gitattributes'),
+      'plain diff=default\nnosuch diff=nosuch\nbare diff\npy diff=python\nemp diff=emp\n*.bare diff\n*.py diff=python\n',
+    );
+    await writeEdited('a b\n', 'y');
+    await writeFile(path.join(repo, 'before'), `${LINES.join('\n')}\n`);
+    const base = commitAll('base');
+    await writeEdited('a  b\n', 'z');
+    const edited = commitAll('edit');
+    edit = { from: base, to: edited };
+    git(repo, 'rm', '-q', 'before');
+    await writeFile(path.join(repo, 'after'), `${LINES.join('\r\n')}\r\n`);
+    crlfRename = { from: edited, to: commitAll('rename to CRLF') };
+    sideMissing = buildSideMissing();
+  }, SETUP_TIMEOUT);
+
+  afterAll(async () => {
+    await rm(repo, { recursive: true, force: true });
+  });
+
+  describe.each(SETTINGS)('Given diff.default.binary is %s', (setting) => {
+    beforeAll(() => configureDefault(setting));
+
+    describe('When diff is called with withStat: true', () => {
+      it('Then numstat matches live git', async () => {
+        // Arrange
+        const { from, to } = edit;
+        const expected = git(repo, 'diff', '--no-ext-diff', '--numstat', from, to)
+          .trim()
+          .split('\n');
+        const sut = diff;
+
+        // Act
+        const result = await sut(createNodeContext({ workDir: repo }), {
+          from,
+          to,
+          withStat: true,
+        });
+
+        // Assert
+        expect(numstatRowsFrom(result as StatTreeDiff)).toEqual(expected);
+      });
+    });
+
+    describe('When diff lists entries with a side missing or not a regular file', () => {
+      it('Then numstat and the binary markers of the patch match live git', async () => {
+        for (const [label, { from, to }] of sideMissing) {
+          // Arrange
+          const range = ['--no-ext-diff', '--no-renames', from, to];
+          const rows = git(repo, 'diff', '--numstat', ...range)
+            .trim()
+            .split('\n');
+          const markers = git(repo, 'diff', ...range).match(/^Binary files .*$/gm);
+          const context = createNodeContext({ workDir: repo });
+          const sut = diff;
+
+          // Act
+          const result = await sut(context, { from, to, withStat: true });
+          const files = await materialisePatchFiles(context, result.changes, {
+            applyTextconv: true,
+          });
+
+          // Assert
+          expect(numstatRowsFrom(result as StatTreeDiff), label).toEqual(rows);
+          expect(renderPatch(files).match(/^Binary files .*$/gm), label).toEqual(markers);
+        }
+      });
+    });
+
+    describe('When diff is called with ignoreWhitespace: all', () => {
+      it('Then the paths listed match live git', async () => {
+        // Arrange
+        const { from, to } = edit;
+        const expected = git(repo, 'diff', '--no-ext-diff', '-w', '--name-status', from, to)
+          .trim()
+          .split('\n');
+        const sut = diff;
+
+        // Act
+        const result = await sut(createNodeContext({ workDir: repo }), {
+          from,
+          to,
+          ignoreWhitespace: 'all',
+        });
+
+        // Assert
+        expect(result.changes.map((c) => `M\t${primaryPath(c)}`)).toEqual(expected);
+      });
+    });
+
+    describe('When diff detects a rename that only turns LF into CRLF', () => {
+      it('Then the pairing matches live git', async () => {
+        // Arrange
+        const { from, to } = crlfRename;
+        const expected = git(repo, 'diff', '--no-ext-diff', '-M', '--name-status', from, to)
+          .trim()
+          .split('\n')
+          .map((line) => line.charAt(0));
+        const sut = diff;
+
+        // Act
+        const result = await sut(createNodeContext({ workDir: repo }), {
+          from,
+          to,
+          detectRenames: true,
+        });
+
+        // Assert
+        expect(expected).toEqual(setting === 'true' ? ['A', 'D'] : ['R']);
+        expect(result.changes.map((c) => c.type.charAt(0).toUpperCase())).toEqual(expected);
+      });
     });
   });
 });

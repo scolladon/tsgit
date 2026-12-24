@@ -18,7 +18,10 @@
  * them answers no match. A back-reference reads the text its group
  * last captured on the path, which a later repetition copy that skips the
  * group leaves in place; one to a group no copy has captured matches nothing,
- * as glibc's `regexec` has it. The automaton
+ * as glibc's `regexec` has it. Finding where a match lies backtracks too: without
+ * back-references it tries no instruction twice at a position, so its time
+ * stays linear in the subject, but for a repeated copy that can read nothing in
+ * several ways, which the step bound still limits. The automaton
  * first refuses, in linear time, a subject such a pattern cannot match even
  * with each back-reference read as any text.
  * A subject lacking text every match must contain is refused before the
@@ -90,6 +93,8 @@ const PROGRESS = 5;
 /** Reads every code point of a run a class matches, then gives them back one at a time. */
 const SPAN = 6;
 const MATCH = 7;
+/** Ends a copy that may read nothing in a program reporting spans: its groups keep their earlier ones. */
+const RESTORE = 8;
 
 /** What a position is known by: bits for the subject's start and end, and a word character either side. */
 type Context = number;
@@ -249,6 +254,7 @@ const VERBATIM = /^[A-Za-z0-9]$/;
  */
 interface Cursor {
   readonly engine: MatcherEngine;
+  readonly spans: SpanUse;
   readonly chars: ReadonlyArray<string>;
   pos: number;
   groups: number;
@@ -289,6 +295,36 @@ export const compileExtendedRegex = (pattern: string): ExtendedRegex | undefined
   return captured === undefined ? undefined : backtracking(automaton.piece, captured);
 };
 
+/** A match's bounds in code units of the subject. */
+interface MatchSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
+type SpanFinder = (subject: string) => MatchSpan | undefined;
+
+/** The group whose span a finder answers with: `(…)` opened first. */
+const FIRST_GROUP = 1;
+
+/**
+ * The finder of where `pattern` matches: the longest match from the leftmost
+ * start, as the span of its group 1 when that took part, else of the whole
+ * match. `undefined` where regcomp refuses the pattern, as for
+ * `compileExtendedRegex`. A subject that spends the step budget answers the
+ * longest match seen until then.
+ */
+export const compileSpanFinder = (pattern: string): SpanFinder | undefined => {
+  const automaton = parse(pattern, 'linear');
+  if (automaton === undefined) return undefined;
+  const referenced = automaton.referenced | (1 << FIRST_GROUP);
+  const recording = parse(pattern, 'backtracking', referenced, 'reported');
+  if (recording === undefined) return undefined;
+  const { test } = matcherOf(automaton.piece);
+  const { fragment, literals } = recording.piece;
+  const longest = spanFinderOf(machineOf(fragment, literals.starts, recording.slots));
+  return (subject) => (test(subject) ? longest(subject) : undefined);
+};
+
 /** A pattern parsed for one engine. */
 interface Parsed {
   readonly piece: Piece;
@@ -306,10 +342,23 @@ const PROGRAM_LIMITS: Readonly<Record<MatcherEngine, number>> = {
   backtracking: MAX_BACKTRACKING_PROGRAM_SIZE,
 };
 
+/**
+ * Whether the caller reads where groups matched: GNU's `regexec` asked for them
+ * keeps a group's earlier span past an empty last copy, and asked yes or no
+ * does not.
+ */
+type SpanUse = 'unread' | 'reported';
+
 /** The backtracking program is parsed knowing the groups back-references read, the automaton's parse found. */
-const parse = (pattern: string, engine: MatcherEngine, referenced = 0): Parsed | undefined => {
+const parse = (
+  pattern: string,
+  engine: MatcherEngine,
+  referenced = 0,
+  spans: SpanUse = 'unread',
+): Parsed | undefined => {
   const cursor: Cursor = {
     engine,
+    spans,
     chars: Array.from(pattern),
     pos: 0,
     groups: 0,
@@ -335,10 +384,10 @@ const isPlainText = (exact: Spelt): exact is ReadonlyArray<string> =>
  */
 const backtracking = (piece: Piece, { piece: captured, slots }: Parsed): ExtendedRegex => {
   const { test } = matcherOf(piece);
-  const matches = backtracker(captured.fragment, captured.literals.starts, slots);
+  const machine = machineOf(captured.fragment, captured.literals.starts, slots);
   return {
     engine: 'backtracking',
-    test: (subject, check = IGNORE) => test(subject, check) && matches(subject, check),
+    test: (subject, check = IGNORE) => test(subject, check) && holdsMatch(machine, subject, check),
   };
 };
 
@@ -789,9 +838,8 @@ const reads = (fragment: Fragment): boolean => {
  * The automaton repeats the body as it is. In the backtracking program a run
  * of one class is a span; an optional copy of any other body that may read
  * nothing records where it starts in a register of its own. One reading
- * nothing fails — it changes nothing — but where it records a group a
- * back-reference reads: there it ends an unbounded repetition, and is free in
- * a bounded one.
+ * nothing fails — it changes nothing — but where it records a group: there it
+ * ends an unbounded repetition, and is free in a bounded one.
  */
 const copiesOf = (c: Cursor, { fragment, capturing }: Piece): Copies => {
   if (c.engine === 'linear') return sameCopies(fragment);
@@ -801,11 +849,22 @@ const copiesOf = (c: Cursor, { fragment, capturing }: Piece): Copies => {
   if (reads(fragment)) return sameCopies(fragment);
   const register = c.slots;
   c.slots += 1;
-  const guarded = (empty: number): Fragment =>
-    sequence([plain(SAVE, register), fragment, plain(PROGRESS, register, empty)]);
-  if (capturing)
-    return { body: fragment, optional: fragment, unbounded: star(guarded(PAST_JUMP_BACK)) };
-  return { body: fragment, optional: guarded(FAILS), unbounded: star(guarded(FAILS)) };
+  if (capturing) return capturingCopies(c.spans, fragment, register);
+  const guarded = guardedCopy(register, [fragment], FAILS);
+  return { body: fragment, optional: guarded, unbounded: star(guarded) };
+};
+
+/** A copy recording where it starts, then skipping by `empty` where it read nothing. */
+const guardedCopy = (register: number, body: ReadonlyArray<Fragment>, empty: number): Fragment =>
+  sequence([plain(SAVE, register), ...body, plain(PROGRESS, register, empty)]);
+
+/** Copies of a body recording a group; where spans are reported, an empty one restores them. */
+const capturingCopies = (spans: SpanUse, fragment: Fragment, register: number): Copies => {
+  const reported = spans === 'reported';
+  const body = reported ? [fragment, plain(RESTORE, register)] : [fragment];
+  const optional = reported ? sequence([plain(SAVE, register), ...body]) : fragment;
+  const unbounded = star(guardedCopy(register, body, PAST_JUMP_BACK));
+  return { body: fragment, optional, unbounded };
 };
 
 /**
@@ -1173,6 +1232,10 @@ const advance = (
 const UNSET = -1;
 /** From the end of an unbounded repetition's copy to the instruction after the repetition. */
 const PAST_JUMP_BACK = 2;
+/** Steps a search for a span takes before it records what it tried: most subjects end sooner. */
+const UNRECORDED_STEPS = 1 << 12;
+/** Most instruction and position pairs recorded — 32 MiB of bits. */
+const MAX_TRIED = 1 << 28;
 /** The skip of a copy that fails where it reads nothing. */
 const FAILS = 0;
 
@@ -1198,41 +1261,96 @@ interface Budget {
   readonly limit: number;
   nextCheck: number;
   readonly check: MatchCheck;
+  /** Set once a search worth recording has passed its first check. */
+  tried?: Tried | undefined;
+}
+
+/**
+ * The instructions tried at each position of one subject, a bit each. Trying
+ * one again reaches no match the first try did not: only a back-reference and
+ * a copy still empty read more than the instruction and the position.
+ */
+interface Tried {
+  readonly bits: Int32Array;
+  readonly size: number;
 }
 
 interface Backtracker extends Layout {
   readonly path: Path;
+  /** Set where the program has back-references, whose text a pair does not tell. */
+  readonly rereads: boolean;
 }
 
 /** How a run from one position ends. */
 type Outcome = 'matched' | 'failed' | 'exhausted';
 
-const backtracker = (
-  fragment: Fragment,
-  starts: Starts,
-  slots: number,
-): ((subject: string, check: MatchCheck) => boolean) => {
-  const machine: Backtracker = {
-    ...layOutMachine(fragment, starts),
+const machineOf = (fragment: Fragment, starts: Starts, slots: number): Backtracker => {
+  const layout = layOutMachine(fragment, starts);
+  return {
+    ...layout,
     path: { pc: START, at: 0, memory: new Int32Array(slots), trail: [], choices: [] },
+    rereads: layout.program.ops.includes(BACKREF),
   };
-  return (subject, check) => backtrack(machine, subject, check);
+};
+
+/** Ends the run at a match it accepts; `false` goes on through the ways back. */
+type Accept = (path: Path, from: number) => boolean;
+
+const ANY_MATCH: Accept = () => true;
+const NEVER_SETTLED = (): boolean => false;
+
+const holdsMatch = (machine: Backtracker, subject: string, check: MatchCheck): boolean =>
+  backtrack(machine, subject, check, ANY_MATCH, NEVER_SETTLED);
+
+interface Found {
+  readonly end: number;
+  readonly span: MatchSpan;
+}
+
+/** Keeps trying ways past a match, since a later one may reach further. */
+const spanFinderOf =
+  (machine: Backtracker): SpanFinder =>
+  (subject) => {
+    let longest: Found | undefined;
+    const keep: Accept = ({ at, memory }, from) => {
+      if (longest === undefined || at > longest.end) {
+        longest = { end: at, span: spanOf(memory, from, at) };
+      }
+      return at === subject.length;
+    };
+    backtrack(machine, subject, IGNORE, keep, () => longest !== undefined);
+    return longest?.span;
+  };
+
+const spanOf = (memory: Int32Array, from: number, end: number): MatchSpan => {
+  const start = memory[FIRST_GROUP * 2] as number;
+  if (start === UNSET) return { start: from, end };
+  return { start, end: memory[FIRST_GROUP * 2 + 1] as number };
 };
 
 /**
- * Runs from each position a match may start at, leftmost first, until one
- * matches or the subject's steps are spent.
+ * Runs from each position a match may start at, leftmost first, until a match
+ * is accepted, the start just tried settled the answer, or the subject's steps
+ * are spent. Answers whether a match was accepted.
  */
-const backtrack = (machine: Backtracker, subject: string, check: MatchCheck): boolean => {
+const backtrack = (
+  machine: Backtracker,
+  subject: string,
+  check: MatchCheck,
+  accept: Accept,
+  settled: () => boolean,
+): boolean => {
   const limit = MAX_BACKTRACK_STEPS + STEPS_PER_CODE_UNIT * subject.length;
-  const budget: Budget = { steps: 0, limit, nextCheck: CHECK_INTERVAL, check };
+  const nextCheck = machine.rereads ? CHECK_INTERVAL : UNRECORDED_STEPS;
+  const budget: Budget = { steps: 0, limit, nextCheck, check };
   const { path } = machine;
   path.memory.fill(UNSET);
   path.trail.length = 0;
   path.choices.length = 0;
   for (let from = firstStart(machine, subject); from !== NOWHERE; ) {
-    const outcome = attempt(machine, subject, from, budget);
+    const outcome = attempt(machine, subject, from, budget, accept);
     if (outcome !== 'failed') return outcome === 'matched';
+    if (settled()) break;
     from = nextStart(machine, subject, from);
   }
   return false;
@@ -1249,14 +1367,22 @@ const nextStart = (machine: Backtracker, subject: string, from: number): number 
 };
 
 /** Follows one path from `from`, backing up to the last fork whenever it fails. */
-const attempt = (machine: Backtracker, subject: string, from: number, budget: Budget): Outcome => {
+const attempt = (
+  machine: Backtracker,
+  subject: string,
+  from: number,
+  budget: Budget,
+  accept: Accept,
+): Outcome => {
   const { path, program } = machine;
   path.pc = START;
   path.at = from;
   for (;;) {
-    if (program.ops[path.pc] === MATCH) return 'matched';
-    if (!spend(budget, path)) return 'exhausted';
-    if (!execute(machine, subject, budget) && !backUp(path, subject)) return 'failed';
+    const matched = program.ops[path.pc] === MATCH;
+    if (matched && accept(path, from)) return 'matched';
+    if (!matched && !spend(machine, subject, budget)) return 'exhausted';
+    const stuck = matched || isRetry(budget.tried, path) || !execute(machine, subject, budget);
+    if (stuck && !backUp(path, subject)) return 'failed';
   }
 };
 
@@ -1264,13 +1390,39 @@ const attempt = (machine: Backtracker, subject: string, from: number, budget: Bu
  * Takes a step, consulting the check every interval; `false` once the steps
  * or the path's records are past their bounds.
  */
-const spend = (budget: Budget, path: Path): boolean => {
+const spend = (machine: Backtracker, subject: string, budget: Budget): boolean => {
   budget.steps += 1;
   if (budget.steps < budget.nextCheck) return true;
+  const { path } = machine;
   budget.nextCheck += CHECK_INTERVAL;
   budget.check();
+  budget.tried ??= recordFor(machine, subject);
   return budget.steps < budget.limit && path.trail.length + path.choices.length < MAX_PATH_ENTRIES;
 };
+
+const recordFor = ({ program, rereads }: Backtracker, subject: string): Tried | undefined => {
+  const size = program.ops.length;
+  const pairs = size * (subject.length + 1);
+  if (rereads || pairs > MAX_TRIED) return undefined;
+  // Stryker disable next-line BitwiseOperator: equivalent — `pairs` is at most 2^28, so `>>` reads it as `>>>` does.
+  return { bits: new Int32Array((pairs >>> 5) + 1), size };
+};
+
+/** Records the pair; `false` where it was recorded before. */
+const recordTry = ({ bits, size }: Tried, pc: number, at: number): boolean => {
+  const pair = at * size + pc;
+  const word = bits[pair >>> 5] as number;
+  const recorded = word | (1 << (pair & 31));
+  // Stryker disable next-line BitwiseOperator: equivalent — `pair` is below 2^28, so `>>` reads it as `>>>` does.
+  bits[pair >>> 5] = recorded;
+  return recorded !== word;
+};
+
+/** Whether the path is where an earlier one was. A copy still empty is told apart by its register, so it never is. */
+const isRetry = (tried: Tried | undefined, path: Path): boolean =>
+  tried !== undefined && !inEmptyCopy(path) && !recordTry(tried, path.pc, path.at);
+
+const inEmptyCopy = ({ memory, at }: Path): boolean => memory.indexOf(at, CAPTURE_SLOTS) !== -1;
 
 /**
  * Returns to the last way back, undoing the writes since; `false` where none
@@ -1333,7 +1485,10 @@ const branch: Executor = ({ path, program }) => {
   return true;
 };
 
-/** Each code point read is a step. */
+/**
+ * Each code point read is a step. The run stops where the same span was tried:
+ * every later end was reached from there.
+ */
 const span: Executor = ({ path, program }, subject, budget) => {
   const charClass = program.classes[program.operand[path.pc] as number] as CharClass;
   const start = path.at;
@@ -1341,6 +1496,7 @@ const span: Executor = ({ path, program }, subject, budget) => {
   for (let code = subject.codePointAt(at); code !== undefined; code = subject.codePointAt(at)) {
     if (!accepts(charClass, code, subject, at)) break;
     at += code < SURROGATE_PAIR ? 1 : 2;
+    if (budget.tried !== undefined && !recordTry(budget.tried, path.pc, at)) break;
   }
   budget.steps += at - start;
   path.pc += 1;
@@ -1390,6 +1546,30 @@ const progress: Executor = ({ path, program }) => {
   return skip !== FAILS;
 };
 
+/**
+ * After a copy that read nothing, gives back to each slot written since its
+ * register the position it held before, where it held one: a group no earlier
+ * copy took keeps the empty span.
+ */
+const restore: Executor = ({ path, program }) => {
+  const register = program.operand[path.pc] as number;
+  if (path.memory[register] === path.at) restoreEarlier(path, register);
+  path.pc += 1;
+  return true;
+};
+
+const restoreEarlier = (path: Path, register: number): void => {
+  const { trail } = path;
+  const earlier = new Map<number, number>();
+  // Stryker disable next-line ArithmeticOperator: equivalent — a start past the end first reads slots that are not there, and writing one back changes no register.
+  for (let at = trail.length - 2; trail[at] !== register; at -= 2) {
+    earlier.set(trail[at] as number, trail[at + 1] as number);
+  }
+  for (const [slot, value] of earlier) {
+    if (value !== UNSET) write(path, slot, value);
+  }
+};
+
 /** MATCH ends the run before an instruction is executed. */
 const execute = (machine: Backtracker, subject: string, budget: Budget): boolean => {
   switch (machine.program.ops[machine.path.pc]) {
@@ -1405,6 +1585,8 @@ const execute = (machine: Backtracker, subject: string, budget: Budget): boolean
       return reread(machine, subject, budget);
     case SPAN:
       return span(machine, subject, budget);
+    case RESTORE:
+      return restore(machine, subject, budget);
     default:
       return progress(machine, subject, budget);
   }

@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { PatchFile, PatchOptions } from '../../../../src/domain/diff/patch-serializer.js';
+import type { ModifyChange } from '../../../../src/domain/diff/diff-change.js';
+import type {
+  DrivenPatchFile,
+  PatchFile,
+  PatchOptions,
+} from '../../../../src/domain/diff/patch-serializer.js';
 import {
   computeHunks,
   renderPatch,
+  renderPatchAbbreviated,
   renderPatchWithBound,
 } from '../../../../src/domain/diff/patch-serializer.js';
 import { MAX_SCORE } from '../../../../src/domain/diff/similarity.js';
@@ -170,7 +176,7 @@ describe('patch-serializer', () => {
 
   describe('Given an empty-content add file change', () => {
     describe('When renderPatch is called', () => {
-      it('Then emits the add header without a hunk', () => {
+      it('Then ends the add block at its index line', () => {
         // Arrange
         const file = addFile('empty.txt', '', OID_A);
 
@@ -183,8 +189,6 @@ describe('patch-serializer', () => {
             'diff --git a/empty.txt b/empty.txt',
             'new file mode 100644',
             'index 0000000..aaaaaaa',
-            '--- /dev/null',
-            '+++ b/empty.txt',
             '',
           ].join('\n'),
         );
@@ -248,7 +252,7 @@ describe('patch-serializer', () => {
 
   describe('Given an empty-content delete file change', () => {
     describe('When renderPatch is called', () => {
-      it('Then emits the delete header without a hunk', () => {
+      it('Then ends the delete block at its index line', () => {
         // Arrange
         const file = deleteFile('empty.txt', '', OID_C);
 
@@ -261,8 +265,6 @@ describe('patch-serializer', () => {
             'diff --git a/empty.txt b/empty.txt',
             'deleted file mode 100644',
             'index ccccccc..0000000',
-            '--- a/empty.txt',
-            '+++ /dev/null',
             '',
           ].join('\n'),
         );
@@ -439,7 +441,7 @@ describe('patch-serializer', () => {
             ' 2',
             ' 3',
             ' 4',
-            '@@ -7,4 +7,4 @@',
+            '@@ -7,4 +7,4 @@ a',
             ' 7',
             ' 8',
             ' 9',
@@ -576,7 +578,7 @@ describe('patch-serializer', () => {
 
   describe('Given a mode-only modify (content identical)', () => {
     describe('When renderPatch is called', () => {
-      it('Then emits old mode + new mode + index only (no --- / +++ / hunks)', () => {
+      it('Then emits old mode + new mode and nothing else', () => {
         // Arrange
         const file = modeChangeOnly('foo.sh', 'echo hi\n', FILE_MODE.REGULAR, FILE_MODE.EXECUTABLE);
 
@@ -585,13 +587,7 @@ describe('patch-serializer', () => {
 
         // Assert
         expect(result).toBe(
-          [
-            'diff --git a/foo.sh b/foo.sh',
-            'old mode 100644',
-            'new mode 100755',
-            'index aaaaaaa..aaaaaaa',
-            '',
-          ].join('\n'),
+          ['diff --git a/foo.sh b/foo.sh', 'old mode 100644', 'new mode 100755', ''].join('\n'),
         );
       });
     });
@@ -722,7 +718,7 @@ describe('patch-serializer', () => {
 
   describe('Given a type change with no blob content on either side', () => {
     describe('When renderPatch is called', () => {
-      it('Then emits header-only delete and add blocks (empty-content guard)', () => {
+      it('Then ends both the delete and the add block at their index lines', () => {
         // Arrange — a PatchFile may omit oldContent/newContent; the renderer
         // falls back to empty bytes, yielding header-only delete + add blocks.
         const file: PatchFile = {
@@ -745,13 +741,9 @@ describe('patch-serializer', () => {
             'diff --git a/empty.x b/empty.x',
             'deleted file mode 100644',
             'index aaaaaaa..0000000',
-            '--- a/empty.x',
-            '+++ /dev/null',
             'diff --git a/empty.x b/empty.x',
             'new file mode 120000',
             'index 0000000..bbbbbbb',
-            '--- /dev/null',
-            '+++ b/empty.x',
             '',
           ].join('\n'),
         );
@@ -867,47 +859,11 @@ describe('patch-serializer', () => {
           options: { contextLines: 1.5 } satisfies PatchOptions,
         },
         {
-          label: 'a path containing an embedded newline',
-          build: (): PatchFile => addFile('evil\nindex 0000000..deadbeef', 'hi\n'),
-          options: undefined,
-        },
-        {
-          label: 'a path containing a NUL byte',
-          build: (): PatchFile => addFile('evil\x00path', 'hi\n'),
-          options: undefined,
-        },
-        {
           label: 'a pathPrefix containing a newline',
           build: (): PatchFile => addFile('ok.txt', 'hi\n'),
           options: {
             pathPrefix: { old: 'a/', new: 'b/\nrename from /etc/passwd' },
           } satisfies PatchOptions,
-        },
-        {
-          label: 'a delete change with an unsafe path',
-          build: (): PatchFile => deleteFile('bad\nindex deadbeef', 'x\n'),
-          options: undefined,
-        },
-        {
-          label: 'a rename change with an unsafe newPath',
-          build: (): PatchFile => renameFile('old.txt', 'new\nindex forged'),
-          options: undefined,
-        },
-        {
-          label: 'a copy change with an unsafe oldPath',
-          build: (): PatchFile => ({
-            change: {
-              type: 'copy',
-              oldPath: 'evil\nindex forged' as FilePath,
-              newPath: 'dest.txt' as FilePath,
-              oldId: OID_A,
-              newId: OID_B,
-              oldMode: FILE_MODE.REGULAR,
-              newMode: FILE_MODE.REGULAR,
-              similarity: { score: MAX_SCORE, maxScore: MAX_SCORE },
-            },
-          }),
-          options: undefined,
         },
       ])('Then throws INVALID_DIFF_INPUT for $label', ({ build, options }) => {
         // Arrange
@@ -1000,8 +956,6 @@ describe('patch-serializer', () => {
             'diff --git a/empty.txt b/empty.txt',
             'new file mode 100644',
             'index 0000000..aaaaaaa',
-            '--- /dev/null',
-            '+++ b/empty.txt',
             '',
           ].join('\n'),
         );
@@ -1031,8 +985,58 @@ describe('patch-serializer', () => {
             'diff --git a/empty.txt b/empty.txt',
             'deleted file mode 100644',
             'index aaaaaaa..0000000',
-            '--- a/empty.txt',
-            '+++ /dev/null',
+            '',
+          ].join('\n'),
+        );
+      });
+    });
+  });
+
+  describe('Given an empty add forced to binary', () => {
+    describe('When renderPatch is called', () => {
+      it('Then ends the block at its index line', () => {
+        // Arrange
+        const file: PatchFile = {
+          ...addFile('empty.bin', '', OID_A),
+          patchBinaryOverride: 'binary',
+        };
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([file]);
+
+        // Assert
+        expect(result).toBe(
+          [
+            'diff --git a/empty.bin b/empty.bin',
+            'new file mode 100644',
+            'index 0000000..aaaaaaa',
+            '',
+          ].join('\n'),
+        );
+      });
+    });
+  });
+
+  describe('Given an empty delete forced to binary', () => {
+    describe('When renderPatch is called', () => {
+      it('Then ends the block at its index line', () => {
+        // Arrange
+        const file: PatchFile = {
+          ...deleteFile('empty.bin', '', OID_C),
+          patchBinaryOverride: 'binary',
+        };
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([file]);
+
+        // Assert
+        expect(result).toBe(
+          [
+            'diff --git a/empty.bin b/empty.bin',
+            'deleted file mode 100644',
+            'index ccccccc..0000000',
             '',
           ].join('\n'),
         );
@@ -1114,8 +1118,8 @@ describe('patch-serializer', () => {
 
   describe('Given a modify whose old side is empty and new side is binary (synthetic edge case)', () => {
     describe('When renderPatch is called', () => {
-      it('Then emits Binary files /dev/null and b/X differ', () => {
-        // Arrange — renderBinaryBody substitutes /dev/null on the empty side.
+      it('Then names both sides of the binary modify', () => {
+        // Arrange — a modify has both sides, however short one is.
         const file: PatchFile = {
           change: {
             type: 'modify',
@@ -1137,7 +1141,7 @@ describe('patch-serializer', () => {
           [
             'diff --git a/logo.png b/logo.png',
             'index aaaaaaa..bbbbbbb 100644',
-            'Binary files /dev/null and b/logo.png differ',
+            'Binary files a/logo.png and b/logo.png differ',
             '',
           ].join('\n'),
         );
@@ -1147,8 +1151,8 @@ describe('patch-serializer', () => {
 
   describe('Given a modify whose new side is empty and old side is binary (synthetic edge case)', () => {
     describe('When renderPatch is called', () => {
-      it('Then emits Binary files a/X and /dev/null differ', () => {
-        // Arrange — symmetric of the above; exercises the `newBytes.length === 0` branch.
+      it('Then names both sides of the binary modify', () => {
+        // Arrange — the mirror: the new side is the empty one.
         const file: PatchFile = {
           change: {
             type: 'modify',
@@ -1170,7 +1174,7 @@ describe('patch-serializer', () => {
           [
             'diff --git a/logo.png b/logo.png',
             'index aaaaaaa..bbbbbbb 100644',
-            'Binary files a/logo.png and /dev/null differ',
+            'Binary files a/logo.png and b/logo.png differ',
             '',
           ].join('\n'),
         );
@@ -1227,7 +1231,7 @@ describe('patch-serializer', () => {
             'index aaaaaaa..bbbbbbb 100644',
             '--- a/foo.txt',
             '+++ b/foo.txt',
-            '@@ -1,0 +2 @@',
+            '@@ -1,0 +2 @@ a',
             '+b',
             '',
           ].join('\n'),
@@ -1253,7 +1257,7 @@ describe('patch-serializer', () => {
             'index aaaaaaa..bbbbbbb 100644',
             '--- a/foo.txt',
             '+++ b/foo.txt',
-            '@@ -2 +1,0 @@',
+            '@@ -2 +1,0 @@ a',
             '-b',
             '',
           ].join('\n'),
@@ -2610,34 +2614,10 @@ describe('patch-serializer', () => {
           scenario: 'the error reason names the pathPrefix.new label, code, and index',
         },
         {
-          build: (): PatchFile => renameFile('orig\x00', 'dest.txt'),
-          options: undefined,
-          expectedReason: 'oldPath contains control character (code 0) at index 4',
-          scenario: 'the error reason names the rename oldPath label, code, and index',
-        },
-        {
-          build: (): PatchFile => renameFile('orig.txt', 'de\rst'),
-          options: undefined,
-          expectedReason: 'newPath contains control character (code 13) at index 2',
-          scenario: 'the error reason names the rename newPath label, code, and index',
-        },
-        {
-          build: (): PatchFile => addFile('ne\nw.txt', 'hi\n'),
-          options: undefined,
-          expectedReason: 'newPath contains control character (code 10) at index 2',
-          scenario: 'the error reason names the add newPath label, code, and index',
-        },
-        {
-          build: (): PatchFile => deleteFile('ol\x00d.txt', 'x\n'),
-          options: undefined,
-          expectedReason: 'oldPath contains control character (code 0) at index 2',
-          scenario: 'the error reason names the delete oldPath label, code, and index',
-        },
-        {
-          build: (): PatchFile => modifyFile('fo\no.txt', 'a\n', 'b\n'),
-          options: undefined,
-          expectedReason: 'path contains control character (code 10) at index 2',
-          scenario: 'the error reason names the modify path label, code, and index',
+          build: (): PatchFile => addFile('ok.txt', 'hi\n'),
+          options: { pathPrefix: { old: 'a/', new: 'b\x00' } } satisfies PatchOptions,
+          expectedReason: 'pathPrefix.new contains control character (code 0) at index 1',
+          scenario: 'the error reason names a NUL in a path prefix',
         },
         {
           build: (): PatchFile => modifyFile('foo.txt', 'a\n', 'b\n'),
@@ -2662,6 +2642,118 @@ describe('patch-serializer', () => {
         expect((caught as { data?: { reason?: string } } | undefined)?.data?.reason).toBe(
           expectedReason,
         );
+      });
+    });
+  });
+
+  describe('Given a path that would break the diff grammar if written as it is', () => {
+    const NAMING = /^(diff --git|---|\+\+\+|rename|copy) /;
+    const copyFile = (oldPath: string, newPath: string): PatchFile => ({
+      change: {
+        type: 'copy',
+        oldPath: oldPath as FilePath,
+        newPath: newPath as FilePath,
+        oldId: OID_A,
+        newId: OID_A,
+        oldMode: FILE_MODE.REGULAR,
+        newMode: FILE_MODE.REGULAR,
+        similarity: { score: MAX_SCORE, maxScore: MAX_SCORE },
+      },
+    });
+
+    describe.each([
+      {
+        label: 'an add of a name with a newline that forges an index line',
+        file: addFile('evil\nindex 0000000..deadbeef', 'hi\n'),
+        lines: [
+          'diff --git "a/evil\\nindex 0000000..deadbeef" "b/evil\\nindex 0000000..deadbeef"',
+          '--- /dev/null',
+          '+++ "b/evil\\nindex 0000000..deadbeef"\t',
+        ],
+      },
+      {
+        label: 'an add of a name with a NUL',
+        file: addFile('evil\x00path', 'hi\n'),
+        lines: [
+          'diff --git "a/evil\\000path" "b/evil\\000path"',
+          '--- /dev/null',
+          '+++ "b/evil\\000path"',
+        ],
+      },
+      {
+        label: 'a delete of a name with a newline',
+        file: deleteFile('bad\nname', 'x\n'),
+        lines: ['diff --git "a/bad\\nname" "b/bad\\nname"', '--- "a/bad\\nname"', '+++ /dev/null'],
+      },
+      {
+        label: 'a modify of a name with a newline',
+        file: modifyFile('fo\no.txt', 'a\n', 'b\n'),
+        lines: [
+          'diff --git "a/fo\\no.txt" "b/fo\\no.txt"',
+          '--- "a/fo\\no.txt"',
+          '+++ "b/fo\\no.txt"',
+        ],
+      },
+      {
+        label: 'a rename from a name with a NUL to one with a carriage return',
+        file: renameFile('orig\x00', 'de\rst'),
+        lines: [
+          'diff --git "a/orig\\000" "b/de\\rst"',
+          'rename from "orig\\000"',
+          'rename to "de\\rst"',
+        ],
+      },
+      {
+        label: 'a copy from a name with a newline',
+        file: copyFile('evil\nsrc', 'dest.txt'),
+        lines: [
+          'diff --git "a/evil\\nsrc" b/dest.txt',
+          'copy from "evil\\nsrc"',
+          'copy to dest.txt',
+        ],
+      },
+    ])('When renderPatch renders $label', ({ file, lines }) => {
+      it('Then each line naming a file spells it quoted', () => {
+        // Arrange
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([file]);
+
+        // Assert
+        expect(result.split('\n').filter((line) => NAMING.test(line))).toEqual(lines);
+      });
+    });
+  });
+
+  describe('Given a name holding a space', () => {
+    describe('When renderPatch is called', () => {
+      it('Then each name line ends with a tab', () => {
+        // Arrange
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([modifyFile('a b', 'one\n', 'two\n')]);
+
+        // Assert
+        expect(result).toContain('\n--- a/a b\t\n+++ b/a b\t\n');
+      });
+    });
+  });
+
+  describe('Given a path prefix holding a space', () => {
+    describe('When renderPatch is called', () => {
+      it('Then only the name line carrying that prefix ends with a tab', () => {
+        // Arrange
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([modifyFile('f', 'one\n', 'two\n')], {
+          pathPrefix: { old: 'x y/', new: 'z/' },
+        });
+
+        // Assert
+        expect(result).toContain('\n--- x y/f\t\n+++ z/f\n');
       });
     });
   });
@@ -2750,7 +2842,7 @@ describe('patch-serializer', () => {
             'index aaaaaaa..bbbbbbb 100644',
             '--- a/foo.txt',
             '+++ b/foo.txt',
-            '@@ -2,4 +2,4 @@',
+            '@@ -2,4 +2,4 @@ a',
             ' b',
             ' c',
             ' d',
@@ -2815,7 +2907,7 @@ describe('patch-serializer', () => {
             'index aaaaaaa..bbbbbbb 100644',
             '--- a/foo.txt',
             '+++ b/foo.txt',
-            '@@ -3,3 +3,4 @@',
+            '@@ -3,3 +3,4 @@ b',
             ' c',
             ' d',
             ' e',
@@ -2930,6 +3022,250 @@ describe('patch-serializer', () => {
   });
 
   // ---------------------------------------------------------------------------
+  // The internal entry: every id of an `index` line, the zero id included, is
+  // abbreviated by the caller, one id at a time.
+  // ---------------------------------------------------------------------------
+
+  describe('Given an abbreviation whose length differs per id', () => {
+    const LENGTHS: Readonly<Record<string, number>> = { a: 5, b: 9, '0': 11 };
+    const uneven = (id: string): string => id.slice(0, LENGTHS[id.charAt(0)]);
+    const OLD = 'a'.repeat(5);
+    const NEW = 'b'.repeat(9);
+    const ZERO = '0'.repeat(11);
+    const binaryText = '\u0000\u0001';
+    const modify = modifyFile('f', 'one\n', 'two\n');
+    const modifyChange = modify.change as ModifyChange;
+
+    const rows: ReadonlyArray<{
+      readonly label: string;
+      readonly file: PatchFile;
+      readonly lines: ReadonlyArray<string>;
+    }> = [
+      { label: 'a modify', file: modify, lines: [`index ${OLD}..${NEW} 100644`] },
+      {
+        label: 'a mode and content change',
+        file: { ...modify, change: { ...modifyChange, newMode: FILE_MODE.EXECUTABLE } },
+        lines: [`index ${OLD}..${NEW}`],
+      },
+      { label: 'an add', file: addFile('f', 'one\n', OID_B), lines: [`index ${ZERO}..${NEW}`] },
+      { label: 'a delete', file: deleteFile('f', 'one\n'), lines: [`index ${OLD}..${ZERO}`] },
+      {
+        label: 'a binary add',
+        file: addFile('f', binaryText, OID_B),
+        lines: [`index ${ZERO}..${NEW}`],
+      },
+      {
+        label: 'a binary delete',
+        file: deleteFile('f', binaryText),
+        lines: [`index ${OLD}..${ZERO}`],
+      },
+      {
+        label: 'a type change',
+        file: typeChangeFile('f', 'one\n', 'two'),
+        lines: [`index ${OLD}..${ZERO}`, `index ${ZERO}..${NEW}`],
+      },
+      {
+        label: 'a rename with an edit',
+        file: {
+          ...modify,
+          change: {
+            type: 'rename',
+            oldPath: 'f' as FilePath,
+            newPath: 'g' as FilePath,
+            oldId: OID_A,
+            newId: OID_B,
+            oldMode: FILE_MODE.REGULAR,
+            newMode: FILE_MODE.REGULAR,
+            similarity: { score: MAX_SCORE - 1, maxScore: MAX_SCORE },
+          },
+        },
+        lines: [`index ${OLD}..${NEW} 100644`],
+      },
+      {
+        label: 'a broken modify',
+        file: {
+          ...modify,
+          change: { ...modifyChange, broken: { score: MAX_SCORE - 1, maxScore: MAX_SCORE } },
+        },
+        lines: [`index ${OLD}..${NEW} 100644`],
+      },
+    ];
+
+    describe.each(rows)('When renderPatchAbbreviated renders $label', ({ file, lines }) => {
+      it('Then each id on the index line has the length the caller gave it', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+
+        // Act
+        const result = sut([file], {
+          abbreviate: uneven,
+          highBytes: 'escape',
+          suppressBlankEmpty: false,
+          indentHeuristic: true,
+        });
+
+        // Assert
+        expect(result.text.split('\n').filter((line) => line.startsWith('index '))).toEqual(lines);
+      });
+    });
+  });
+
+  describe('Given names git writes quoted or followed by a tab', () => {
+    const whole = (id: string): string => id;
+    const NAMING = /^(diff --git|---|\+\+\+|Binary files|rename|copy) /;
+    const binaryText = '\u0000\u0001';
+    const twoPath = (type: 'rename' | 'copy', oldPath: string, newPath: string): PatchFile => ({
+      change: {
+        type,
+        oldPath: oldPath as FilePath,
+        newPath: newPath as FilePath,
+        oldId: OID_A,
+        newId: OID_B,
+        oldMode: FILE_MODE.REGULAR,
+        newMode: FILE_MODE.REGULAR,
+        similarity: { score: MAX_SCORE - 1, maxScore: MAX_SCORE },
+      },
+      oldContent: utf8.encode('one\n'),
+      newContent: utf8.encode('two\n'),
+    });
+
+    const rows: ReadonlyArray<{
+      readonly label: string;
+      readonly file: PatchFile;
+      readonly lines: ReadonlyArray<string>;
+    }> = [
+      {
+        label: 'a modify of a name with a space',
+        file: modifyFile('a b', 'one\n', 'two\n'),
+        lines: ['diff --git a/a b b/a b', '--- a/a b\t', '+++ b/a b\t'],
+      },
+      {
+        label: 'a modify of a name with a high byte and a space',
+        file: modifyFile('é b', 'one\n', 'two\n'),
+        lines: [
+          'diff --git "a/\\303\\251 b" "b/\\303\\251 b"',
+          '--- "a/\\303\\251 b"\t',
+          '+++ "b/\\303\\251 b"\t',
+        ],
+      },
+      {
+        label: 'a modify of a name with a high byte and no space',
+        file: modifyFile('é', 'one\n', 'two\n'),
+        lines: [
+          'diff --git "a/\\303\\251" "b/\\303\\251"',
+          '--- "a/\\303\\251"',
+          '+++ "b/\\303\\251"',
+        ],
+      },
+      {
+        label: 'a modify of a binary file',
+        file: modifyFile('bin é b', binaryText, `${binaryText}x`),
+        lines: [
+          'diff --git "a/bin \\303\\251 b" "b/bin \\303\\251 b"',
+          'Binary files "a/bin \\303\\251 b" and "b/bin \\303\\251 b" differ',
+        ],
+      },
+      {
+        label: 'an add',
+        file: addFile('é b', 'one\n'),
+        lines: [
+          'diff --git "a/\\303\\251 b" "b/\\303\\251 b"',
+          '--- /dev/null',
+          '+++ "b/\\303\\251 b"\t',
+        ],
+      },
+      {
+        label: 'a delete',
+        file: deleteFile('é b', 'one\n'),
+        lines: [
+          'diff --git "a/\\303\\251 b" "b/\\303\\251 b"',
+          '--- "a/\\303\\251 b"\t',
+          '+++ /dev/null',
+        ],
+      },
+      {
+        label: 'a binary add',
+        file: addFile('a b', binaryText),
+        lines: ['diff --git a/a b b/a b', 'Binary files /dev/null and b/a b differ'],
+      },
+      {
+        label: 'a binary delete',
+        file: deleteFile('é', binaryText),
+        lines: [
+          'diff --git "a/\\303\\251" "b/\\303\\251"',
+          'Binary files "a/\\303\\251" and /dev/null differ',
+        ],
+      },
+      {
+        label: 'a rename',
+        file: twoPath('rename', 'mv é', 'to\n'),
+        lines: [
+          'diff --git "a/mv \\303\\251" "b/to\\n"',
+          'rename from "mv \\303\\251"',
+          'rename to "to\\n"',
+          '--- "a/mv \\303\\251"\t',
+          '+++ "b/to\\n"',
+        ],
+      },
+      {
+        label: 'a copy',
+        file: twoPath('copy', 'é', 'c d'),
+        lines: [
+          'diff --git "a/\\303\\251" b/c d',
+          'copy from "\\303\\251"',
+          'copy to c d',
+          '--- "a/\\303\\251"',
+          '+++ b/c d\t',
+        ],
+      },
+    ];
+
+    describe.each(rows)('When renderPatchAbbreviated renders $label', ({ file, lines }) => {
+      it('Then each line naming a file spells it as git does', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+
+        // Act
+        const result = sut([file], {
+          abbreviate: whole,
+          highBytes: 'escape',
+          suppressBlankEmpty: false,
+          indentHeuristic: true,
+        });
+
+        // Assert
+        expect(result.text.split('\n').filter((line) => NAMING.test(line))).toEqual(lines);
+      });
+    });
+  });
+
+  describe('Given high bytes to keep, in a name that holds a high byte', () => {
+    const whole = (id: string): string => id;
+    const rows = [
+      { label: 'alone', path: 'é', line: '+++ b/é' },
+      { label: 'beside a tab', path: 'é\tb', line: '+++ "b/é\\tb"' },
+    ];
+
+    describe.each(rows)('When renderPatchAbbreviated renders it $label', ({ path, line }) => {
+      it('Then it is written raw, quoted only for what else it holds', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+
+        // Act
+        const result = sut([addFile(path, 'one\n')], {
+          abbreviate: whole,
+          highBytes: 'keep',
+          suppressBlankEmpty: false,
+          indentHeuristic: true,
+        });
+
+        // Assert
+        expect(result.text.split('\n')).toContain(line);
+      });
+    });
+  });
+
+  // ---------------------------------------------------------------------------
   // The length refusal, driven through the direct-bound seam: the running count
   // is only ever read by the refusal, so at the engine's real ceiling neither
   // the count nor the guard is reachable from a test.
@@ -2975,6 +3311,707 @@ describe('patch-serializer', () => {
 
         // Assert
         expect(result).toBe(full);
+      });
+    });
+  });
+
+  describe('Given two hunks under one function line', () => {
+    describe('When renderPatch is called and the second hunk finds no function line of its own', () => {
+      it('Then the second header keeps the heading of the first', () => {
+        // Arrange
+        const tail = '2\n3\n4\n5\n6\n7\n8\n9\n';
+        const file = modifyFile(
+          'f',
+          `int f(void)\n1\n${tail}10\n`,
+          `int f(void)\nONE\n${tail}TEN\n`,
+        );
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([file]);
+
+        // Assert
+        expect(result.split('\n').filter((line) => line.startsWith('@@'))).toEqual([
+          '@@ -1,5 +1,5 @@',
+          '@@ -8,4 +8,4 @@ int f(void)',
+        ]);
+      });
+    });
+  });
+
+  describe('Given a rename with an edit below a function line', () => {
+    describe('When renderPatch is called', () => {
+      it('Then the hunk header names the function', () => {
+        // Arrange
+        const file: PatchFile = {
+          change: {
+            type: 'rename',
+            oldPath: 'old.c' as FilePath,
+            newPath: 'new.c' as FilePath,
+            oldId: OID_A,
+            newId: OID_B,
+            oldMode: FILE_MODE.REGULAR,
+            newMode: FILE_MODE.REGULAR,
+            similarity: { score: 52200, maxScore: MAX_SCORE },
+          },
+          oldContent: utf8.encode('int main(void)\n1\n2\n3\n4\n5\n'),
+          newContent: utf8.encode('int main(void)\n1\n2\n3\n4\nFIVE\n'),
+        };
+        const sut = renderPatch;
+
+        // Act
+        const result = sut([file]);
+
+        // Assert
+        expect(result.split('\n')).toContain('@@ -3,4 +3,4 @@ int main(void)');
+      });
+    });
+  });
+
+  describe('Given a verdict per side, decided by the caller', () => {
+    const NUL_TEXT = '\u0000\n';
+    const whole = (id: string): string => id;
+    const render = (file: DrivenPatchFile): string =>
+      renderPatchAbbreviated([file], {
+        abbreviate: whole,
+        highBytes: 'escape',
+        suppressBlankEmpty: false,
+        indentHeuristic: true,
+      }).text;
+    const renamed: PatchFile = {
+      change: {
+        type: 'rename',
+        oldPath: 'f' as FilePath,
+        newPath: 'g' as FilePath,
+        oldId: OID_A,
+        newId: OID_B,
+        oldMode: FILE_MODE.REGULAR,
+        newMode: FILE_MODE.REGULAR,
+        similarity: { score: MAX_SCORE / 2, maxScore: MAX_SCORE },
+      },
+      oldContent: utf8.encode('one\n'),
+      newContent: utf8.encode('two\n'),
+    };
+
+    const BINARY_SIDES: ReadonlyArray<{ label: string; file: DrivenPatchFile; binary: string }> = [
+      {
+        label: 'a modify whose old side is binary',
+        file: { ...modifyFile('f', 'one\n', 'two\n'), oldKind: 'binary' },
+        binary: 'Binary files a/f and b/f differ\n',
+      },
+      {
+        label: 'a modify whose new side is binary',
+        file: { ...modifyFile('f', 'one\n', 'two\n'), newKind: 'binary' },
+        binary: 'Binary files a/f and b/f differ\n',
+      },
+      {
+        label: 'an add whose side is binary',
+        file: { ...addFile('f', 'one\n'), newKind: 'binary' },
+        binary: 'Binary files /dev/null and b/f differ\n',
+      },
+      {
+        label: 'a delete whose side is binary',
+        file: { ...deleteFile('f', 'one\n'), oldKind: 'binary' },
+        binary: 'Binary files a/f and /dev/null differ\n',
+      },
+      {
+        label: 'a text add whose missing side is binary',
+        file: { ...addFile('f', 'one\n'), newKind: 'text', absentKind: 'binary' },
+        binary: 'Binary files /dev/null and b/f differ\n',
+      },
+      {
+        label: 'a text delete whose missing side is binary',
+        file: { ...deleteFile('f', 'one\n'), oldKind: 'text', absentKind: 'binary' },
+        binary: 'Binary files a/f and /dev/null differ\n',
+      },
+      {
+        label: 'a rename whose old side is binary',
+        file: { ...renamed, oldKind: 'binary' },
+        binary: 'Binary files a/f and b/g differ\n',
+      },
+    ];
+
+    describe.each(BINARY_SIDES)(
+      'When renderPatchAbbreviated renders $label',
+      ({ file, binary }) => {
+        it('Then it prints the binary line and no hunk', () => {
+          // Arrange
+          const sut = render;
+
+          // Act
+          const result = sut(file);
+
+          // Assert
+          expect(result).toContain(binary);
+          expect(result).not.toContain('@@');
+        });
+      },
+    );
+
+    describe('When both sides are said to be text over NUL bytes and a binary override', () => {
+      it('Then the side verdicts win and it prints the hunk', () => {
+        // Arrange
+        const file: DrivenPatchFile = {
+          ...modifyFile('f', NUL_TEXT, `a${NUL_TEXT}`),
+          patchBinaryOverride: 'binary',
+          oldKind: 'text',
+          newKind: 'text',
+        };
+        const sut = render;
+
+        // Act
+        const result = sut(file);
+
+        // Assert
+        expect(result).toContain('@@ -1 +1 @@\n-\u0000\n+a\u0000\n');
+      });
+    });
+
+    const EMPTY_SIDES: ReadonlyArray<{ label: string; file: DrivenPatchFile; header: string }> = [
+      {
+        label: 'an empty add',
+        file: { ...addFile('f', ''), newKind: 'binary', absentKind: 'binary' },
+        header: 'new file mode 100644',
+      },
+      {
+        label: 'an empty delete',
+        file: { ...deleteFile('f', ''), oldKind: 'binary', absentKind: 'binary' },
+        header: 'deleted file mode 100644',
+      },
+    ];
+
+    describe.each(EMPTY_SIDES)(
+      'When renderPatchAbbreviated renders $label said to be binary',
+      ({ file, header }) => {
+        it('Then it stops at the index line', () => {
+          // Arrange
+          const sut = render;
+
+          // Act
+          const result = sut(file);
+
+          // Assert
+          expect(result.split('\n')).toEqual([
+            'diff --git a/f b/f',
+            header,
+            expect.stringMatching(/^index /),
+            '',
+          ]);
+        });
+      },
+    );
+
+    const TYPE_CHANGES: ReadonlyArray<{
+      label: string;
+      file: DrivenPatchFile;
+      blocks: ReadonlyArray<boolean>;
+    }> = [
+      {
+        label: 'whose old side is binary',
+        file: { ...typeChangeFile('f', 'one\n', 'two'), oldKind: 'binary' },
+        blocks: [true, false],
+      },
+      {
+        label: 'whose new side is binary',
+        file: { ...typeChangeFile('f', 'one\n', 'two'), newKind: 'binary' },
+        blocks: [false, true],
+      },
+      {
+        label: 'whose missing sides are binary',
+        file: { ...typeChangeFile('f', 'one\n', 'two'), absentKind: 'binary' },
+        blocks: [true, true],
+      },
+    ];
+
+    describe.each(TYPE_CHANGES)(
+      'When renderPatchAbbreviated renders a type change $label',
+      ({ file, blocks }) => {
+        it('Then each block is judged by its own sides', () => {
+          // Arrange
+          const sut = render;
+
+          // Act
+          const result = sut(file);
+
+          // Assert
+          const binary = result.split('diff --git ').slice(1);
+          expect(binary.map((block) => block.includes('Binary files '))).toEqual(blocks);
+        });
+      },
+    );
+  });
+});
+
+describe("patch-serializer headings by a driver's patterns", () => {
+  const whole = (id: string): string => id;
+  const render = (files: ReadonlyArray<DrivenPatchFile>): ReadonlyArray<string> =>
+    renderPatchAbbreviated(files, {
+      abbreviate: whole,
+      highBytes: 'escape',
+      suppressBlankEmpty: false,
+      indentHeuristic: true,
+    })
+      .text.split('\n')
+      .filter((line) => line.startsWith('@@'));
+  const oldText = 'int main\n  def f\n1\n2\n3\n4\n';
+  const newText = 'int main\n  def f\n1\n2\n3\nfour\n';
+  const heading = { patterns: '^ +(def .*)', dialect: 'extended' } as const;
+  const renamed: PatchFile = {
+    change: {
+      type: 'rename',
+      oldPath: 'f' as FilePath,
+      newPath: 'g' as FilePath,
+      oldId: OID_A,
+      newId: OID_B,
+      oldMode: FILE_MODE.REGULAR,
+      newMode: FILE_MODE.REGULAR,
+      similarity: { score: MAX_SCORE / 2, maxScore: MAX_SCORE },
+    },
+    oldContent: utf8.encode(oldText),
+    newContent: utf8.encode(newText),
+  };
+
+  describe('Given a file with heading patterns', () => {
+    describe('When it is rendered', () => {
+      it.each<{ label: string; file: DrivenPatchFile }>([
+        { label: 'modify', file: modifyFile('f', oldText, newText) },
+        { label: 'rename', file: renamed },
+      ])('Then the hunk of a $label names the line they match', ({ file }) => {
+        // Arrange
+        const sut = render;
+
+        // Act
+        const result = sut([{ ...file, heading }]);
+
+        // Assert
+        expect(result).toEqual(['@@ -3,4 +3,4 @@ def f']);
+      });
+    });
+  });
+
+  describe('Given a file without heading patterns beside one with them', () => {
+    describe('When both are rendered', () => {
+      it('Then each takes its own rule', () => {
+        // Arrange
+        const driven = { ...modifyFile('a', oldText, newText), heading };
+        const plain = modifyFile('b', oldText, newText);
+        const sut = render;
+
+        // Act
+        const result = sut([driven, plain, driven]);
+
+        // Assert
+        expect(result).toEqual([
+          '@@ -3,4 +3,4 @@ def f',
+          '@@ -3,4 +3,4 @@ int main',
+          '@@ -3,4 +3,4 @@ def f',
+        ]);
+      });
+    });
+  });
+
+  describe('Given one pattern text read in each dialect', () => {
+    describe('When both files are rendered together', () => {
+      it('Then each is compiled in its own dialect', () => {
+        // Arrange
+        const extended = { ...modifyFile('a', oldText, newText), heading };
+        const basic = {
+          ...modifyFile('b', oldText, newText),
+          heading: { ...heading, dialect: 'basic' } as const,
+        };
+        const sut = render;
+
+        // Act
+        const result = sut([extended, basic]);
+
+        // Assert
+        expect(result).toEqual(['@@ -3,4 +3,4 @@ def f', '@@ -3,4 +3,4 @@']);
+      });
+    });
+  });
+});
+
+describe('patch-serializer refusal of a heading pattern git cannot compile', () => {
+  const whole = (id: string): string => id;
+  const zero = '0'.repeat(40);
+  const style = {
+    abbreviate: whole,
+    highBytes: 'escape',
+    suppressBlankEmpty: false,
+    indentHeuristic: true,
+  } as const;
+  const invalid = { patterns: '(', dialect: 'extended' } as const;
+  const refusalData = {
+    code: 'INVALID_HUNK_HEADING_PATTERN',
+    pattern: '(',
+    reason: 'syntax',
+  };
+  const first = modifyFile('a', '1\n', '2\n');
+  const last = modifyFile('z', '1\n', '2\n');
+  const firstBlock = [
+    'diff --git a/a b/a',
+    `index ${OID_A}..${OID_B} 100644`,
+    '--- a/a',
+    '+++ b/a',
+    '@@ -1 +1 @@',
+    '-1',
+    '+2',
+  ];
+  const textOf = (lines: ReadonlyArray<string>): string => `${lines.join('\n')}\n`;
+
+  const modify = modifyFile('f', '1\n', '2\n');
+  const modifyChange = modify.change as ModifyChange;
+  const reMode = ['old mode 100644', 'new mode 100755'];
+  const modeChanged = { ...modifyChange, newMode: FILE_MODE.EXECUTABLE };
+  const half = { score: MAX_SCORE / 2, maxScore: MAX_SCORE };
+  const exact = { score: MAX_SCORE, maxScore: MAX_SCORE };
+  const renamed = (score: typeof half): PatchFile => ({
+    ...modify,
+    change: {
+      type: 'rename',
+      oldPath: 'f' as FilePath,
+      newPath: 'g' as FilePath,
+      oldId: OID_A,
+      newId: OID_B,
+      oldMode: FILE_MODE.REGULAR,
+      newMode: FILE_MODE.REGULAR,
+      similarity: score,
+    },
+  });
+  const renameHeader = (percent: number): ReadonlyArray<string> => [
+    'diff --git a/f b/g',
+    `similarity index ${percent}%`,
+    'rename from f',
+    'rename to g',
+  ];
+  const header = 'diff --git a/f b/f';
+  const addHeader = [header, 'new file mode 100644', `index ${zero}..${OID_A}`];
+  const deleteHeader = [header, 'deleted file mode 100644', `index ${OID_A}..${zero}`];
+  const typeChange = typeChangeFile('f', 'one\n', 'two\n');
+
+  describe('Given a file whose pattern is refused, between two others', () => {
+    describe.each([
+      { label: 'a modify', file: { ...modify, heading: invalid }, kept: [] },
+      {
+        label: 'a mode and content change',
+        file: { ...modify, change: modeChanged, heading: invalid },
+        kept: [header, ...reMode, `index ${OID_A}..${OID_B}`],
+      },
+      {
+        label: 'a mode-only change',
+        file: { ...modify, change: { ...modeChanged, newId: OID_A }, heading: invalid },
+        kept: [header, ...reMode],
+      },
+      { label: 'an add', file: { ...addFile('f', 'one\n'), heading: invalid }, kept: addHeader },
+      { label: 'an empty add', file: { ...addFile('f', ''), heading: invalid }, kept: addHeader },
+      {
+        label: 'a delete',
+        file: { ...deleteFile('f', 'one\n'), heading: invalid },
+        kept: deleteHeader,
+      },
+      {
+        label: 'an empty delete',
+        file: { ...deleteFile('f', ''), heading: invalid },
+        kept: deleteHeader,
+      },
+      {
+        label: 'a rename with an edit',
+        file: { ...renamed(half), heading: invalid },
+        kept: [...renameHeader(50), `index ${OID_A}..${OID_B} 100644`],
+      },
+      {
+        label: 'an exact rename',
+        file: { ...renamed(exact), heading: invalid },
+        kept: renameHeader(100),
+      },
+      {
+        label: 'a broken modify',
+        file: { ...modify, change: { ...modifyChange, broken: half }, heading: invalid },
+        kept: [header, 'dissimilarity index 50%', `index ${OID_A}..${OID_B} 100644`],
+      },
+      {
+        label: 'the delete half of a type change',
+        file: { ...typeChange, heading: invalid },
+        kept: [header, 'deleted file mode 100644', `index ${OID_A}..${zero}`],
+      },
+      {
+        label: 'the add half of a type change',
+        file: { ...typeChange, addedHeading: invalid },
+        kept: [
+          ...deleteHeader,
+          '--- a/f',
+          '+++ /dev/null',
+          '@@ -1 +0,0 @@',
+          '-one',
+          header,
+          'new file mode 120000',
+          `index ${zero}..${OID_B}`,
+        ],
+      },
+    ])('When $label is rendered', ({ file, kept }) => {
+      it('Then the text ends where git stops and the refusal names the pattern', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+
+        // Act
+        const result = sut([first, file, last], style);
+
+        // Assert
+        expect(result.text).toBe(textOf([...firstBlock, ...kept]));
+        expect(result.refusal?.data).toEqual(refusalData);
+      });
+    });
+  });
+
+  describe('Given a negated pattern written last', () => {
+    describe('When the file is rendered', () => {
+      it('Then the refusal says so and nothing is left of a plain modify', () => {
+        // Arrange
+        const heading = { patterns: '!^x', dialect: 'extended' } as const;
+        const sut = renderPatchAbbreviated;
+
+        // Act
+        const result = sut([{ ...modify, heading }], style);
+
+        // Assert
+        expect(result.text).toBe('');
+        expect(result.refusal?.data).toEqual({
+          code: 'INVALID_HUNK_HEADING_PATTERN',
+          pattern: '!^x',
+          reason: 'negated-last',
+        });
+      });
+    });
+  });
+
+  describe('Given a binary block with a pattern git cannot compile', () => {
+    const nul = '\u0000\n';
+    const binary = modifyFile('f', nul, `${nul}x`);
+    const BINARY_BLOCKS: ReadonlyArray<{ readonly label: string; readonly file: DrivenPatchFile }> =
+      [
+        { label: 'a modify', file: binary },
+        {
+          label: 'a mode-only change',
+          file: { ...binary, change: { ...modeChanged, newId: OID_A } },
+        },
+        { label: 'an add', file: addFile('f', nul) },
+        { label: 'a delete', file: deleteFile('f', nul) },
+        {
+          label: 'an empty add said to be binary',
+          file: { ...addFile('f', ''), newKind: 'binary' },
+        },
+        {
+          label: 'a text add whose missing side is said to be binary',
+          file: { ...addFile('f', 'x\n'), absentKind: 'binary' },
+        },
+        {
+          label: 'an empty delete whose missing side is said to be binary',
+          file: { ...deleteFile('f', ''), absentKind: 'binary' },
+        },
+        { label: 'an exact rename', file: { ...renamed(exact), oldContent: utf8.encode(nul) } },
+        {
+          label: 'a rename with an edit',
+          file: { ...renamed(half), newContent: utf8.encode(nul) },
+        },
+        { label: 'a type change', file: typeChangeFile('f', nul, nul) },
+      ];
+
+    describe.each(BINARY_BLOCKS)('When $label is rendered', ({ file }) => {
+      it('Then it is written as without a pattern and nothing is refused', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+        const expected = sut([file, last], style);
+
+        // Act
+        const result = sut([{ ...file, heading: invalid, addedHeading: invalid }, last], style);
+
+        // Assert
+        expect(result).toStrictEqual(expected);
+        expect(result.refusal).toBeUndefined();
+      });
+    });
+  });
+});
+
+describe('Given blank context lines to write empty', () => {
+  const style = {
+    abbreviate: (id: string): string => id,
+    highBytes: 'escape',
+    suppressBlankEmpty: true,
+    indentHeuristic: true,
+  } as const;
+  const NO_NEWLINE = '\\ No newline at end of file';
+  const rows = [
+    {
+      label: 'a blank line between two changes',
+      old: 'a\n\nc\n',
+      new: 'A\n\nC\n',
+      body: ['-a', '+A', '', '-c', '+C', ''],
+    },
+    {
+      label: 'a blank line that ends the file',
+      old: 'a\n\n',
+      new: 'A\n\n',
+      body: ['-a', '+A', '', ''],
+    },
+    {
+      label: 'a blank line before a last line with no final newline',
+      old: 'a\n\nz',
+      new: 'A\n\nz',
+      body: ['-a', '+A', '', ' z', NO_NEWLINE, ''],
+    },
+    {
+      label: 'a last line of one space with no final newline',
+      old: 'a\n ',
+      new: 'A\n ',
+      body: ['-a', '+A', '  ', NO_NEWLINE, ''],
+    },
+    {
+      label: 'a line holding only a carriage return',
+      old: 'a\r\n\r\n',
+      new: 'A\r\n\r\n',
+      body: ['-a\r', '+A\r', ' \r', ''],
+    },
+    {
+      label: 'blank lines deleted and added',
+      old: 'a\n\nb\nc\n',
+      new: 'a\nb\n\nc\n',
+      body: [' a', '-', ' b', '+', ' c', ''],
+    },
+  ];
+
+  describe.each(rows)('When renderPatchAbbreviated renders $label', (row) => {
+    it('Then only a context line with no text is written empty', () => {
+      // Arrange
+      const sut = renderPatchAbbreviated;
+
+      // Act
+      const result = sut([modifyFile('f', row.old, row.new)], style);
+
+      // Assert
+      const lines = result.text.split('\n');
+      expect(lines.slice(lines.findIndex((line) => line.startsWith('@@')) + 1)).toStrictEqual(
+        row.body,
+      );
+    });
+  });
+
+  describe('When renderPatch renders a blank context line', () => {
+    it('Then it keeps its space', () => {
+      // Arrange
+      const sut = renderPatch;
+
+      // Act
+      const result = sut([modifyFile('f', 'a\n\n', 'A\n\n')]);
+
+      // Assert
+      expect(result.endsWith('-a\n+A\n \n')).toBe(true);
+    });
+  });
+});
+
+describe('the line diff a patch is rendered with', () => {
+  const style = {
+    abbreviate: (id: string): string => id,
+    highBytes: 'escape',
+    suppressBlankEmpty: false,
+    indentHeuristic: true,
+  } as const;
+  const bodyOf = (text: string): ReadonlyArray<string> => {
+    const lines = text.split('\n');
+    return lines.slice(lines.findIndex((line) => line.startsWith('@@')));
+  };
+  const oneCharacterALine = (content: string): string => `${content.split('').join('\n')}\n`;
+  const differing = modifyFile(
+    'f',
+    oneCharacterALine('b{{bc{d}{a'),
+    oneCharacterALine('{adc{bb}d{'),
+  );
+
+  describe.each([
+    { before: 'a modify', file: modifyFile('a', '1\n', '2\n') },
+    { before: 'an add', file: addFile('a', '1\n') },
+    { before: 'a delete', file: deleteFile('a', '1\n') },
+    { before: 'a binary modify', file: modifyFile('a', '\0', '\0\0') },
+  ])('Given $before driven with patience before a file with no algorithm', ({ file }) => {
+    describe('When renderPatchAbbreviated renders both', () => {
+      it('Then the second is matched with patience too', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+        const own = sut([{ ...differing, algorithm: 'patience' }], style).text;
+
+        // Act
+        const result = sut([{ ...file, algorithm: 'patience' }, differing], style);
+
+        // Assert
+        expect(result.text.endsWith(own)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a file driven with patience before one driven with myers', () => {
+    describe('When renderPatchAbbreviated renders both', () => {
+      it('Then the second keeps its own algorithm', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+        const own = sut([{ ...differing, algorithm: 'myers' }], style).text;
+        const first = { ...modifyFile('a', '1\n', '2\n'), algorithm: 'patience' } as const;
+
+        // Act
+        const result = sut([first, { ...differing, algorithm: 'myers' }], style);
+
+        // Assert
+        expect(result.text.endsWith(own)).toBe(true);
+      });
+    });
+  });
+
+  describe.each([
+    {
+      algorithm: 'myers',
+      body: ['-b', '-{', ' {', '-b', '+a', '+d', ' c', ' {', '-d', '+b', '+b', ' }', '+d'],
+      tail: [' {', '-a'],
+    },
+    {
+      algorithm: 'patience',
+      body: ['-b', ' {', '-{', '-b', '+a', '+d', ' c', ' {', '-d', '+b', '+b', ' }', '+d'],
+      tail: [' {', '-a'],
+    },
+    {
+      algorithm: 'histogram',
+      body: ['-b', '-{', '-{', '-b', '-c', '-{', '-d', '-}', ' {', ' a', '+d', '+c', '+{'],
+      tail: ['+b', '+b', '+}', '+d', '+{'],
+    },
+  ] as const)('Given a file driven with the $algorithm algorithm', ({ algorithm, body, tail }) => {
+    describe('When renderPatchAbbreviated renders it', () => {
+      it('Then the hunk holds the lines that algorithm matches', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+
+        // Act
+        const result = sut([{ ...differing, algorithm }], style);
+
+        // Assert
+        expect(bodyOf(result.text)).toStrictEqual(['@@ -1,10 +1,10 @@', ...body, ...tail, '']);
+      });
+    });
+  });
+
+  describe.each([
+    { indentHeuristic: true, body: [' x', ' ', '+f {', '+b', '+}', '+', ' f {', ' a', ' }'] },
+    { indentHeuristic: false, body: [' f {', '+b', '+}', '+', '+f {', ' a', ' }'] },
+  ])('Given indentHeuristic $indentHeuristic and a block added above its twin', (row) => {
+    describe('When renderPatchAbbreviated renders it', () => {
+      it('Then the added group is where git places it', () => {
+        // Arrange
+        const sut = renderPatchAbbreviated;
+        const file = modifyFile('f', 'x\n\nf {\na\n}\n', 'x\n\nf {\nb\n}\n\nf {\na\n}\n');
+
+        // Act
+        const result = sut([file], { ...style, indentHeuristic: row.indentHeuristic });
+
+        // Assert
+        expect(bodyOf(result.text).slice(1, -1).slice(-row.body.length)).toStrictEqual(row.body);
       });
     });
   });

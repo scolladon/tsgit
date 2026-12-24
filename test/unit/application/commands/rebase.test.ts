@@ -39,7 +39,7 @@ import { writeTree } from '../../../../src/application/primitives/write-tree.js'
 import type { TsgitError } from '../../../../src/domain/error.js';
 import { carriedCacheTreeOf } from '../../../../src/domain/git-index/cache-tree-update.js';
 import type { HookName } from '../../../../src/domain/hooks/index.js';
-import { hexToBytes } from '../../../../src/domain/objects/encoding.js';
+import { decodeEscapingInvalid, hexToBytes } from '../../../../src/domain/objects/encoding.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type {
   AuthorIdentity,
@@ -49,7 +49,7 @@ import type {
 } from '../../../../src/domain/objects/index.js';
 import { FilePath as FilePathFactory } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
-import type { Context } from '../../../../src/ports/context.js';
+import { type Context, createContext } from '../../../../src/ports/context.js';
 import type { HookRunner } from '../../../../src/ports/hook-runner.js';
 import {
   asBareContext,
@@ -144,6 +144,39 @@ const seedDivergent = async (): Promise<{
   await checkout(ctx, { rev: 'topic' });
   return { ctx, mainTip, t1Author: FEAT_AUTHOR };
 };
+
+/** Base `f.txt`, edited by topic and by main; `diff.default.xfuncname` does not compile. */
+const seedInvalidHeading = async (): Promise<{
+  ctx: Context;
+  base: ObjectId;
+  topic: ObjectId;
+}> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  await setUser(ctx);
+  const base = await writeAddCommit(ctx, 'f.txt', 'l1\nBASE\n', 'base');
+  await branchCreate(ctx, { name: 'topic' });
+  await checkout(ctx, { rev: 'topic' });
+  const topic = await writeAddCommit(ctx, 'f.txt', 'l1\nTOPIC\n', 't1');
+  await checkout(ctx, { rev: 'main' });
+  await writeAddCommit(ctx, 'f.txt', 'l1\nMAIN\n', 'm1');
+  await checkout(ctx, { rev: 'topic' });
+  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '[diff "default"]\n\txfuncname = (\n');
+  invalidateConfigCache(ctx);
+  return { ctx, base, topic };
+};
+
+const errorDataOf = async (run: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    await run();
+    return undefined;
+  } catch (err) {
+    return (err as TsgitError).data;
+  }
+};
+
+const stopFiles = (ctx: Context, names: ReadonlyArray<string>): Promise<ReadonlyArray<boolean>> =>
+  Promise.all(names.map((name) => ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/${name}`)));
 
 describe('rebaseRun', () => {
   describe('Given a topic branch diverged from an advanced main', () => {
@@ -408,10 +441,10 @@ describe('rebaseRun', () => {
 
   describe('Given a conflicting pick whose commit also touches a sub-directory', () => {
     describe('When rebased', () => {
-      it('Then the rebase-merge/patch file recurses into the sub-directory', async () => {
+      it('Then the rebase-merge/patch file lists the top-level file only', async () => {
         // Arrange — base has `f.txt`; topic's only commit edits `f.txt`
         // (conflicting with main) AND adds `sub/g.txt`. Rendering the failed
-        // pick's patch must recurse, not throw on the nested add.
+        // pick's patch must skip the sub-tree, not throw on it.
         const ctx = createMemoryContext();
         await init(ctx);
         await setUser(ctx);
@@ -429,12 +462,436 @@ describe('rebaseRun', () => {
         // Act
         const result = await rebaseRun(ctx, { upstream: 'main' });
 
-        // Assert — stops on the f.txt conflict; the patch file carries the
-        // nested add as a per-file hunk (full path).
+        // Assert — stops on the f.txt conflict; git lists no nested change.
         expect(result.kind).toBe('conflict');
         const patch = await readMerge(ctx, 'patch');
-        expect(patch).toContain('diff --git a/sub/g.txt b/sub/g.txt');
-        expect(patch).toContain('+nested');
+        expect(patch).toContain('diff --git a/f.txt b/f.txt');
+        expect(patch).not.toContain('sub/g.txt');
+      });
+    });
+  });
+
+  describe('Given an invalid heading pattern and a pick that conflicts', () => {
+    describe('When rebased', () => {
+      it('Then it refuses the pattern after writing the patch', async () => {
+        // Arrange
+        const { ctx } = await seedInvalidHeading();
+        const sut = rebaseRun;
+
+        // Act
+        const result = await errorDataOf(() => sut(ctx, { upstream: 'main' }));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_HUNK_HEADING_PATTERN',
+          pattern: '(',
+          reason: 'syntax',
+        });
+        expect(await stopFiles(ctx, ['patch', 'message'])).toEqual([true, true]);
+      });
+    });
+  });
+
+  describe('Given an invalid heading pattern and an edit of a replayed commit', () => {
+    describe('When rebased', () => {
+      it('Then it leaves the message and no amend', async () => {
+        // Arrange
+        const { ctx, base, topic } = await seedInvalidHeading();
+        await checkout(ctx, { rev: 'main' });
+        await branchCreate(ctx, { name: 'beside', startPoint: base });
+        await checkout(ctx, { rev: 'beside' });
+        await writeAddCommit(ctx, 'beside.txt', 'beside\n', 'beside');
+        await checkout(ctx, { rev: 'topic' });
+        const sut = rebaseRun;
+
+        // Act
+        const result = await errorDataOf(() =>
+          sut(ctx, { upstream: 'beside', interactive: [{ action: 'edit', oid: topic }] }),
+        );
+
+        // Assert
+        expect(result).toMatchObject({ code: 'INVALID_HUNK_HEADING_PATTERN' });
+        expect(await stopFiles(ctx, ['patch', 'message', 'amend'])).toEqual([true, true, false]);
+      });
+    });
+  });
+
+  describe('Given an edit of a fast-forwarded commit whose message opens with blank lines', () => {
+    describe('When rebased', () => {
+      it('Then the message drops them and ends with a newline of its own', async () => {
+        // Arrange
+        const { ctx, base, topic } = await seedInvalidHeading();
+        await appendConfig(ctx, '[diff "default"]\n\txfuncname = ^x\n');
+        invalidateConfigCache(ctx);
+        const { tree, author } = await readCommit(ctx, topic);
+        const oid = await createCommit(ctx, {
+          tree,
+          parents: [base],
+          author,
+          committer: author,
+          message: '\n \nsubject\n',
+        });
+        await pointBranch(ctx, 'topic', oid);
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: base, interactive: [{ action: 'edit', oid }] });
+
+        // Assert
+        expect(await readMerge(ctx, 'message')).toBe('subject\n\n');
+      });
+    });
+  });
+
+  describe('Given a commit-msg hook that refuses a replayed reword', () => {
+    describe('When rebased', () => {
+      it('Then the stop has no amend', async () => {
+        // Arrange
+        const { ctx, base, topic } = await seedInvalidHeading();
+        await appendConfig(ctx, '[diff "default"]\n\txfuncname = ^x\n');
+        invalidateConfigCache(ctx);
+        await checkout(ctx, { rev: 'main' });
+        await branchCreate(ctx, { name: 'beside', startPoint: base });
+        await checkout(ctx, { rev: 'beside' });
+        await writeAddCommit(ctx, 'beside.txt', 'beside\n', 'beside');
+        await checkout(ctx, { rev: 'topic' });
+        const refusing = { kind: 'ran', exitCode: 1, stdout: '', stderr: '' } as const;
+        const hooks = new MemoryHookRunner({ 'commit-msg': refusing });
+        const sut = rebaseRun;
+
+        // Act
+        const result = await errorDataOf(() =>
+          sut(createContext({ ...ctx, hooks }), {
+            upstream: 'beside',
+            interactive: [{ action: 'reword', oid: topic, message: 'new' }],
+          }),
+        );
+
+        // Assert
+        expect(result).toMatchObject({ code: 'HOOK_FAILED' });
+        expect(await stopFiles(ctx, ['message', 'amend'])).toEqual([true, false]);
+      });
+    });
+  });
+
+  describe('Given an invalid heading pattern met by a fast-forwarded edit, and mended', () => {
+    describe('When continued', () => {
+      it('Then the edited commit is told to post-rewrite with the picked one', async () => {
+        // Arrange
+        const { ctx, base, topic } = await seedInvalidHeading();
+        const last = await writeAddCommit(ctx, 'last.txt', 'last\n', 'last');
+        await errorDataOf(() =>
+          rebaseRun(ctx, {
+            upstream: base,
+            interactive: [
+              { action: 'edit', oid: topic },
+              { action: 'pick', oid: last },
+            ],
+          }),
+        );
+        await appendConfig(ctx, '[diff "default"]\n\txfuncname = ^x\n');
+        invalidateConfigCache(ctx);
+        const runner = new MemoryHookRunner();
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(createContext({ ...ctx, hooks: runner }));
+
+        // Assert
+        const told = runner.calls.find((call) => call.name === 'post-rewrite');
+        expect(told?.stdin).toBe(`${topic} ${topic}\n${last} ${last}\n`);
+      });
+    });
+  });
+
+  describe('Given an invalid heading pattern and an edit of a fast-forwarded commit', () => {
+    describe('When rebased', () => {
+      it('Then it leaves neither a message nor an amend', async () => {
+        // Arrange
+        const { ctx, base, topic } = await seedInvalidHeading();
+        const sut = rebaseRun;
+
+        // Act
+        const result = await errorDataOf(() =>
+          sut(ctx, { upstream: base, interactive: [{ action: 'edit', oid: topic }] }),
+        );
+
+        // Assert
+        expect(result).toMatchObject({ code: 'INVALID_HUNK_HEADING_PATTERN' });
+        expect(await stopFiles(ctx, ['patch', 'message', 'amend'])).toEqual([true, false, false]);
+      });
+    });
+  });
+
+  describe('Given an invalid heading pattern and a pick that became empty', () => {
+    describe('When rebased', () => {
+      it('Then CHERRY_PICK_HEAD is already written', async () => {
+        // Arrange
+        const { ctx, base, topic } = await seedInvalidHeading();
+        await checkout(ctx, { rev: 'main' });
+        await branchCreate(ctx, { name: 'twin', startPoint: base });
+        await checkout(ctx, { rev: 'twin' });
+        await writeAddCommit(ctx, 'f.txt', 'l1\nTOPIC\n', 'twin');
+        await checkout(ctx, { rev: 'topic' });
+        const sut = rebaseRun;
+
+        // Act
+        const result = await errorDataOf(() =>
+          sut(ctx, { upstream: 'twin', interactive: [{ action: 'pick', oid: topic }] }),
+        );
+
+        // Assert
+        expect(result).toMatchObject({ code: 'INVALID_HUNK_HEADING_PATTERN' });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(`${topic}\n`);
+      });
+    });
+  });
+
+  describe('Given an invalid heading pattern and a last squash that conflicts', () => {
+    describe('When rebased', () => {
+      it('Then SQUASH_MSG is already written', async () => {
+        // Arrange
+        const { ctx, topic } = await seedInvalidHeading();
+        const lead = await writeAddCommit(ctx, 'lead.txt', 'lead\n', 'lead');
+        const sut = rebaseRun;
+
+        // Act
+        const result = await errorDataOf(() =>
+          sut(ctx, {
+            upstream: 'main',
+            interactive: [
+              { action: 'pick', oid: lead },
+              { action: 'squash', oid: topic },
+            ],
+          }),
+        );
+
+        // Assert
+        expect(result).toMatchObject({ code: 'INVALID_HUNK_HEADING_PATTERN' });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/SQUASH_MSG`)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a conflicting pick that also moves a gitlink', () => {
+    describe.each([
+      { mode: 'all', todo: 'generated', listed: false },
+      { mode: 'none', todo: 'generated', listed: true },
+      { mode: 'all', todo: 'given', listed: false },
+      { mode: 'none', todo: 'given', listed: true },
+    ])('When rebased with a $todo todo and the ignore value $mode', ({ mode, todo, listed }) => {
+      it(`Then the gitlink is in the patch: ${listed}`, async () => {
+        // Arrange
+        const { ctx, tip } = await seedMovedGitlink(mode);
+        const interactive = [{ action: 'pick', oid: tip }] as const;
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, {
+          upstream: 'side',
+          ...(todo === 'given' ? { interactive } : {}),
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect((await readMerge(ctx, 'patch')).includes('diff --git a/sub b/sub')).toBe(listed);
+      });
+    });
+
+    describe.each([{ todo: 'generated' }, { todo: 'given' }])(
+      'When the ignore value cannot be read and the todo is $todo',
+      ({ todo }) => {
+        it('Then it refuses before the rebase starts', async () => {
+          // Arrange
+          const { ctx, tip } = await seedMovedGitlink('none');
+          await appendConfig(ctx, '[submodule "sub"]\n\tignore = bogus\n');
+          invalidateConfigCache(ctx);
+          const interactive = [{ action: 'pick', oid: tip }] as const;
+          const sut = rebaseRun;
+
+          // Act
+          const result = await errorDataOf(() =>
+            sut(ctx, { upstream: 'side', ...(todo === 'given' ? { interactive } : {}) }),
+          );
+
+          // Assert
+          expect(result).toMatchObject({ code: 'CONFIG_INVALID_ENUM_VALUE' });
+          expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+        });
+      },
+    );
+  });
+
+  describe('Given an ignore value that cannot be read, met by an edit onto its own parent', () => {
+    describe('When rebased', () => {
+      it('Then the stop is written with an empty patch before the refusal', async () => {
+        // Arrange
+        const { ctx, base, tip } = await seedMovedGitlink('none');
+        await appendConfig(ctx, '[submodule "sub"]\n\tignore = bogus\n');
+        invalidateConfigCache(ctx);
+        const sut = rebaseRun;
+
+        // Act
+        const result = await errorDataOf(() =>
+          sut(ctx, { upstream: base, interactive: [{ action: 'edit', oid: tip }] }),
+        );
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_INVALID_ENUM_VALUE' });
+        expect(await readMerge(ctx, 'patch')).toBe('');
+        expect(await readMerge(ctx, 'stopped-sha')).toBe(`${tip}\n`);
+      });
+    });
+  });
+
+  describe('Given a conflicting pick that adds a file beside a blank line', () => {
+    const NUL_ID = '0'.repeat(12);
+
+    describe.each([
+      { config: '', blank: '\n \n' },
+      { config: '[diff]\n\tsuppressBlankEmpty\n', blank: '\n\n' },
+      { config: '[diff]\n\tsuppress-blank-empty\n', blank: '\n\n' },
+    ])('When rebased with the config $config', ({ config, blank }) => {
+      it('Then ids take core.abbrev and the blank line its config', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await appendConfig(ctx, `[core]\n\tabbrev = 12\n${config}`);
+        const body = (line: string): string => `${line}\n\nend\n`;
+        await writeAddCommit(ctx, 'f.txt', body('BASE'), 'base');
+        await branchCreate(ctx, { name: 'topic' });
+        await writeAddCommit(ctx, 'f.txt', body('MAIN'), 'm1');
+        await checkout(ctx, { rev: 'topic' });
+        await ctx.fs.writeUtf8(work(ctx, 'new.txt'), 'new\n');
+        await add(ctx, ['new.txt']);
+        await writeAddCommit(ctx, 'f.txt', body('TOPIC'), 't1');
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        const patch = await readMerge(ctx, 'patch');
+        expect(patch).toMatch(/^index [0-9a-f]{12}\.\.[0-9a-f]{12} 100644$/m);
+        expect(patch).toMatch(new RegExp(`^index ${NUL_ID}\\.\\.[0-9a-f]{12}$`, 'm'));
+        expect(patch).toContain(`+TOPIC${blank} end\n`);
+      });
+    });
+  });
+
+  describe('Given a conflicting pick that adds a block above its twin', () => {
+    describe.each([
+      { config: '', shows: '+2 {\n+4\n+}\n+\n 2 {\n' },
+      { config: '[diff]\n\tindentHeuristic = true\n', shows: '+2 {\n+4\n+}\n+\n 2 {\n' },
+      { config: '[diff]\n\tindentHeuristic = false\n', shows: ' 2 {\n+4\n+}\n+\n+2 {\n' },
+    ])('When rebased with the config "$config"', ({ config, shows }) => {
+      it('Then the block is slid as the config asks', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await appendConfig(ctx, config);
+        await writeAddCommit(ctx, 'f.txt', '1\n\n2 {\n3\n}\n', 'base');
+        await branchCreate(ctx, { name: 'topic' });
+        await writeAddCommit(ctx, 'f.txt', 'main\n', 'm1');
+        await checkout(ctx, { rev: 'topic' });
+        await writeAddCommit(ctx, 'f.txt', '1\n\n2 {\n4\n}\n\n2 {\n3\n}\n', 't1');
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        expect(await readMerge(ctx, 'patch')).toContain(shows);
+      });
+    });
+  });
+
+  describe('Given a conflicting pick whose commit also removes a whole sub-directory', () => {
+    describe('When rebased', () => {
+      it('Then the rebase-merge/patch file leaves the removed sub-directory out', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await ctx.fs.writeUtf8(work(ctx, 'sub/g.txt'), 'nested\n');
+        await add(ctx, ['sub/g.txt']);
+        await writeAddCommit(ctx, 'f.txt', 'l1\nBASE\n', 'base');
+        await branchCreate(ctx, { name: 'topic' });
+        await checkout(ctx, { rev: 'topic' });
+        await rm(ctx, ['sub/g.txt']);
+        await writeAddCommit(ctx, 'f.txt', 'l1\nTOPIC\n', 't1');
+        await checkout(ctx, { rev: 'main' });
+        await writeAddCommit(ctx, 'f.txt', 'l1\nMAIN\n', 'm1');
+        await checkout(ctx, { rev: 'topic' });
+
+        // Act
+        await rebaseRun(ctx, { upstream: 'main' });
+
+        // Assert
+        const patch = await readMerge(ctx, 'patch');
+        expect(patch).toContain('diff --git a/f.txt b/f.txt');
+        expect(patch).not.toContain('sub/g.txt');
+      });
+    });
+  });
+
+  describe('Given a conflicting pick beside a file whose name is not UTF-8', () => {
+    describe.each([
+      { config: '', header: '+++ "b/\\351"' },
+      { config: '[core]\n\tquotePath = false\n', header: '+++ b/\udce9' },
+    ])('When rebased with the config $config', ({ config, header }) => {
+      it('Then the rebase-merge/patch file keeps the byte of the name', async () => {
+        // Arrange — the commit is written by hand: no work tree path can hold the name.
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await appendConfig(ctx, config);
+        const baseId = await writeAddCommit(ctx, 'f.txt', 'BASE\n', 'base');
+        await branchCreate(ctx, { name: 'topic' });
+        await writeAddCommit(ctx, 'f.txt', 'MAIN\n', 'm1');
+        const picked = await commitLatin1Name(ctx, baseId, 'TOPIC\n');
+        const sut = rebaseRun;
+
+        // Act
+        const result = await sut(ctx, {
+          upstream: 'main',
+          interactive: [{ action: 'pick', oid: picked }],
+        });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        const patch = await ctx.fs.read(`${ctx.layout.gitDir}/rebase-merge/patch`);
+        expect(decodeEscapingInvalid(patch)).toContain(`${header}\n`);
+      });
+    });
+  });
+
+  describe('Given a conflicting pick of a file whose name holds a high byte', () => {
+    describe.each([
+      { config: '', header: '+++ "b/\\303\\251"' },
+      { config: '[core]\n\tquotePath = false\n', header: '+++ b/é' },
+    ])('When rebased with the config $config', ({ config, header }) => {
+      it('Then the rebase-merge/patch file spells it as core.quotePath asks', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        await appendConfig(ctx, config);
+        await writeAddCommit(ctx, 'é', 'BASE\n', 'base');
+        await branchCreate(ctx, { name: 'topic' });
+        await writeAddCommit(ctx, 'é', 'MAIN\n', 'm1');
+        await checkout(ctx, { rev: 'topic' });
+        await writeAddCommit(ctx, 'é', 'TOPIC\n', 't1');
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        const patch = await readMerge(ctx, 'patch');
+        expect(patch.split('\n')).toContain(header);
       });
     });
   });
@@ -1337,8 +1794,43 @@ const seedAdditionAgainstOnto = async (): Promise<{
   return { ctx, mainTip, ontoTip };
 };
 
+/** main moves the gitlink `sub` and edits `f.txt`, which side edits too. */
+const seedMovedGitlink = async (ignore: string) => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  await setUser(ctx);
+  const rows = `[submodule "sub"]\n\tpath = sub\n\turl = ../up\n\tignore = ${ignore}\n`;
+  const commitOf = (parents: ReadonlyArray<ObjectId>, sub: ObjectId, line: string) =>
+    gitlinkCommit(ctx, {
+      parents,
+      sub,
+      files: { 'f.txt': `${line}\n`, '.gitmodules': rows },
+      message: `${line}\n`,
+    });
+  const base = await commitOf([], GITLINK_A, 'base');
+  const tip = await commitOf([base], GITLINK_B, 'main');
+  await pointBranch(ctx, 'main', tip);
+  await pointBranch(ctx, 'side', await commitOf([base], GITLINK_A, 'side'));
+  await reset(ctx, { mode: 'hard', rev: 'main' });
+  return { ctx, base, tip };
+};
+
 const pointBranch = (ctx: Context, name: string, id: ObjectId): Promise<void> =>
   updateRef(ctx, `refs/heads/${name}` as RefName, id, { reflogMessage: 'branch: seed' });
+
+/** A commit on `parent` editing `f.txt` and adding a file named by the lone byte e9. */
+const commitLatin1Name = async (ctx: Context, parent: ObjectId, body: string): Promise<ObjectId> =>
+  createCommit(ctx, {
+    tree: await writeTree(ctx, [
+      treeEntry(FILE_MODE.REGULAR, 'f.txt', await blobOf(ctx, body)),
+      treeEntry(FILE_MODE.REGULAR, new Uint8Array([0xe9]), await blobOf(ctx, 'e9\n')),
+    ]),
+    parents: [parent],
+    author: FEAT_AUTHOR,
+    committer: FEAT_AUTHOR,
+    message: 't1',
+    extraHeaders: [],
+  });
 
 /** Stage `id` for the gitlink `sub`, as `git add sub` after the submodule moved. */
 const stageGitlink = async (ctx: Context, id: ObjectId): Promise<void> => {
@@ -2100,6 +2592,112 @@ describe('rebaseRun (interactive)', () => {
     });
   });
 
+  describe('Given an edit stop followed by a pick whose parent-side blob only a patch would read', () => {
+    describe('When the rebase is continued with nothing left to stop on', () => {
+      it('Then it finishes without reading that blob', async () => {
+        // Arrange — the pick fast-forwards from the edited commit, so only its new side is written.
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await setUser(ctx);
+        const base = await writeAddCommit(ctx, 'f.txt', 'base\n', 'base');
+        const edited = await writeAddCommit(ctx, 'f.txt', 'parent side\n', 'c1 subject');
+        const picked = await writeAddCommit(ctx, 'f.txt', 'picked\n', 'c2 subject');
+        await rebaseRun(ctx, {
+          upstream: base,
+          interactive: [
+            { action: 'edit', oid: edited },
+            { action: 'pick', oid: picked },
+          ],
+        });
+        const blob = await writeObject(ctx, {
+          type: 'blob',
+          content: new TextEncoder().encode('parent side\n'),
+          id: '' as ObjectId,
+        });
+        await ctx.fs.rm(`${ctx.layout.gitDir}/objects/${blob.slice(0, 2)}/${blob.slice(2)}`);
+        const sut = rebaseContinue;
+
+        // Act — a new context, as a new process: no object cache from the stop.
+        const result = await sut(
+          createContext({ ...ctx, deltaCache: createMemoryContext().deltaCache }),
+        );
+
+        // Assert
+        expect(result).toEqual({
+          kind: 'rebased',
+          commits: [{ source: picked, created: picked }],
+        });
+      });
+    });
+  });
+
+  describe('Given a second edit whose parent-side blob cannot be read', () => {
+    const PARENT_SIDE = 'parent side\n';
+
+    /** Stopped at the first edit; only the patch of the second one reads its parent's blob. */
+    const seedSecondEdit = async () => {
+      const ctx = createMemoryContext();
+      await init(ctx);
+      await setUser(ctx);
+      const base = await writeAddCommit(ctx, 'f.txt', 'base\n', 'base');
+      const first = await writeAddCommit(ctx, 'f.txt', PARENT_SIDE, 'c1 subject');
+      const second = await writeAddCommit(ctx, 'f.txt', 'picked\n', 'c2 subject');
+      await rebaseRun(ctx, {
+        upstream: base,
+        interactive: [
+          { action: 'edit', oid: first },
+          { action: 'edit', oid: second },
+        ],
+      });
+      const blob = await blobOf(ctx, PARENT_SIDE);
+      const path = `${ctx.layout.gitDir}/objects/${blob.slice(0, 2)}/${blob.slice(2)}`;
+      return { ctx, second, path };
+    };
+
+    /** A new process: no object cache from the stop. */
+    const restarted = (ctx: Context, fs: Context['fs'] = ctx.fs): Context =>
+      createContext({ ...ctx, fs, deltaCache: createMemoryContext().deltaCache });
+
+    describe('When the object is missing', () => {
+      it('Then the second stop is written with an empty patch before the refusal', async () => {
+        // Arrange
+        const { ctx, second, path } = await seedSecondEdit();
+        await ctx.fs.rm(path);
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await errorDataOf(() => sut(restarted(ctx)));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'OBJECT_NOT_FOUND' });
+        expect(await readMerge(ctx, 'stopped-sha')).toBe(`${second}\n`);
+        expect(await readMerge(ctx, 'patch')).toBe('');
+      });
+    });
+
+    describe('When the read fails for a reason the library does not name', () => {
+      it('Then that failure is thrown as it is', async () => {
+        // Arrange
+        const { ctx, second, path } = await seedSecondEdit();
+        const failure = new Error('disk');
+        const read = async (asked: string): Promise<Uint8Array> => {
+          if (asked === path) throw failure;
+          return ctx.fs.read(asked);
+        };
+        const sut = rebaseContinue;
+
+        // Act
+        const result = await sut(restarted(ctx, { ...ctx.fs, read })).catch(
+          (error: unknown) => error,
+        );
+
+        // Assert
+        expect(result).toBe(failure);
+        expect(await readMerge(ctx, 'stopped-sha')).not.toBe(`${second}\n`);
+      });
+    });
+  });
+
   describe('Given a drop instruction', () => {
     describe('When the tip commit is dropped', () => {
       it('Then the branch ends at the folded predecessor with a finish reflog', async () => {
@@ -2609,7 +3207,7 @@ describe('rebaseRun (interactive reword commit hooks)', () => {
           expect(data).toMatchObject({ code: 'HOOK_FAILED', hook, exitCode: 1 });
           expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(c2);
           expect(await readMerge(ctx, 'stopped-sha')).toBe(`${c2}\n`);
-          expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge/amend`)).toBe(false);
+          expect(await readMerge(ctx, 'amend')).toBe(`${c2}\n`);
           expect(log.at(-1)?.name).toBe(hook);
         });
       });

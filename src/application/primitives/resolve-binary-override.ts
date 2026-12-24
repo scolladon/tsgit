@@ -35,6 +35,8 @@ const TEXTCONV_BINARY_NUMSTAT: BinaryOverridePair = { patch: 'text', numstat: 'b
  *   must be supplied explicitly (`named.rawIsBinary`) to keep the numstat
  *   binary/text DECISION truthful to the RAW blob; the caller counts from
  *   those same raw bytes separately, never from the converted PATCH bytes.
+ *
+ * An unspecified attribute has no textconv, so the `default` driver's `binary` decides alone.
  */
 export const resolveBinaryOverride = (
   value: AttributeValue,
@@ -46,7 +48,6 @@ export const resolveBinaryOverride = (
 ): BinaryOverridePair => {
   if (value === false) return FORCE_BINARY;
   if (value === true) return FORCE_TEXT;
-  if (value === 'unspecified') return EMPTY;
   if (named.driverBinary === true) {
     return named.textconvConfigured ? TEXTCONV_BINARY_NUMSTAT : FORCE_BINARY;
   }

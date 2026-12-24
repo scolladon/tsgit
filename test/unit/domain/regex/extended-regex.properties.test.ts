@@ -1,6 +1,9 @@
 import fc from 'fast-check';
 import { describe, it } from 'vitest';
-import { compileExtendedRegex } from '../../../../src/domain/regex/extended-regex.js';
+import {
+  compileExtendedRegex,
+  compileSpanFinder,
+} from '../../../../src/domain/regex/extended-regex.js';
 
 /** The characters an extended regex gives a meaning to outside a bracket. */
 const ERE_SPECIALS = new Set([
@@ -309,6 +312,51 @@ describe('compileExtendedRegex properties', () => {
             const result = sut(`^a${inner}${outer}$`)?.test(run);
             return result === sut(`^(a${inner})${outer}$`)?.test(run);
           }),
+        );
+      });
+    });
+  });
+});
+
+/**
+ * A small pattern, reading groups again or not. A back-reference here names
+ * only a group outside every repetition, so the span finder's rule for an
+ * empty last copy never tells the two apart.
+ */
+const anySmallPattern = fc.oneof(smallPattern(NESTING), backreferencePattern);
+
+describe('compileSpanFinder properties', () => {
+  describe('Given a small pattern and a small subject', () => {
+    describe('When a span is looked for', () => {
+      it('Then it lies inside the subject, its start no later than its end', () => {
+        // Arrange
+        const sut = compileSpanFinder;
+
+        // Act / Assert
+        fc.assert(
+          fc.property(anySmallPattern, smallSubject, ({ ere }, subject) => {
+            const result = sut(ere)?.(subject);
+            if (result === undefined) return true;
+            return 0 <= result.start && result.start <= result.end && result.end <= subject.length;
+          }),
+          { numRuns: 200 },
+        );
+      });
+
+      it('Then one exists exactly when the matcher finds a match', () => {
+        // Arrange
+        const sut = compileSpanFinder;
+
+        // Act / Assert
+        fc.assert(
+          fc.property(anySmallPattern, smallSubject, ({ ere }, subject) => {
+            const { check, spent } = budgetWatch();
+            const matches = compileExtendedRegex(ere)?.test(subject, check);
+            fc.pre(!spent());
+            const result = sut(ere)?.(subject);
+            return (result !== undefined) === matches;
+          }),
+          { numRuns: 200 },
         );
       });
     });

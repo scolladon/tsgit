@@ -63,7 +63,8 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a4 | **merge renames** | ~~32.109~~ | S | wrong-result: a rename against a type change merges clean where git conflicts; one arm of `merge-renames.ts`, before row 5d rewrites the walk |
 | 4a4b | **merge over an ignored file** | ~~32.112~~ | S | data-integrity: a merge throws half-way and leaves files with no merge state; above the refusal rows, and before row 5d rewrites the walk |
 | 4a4c | **conflict label length** | ~~32.113~~ | S | wrong-result: conflict-marker labels and `AUTO_MERGE` take a fixed 7-character oid where git honours `core.abbrev` and the automatic length; above the refusal rows; decision point: supersede R-169 for labels |
-| 4a4d | **rebase patch file** | 32.114 | L | wrong-result: `rebase-merge/patch` differs from git's at most stops in source code; design committed ([rebase-patch-file](design/rebase-patch-file.md)), rulings settled; right after ~~32.113~~, whose ids and quoting it reuses |
+| 4a4d | **rebase patch file** | ~~32.114~~ | L | wrong-result: `rebase-merge/patch` differs from git's at most stops in source code; design committed ([rebase-patch-file](design/rebase-patch-file.md)), rulings settled; right after ~~32.113~~, whose ids and quoting it reuses |
+| 4a4d2 | **commit text encoding** | 32.118 | M | data-integrity: `rebase`, `cherry-pick` and `revert` write U+FFFD over every byte that is not UTF-8, author name included; above the wrong-result rows, and before 32.115, which copies the same message; decision point: where the text is decoded, and how a parsed commit keeps its own bytes |
 | 4a4e | **pick message bytes** | 32.115 | S | wrong-result on the default path: a clean `cherry-pick` rewrites the message it copies, so the commit id differs from git's; the `-x` footer after a trailer block is part (b), same function and suites |
 | 4a4f | **pick and revert hooks** | 32.116 | S | wrong-result where one of the two hooks is installed: `prepare-commit-msg` and `post-commit` never run; reuses the rebase hook module |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
@@ -1010,7 +1011,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
     tsgit (from code):                       >>>>>>> d489fad (x)   in every case
   ```
   Fix: compute the label oid through `abbreviateObjectId` (`src/application/primitives/abbreviate-object-id.ts`, which `merge.ts` already uses) in the application layer, and pass the abbreviated text into the domain label builders. Decision point: supersede R-169 for labels. Pin cherry-pick, revert, rebase and a diff3 base label against git under `core.abbrev` 12, `no` and the automatic length past 16384 packed objects. Not folded: out of scope. Wrong result.
-- [ ] **32.114** `rebase-merge/patch` differs from git's — pre-existing at dd216dcf, pinned against git 2.56.1. The `index` lines are fixed at 7 characters where git follows `core.abbrev`, changes inside directories are listed, and eleven further shapes differ. Rulings R-1492, R-1494, R-1495, R-1496 are settled; the pins, the parts 6 to 16 and their order are in [rebase-patch-file](design/rebase-patch-file.md). Wrong result.
+- [x] **32.114** `rebase-merge/patch` differs from git's — pre-existing at dd216dcf, pinned against git 2.56.1. The `index` lines are fixed at 7 characters where git follows `core.abbrev`, changes inside directories are listed, and eleven further shapes differ. Rulings R-1492, R-1494, R-1495, R-1496 are settled; the pins, the parts 6 to 16 and their order are in [rebase-patch-file](design/rebase-patch-file.md). Wrong result.
   ```
   conflicting `git rebase main`, core.abbrev = 12, a function line above the hunk
     git:    index de980441c3ab..0c02cccd4ca0    @@ -7,6 +7,6 @@ int main(void)
@@ -1056,3 +1057,25 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
     git:   rc=1; CHERRY_PICK_HEAD, MERGE_MSG               --continue: rc=0, picked
     tsgit: REF_LOCKED; neither file                        continue: WORKING_TREE_DIRTY
   ```
+
+### Open (scoped 2026-12-24 — follow-ups surfaced by the rebase-patch-file run, triaged)
+
+- [ ] **32.118** Replaying a commit whose bytes are not UTF-8 destroys them — pre-existing, pinned against git 2.56.1. `rebase`, `cherry-pick` and `revert` write U+FFFD into the new commit where git writes the text converted to UTF-8. It takes a commit with an `encoding` header (`i18n.commitEncoding`), or raw non-UTF-8 bytes and no header. A clean replay is enough; a stop also writes the damage into `rebase-merge/message` and `MERGE_MSG`, and `--continue` commits it. The author name is damaged the same way, and `log` returns the damaged text. Locus: `parseCommitContent` in `src/domain/objects/commit.ts:121`, which decodes the header and message with `decodePreservingBom` (`src/domain/objects/encoding.ts`) and never reads the `encoding` header. Data integrity.
+  ```
+  commit with "encoding ISO-8859-1", author "J\xe9", message "caf\xe9\n"; replayed by each tool
+                                git                                     tsgit
+  rebase main (clean)           author 4a c3 a9  msg 63 61 66 c3 a9 0a  author 4a ef bf bd  msg 63 61 66 ef bf bd 0a
+  cherry-pick (clean)           same                                    same damage
+  revert, subject               Revert "caf c3 a9"                      Revert "caf ef bf bd"
+  "encoding Shift_JIS", 83 65   63 61 66 e3 83 86 0a                    63 61 66 ef bf bd 65 0a
+  no header, raw e9             63 61 66 c3 a9 0a                       63 61 66 ef bf bd 0a
+  neither tool keeps the encoding header on the new commit
+
+  message "caf\xe9" with no final LF
+  edit stop, rebase-merge/message       63 61 66 c3 a9 0a               63 61 66 ef bf bd 0a
+  edit stop, staged change, --continue  63 61 66 c3 a9 0a               63 61 66 ef bf bd 0a
+  conflict, resolved, --continue        63 61 66 c3 a9 0a               63 61 66 ef bf bd 0a   (rebase and cherry-pick)
+
+  log -1 --format='%an %s'      4a c3 a9 20 63 61 66 c3 a9              name "J<U+FFFD>", message "caf<U+FFFD>\n"
+  ```
+  Fix: read the name and message in the charset the `encoding` header names. With no header, invalid UTF-8 is read as Latin-1 when a commit is written. Decision points: decode in the parser or in the writers; how a parsed commit still serialises back to its own bytes; what to do with a charset the platform cannot decode; and `log` with raw bytes and no header, which git prints unchanged. `src/domain/pretty/reencode.ts` already maps charset labels. The decision replaces the "always decode as UTF-8" line of [domain-object-model](design/domain-object-model.md). To pin first: `commit --amend`, `merge -C`, squash groups, `i18n.commitEncoding` set. Not folded: out of scope.

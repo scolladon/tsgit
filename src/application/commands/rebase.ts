@@ -14,22 +14,29 @@ import {
   rebaseTodoInvalid,
   workingTreeDirty,
 } from '../../domain/commands/error.js';
-import { renderPatch, sortedRecordedPaths } from '../../domain/diff/index.js';
+import { type DiffChange, sortedRecordedPaths } from '../../domain/diff/index.js';
+import { type RenderedPatch, renderPatchAbbreviated } from '../../domain/diff/patch-serializer.js';
 import { TsgitError } from '../../domain/error.js';
 import type { IndexEntry } from '../../domain/git-index/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
 import { amendedExtraHeaders } from '../../domain/objects/amend-headers.js';
 import type { CommitData, ExtraHeader } from '../../domain/objects/commit.js';
-import { replaySubject, subjectLine } from '../../domain/objects/commit-message.js';
+import {
+  replaySubject,
+  skipLeadingBlankLines,
+  subjectLine,
+} from '../../domain/objects/commit-message.js';
 import {
   type AuthorIdentity,
   emptyTreeOid,
   type FileMode,
   type FilePath,
+  isDirectory,
   isOid,
   type ObjectId,
   type ObjectType,
   type RefName,
+  zeroOid,
 } from '../../domain/objects/index.js';
 import {
   buildCombinedMessage,
@@ -66,13 +73,16 @@ import {
 } from '../primitives/abbreviate-object-id.js';
 import { readConfig } from '../primitives/config-read.js';
 import { createCommit, createCommitWithStoredHeaders } from '../primitives/create-commit.js';
-import { diffTrees } from '../primitives/diff-trees.js';
+import { diffTopLevelEscaped } from '../primitives/diff-trees.js';
 import { flattenEscapedTree } from '../primitives/flatten-tree.js';
 import { removeAutoMerge } from '../primitives/internal/auto-merge-ref.js';
 import {
   assertDiffConfigValid,
   assertOperationalRepositoryWithDiffConfig,
 } from '../primitives/internal/diff-config-gate.js';
+import { diffDriverReader } from '../primitives/internal/diff-driver.js';
+import { readDiffFlag } from '../primitives/internal/diff-flags.js';
+import { withoutHiddenGitlinks } from '../primitives/internal/hidden-gitlinks.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
 import { peelChain, tagHop } from '../primitives/internal/peel-chain.js';
 import {
@@ -81,7 +91,7 @@ import {
   readHeadRaw,
 } from '../primitives/internal/repo-state.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
-import { materialiseQuotedPatchFiles } from '../primitives/materialise-patch-files.js';
+import { materialisePatchFiles } from '../primitives/materialise-patch-files.js';
 import {
   assertEverySourceLoadable,
   assertPrimarySourceLoadable,
@@ -103,6 +113,7 @@ import {
   cleanWorkTreePreflight,
   type SubmoduleIgnoreModes,
   stagedChangePaths,
+  submoduleIgnoreModes,
   unstagedChangePaths,
   type WorkTreePreflight,
 } from './internal/clean-work-tree.js';
@@ -141,7 +152,7 @@ import {
   resetToLabel,
 } from './internal/rebase-merges-steps.js';
 import { rebaseMergesTodo } from './internal/rebase-merges-todo.js';
-import { resolveRebaseReplay } from './internal/rebase-replay.js';
+import { type RebaseReplayInput, resolveRebaseReplay } from './internal/rebase-replay.js';
 import { resolveRebaseSides } from './internal/rebase-revisions.js';
 import {
   type CurrentFixup,
@@ -534,18 +545,118 @@ const commitPick = async (
   return id;
 };
 
-/** Render the failed pick's `parent..commit` diff for `.git/rebase-merge/patch`;
- *  git's log-tree shows no diff for a root commit, so its patch is empty. */
-const renderCommitPatch = async (ctx: Context, cData: CommitData): Promise<string> => {
+/** Whether either side of the change is a sub-tree. */
+const isDirectoryChange = (change: DiffChange): boolean =>
+  ('oldMode' in change && isDirectory(change.oldMode)) ||
+  ('newMode' in change && isDirectory(change.newMode));
+
+/** Both sides of every change, and the zero id that stands for a missing one, abbreviated against
+ *  the store as it stands now: the stopped merge has written its blobs by then. */
+const patchAbbreviations = (
+  ctx: Context,
+  changes: ReadonlyArray<DiffChange>,
+): Promise<KnownAbbreviations> => {
+  const ids = changes.flatMap((change) => [
+    ...('oldId' in change ? [change.oldId] : []),
+    ...('newId' in change ? [change.newId] : []),
+  ]);
+  return abbreviateAll(ctx, [zeroOid(ctx.hashConfig), ...ids]);
+};
+
+const NO_PATCH: RenderedPatch = { text: '' };
+
+/** What a stopped pick has written before git makes the patch, so a refusal over it leaves them. */
+interface PickLeftovers {
+  readonly cherryPickHead?: ObjectId;
+  readonly squashMsg?: string;
+}
+
+const writePickLeftovers = async (
+  ctx: Context,
+  { cherryPickHead, squashMsg }: PickLeftovers,
+): Promise<void> => {
+  if (cherryPickHead !== undefined) await writeCherryPickHead(ctx, cherryPickHead);
+  if (squashMsg !== undefined) await writeSquashMsg(ctx, squashMsg);
+};
+
+/** A stop as git writes it when nothing is wrong with its patch. */
+type WholeStop = RebaseStop & { readonly message: string };
+
+/** What git writes when no pick wrote the message: the commit's own, and a newline after it. */
+const unpickedMessage = (message: string): string => `${skipLeadingBlankLines(message)}\n`;
+
+/** git dies over a heading pattern, an ignore value or a missing blob while it makes the patch: an
+ *  `amend` is never written then, nor the `message` of a fast-forwarded commit, which no pick wrote
+ *  before. */
+const writeStopOrRefuse = async (
+  ctx: Context,
+  stop: WholeStop,
+  { refusal }: RenderedPatch,
+  leftovers: PickLeftovers,
+): Promise<void> => {
+  await writePickLeftovers(ctx, leftovers);
+  const { amend, message, ...reached } = stop;
+  const fastForwarded = amend === stop.stoppedSha;
+  if (refusal === undefined) {
+    return writeRebaseStop(
+      ctx,
+      fastForwarded ? { ...stop, message: unpickedMessage(message) } : stop,
+    );
+  }
+  await writeRebaseStop(ctx, fastForwarded ? reached : { ...reached, message });
+  throw refusal;
+};
+
+const SUPPRESS_BLANK_EMPTY = ['suppressBlankEmpty', 'suppress-blank-empty'] as const;
+
+/** What git's patch lists: the top level only (a sub-tree would also be hydrated as a blob), less
+ *  the gitlinks of the submodules it ignores, which must reach neither a config nor an attribute read. */
+const patchChanges = (
+  changes: ReadonlyArray<DiffChange>,
+  submodules: SubmoduleIgnoreModes,
+): Promise<ReadonlyArray<DiffChange>> =>
+  withoutHiddenGitlinks(
+    changes.filter((change) => !isDirectoryChange(change)),
+    submodules.hidesGitlink,
+  );
+
+/** The stopped commit's patch. What refuses it is handed back, since git has advanced the rebase's
+ *  state by the time it makes the patch: the stop is written, then the refusal is thrown. */
+const renderCommitPatch = async (
+  ctx: Context,
+  cData: CommitData,
+  submodules: SubmoduleIgnoreModes,
+): Promise<RenderedPatch> => {
   const parentId = cData.parents[0];
-  if (parentId === undefined) return '';
+  // git's log-tree shows no diff for a root commit.
+  if (parentId === undefined) return NO_PATCH;
+  try {
+    return await renderDiffAgainst(ctx, parentId, cData, submodules);
+  } catch (error) {
+    if (error instanceof TsgitError) return { ...NO_PATCH, refusal: error };
+    throw error;
+  }
+};
+
+/** Render `parentId..commit` for `.git/rebase-merge/patch`. */
+const renderDiffAgainst = async (
+  ctx: Context,
+  parentId: ObjectId,
+  cData: CommitData,
+  submodules: SubmoduleIgnoreModes,
+): Promise<RenderedPatch> => {
   const parentTree = await treeOf(ctx, parentId);
-  // Recurse like git: the patch file must render nested changes per-file, not
-  // choke on a sub-tree the patch hydration would read as a blob.
-  const diff = await diffTrees(ctx, parentTree, cData.tree, { recursive: true });
-  const files = await materialiseQuotedPatchFiles(ctx, diff.changes);
-  // Stryker disable next-line ObjectLiteral: equivalent — `renderPatch`'s defaults are exactly `contextLines: 3` + `{ old: 'a/', new: 'b/' }`, so passing `{}` produces byte-identical output.
-  return renderPatch(files, { contextLines: 3, pathPrefix: { old: 'a/', new: 'b/' } });
+  const diff = await diffTopLevelEscaped(ctx, parentTree, cData.tree);
+  const changes = await patchChanges(diff.changes, submodules);
+  const files = await diffDriverReader(ctx).drive(await materialisePatchFiles(ctx, changes));
+  const known = await patchAbbreviations(ctx, changes);
+  const abbreviate = (id: string): string => known.get(id as ObjectId) ?? id;
+  const quotePath = (await readConfig(ctx)).core?.quotePath ?? true;
+  const highBytes = quotePath ? 'escape' : 'keep';
+  const suppressBlankEmpty = await readDiffFlag(ctx, SUPPRESS_BLANK_EMPTY, false);
+  const indentHeuristic = await readDiffFlag(ctx, ['indentHeuristic'], true);
+  const style = { abbreviate, highBytes, suppressBlankEmpty, indentHeuristic } as const;
+  return renderPatchAbbreviated(files, style);
 };
 
 /** What finishing a rebase moves: the branch (none when detached) from its original tip. */
@@ -612,8 +723,8 @@ interface ReplayContext extends FinishSides {
   readonly redundantCommits?: RedundantCommitPolicy;
   /** What the loop does with a pick that became empty. */
   readonly onEmpty: RedundantCommitPolicy;
-  /** The submodule ignore modes the pre-flight read; a resumed run reads them afresh, as git's new process does. */
-  readonly submoduleIgnores?: SubmoduleIgnoreModes;
+  /** The pre-flight's submodule ignore modes; a resumed run has its own, as git's new process does. */
+  readonly submoduleIgnores: SubmoduleIgnoreModes;
 }
 
 /** Applied + rewritten state carried into a resumed replay (`continue`). */
@@ -633,11 +744,19 @@ const persistStop = async (
   ctx: Context,
   rc: ReplayContext,
   index: number,
-  stopped: { readonly source: ObjectId; readonly cData: CommitData; readonly message: string },
+  stopped: {
+    readonly source: ObjectId;
+    readonly cData: CommitData;
+    readonly message: string;
+    readonly cherryPickHead?: ObjectId;
+  },
   rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]>,
 ): Promise<void> => {
   const { source, cData, message } = stopped;
-  const stop: RebaseStop = {
+  // git's patch of a merge commit shows no diff.
+  const patch =
+    cData.parents.length > 1 ? NO_PATCH : await renderCommitPatch(ctx, cData, rc.submoduleIgnores);
+  const stop: WholeStop = {
     headName: rc.branch ?? 'detached HEAD',
     onto: rc.onto,
     origHead: rc.origHead,
@@ -650,12 +769,11 @@ const persistStop = async (
     stoppedAuthor: cData.author,
     message,
     rewritten,
-    // git's patch of a merge commit shows no diff.
-    patch: cData.parents.length > 1 ? '' : await renderCommitPatch(ctx, cData),
+    patch: patch.text,
     ...policyOf(rc),
     ...(cData.parents.length > 1 ? {} : { mergeMsg: message }),
   };
-  await writeRebaseStop(ctx, stop);
+  await writeStopOrRefuse(ctx, stop, patch, stopped);
 };
 
 /**
@@ -992,9 +1110,9 @@ const stopOnPick = async (
 ): Promise<PlannedPick> => {
   const line = rc.todo[index] as PlannedPick;
   const cData = await readCommitData(ctx, line.oid);
-  const stopped = { source: line.oid, cData, message: cData.message };
+  const { message } = cData;
+  const stopped = { source: line.oid, cData, message, cherryPickHead: line.oid };
   await persistStop(ctx, rc, index, stopped, flat.rewritten);
-  await writeCherryPickHead(ctx, line.oid);
   return line;
 };
 
@@ -1119,7 +1237,7 @@ const rebasingMerges = (mode: RebaseRunInput['rebaseMerges']): boolean =>
 const planTodo = async (
   ctx: Context,
   mode: RebaseRunInput['rebaseMerges'],
-  range: { readonly upstream: ObjectId; readonly head: ObjectId },
+  range: RebaseReplayInput,
 ): Promise<ReadonlyArray<PlannedLine>> => {
   if (!rebasingMerges(mode)) return buildTodoEntries(ctx, await resolveRebaseReplay(ctx, range));
   const rebaseCousins = mode === 'rebase-cousins';
@@ -1147,7 +1265,8 @@ export const rebaseRun = async (
     await assertDiffConfigValid(ctx, 'basic');
     if (stash !== undefined) await writeAutostash(ctx, stash);
     const { branch, headCommit, upstream, onto, ontoName } = sides;
-    const interactiveSides = { branch, headCommit, upstream, onto, ontoName };
+    const submoduleIgnores = preflight.modes;
+    const interactiveSides = { branch, headCommit, upstream, onto, ontoName, submoduleIgnores };
     return startInteractive(ctx, sides.upstreamName, input.interactive, interactiveSides);
   }
   return replayUnlessUpToDate(ctx, input.rebaseMerges, sides, { stash, reflogAction, preflight });
@@ -1223,7 +1342,8 @@ const startReplay = async (
   await assertEverySourceLoadable(ctx);
   await firePreRebase(ctx, sides.upstreamName);
   await assertCommitCleanupValued(ctx);
-  const todo = await planTodo(ctx, mode, { upstream, head: headCommit });
+  const { hidesGitlink } = preflight.modes;
+  const todo = await planTodo(ctx, mode, { upstream, head: headCommit, hidesGitlink });
   const carried = await gitlinksToCarry(ctx, headCommit, onto, preflight.carried);
   const header = await backupHeaderOf(ctx, upstream, headCommit, onto);
   const fresh = await freshStopOf(ctx, header, todo);
@@ -1407,8 +1527,8 @@ const retryRescheduledPick = async (
   head: ObjectId,
 ): Promise<RebaseResult> => {
   const policy = await readRedundantCommitPolicy(ctx);
-  const rc = { ...replayContextOf(progress, policy), doneBefore: progress.done };
-  if (isInteractiveState(progress)) return retryInteractive(ctx, rc, head);
+  const rc = { ...replayContextOf(ctx, progress, policy), doneBefore: progress.done };
+  if (isInteractiveState(progress)) return retryInteractive(ctx, rc, head, progress);
   return replayFrom(ctx, rc, head, { applied: [], rewritten: await readRewrittenList(ctx) });
 };
 
@@ -1417,6 +1537,7 @@ const retryInteractive = async (
   ctx: Context,
   rc: ReplayContext,
   head: ObjectId,
+  progress: RebaseProgress,
 ): Promise<RebaseResult> => {
   const ic: InteractiveContext = {
     branch: rc.branch,
@@ -1425,7 +1546,11 @@ const retryInteractive = async (
     doneBefore: commitEntries(rc.doneBefore),
     todo: commitEntries(rc.todo),
     onEmpty: rc.onEmpty,
+    submoduleIgnores: rc.submoduleIgnores,
   };
+  if (progress.patchRefused) {
+    return replayInteractive(ctx, ic, head, await resumedSeed(ctx, ic, progress, head));
+  }
   const group = await reopenedMeldGroup(ctx);
   // The group's earlier members sit in `rewritten-pending`, not `rewritten-list`: they land on the group head.
   const held = (group?.pending ?? []).map((source) => [source, head] as const);
@@ -1486,7 +1611,7 @@ const continueStop = async (ctx: Context, state: RebaseState): Promise<RebaseRes
   const tree = await writeContinuedIndex(ctx);
   const stopped = stoppedCommit(state);
   const currentHead = await resolveRef(ctx, HEAD);
-  const rc = replayContextOf(state, await readRedundantCommitPolicy(ctx));
+  const rc = replayContextOf(ctx, state, await readRedundantCommitPolicy(ctx));
   const rewrittenBefore = await readRewrittenList(ctx);
   const mergeParents = (await readMergeHeads(ctx)) ?? [];
   const created = await commitResolution(ctx, state, tree, { head: currentHead, mergeParents });
@@ -1537,6 +1662,7 @@ const assertNothingUnmerged = async (ctx: Context): Promise<void> =>
   rejectUnmergedIndex((await readIndex(ctx)).entries);
 
 const replayContextOf = (
+  ctx: Context,
   state: Pick<RebaseProgress, 'headName' | 'onto' | 'origHead' | 'done' | 'remaining'>,
   onEmpty: RedundantCommitPolicy,
 ): ReplayContext => ({
@@ -1547,6 +1673,7 @@ const replayContextOf = (
   doneBefore: state.done,
   todo: state.remaining,
   onEmpty,
+  submoduleIgnores: submoduleIgnoreModes(ctx),
 });
 
 /** git's `--continue` commit runs `prepare-commit-msg` (source `message`) over the stop's message
@@ -1619,7 +1746,7 @@ export const rebaseSkip = async (ctx: Context): Promise<RebaseResult> => {
   // git's continue records the skipped commit as rewritten to HEAD.
   const skipped = [stoppedCommit(state), currentHead] as const;
   const policy = await readRedundantCommitPolicy(ctx);
-  return replayFrom(ctx, replayContextOf(state, policy), currentHead, {
+  return replayFrom(ctx, replayContextOf(ctx, state, policy), currentHead, {
     applied: [],
     rewritten: [...(await readRewrittenList(ctx)), skipped],
   });
@@ -1734,6 +1861,7 @@ interface InteractivePlan {
   readonly upstream: ObjectId;
   readonly onto: ObjectId;
   readonly ontoName: string;
+  readonly submoduleIgnores: SubmoduleIgnoreModes;
 }
 
 /** git's get_oid on a todo revision: a full-width hex is taken as is, anything else is evaluated. */
@@ -1985,9 +2113,16 @@ type Step =
   | { readonly kind: 'advanced'; readonly created: ObjectId }
   | { readonly kind: 'edit-stop'; readonly created: ObjectId }
   | { readonly kind: 'empty' }
-  | { readonly kind: 'hook-refused'; readonly created: ObjectId; readonly error: TsgitError }
+  | HookRefused
   | PickRefused
   | WorktreeRefusal;
+
+/** A hook refused the reworded message: HEAD is at the `created` pick. */
+interface HookRefused {
+  readonly kind: 'hook-refused';
+  readonly created: ObjectId;
+  readonly error: TsgitError;
+}
 
 /** A hook refused the pick's own commit, before any commit was made: HEAD is unmoved. */
 type PickRefused = { readonly kind: 'pick-refused'; readonly error: TsgitError };
@@ -2145,6 +2280,7 @@ interface InteractiveContext {
   readonly redundantCommits?: RedundantCommitPolicy;
   /** What the loop does with a pick that became empty: a start stops, a resume reads git's policy file. */
   readonly onEmpty: RedundantCommitPolicy;
+  readonly submoduleIgnores: SubmoduleIgnoreModes;
 }
 
 /** What producing one interactive line reads from its run. */
@@ -2154,7 +2290,7 @@ interface StopFields {
   readonly stoppedSha: ObjectId;
   readonly author: CommitData['author'];
   readonly message: string;
-  readonly patch: string;
+  readonly cData: CommitData;
   readonly rewritten: ReadonlyArray<readonly [ObjectId, ObjectId]>;
   readonly amend?: ObjectId;
   readonly currentFixups?: ReadonlyArray<{
@@ -2165,6 +2301,8 @@ interface StopFields {
   readonly messageSquash?: string;
   readonly messageFixup?: string;
   readonly mergeMsg?: string;
+  readonly cherryPickHead?: ObjectId;
+  readonly squashMsg?: string;
 }
 
 /** Persist a byte-faithful interactive stop. `done` is `doneBefore` + the
@@ -2175,7 +2313,8 @@ const persistInteractiveStop = async (
   stopIndex: number,
   fields: StopFields,
 ): Promise<void> => {
-  await writeRebaseStop(ctx, {
+  const patch = await renderCommitPatch(ctx, fields.cData, ic.submoduleIgnores);
+  const stop: WholeStop = {
     headName: ic.branch ?? 'detached HEAD',
     onto: ic.onto,
     origHead: ic.origHead,
@@ -2188,10 +2327,11 @@ const persistInteractiveStop = async (
     stoppedAuthor: fields.author,
     message: fields.message,
     rewritten: fields.rewritten,
-    patch: fields.patch,
+    patch: patch.text,
     ...policyOf(ic),
     ...optionalStopFields(fields),
-  });
+  };
+  await writeStopOrRefuse(ctx, stop, patch, fields);
 };
 
 /** The stop fields only some stops carry, each present only when set. */
@@ -2410,13 +2550,12 @@ interface InteractiveReplay {
 type InteractiveLineOutcome =
   { readonly stop: RebaseResult } | { readonly next: InteractiveReplay };
 
-/** One todo line under replay, with the commit it names and its rendered patch. */
+/** One todo line under replay, with the commit it names. */
 interface ReplayedLine {
   readonly ic: InteractiveContext;
   readonly index: number;
   readonly inst: PlannedInstruction;
   readonly cData: CommitData;
-  readonly patch: string;
 }
 
 /** A meld group opened on `base`, its message the group's `# 1st commit message`. */
@@ -2443,7 +2582,7 @@ const replayInstruction = async (
   if (!isDropsOnly(ic.todo)) await removeAutoMerge(ctx);
   if (inst.action === 'drop') return { next: replay };
   const cData = await readCommitData(ctx, inst.oid);
-  const line: ReplayedLine = { ic, index, inst, cData, patch: await renderCommitPatch(ctx, cData) };
+  const line: ReplayedLine = { ic, index, inst, cData };
   if (inst.action === 'squash' || inst.action === 'fixup') return replayMeld(ctx, line, replay);
   return replayStep(ctx, line, replay);
 };
@@ -2498,10 +2637,13 @@ const persistMeldStop = async (
   replay: InteractiveReplay,
 ): Promise<void> => {
   const files = meldGroupFiles(line, replay);
-  await persistInteractiveStop(ctx, line.ic, line.index, meldStopFields(line, replay, files));
-  if (meldContinues(line.ic.todo, line.index)) return;
-  if (!files.currentFixups.some((member) => member.action === 'squash')) return;
-  await writeSquashMsg(ctx, files.messageSquash);
+  const squashed =
+    !meldContinues(line.ic.todo, line.index) &&
+    files.currentFixups.some((member) => member.action === 'squash');
+  await persistInteractiveStop(ctx, line.ic, line.index, {
+    ...meldStopFields(line, replay, files),
+    ...(squashed ? { squashMsg: files.messageSquash } : {}),
+  });
 };
 
 /** git commits a group holding a `squash` through its message editor, by a `git commit` that drops
@@ -2540,12 +2682,12 @@ const flushMeldGroup = (replay: InteractiveReplay): InteractiveReplay => {
   };
 };
 
-/** The fields every interactive stop records: the stopped commit, its author, a message, the patch. */
+/** The fields every interactive stop records: the stopped commit, its author and data, a message. */
 const stoppedLineFields = (line: ReplayedLine, message: string) => ({
   stoppedSha: line.inst.oid,
   author: line.cData.author,
   message,
-  patch: line.patch,
+  cData: line.cData,
 });
 
 /** git holds a group's rewrites in `rewritten-pending`, under the original oids, until the group ends:
@@ -2655,7 +2797,7 @@ const replayStep = async (
     return { stop: await stopOnStepConflict(ctx, line, replay, step.conflicts) };
   }
   if (step.kind === 'empty') return emptyPick(ctx, line, replay);
-  if (step.kind === 'hook-refused') return stopOnHookRefusal(ctx, line, replay, step.error);
+  if (step.kind === 'hook-refused') return stopOnHookRefusal(ctx, line, replay, step);
   if (step.kind === 'pick-refused') return stopOnPickRefusal(ctx, line, replay, step.error);
   if (step.kind === 'edit-stop')
     return { stop: await stopForEdit(ctx, line, replay, step.created) };
@@ -2704,16 +2846,18 @@ const stopForDroppedEdit = async (
   return { kind: 'stopped', commit: line.inst.oid, remaining: remainingAfter(line) };
 };
 
-/** git leaves the picked commit as HEAD with the stop recorded, then dies over the hook's refusal. */
+/** git leaves the picked commit as HEAD with the stop recorded, then dies over the hook's refusal:
+ *  one it fast-forwarded to is to be amended, one it made is not. */
 const stopOnHookRefusal = async (
   ctx: Context,
   line: ReplayedLine,
   replay: InteractiveReplay,
-  error: TsgitError,
+  { created, error }: HookRefused,
 ): Promise<never> => {
   await persistInteractiveStop(ctx, line.ic, line.index, {
     ...stoppedLineFields(line, line.cData.message),
     rewritten: replay.rewritten,
+    ...(created === line.inst.oid ? { amend: created } : {}),
   });
   throw error;
 };
@@ -2727,7 +2871,6 @@ const stopOnPickRefusal = async (
   error: TsgitError,
 ): Promise<never> => {
   await persistPickStop(ctx, line, replay);
-  await writeCherryPickHead(ctx, line.inst.oid);
   throw error;
 };
 
@@ -2740,6 +2883,7 @@ const persistPickStop = (
     ...stoppedLineFields(line, line.cData.message),
     rewritten: replay.rewritten,
     mergeMsg: line.cData.message,
+    cherryPickHead: line.inst.oid,
   });
 
 /** The clean replay left HEAD's tree: persist the stop first, as git's commit child
@@ -2750,13 +2894,8 @@ const stopOnEmptyPick = async (
   replay: InteractiveReplay,
 ): Promise<RebaseResult> => {
   await persistPickStop(ctx, line, replay);
-  await concludeEmptyStop(ctx, line.inst.oid);
-  return { kind: 'empty', commit: line.inst.oid, remaining: remainingAfter(line) };
-};
-
-const concludeEmptyStop = async (ctx: Context, source: ObjectId): Promise<void> => {
-  await writeCherryPickHead(ctx, source);
   await assertDiffConfigValid(ctx, 'status');
+  return { kind: 'empty', commit: line.inst.oid, remaining: remainingAfter(line) };
 };
 
 const stopForEdit = async (
@@ -2780,7 +2919,11 @@ const defaultTodoOf = async (
 ): Promise<ReadonlyArray<PlannedLine>> =>
   buildTodoEntries(
     ctx,
-    await resolveRebaseReplay(ctx, { upstream: plan.upstream, head: plan.headCommit }),
+    await resolveRebaseReplay(ctx, {
+      upstream: plan.upstream,
+      head: plan.headCommit,
+      hidesGitlink: plan.submoduleIgnores.hidesGitlink,
+    }),
   );
 
 const interactiveContextOf = (
@@ -2797,6 +2940,7 @@ const interactiveContextOf = (
   fresh,
   redundantCommits: 'stop',
   onEmpty: 'stop',
+  submoduleIgnores: plan.submoduleIgnores,
 });
 
 /** git dies on a faulty todo after it started the rebase: HEAD detached at onto, the state files written. */
@@ -2834,7 +2978,7 @@ const rebaseRunInteractive = async (ctx: Context, plan: InteractivePlan): Promis
 };
 
 /** The stopped line's commit: a rebase stops only on a commit-carrying line. */
-const stoppedCommit = (state: RebaseState): ObjectId =>
+const stoppedCommit = (state: Pick<RebaseState, 'done'>): ObjectId =>
   (state.done[state.done.length - 1] as { readonly oid: ObjectId }).oid;
 
 /** An interactive todo's lines: tsgit's interactive instructions carry commit verbs only. */
@@ -2878,6 +3022,7 @@ const rebaseContinueInteractive = async (
     doneBefore: commitEntries(state.done),
     todo: commitEntries(state.remaining),
     onEmpty: await readRedundantCommitPolicy(ctx),
+    submoduleIgnores: submoduleIgnoreModes(ctx),
   };
   const tree = await writeContinuedIndex(ctx);
   const currentHead = await resolveRef(ctx, HEAD);
@@ -2888,8 +3033,14 @@ const rebaseContinueInteractive = async (
   return replayInteractive(ctx, ic, resumeHead, await resumedSeed(ctx, ic, state, resumeHead));
 };
 
+/** What a resume reads of a stop to tell the commits it holds. */
+type StoppedMembers = Pick<RebaseState, 'done' | 'currentFixups'>;
+
 /** The stopped commit and the group members `rewritten-pending` holds, each once. */
-const heldSources = async (ctx: Context, state: RebaseState): Promise<ReadonlyArray<ObjectId>> => [
+const heldSources = async (
+  ctx: Context,
+  state: StoppedMembers,
+): Promise<ReadonlyArray<ObjectId>> => [
   ...new Set([...((await readRewrittenPending(ctx)) ?? []), stoppedCommit(state)]),
 ];
 
@@ -2898,7 +3049,7 @@ const heldSources = async (ctx: Context, state: RebaseState): Promise<ReadonlyAr
 const resumedSeed = async (
   ctx: Context,
   ic: InteractiveContext,
-  state: RebaseState,
+  state: StoppedMembers,
   head: ObjectId,
 ): Promise<ReplaySeed> => {
   const held = await heldSources(ctx, state);
@@ -3036,6 +3187,7 @@ const rebaseSkipInteractive = async (ctx: Context, state: RebaseState): Promise<
     doneBefore: commitEntries(state.done),
     todo: commitEntries(state.remaining),
     onEmpty: await readRedundantCommitPolicy(ctx),
+    submoduleIgnores: submoduleIgnoreModes(ctx),
   };
   const resume = isMelding(state)
     ? await skipMeldMember(ctx, ic, state, target)

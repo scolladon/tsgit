@@ -150,6 +150,7 @@ const underDiffAttribute =
   };
 
 const TEXTCONV_DRIVER = '[diff "d"]\n\ttextconv = cat\n';
+const DEFAULT_BINARY = '[diff "default"]\n\tbinary = true\n';
 
 const DIFF_ATTRIBUTE_ROWS: ReadonlyArray<Row> = [
   {
@@ -173,6 +174,24 @@ const DIFF_ATTRIBUTE_ROWS: ReadonlyArray<Row> = [
     git: ['diff', '--stat', 'HEAD~1', 'HEAD'],
     tsgit: (r) => r.diff({ from: 'HEAD~1', to: 'HEAD', withStat: true }),
   },
+  ...['text', 'diff=unknown'].flatMap(
+    (attribute): ReadonlyArray<Row> => [
+      {
+        name: `diff --stat between commits, ${attribute} under diff.default.binary`,
+        state: CLEAN_LOOSE,
+        prepare: underDiffAttribute(attribute, DEFAULT_BINARY),
+        git: ['diff', '--stat', 'HEAD~1', 'HEAD'],
+        tsgit: (r) => r.diff({ from: 'HEAD~1', to: 'HEAD', withStat: true }),
+      },
+      {
+        name: `diff -w --raw between commits, ${attribute} under diff.default.binary`,
+        state: CLEAN_LOOSE,
+        prepare: underDiffAttribute(attribute, DEFAULT_BINARY),
+        git: ['diff', '-w', '--raw', 'HEAD~1', 'HEAD'],
+        tsgit: (r) => r.diff({ from: 'HEAD~1', to: 'HEAD', ignoreWhitespace: 'all' }),
+      },
+    ],
+  ),
 ];
 
 const ROWS: ReadonlyArray<Row> = [

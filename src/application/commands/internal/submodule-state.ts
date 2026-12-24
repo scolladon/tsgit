@@ -166,7 +166,7 @@ export interface GitmodulesSource {
 }
 
 /** git's `is_gitmodules_unmerged`: a `.gitmodules` entry at any stage above zero. */
-const isGitmodulesUnmerged = (entries: ReadonlyArray<IndexEntry>): boolean =>
+export const isGitmodulesUnmerged = (entries: ReadonlyArray<IndexEntry>): boolean =>
   entries.some((entry) => entry.path === GITMODULES_FILE && entry.flags.stage !== 0);
 
 const stagedGitmodulesOf = (entries: ReadonlyArray<IndexEntry>): IndexEntry | undefined =>

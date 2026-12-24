@@ -15,10 +15,12 @@
 import {
   chmodSync,
   cpSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import * as os from 'node:os';
@@ -187,12 +189,16 @@ const ANSWERS: Readonly<Record<Fate, ReturnType<typeof answerOf>>> = {
 const patchOf = (dir: string): Buffer =>
   readFileSync(path.join(dir, '.git', 'rebase-merge', 'patch'));
 
+const expectSamePatchFile = ({ theirs, ours }: { theirs: string; ours: string }): void => {
+  expect(Buffer.compare(patchOf(ours), patchOf(theirs))).toBe(0);
+};
+
 const titleOf = (fate: Fate, compared: string): string =>
   fate === 'stopped'
     ? `Then git stops and tsgit matches its ${compared}`
     : `Then git has the commit ${fate} and tsgit matches its ${compared}`;
 
-const rebaseTitleOf = ({ fate }: Row): string => {
+const rebaseTitleOf = ({ fate }: Pick<Row, 'fate'>): string => {
   const title = titleOf(fate, 'answer, index, HEAD and todo files');
   return fate === 'stopped' ? `${title} and patch file` : title;
 };
@@ -217,14 +223,27 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** A history to rebase: side's commit of interest has the subject `side f`. */
+interface History {
+  readonly label: string;
+  readonly fate: Fate;
+  readonly build: (dir: string) => void;
+  /** Set on a stopping history: the line git's patch file must hold raw. */
+  readonly patchLine?: Buffer;
+}
+
 const describeRow = (row: Row): void => {
-  describe(`Given main and side with ${row.label}`, () => {
+  describeHistory({ ...row, build: (dir) => buildRow(dir, row) });
+};
+
+const describeHistory = (history: History): void => {
+  describe(`Given main and side with ${history.label}`, () => {
     describe.each(FORMS)('When both tools run $form onto main', ({ flags, options }) => {
       it(
-        rebaseTitleOf(row),
+        rebaseTitleOf(history),
         async () => {
           // Arrange
-          const fixture = await twin((dir) => buildRow(dir, row));
+          const fixture = await twin(history.build);
           const sut = fixture.repo.rebase;
 
           // Act
@@ -235,13 +254,13 @@ const describeRow = (row: Row): void => {
           const result = await sut.run({ upstream: 'main', ...options });
 
           // Assert
-          expect(gitFate(fixture.theirs, exitCode)).toBe(row.fate);
-          expect(answerOf(result)).toEqual(ANSWERS[row.fate]);
+          expect(gitFate(fixture.theirs, exitCode)).toBe(history.fate);
+          expect(answerOf(result)).toEqual(ANSWERS[history.fate]);
           expect(stateOf(fixture.ours)).toEqual(stateOf(fixture.theirs));
-          if (row.fate === 'stopped') {
+          if (history.fate === 'stopped') {
             const theirPatch = patchOf(fixture.theirs);
-            expect(theirPatch.includes(row.patchLine ?? '')).toBe(true);
-            expect(patchOf(fixture.ours)).toEqual(theirPatch);
+            expect(theirPatch.includes(history.patchLine ?? '')).toBe(true);
+            expectSamePatchFile(fixture);
           }
         },
         ROW_TIMEOUT,
@@ -250,12 +269,12 @@ const describeRow = (row: Row): void => {
 
     describe('When both tools run an interactive rebase onto main', () => {
       it(
-        row.fate === 'stopped'
-          ? `${titleOf(row.fate, 'todo backup')} (patch file not compared)`
-          : titleOf(row.fate, 'todo backup'),
+        history.fate === 'stopped'
+          ? `${titleOf(history.fate, 'todo backup')} and patch file`
+          : titleOf(history.fate, 'todo backup'),
         async () => {
           // Arrange
-          const fixture = await twin((dir) => buildRow(dir, row), addStopper);
+          const fixture = await twin(history.build, addStopper);
           const [subject = '', stopper = ''] = git(fixture.ours, 'rev-parse', 'side~1', 'side')
             .trim()
             .split('\n');
@@ -263,20 +282,20 @@ const describeRow = (row: Row): void => {
 
           // Act
           tryRunGitWithExit(['-C', fixture.theirs, 'rebase', '-i', 'main'], { env: DATED_ENV });
+          // tsgit runs the todo it is handed, so it is handed the picks git generates.
+          const picked = history.fate === 'dropped' ? [stopper] : [subject, stopper];
           await sut.run({
             upstream: 'main',
-            interactive: [
-              { action: 'pick', oid: subject },
-              { action: 'pick', oid: stopper },
-            ],
+            interactive: picked.map((oid) => ({ action: 'pick' as const, oid })),
           });
 
           // Assert
           const backupOf = (dir: string): string =>
             readFileSync(path.join(dir, '.git', 'rebase-merge', 'git-rebase-todo.backup'), 'utf8');
           const theirBackup = backupOf(fixture.theirs);
-          expect(theirBackup.includes('side f')).toBe(row.fate !== 'dropped');
+          expect(theirBackup.includes('side f')).toBe(history.fate !== 'dropped');
           expect(backupOf(fixture.ours)).toBe(theirBackup);
+          if (history.fate === 'stopped') expectSamePatchFile(fixture);
         },
         ROW_TIMEOUT,
       );
@@ -286,6 +305,68 @@ const describeRow = (row: Row): void => {
 
 describe.skipIf(!GIT_AVAILABLE)('rebase patch id interop', () => {
   for (const row of ROWS) describeRow(row);
+});
+
+const LINK_BASE = '1'.repeat(40);
+const LINK_MAIN = '2'.repeat(40);
+const LINK_SIDE = '3'.repeat(40);
+
+/** Stages a gitlink at `name`; the empty directory keeps the work tree clean. */
+const stageLink = (dir: string, name: string, oid: string): void => {
+  mkdirSync(path.join(dir, name), { recursive: true });
+  git(dir, 'update-index', '--add', '--cacheinfo', `160000,${oid},${name}`);
+};
+
+const ignoredRow = (name: string): string =>
+  `[submodule "n${name}"]\n\tpath = ${name}\n\turl = ./x\n\tignore = all\n`;
+
+/** The base holds the ignored gitlinks `s` and `t`; side bumps `s` and main does `main`. */
+const buildLinks = (dir: string, main: (dir: string) => void): void => {
+  stageLink(dir, 's', LINK_BASE);
+  stageLink(dir, 't', LINK_BASE);
+  commitBytes(dir, '.gitmodules', text(`${ignoredRow('s')}${ignoredRow('t')}`), 'links');
+  git(dir, 'branch', 'side');
+  main(dir);
+  git(dir, 'checkout', '-q', 'side');
+  stageLink(dir, 's', LINK_SIDE);
+  git(dir, 'commit', '-q', '-m', 'side f');
+};
+
+const bumpOnMain =
+  (name: string) =>
+  (dir: string): void => {
+    stageLink(dir, name, LINK_MAIN);
+    git(dir, 'commit', '-q', '-m', 'main link');
+  };
+
+const IGNORED_LINK_HISTORIES: ReadonlyArray<History> = [
+  {
+    label: 'bumps of one ignored submodule to different commits',
+    fate: 'dropped',
+    build: (dir) => buildLinks(dir, bumpOnMain('s')),
+  },
+  {
+    label: 'bumps of two different ignored submodules',
+    fate: 'dropped',
+    build: (dir) => buildLinks(dir, bumpOnMain('t')),
+  },
+  {
+    label: 'a bump of an ignored submodule against an empty commit',
+    fate: 'dropped',
+    build: (dir) =>
+      buildLinks(dir, (main) => {
+        git(main, 'commit', '-q', '--allow-empty', '-m', 'main empty');
+      }),
+  },
+  {
+    label: 'a bump of an ignored submodule against a file edit',
+    fate: 'replayed',
+    build: (dir) => buildLinks(dir, (main) => commitBytes(main, 'f', text('y\n'), 'main f')),
+  },
+];
+
+describe.skipIf(!GIT_AVAILABLE)('rebase patch id ignored submodule interop', () => {
+  for (const history of IGNORED_LINK_HISTORIES) describeHistory(history);
 });
 
 /** One file of a commit built by `fast-import`, which takes a name no work tree could hold. */
@@ -387,7 +468,6 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
 
 /** A path git quotes in every header of its patch file. */
 const NEWLINE_PATH = 'a\nb';
-const NOT_COMPARED = '(patch file excluded: its quoted header form differs)';
 
 /**
  * side holds one commit of its own; other, from the base and outside the todo git generates, adds
@@ -468,7 +548,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
 
       describe('When the pick conflicts', () => {
         it(
-          `Then git stops and tsgit matches its index, conflicted file, messages and todo files ${NOT_COMPARED}`,
+          'Then git stops and tsgit matches its index, conflicted file, messages, todo and patch files',
           async () => {
             // Arrange
             const fixture = await pickBoth(NEWLINE_PATH, 'conflicting');
@@ -486,6 +566,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
             expect(conflictStateOf(fixture.ours, NEWLINE_PATH)).toEqual(
               conflictStateOf(fixture.theirs, NEWLINE_PATH),
             );
+            expectSamePatchFile(fixture);
           },
           ROW_TIMEOUT,
         );
@@ -507,7 +588,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
             // Assert
             expect(fixture.exitCode).toBe(1);
             expect(result.kind).toBe('conflict');
-            expect(patchOf(fixture.ours)).toEqual(patchOf(fixture.theirs));
+            expectSamePatchFile(fixture);
           },
           ROW_TIMEOUT,
         );
@@ -650,7 +731,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
     describe('Given main and side editing a newline path with a conflicting edit', () => {
       describe.each(STOPPING_FORMS)('When both tools run $form onto main', (stopping) => {
         it(
-          `Then git stops and tsgit matches its index, conflicted file, messages and todo files ${NOT_COMPARED}`,
+          'Then git stops and tsgit matches its index, conflicted file, messages, todo and patch files',
           async () => {
             // Arrange
             const fixture = await stopOnNewlinePath(stopping.flags, stopping.optionsFor);
@@ -668,6 +749,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
             expect(conflictStateOf(fixture.ours, NEWLINE_PATH)).toEqual(
               conflictStateOf(fixture.theirs, NEWLINE_PATH),
             );
+            expectSamePatchFile(fixture);
           },
           ROW_TIMEOUT,
         );
@@ -704,3 +786,276 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
     });
   },
 );
+
+/** One edit of `f`'s last line on side, and on main the same edit above another first line. */
+interface VerdictRow {
+  readonly label: string;
+  /** Git finds a `dropped` commit already upstream; a `replayed` one only once it is replayed. */
+  readonly fate: 'dropped' | 'replayed';
+  readonly attributes?: string;
+  readonly threshold?: string;
+  /** The second line of `f`, outside the context of the edit. */
+  readonly secondLine: string;
+}
+
+const VERDICT_ROWS: ReadonlyArray<VerdictRow> = [
+  {
+    label: 'a NUL under the attribute diff',
+    fate: 'dropped',
+    attributes: 'f diff',
+    secondLine: '2\0',
+  },
+  { label: 'the attribute -diff', fate: 'replayed', attributes: 'f -diff', secondLine: '2' },
+  {
+    label: 'a size above core.bigFileThreshold',
+    fate: 'replayed',
+    threshold: '4',
+    secondLine: '2',
+  },
+];
+
+const buildVerdictEdits = (dir: string, row: VerdictRow): void => {
+  const content = (first: string, last: string): Buffer =>
+    text(`${[first, row.secondLine, '3', '4', '5', '6', last].join('\n')}\n`);
+  if (row.attributes !== undefined) {
+    writeFileSync(path.join(dir, '.git', 'info', 'attributes'), `${row.attributes}\n`);
+  }
+  if (row.threshold !== undefined) git(dir, 'config', 'core.bigFileThreshold', row.threshold);
+  commitBytes(dir, 'f', content('1', '7'), 'base lines');
+  git(dir, 'checkout', '-q', '-b', 'side');
+  git(dir, 'checkout', '-q', 'main');
+  commitBytes(dir, 'f', content('moved', '7'), 'main moves');
+  commitBytes(dir, 'f', content('moved', 'edit'), 'main f');
+  git(dir, 'checkout', '-q', 'side');
+  commitBytes(dir, 'f', content('1', 'edit'), 'side f');
+};
+
+describe.skipIf(!GIT_AVAILABLE)('rebase patch id verdict interop', () => {
+  describe.each(VERDICT_ROWS)(
+    'Given main and side making one edit of a file with $label',
+    (row) => {
+      describe.each(FORMS)('When both tools run $form onto main', ({ flags, options }) => {
+        it(
+          'Then git ends on main and tsgit matches its answer, index, HEAD and todo files',
+          async () => {
+            // Arrange
+            const fixture = await twin((dir) => buildVerdictEdits(dir, row));
+            const sut = fixture.repo.rebase;
+
+            // Act
+            const { exitCode } = tryRunGitWithExit(
+              ['-C', fixture.theirs, 'rebase', ...flags, 'main'],
+              { env: DATED_ENV },
+            );
+            const result = await sut.run({ upstream: 'main', ...options });
+
+            // Assert
+            expect(gitFate(fixture.theirs, exitCode)).toBe('dropped');
+            expect(answerOf(result)).toEqual(ANSWERS.dropped);
+            expect(stateOf(fixture.ours)).toEqual(stateOf(fixture.theirs));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+
+      describe('When both tools run an interactive rebase onto main', () => {
+        it(
+          `Then git has the commit ${row.fate} and tsgit matches its todo backup`,
+          async () => {
+            // Arrange
+            const fixture = await twin((dir) => buildVerdictEdits(dir, row), addStopper);
+            const [subject = '', stopper = ''] = git(fixture.ours, 'rev-parse', 'side~1', 'side')
+              .trim()
+              .split('\n');
+            const sut = fixture.repo.rebase;
+
+            // Act
+            tryRunGitWithExit(['-C', fixture.theirs, 'rebase', '-i', 'main'], { env: DATED_ENV });
+            await sut.run({
+              upstream: 'main',
+              interactive: [
+                { action: 'pick', oid: subject },
+                { action: 'pick', oid: stopper },
+              ],
+            });
+
+            // Assert
+            const backupOf = (dir: string): string =>
+              readFileSync(
+                path.join(dir, '.git', 'rebase-merge', 'git-rebase-todo.backup'),
+                'utf8',
+              );
+            const theirBackup = backupOf(fixture.theirs);
+            expect(theirBackup.includes('side f')).toBe(row.fate !== 'dropped');
+            expect(backupOf(fixture.ours)).toBe(theirBackup);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+});
+
+/** Both sides add `n`, their contents differing only in space git ignores in a patch id. */
+const buildVerdictAdds = (dir: string): void => {
+  writeFileSync(path.join(dir, '.git', 'info', 'attributes'), 'n diff=python\n');
+  git(dir, 'config', 'diff.default.binary', 'true');
+  git(dir, 'branch', 'side');
+  commitBytes(dir, 'n', text('a b\n'), 'main n');
+  git(dir, 'checkout', '-q', 'side');
+  commitBytes(dir, 'n', text('a\tb\n'), 'side n');
+};
+
+// The side an add lacks has no driver of its own, so it takes diff.default.binary.
+describe.skipIf(!GIT_AVAILABLE)('rebase patch id absent side interop', () => {
+  describe('Given main and side adding one file under diff.default.binary', () => {
+    describe.each(FORMS)('When both tools run $form onto main', ({ flags, options }) => {
+      it(
+        'Then git stops and tsgit matches its answer, index, HEAD, todo files and patch file',
+        async () => {
+          // Arrange
+          const fixture = await twin(buildVerdictAdds);
+          const sut = fixture.repo.rebase;
+
+          // Act
+          const { exitCode } = tryRunGitWithExit(
+            ['-C', fixture.theirs, 'rebase', ...flags, 'main'],
+            { env: DATED_ENV },
+          );
+          const result = await sut.run({ upstream: 'main', ...options });
+
+          // Assert
+          expect(gitFate(fixture.theirs, exitCode)).toBe('stopped');
+          expect(answerOf(result)).toEqual(ANSWERS.stopped);
+          expect(stateOf(fixture.ours)).toEqual(stateOf(fixture.theirs));
+          expectSamePatchFile(fixture);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+const commitLink = (dir: string, target: string, message: string): void => {
+  rmSync(path.join(dir, 'e'));
+  symlinkSync(target, path.join(dir, 'e'));
+  git(dir, 'add', 'e');
+  git(dir, 'commit', '-q', '-m', message);
+};
+
+/** Both sides turn the empty file `e` into a link, their targets differing only in a space. */
+const buildLinksOverEmpty =
+  (attributes: string) =>
+  (dir: string): void => {
+    writeFileSync(path.join(dir, '.git', 'info', 'attributes'), attributes);
+    commitBytes(dir, 'e', text(''), 'empty e');
+    git(dir, 'branch', 'side');
+    commitLink(dir, 'a b', 'main e');
+    git(dir, 'checkout', '-q', 'side');
+    commitLink(dir, 'ab', 'side f');
+  };
+
+describe.skipIf(!GIT_AVAILABLE)('rebase patch id empty file turned link interop', () => {
+  describeHistory({
+    label: 'an empty file turned into two links, under the attribute -diff',
+    fate: 'stopped',
+    build: buildLinksOverEmpty('e -diff\n'),
+  });
+  describeHistory({
+    label: 'an empty file turned into two links, under no attribute',
+    fate: 'dropped',
+    build: buildLinksOverEmpty(''),
+  });
+});
+
+/** `f` edited twice over on main, first its indentation alone, and once on side, from `base`. */
+interface Twins {
+  readonly base: string;
+  readonly side: string;
+  readonly indented: string;
+  readonly main: string;
+}
+
+const buildTwins = (dir: string, { base, side, indented, main }: Twins): void => {
+  commitBytes(dir, 'f', text(base), 'twin base');
+  git(dir, 'branch', 'side');
+  commitBytes(dir, 'f', text(indented), 'main indent');
+  commitBytes(dir, 'f', text(main), 'main change');
+  git(dir, 'checkout', '-q', 'side');
+  commitBytes(dir, 'f', text(side), 'side change');
+};
+
+const PLACED_BY_INDENT: Twins = {
+  base: '}\n{\n}\na\n}\nb\na\n',
+  side: '}\n}\n{\n}\na\n}\nb\na\n',
+  indented: '  }\n    {\n  }\n    a\n  }\n    b\n    a\n',
+  main: '  }\n  }\n    {\n  }\n    a\n  }\n    b\n    a\n',
+};
+
+const MATCHED_BY_HISTOGRAM: Twins = {
+  base: '{\nd\nb\n{\n{\nb\na\n}\n}\nd\n}\n',
+  side: 'c\nb\nd\n}\nb\nd\na\n',
+  indented: '  {\nd\nb\n{\n{\nb\na\n}\n}\nd\n}\n',
+  main: 'c\n  b\nd\n}\nb\nd\na\n',
+};
+
+const driveByHistogram = (dir: string): void => {
+  writeFileSync(path.join(dir, '.git', 'info', 'attributes'), 'f diff=d\n');
+  git(dir, 'config', 'diff.d.algorithm', 'histogram');
+};
+
+describe.skipIf(!GIT_AVAILABLE)('rebase patch id line matching interop', () => {
+  describe('Given main holding the change side makes, placed by another indentation', () => {
+    describe('When both tools rebase side onto main', () => {
+      it(
+        'Then both drop it, as git takes an id without the indent heuristic',
+        async () => {
+          // Arrange
+          const fixture = await twin((dir) => buildTwins(dir, PLACED_BY_INDENT));
+          const sut = fixture.repo.rebase;
+
+          // Act
+          const { exitCode } = tryRunGitWithExit(['-C', fixture.theirs, 'rebase', 'main'], {
+            env: DATED_ENV,
+          });
+          const result = await sut.run({ upstream: 'main' });
+
+          // Assert
+          expect(gitFate(fixture.theirs, exitCode)).toBe('dropped');
+          expect(answerOf(result)).toEqual(ANSWERS.dropped);
+          expect(stateOf(fixture.ours)).toEqual(stateOf(fixture.theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given two changes only a driver of histogram matches alike', () => {
+    describe('When both tools rebase side onto main', () => {
+      it(
+        'Then neither drops it, as git takes an id by no driver’s algorithm',
+        async () => {
+          // Arrange
+          const fixture = await twin(
+            (dir) => buildTwins(dir, MATCHED_BY_HISTOGRAM),
+            driveByHistogram,
+          );
+          const sut = fixture.repo.rebase;
+
+          // Act
+          const { exitCode } = tryRunGitWithExit(['-C', fixture.theirs, 'rebase', 'main'], {
+            env: DATED_ENV,
+          });
+          const result = await sut.run({ upstream: 'main' });
+
+          // Assert
+          const fate = gitFate(fixture.theirs, exitCode);
+          expect(fate).not.toBe('dropped');
+          expect(result.kind).toBe(ANSWERS[fate].kind);
+          expect(stateOf(fixture.ours).index).toBe(stateOf(fixture.theirs).index);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});

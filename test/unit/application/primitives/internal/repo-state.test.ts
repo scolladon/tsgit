@@ -717,6 +717,48 @@ describe('primitives/internal/repo-state', () => {
     });
   });
 
+  describe('Given core.quotepath = maybe in local config', () => {
+    describe('When assertEagerConfigValid', () => {
+      it('Then it refuses with CONFIG_BAD_BOOLEAN_VALUE naming core.quotepath', async () => {
+        // Arrange
+        const ctx = await seededCtx();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tquotePath = maybe\n');
+        const sut = assertEagerConfigValid;
+
+        // Act
+        const caught = await catchTsgitError(() => sut(ctx));
+
+        // Assert
+        expect(caught.data).toMatchObject({
+          code: 'CONFIG_BAD_BOOLEAN_VALUE',
+          key: 'core.quotepath',
+          value: 'maybe',
+          source: `${ctx.layout.gitDir}/config`,
+        });
+      });
+    });
+  });
+
+  describe.each([
+    ['valueless', '[core]\n\tquotePath\n'],
+    ['false', '[core]\n\tquotePath = false\n'],
+  ])('Given core.quotepath %s in local config', (_label, text) => {
+    describe('When assertEagerConfigValid', () => {
+      it('Then it resolves', async () => {
+        // Arrange
+        const ctx = await seededCtx();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, text);
+        const sut = assertEagerConfigValid;
+
+        // Act
+        const result = sut(ctx);
+
+        // Assert
+        await expect(result).resolves.toBeUndefined();
+      });
+    });
+  });
+
   describe.each([
     ['bogus', 'bogus'],
     ['empty', ''],

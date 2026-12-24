@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
 import {
+  type MaterialisePatchFilesOptions,
   materialiseOne,
   materialisePatchFiles,
 } from '../../../../src/application/primitives/materialise-patch-files.js';
@@ -12,10 +13,12 @@ import type {
   AddChange,
   CopyChange,
   DeleteChange,
+  DiffChange,
   ModifyChange,
   RenameChange,
   TypeChangeChange,
 } from '../../../../src/domain/diff/index.js';
+import { isSameKind } from '../../../../src/domain/diff/mode-kind.js';
 import { MAX_SCORE } from '../../../../src/domain/diff/similarity.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
 import type { AuthorIdentity, FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
@@ -156,6 +159,146 @@ describe('materialisePatchFiles', () => {
         // Pure rename — no content is loaded for either side.
         expect(result[2]?.oldContent).toBeUndefined();
         expect(result[2]?.newContent).toBeUndefined();
+      });
+    });
+  });
+});
+
+type Entry = readonly [mode: 'REGULAR' | 'EXECUTABLE' | 'SYMLINK' | 'GITLINK', content: string];
+
+/** What `f`, going from `before` to `after`, materialises to under `.gitattributes` and `config`. */
+const materialiseEntry = async (
+  setup: {
+    readonly attributes: string;
+    readonly config: string;
+    readonly command?: CommandRunner;
+    readonly options?: MaterialisePatchFilesOptions;
+  },
+  before: Entry | undefined,
+  after: Entry | undefined,
+) => {
+  const { attributes, config, command, options = { applyTextconv: true } } = setup;
+  const base = createMemoryContext();
+  const ctx = command === undefined ? base : { ...base, command };
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, attributes);
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+  const f = 'f' as FilePath;
+  const idOf = async ([, content]: Entry): Promise<ObjectId> => writeBlob(ctx, content);
+  const added = after && { newId: await idOf(after), newMode: FILE_MODE[after[0]] };
+  const removed = before && { oldId: await idOf(before), oldMode: FILE_MODE[before[0]] };
+  const change = (): DiffChange => {
+    if (added === undefined) return { type: 'delete', oldPath: f, ...removed! };
+    if (removed === undefined) return { type: 'add', newPath: f, ...added };
+    const type = isSameKind(added.newMode, removed.oldMode) ? 'modify' : 'type-change';
+    return { type, path: f, ...added, ...removed };
+  };
+  const [file] = await materialisePatchFiles(ctx, [change()], options);
+  return file!;
+};
+
+const DEFAULT_BINARY = '[diff "default"]\n\tbinary = true\n';
+const FILE: Entry = ['REGULAR', 'one\n'];
+const EDITED: Entry = ['EXECUTABLE', 'two\n'];
+
+describe('materialisePatchFiles under diff.default.binary', () => {
+  const NOT_TWO_FILES: ReadonlyArray<readonly [string, Entry | undefined, Entry | undefined]> = [
+    ['an added file', undefined, FILE],
+    ['a deleted file', FILE, undefined],
+    ['a file turned into a symlink', FILE, ['SYMLINK', 'q']],
+    ['a symlink turned into a file', ['SYMLINK', 'q'], FILE],
+    ['a retargeted symlink', ['SYMLINK', 'q'], ['SYMLINK', 'r']],
+    ['an added gitlink', undefined, ['GITLINK', 'x']],
+    ['a deleted gitlink', ['GITLINK', 'x'], undefined],
+    ['a moved gitlink', ['GITLINK', 'x'], ['GITLINK', 'y']],
+  ];
+
+  describe.each(NOT_TWO_FILES)(
+    'Given %s whose own attribute says text',
+    (_label, before, after) => {
+      describe('When it is materialised with diff.default.binary true', () => {
+        it('Then both surfaces are binary', async () => {
+          // Arrange
+          const sut = materialiseEntry;
+
+          // Act
+          const file = await sut({ attributes: 'f diff\n', config: DEFAULT_BINARY }, before, after);
+
+          // Assert
+          expect(file.patchBinaryOverride).toBe('binary');
+          expect(file.numstatBinaryOverride).toBe('binary');
+        });
+      });
+    },
+  );
+
+  describe('Given a caller that reads no attribute', () => {
+    describe('When an added file is materialised with diff.default.binary true', () => {
+      it('Then no surface is settled', async () => {
+        // Arrange
+        const sut = materialiseEntry;
+        const setup = { attributes: '', config: DEFAULT_BINARY, options: {} };
+
+        // Act
+        const file = await sut(setup, undefined, FILE);
+
+        // Assert
+        expect(file.patchBinaryOverride).toBeUndefined();
+        expect(file.numstatBinaryOverride).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given an edited regular file whose own attribute says text', () => {
+    describe('When it is materialised with diff.default.binary true', () => {
+      it('Then both surfaces stay text', async () => {
+        // Arrange
+        const sut = materialiseEntry;
+
+        // Act
+        const file = await sut({ attributes: 'f diff\n', config: DEFAULT_BINARY }, FILE, EDITED);
+
+        // Assert
+        expect(file.patchBinaryOverride).toBe('text');
+        expect(file.numstatBinaryOverride).toBe('text');
+      });
+    });
+  });
+
+  describe('Given an added file whose own attribute says binary', () => {
+    describe('When it is materialised with diff.default.binary false', () => {
+      it('Then its own attribute still decides', async () => {
+        // Arrange
+        const sut = materialiseEntry;
+        const config = '[diff "default"]\n\tbinary = false\n';
+
+        // Act
+        const file = await sut({ attributes: 'f -diff\n', config }, undefined, FILE);
+
+        // Assert
+        expect(file.patchBinaryOverride).toBe('binary');
+        expect(file.numstatBinaryOverride).toBe('binary');
+      });
+    });
+  });
+
+  describe('Given an added file whose driver has a textconv', () => {
+    describe('When it is materialised with diff.default.binary true', () => {
+      it('Then it is binary and the textconv does not run', async () => {
+        // Arrange
+        const run = vi.fn<CommandRunner['run']>();
+        const config = `${DEFAULT_BINARY}[diff "up"]\n\ttextconv = upper\n`;
+        const sut = materialiseEntry;
+
+        // Act
+        const file = await sut(
+          { attributes: 'f diff=up\n', config, command: { run } },
+          undefined,
+          FILE,
+        );
+
+        // Assert
+        expect(file.patchBinaryOverride).toBe('binary');
+        expect(run).not.toHaveBeenCalled();
       });
     });
   });

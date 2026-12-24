@@ -1,6 +1,7 @@
 import type { AttributeValue } from '../../../domain/attributes/attribute-value.js';
 import { resolveAttribute } from '../../../domain/attributes/index.js';
 import type { BinaryOverride } from '../../../domain/diff/binary-decision.js';
+import { userdiffBinaryOverride } from '../../../domain/diff/userdiff-binary.js';
 import type { FilePath } from '../../../domain/objects/object-id.js';
 import type { Context } from '../../../ports/context.js';
 import { readConfig } from '../config-read.js';
@@ -12,9 +13,9 @@ import { buildAttributeProvider } from './read-gitattributes.js';
  * never enters this decision: git's rename/break scorer
  * (`diff_filespec_is_binary`) reads the RAW blob, never textconv output.
  * Mirrors userdiff's `driver.binary` tristate: `-diff` forces binary, bare
- * `diff` forces text, `diff=<name>` defers to that driver's own
- * `diff.<name>.binary` config when set, and unspecified or an unconfigured
- * driver leave `undefined` for the caller's own content sniff to decide.
+ * `diff` forces text, and every other value defers to the `binary` setting of
+ * the driver that claims the path; unset, it leaves `undefined` for the
+ * caller's own content sniff to decide.
  */
 export function resolveSimilarityOverride(
   value: AttributeValue,
@@ -22,7 +23,6 @@ export function resolveSimilarityOverride(
 ): BinaryOverride | undefined {
   if (value === false) return 'binary';
   if (value === true) return 'text';
-  if (value === 'unspecified') return undefined;
   if (driverBinary === undefined) return undefined;
   return driverBinary ? 'binary' : 'text';
 }
@@ -40,8 +40,9 @@ export interface SimilarityContentKindResolver {
 }
 
 /**
- * The driver's own `diff.<name>.binary` config, or `undefined` when the
- * attribute did not name a driver at all. Shared with `resolveBinaryOverride`
+ * The `diff.<name>.binary` of the driver that claims the path: the named one if
+ * known, else `default`; `undefined` when the driver leaves it unset. A bare
+ * `diff` or `-diff` answers for itself. Shared with `resolveBinaryOverride`
  * (patch/numstat rendering, `materialise-patch-files.ts`) so the tristate is
  * read from config exactly once per meaning, never duplicated — every
  * consumer of `diff.<name>.binary` (rename/break scoring here, numstat and
@@ -51,9 +52,8 @@ export async function resolveDriverBinary(
   ctx: Context,
   value: AttributeValue,
 ): Promise<boolean | undefined> {
-  if (typeof value !== 'object') return undefined;
-  const config = await readConfig(ctx);
-  return config.diff?.get(value.set)?.binary;
+  const override = userdiffBinaryOverride(value, (await readConfig(ctx)).diff);
+  return override === undefined ? undefined : override === 'binary';
 }
 
 export function buildSimilarityContentKindResolver(ctx: Context): SimilarityContentKindResolver {

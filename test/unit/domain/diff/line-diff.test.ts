@@ -973,3 +973,44 @@ describe('line-diff — classifying very long lines under an active lineKey', ()
     },
   );
 });
+
+describe('line-diff — diffPresplitLines with the indent heuristic off', () => {
+  const short = ['x\n', '\n', 'f {\n', 'a\n', '}\n'].map(enc);
+  const long = ['x\n', '\n', 'f {\n', 'b\n', '}\n', '\n', 'f {\n', 'a\n', '}\n'].map(enc);
+
+  describe('Given a block added above its twin', () => {
+    describe('When diffPresplitLines is called', () => {
+      it('Then the added group stays fully down', () => {
+        // Arrange
+        const sut = diffPresplitLines;
+
+        // Act
+        const result = sut(short, long, { indentHeuristic: false });
+
+        // Assert
+        const added = result.hunks.filter((hunk) => hunk.kind !== 'common');
+        expect(added).toEqual([
+          { kind: 'theirs-only', oursStart: 3, oursEnd: 3, theirsStart: 3, theirsEnd: 7 },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a block removed from above its twin', () => {
+    describe('When diffPresplitLines is called', () => {
+      it('Then the removed group stays fully down', () => {
+        // Arrange
+        const sut = diffPresplitLines;
+
+        // Act
+        const result = sut(long, short, { indentHeuristic: false });
+
+        // Assert
+        const removed = result.hunks.filter((hunk) => hunk.kind !== 'common');
+        expect(removed).toEqual([
+          { kind: 'ours-only', oursStart: 3, oursEnd: 7, theirsStart: 3, theirsEnd: 3 },
+        ]);
+      });
+    });
+  });
+});

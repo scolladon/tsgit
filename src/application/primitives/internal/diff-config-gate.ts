@@ -6,8 +6,10 @@ import {
   findFirstInvalidDiffAlgorithm,
   findFirstInvalidDiffBinary,
   findFirstInvalidIgnoreSubmodules,
+  findFirstInvalidIndentHeuristic,
   findFirstInvalidRenameLimit,
   findFirstInvalidRenames,
+  findFirstInvalidSuppressBlankEmpty,
   findFirstStatusRenameRefusal,
   findFirstValuelessInSection,
 } from '../config-read.js';
@@ -79,16 +81,30 @@ export const ignoreSubmodulesRefusal: RefusalFinder = ignoreSubmodules;
 const renameLimit = adapt(findFirstInvalidRenameLimit);
 const renames = adapt(findFirstInvalidRenames);
 const statusRenames = adapt(findFirstStatusRenameRefusal);
+const suppressBlankEmpty = adapt(findFirstInvalidSuppressBlankEmpty);
+const indentHeuristic = adapt(findFirstInvalidIndentHeuristic);
 
-const BASIC: ReadonlyArray<RefusalFinder> = [userdiff, renameLimit];
+const BASIC: ReadonlyArray<RefusalFinder> = [
+  userdiff,
+  renameLimit,
+  suppressBlankEmpty,
+  indentHeuristic,
+];
 
 const CLASS_FINDERS: Readonly<Record<DiffConfigClass, ReadonlyArray<RefusalFinder>>> = {
   none: [],
   userdiff: [userdiff],
-  blame: [userdiff, algorithm],
+  blame: [userdiff, algorithm, indentHeuristic],
   basic: BASIC,
   ui: [...BASIC, renames, algorithm, ignoreSubmodules],
-  status: [userdiff, algorithm, ignoreSubmodules, statusRenames],
+  status: [
+    userdiff,
+    algorithm,
+    ignoreSubmodules,
+    statusRenames,
+    suppressBlankEmpty,
+    indentHeuristic,
+  ],
 };
 
 export const assertOperationalRepositoryWithDiffConfig = (

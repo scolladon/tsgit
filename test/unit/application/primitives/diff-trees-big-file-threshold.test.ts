@@ -221,6 +221,16 @@ describe('Given a malformed core.bigFileThreshold and a modified blob under a di
       attribute: 'diff=d',
       driver: '[diff "d"]\n\ttextconv = cat\n',
     },
+    {
+      name: 'an unknown driver and diff.default.binary',
+      attribute: 'diff=d',
+      driver: '[diff "default"]\n\tbinary = true\n',
+    },
+    {
+      name: 'no diff attribute and diff.default.binary',
+      attribute: 'text',
+      driver: '[diff "default"]\n\tbinary = false\n',
+    },
   ])('When diffing ignoring whitespace under $name', ({ attribute, driver }) => {
     it('Then it diffs without reading the threshold', async () => {
       // Arrange

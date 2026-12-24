@@ -1006,6 +1006,23 @@ describe('primitives/config-read', () => {
     });
   });
 
+  describe('Given a [diff "upper"] section whose wordRegex holds the name of an algorithm', () => {
+    describe('When readConfig', () => {
+      it('Then no algorithm is set', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[diff "upper"]\n\tbinary = true\n\twordRegex = patience\n');
+        const sut = readConfig;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.diff?.get('upper')).toEqual({ binary: true });
+      });
+    });
+  });
+
   describe('Given a [diff "upper"] section with textconv and cachetextconv=true', () => {
     describe('When readConfig', () => {
       it('Then parsed.diff.get("upper") has both textconv and cachetextconv true', async () => {
@@ -2413,6 +2430,31 @@ describe('primitives/config-read', () => {
 
         // Act
         const result = await readConfig(ctx);
+
+        // Assert
+        expect(result.core).toEqual(expected);
+      });
+    });
+  });
+
+  describe('Given a config with a [core] quotePath value', () => {
+    describe('When readConfig', () => {
+      it.each([
+        { config: '[core]\n  quotePath = false\n', expected: { quotePath: false } },
+        { config: '[core]\n  quotepath\n', expected: { quotePath: true } },
+        {
+          config: '[core]\n  quotepath = false\n  QuotePath = yes\n',
+          expected: { quotePath: true },
+        },
+        { config: '[core]\n  quotepath = maybe\n', expected: undefined },
+      ])('Then $config parses to core $expected', async ({ config, expected }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, config);
+        const sut = readConfig;
+
+        // Act
+        const result = await sut(ctx);
 
         // Assert
         expect(result.core).toEqual(expected);

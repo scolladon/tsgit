@@ -21,6 +21,7 @@ const BUILTIN_NAMES = [
   'fountain',
   'golang',
   'html',
+  'ini',
   'java',
   'kotlin',
   'markdown',
@@ -103,6 +104,19 @@ describe('userdiffBinaryOverride', () => {
 
         // Assert
         expect(result).toBe(expected);
+      });
+    });
+
+    describe('When the name is one an object inherits', () => {
+      it.each(['constructor', '__proto__'])('Then %s falls to the default driver', (name) => {
+        // Arrange
+        const sut = userdiffBinaryOverride;
+
+        // Act
+        const result = sut({ set: name }, drivers({ default: { binary: true } }));
+
+        // Assert
+        expect(result).toBe('binary');
       });
     });
 

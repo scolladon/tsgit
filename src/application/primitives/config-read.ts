@@ -20,6 +20,8 @@ import {
   parseRenameDetection,
   type RenameDetection,
 } from '../../domain/config/rename-detection.js';
+import type { HeadingRule } from '../../domain/diff/hunk-heading.js';
+import type { DiffAlgorithm } from '../../domain/diff/line-diff.js';
 import { TsgitError } from '../../domain/error.js';
 import type { FsckConfiguredSeverity } from '../../domain/fsck/index.js';
 import { CONFIGURABLE_MSG_IDS, FATAL_MSG_IDS, parseFsckSeverity } from '../../domain/fsck/index.js';
@@ -82,6 +84,8 @@ export interface ParsedConfig {
     readonly ignoreCase?: boolean;
     /** `core.fileMode` — whether the executable bit of a work file is trusted (git's `trust_executable_bit`). */
     readonly fileMode?: boolean;
+    /** `core.quotePath` — whether a byte from 0x80 in a path is escaped (git's `quote_path_fully`); git defaults to true. */
+    readonly quotePath?: boolean;
     /** `core.trustCtime` — whether an index entry's ctime counts as stat drift (git's `trust_ctime`); git defaults to true. */
     readonly trustCtime?: boolean;
     /** `core.checkStat` — `minimal` leaves ctime, uid, gid and inode out of the stat comparison (git's `check_stat`). */
@@ -171,10 +175,17 @@ export interface ParsedConfig {
   >;
   /** `[diff "<name>"]` configured diff/textconv drivers. `binary` is the
    *  driver's own tristate binary-vs-text override, read by similarity/break
-   *  scoring for a `diff=<name>` attribute (`resolveSimilarityOverride`). */
+   *  scoring for a `diff=<name>` attribute (`resolveSimilarityOverride`).
+   *  `heading` holds the later of `funcname` and `xfuncname`. */
   readonly diff?: ReadonlyMap<
     string,
-    { readonly textconv?: string; readonly cachetextconv?: boolean; readonly binary?: boolean }
+    {
+      readonly textconv?: string;
+      readonly cachetextconv?: boolean;
+      readonly binary?: boolean;
+      readonly heading?: HeadingRule;
+      readonly algorithm?: DiffAlgorithm;
+    }
   >;
   /** `[filter "<name>"]` configured clean/smudge filter drivers. */
   readonly filter?: ReadonlyMap<
@@ -1421,7 +1432,7 @@ interface MutableParsedConfig {
   >;
   submodule?: Map<string, { url?: string; active?: boolean; update?: string }>;
   merge?: Map<string, { name?: string; driver?: string; recursive?: string }>;
-  diff?: Map<string, { textconv?: string; cachetextconv?: boolean; binary?: boolean }>;
+  diff?: Map<string, DiffDriverEntry>;
   filter?: Map<string, { clean?: string; smudge?: string; process?: string; required?: boolean }>;
   extensions?: { partialClone?: string };
   commit?: { gpgSign?: boolean; cleanup?: string };
@@ -1506,6 +1517,7 @@ type MutableCore = {
   sparseCheckoutCone?: boolean;
   ignoreCase?: boolean;
   fileMode?: boolean;
+  quotePath?: boolean;
   trustCtime?: boolean;
   checkStat?: CheckStat;
   symlinks?: boolean;
@@ -1691,6 +1703,7 @@ const CORE_BOOLEAN_FIELDS: Readonly<
     | 'sparseCheckoutCone'
     | 'ignoreCase'
     | 'fileMode'
+    | 'quotePath'
     | 'trustCtime'
     | 'symlinks'
   >
@@ -1698,6 +1711,7 @@ const CORE_BOOLEAN_FIELDS: Readonly<
   bare: 'bare',
   filemode: 'fileMode',
   ignorecase: 'ignoreCase',
+  quotepath: 'quotePath',
   sparsecheckout: 'sparseCheckout',
   sparsecheckoutcone: 'sparseCheckoutCone',
   symlinks: 'symlinks',
@@ -2015,7 +2029,13 @@ const mergeMergeDriver = (
   acc.merge.set(name, next);
 };
 
-type DiffDriverEntry = { textconv?: string; cachetextconv?: boolean; binary?: boolean };
+type DiffDriverEntry = {
+  textconv?: string;
+  cachetextconv?: boolean;
+  binary?: boolean;
+  heading?: HeadingRule;
+  algorithm?: DiffAlgorithm;
+};
 
 /**
  * `diff.<name>.binary`'s tristate: `auto` (case-insensitively) resets the
@@ -2037,6 +2057,21 @@ const applyDiffBinaryEntry = (next: DiffDriverEntry, value: string | null): void
   if (parsed.ok) next.binary = parsed.value;
 };
 
+/** An unknown name is not refused: git keeps the last value and then matches by none. */
+const applyDiffAlgorithmEntry = (next: DiffDriverEntry, value: string | null): void => {
+  const parsed = value === null ? undefined : diffAlgorithmValue(value);
+  if (parsed === undefined) delete next.algorithm;
+  else next.algorithm = parsed;
+};
+
+const applyDiffHeadingEntry = (
+  next: DiffDriverEntry,
+  dialect: HeadingRule['dialect'],
+  value: string | null,
+): void => {
+  if (value !== null) next.heading = { patterns: value, dialect };
+};
+
 const applyDiffDriverEntry = (next: DiffDriverEntry, key: string, value: string | null): void => {
   const lowered = key.toLowerCase();
   if (lowered === 'textconv') {
@@ -2048,6 +2083,12 @@ const applyDiffDriverEntry = (next: DiffDriverEntry, key: string, value: string 
     if (parsed.ok) next.cachetextconv = parsed.value;
   } else if (lowered === 'binary') {
     applyDiffBinaryEntry(next, value);
+  } else if (lowered === 'funcname') {
+    applyDiffHeadingEntry(next, 'basic', value);
+  } else if (lowered === 'xfuncname') {
+    applyDiffHeadingEntry(next, 'extended', value);
+  } else if (lowered === 'algorithm') {
+    applyDiffAlgorithmEntry(next, value);
   }
 };
 
@@ -2056,6 +2097,8 @@ const mergeDiffDriver = (
   name: string,
   sec: IniSection,
 ): void => {
+  // git knows a driver only by its keys, so a bare header leaves `diff.default` in charge.
+  if (sec.entries.length === 0) return;
   acc.diff ??= new Map();
   const next: DiffDriverEntry = { ...(acc.diff.get(name) ?? {}) };
   for (const { key, value } of sec.entries) applyDiffDriverEntry(next, key, value);
@@ -2473,6 +2516,7 @@ const finalizeCoreIdentityFields = (core: MutableCore): ParsedConfig['core'] => 
 /** The `[core]` fields that switch a work-tree behaviour on or off. */
 const finalizeCoreCapabilityFields = (core: MutableCore): ParsedConfig['core'] => ({
   ...(core.symlinks !== undefined ? { symlinks: core.symlinks } : {}),
+  ...(core.quotePath !== undefined ? { quotePath: core.quotePath } : {}),
   ...(core.trustCtime !== undefined ? { trustCtime: core.trustCtime } : {}),
   ...(core.checkStat !== undefined ? { checkStat: core.checkStat } : {}),
 });
@@ -3069,6 +3113,29 @@ export const findFirstInvalidRenames = async (
   });
   return entry === undefined ? undefined : { kind: 'boolean', entry };
 };
+
+/** git parses every entry of a `[diff]` boolean, so the first one its grammar refuses dies. */
+const findFirstInvalidDiffBoolean = async (
+  ctx: Context,
+  keys: ReadonlyArray<string>,
+): Promise<DiffKeyRefusal | undefined> => {
+  const entry = await findFirstRejectedBoolean(ctx, {
+    section: 'diff',
+    keys,
+    accepts: acceptsGitBoolean,
+  });
+  return entry === undefined ? undefined : { kind: 'boolean', entry };
+};
+
+/** Both spellings name one variable; the refusal names the one the file uses. */
+export const findFirstInvalidSuppressBlankEmpty = (
+  ctx: Context,
+): Promise<DiffKeyRefusal | undefined> =>
+  findFirstInvalidDiffBoolean(ctx, ['suppressblankempty', 'suppress-blank-empty']);
+
+export const findFirstInvalidIndentHeuristic = (
+  ctx: Context,
+): Promise<DiffKeyRefusal | undefined> => findFirstInvalidDiffBoolean(ctx, ['indentheuristic']);
 
 const intRefusalOf = (
   token: ConfigEntryToken,
