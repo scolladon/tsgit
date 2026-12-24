@@ -12,7 +12,7 @@ evidence:
 source: { run: rebase-todo-out-of-range-commit, phase: validation, date: 2026-12-06 }
 status: active
 supersedes: []
-last-verified: 2026-12-23
+last-verified: 2026-12-24
 ---
 # 076 — A missing-object fault is probed with a corrupt object too
 

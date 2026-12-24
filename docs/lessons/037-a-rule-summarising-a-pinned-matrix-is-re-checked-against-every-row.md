@@ -13,7 +13,7 @@ evidence:
 source: { run: grep-diff-attribute-binary, phase: review, date: 2026-11-12 }
 status: active
 supersedes: []
-last-verified: 2026-11-12
+last-verified: 2026-12-24
 ---
 # 037 — A rule summarising a pinned matrix is re-checked against every row
 
