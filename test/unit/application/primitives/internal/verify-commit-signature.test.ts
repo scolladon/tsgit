@@ -30,6 +30,8 @@ interface Harness {
   /** The first staged buffer path a verifier was handed. */
   readonly bufferPath: string;
   readonly seenBuffer: string[];
+  /** The bytes of each staged buffer, as the verifier found them. */
+  readonly seenBytes: Uint8Array[];
 }
 
 const STAGED_BUFFER = /\/\.git_vtag_tmp[A-Za-z0-9]{6}$/;
@@ -41,6 +43,7 @@ const commandLine = (request: CommandRequest): string =>
 const harness = (script: (request: CommandRequest) => Scripted | 'throw'): Harness => {
   const requests: CommandRequest[] = [];
   const seenBuffer: string[] = [];
+  const seenBytes: Uint8Array[] = [];
   const stagedPaths: string[] = [];
   const holder: { ctx?: Context } = {};
   const runner: CommandRunner = {
@@ -48,7 +51,9 @@ const harness = (script: (request: CommandRequest) => Scripted | 'throw'): Harne
       requests.push(request);
       const staged = request.args?.find((arg) => STAGED_BUFFER.test(arg)) ?? '';
       stagedPaths.push(staged);
-      seenBuffer.push(new TextDecoder().decode(await holder.ctx?.fs.read(staged)));
+      const buffer = await holder.ctx?.fs.read(staged);
+      seenBytes.push(buffer ?? new Uint8Array(0));
+      seenBuffer.push(new TextDecoder().decode(buffer));
       const scripted = script(request);
       if (scripted === 'throw') throw new Error('spawn failed');
       return {
@@ -67,6 +72,7 @@ const harness = (script: (request: CommandRequest) => Scripted | 'throw'): Harne
       return stagedPaths[0] ?? '';
     },
     seenBuffer,
+    seenBytes,
   };
 };
 
@@ -240,6 +246,24 @@ describe('verifyCommitSignature', () => {
         expect(rig.requests[0]?.stdin).toBe(PAYLOAD);
         expect(rig.requests[0]?.env).toEqual({ GIT_DIR: rig.ctx.layout.gitDir });
         expect(rig.seenBuffer).toEqual([PGP_SIG]);
+      });
+    });
+  });
+
+  describe('Given an openpgp signature whose armor holds a byte that is not UTF-8', () => {
+    describe('When the signature is verified', () => {
+      it('Then the buffer file holds that byte', async () => {
+        // Arrange
+        const rig = harness(() => ({ stdout: status('GOODSIG K Who') }));
+        const armor = (byte: string): string =>
+          `-----BEGIN PGP SIGNATURE-----\nComment: caf${byte}\n\nabc\n-----END PGP SIGNATURE-----\n`;
+        const sut = verifyCommitSignature;
+
+        // Act
+        await sut(rig.ctx, { payload: PAYLOAD, signature: armor('\uDCE9') });
+
+        // Assert
+        expect(Buffer.from(rig.seenBytes[0] ?? []).toString('latin1')).toBe(armor('\xE9'));
       });
     });
   });

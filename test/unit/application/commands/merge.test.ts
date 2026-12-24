@@ -5508,49 +5508,56 @@ describe('merge default message', () => {
     });
   });
 
-  describe('Given a signed annotated tag with a tagger under a configured gpg.program', () => {
-    const SIGNATURE = '-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n';
-
-    describe('When it is merged', () => {
-      it('Then the verifier is fed the tag object without its signature', async () => {
-        // Arrange
-        const { ctx: base, feature } = await divergedRepo('[gpg]\n  program = stub-gpg\n');
-        const fed: string[] = [];
-        const ctx: Context = {
-          ...base,
-          command: {
-            run: async (request) => {
-              fed.push(new TextDecoder().decode(request.stdin));
-              return { exitCode: 1, stdout: new Uint8Array(0), stderr: new Uint8Array(0) };
+  describe.each([
+    ['a plain armor', '-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n'],
+    [
+      'an armor holding bytes that are not UTF-8',
+      '-----BEGIN PGP SIGNATURE-----\nComment: caf\uDCE9\uDCE9\n\nAAAA\n-----END PGP SIGNATURE-----\n',
+    ],
+  ])(
+    'Given a signed annotated tag with a tagger and %s under a configured gpg.program',
+    (_label, SIGNATURE) => {
+      describe('When it is merged', () => {
+        it('Then the verifier is fed the tag object without its signature', async () => {
+          // Arrange
+          const { ctx: base, feature } = await divergedRepo('[gpg]\n  program = stub-gpg\n');
+          const fed: string[] = [];
+          const ctx: Context = {
+            ...base,
+            command: {
+              run: async (request) => {
+                fed.push(new TextDecoder().decode(request.stdin));
+                return { exitCode: 1, stdout: new Uint8Array(0), stderr: new Uint8Array(0) };
+              },
             },
-          },
-        };
-        const tag = await writeObject(ctx, {
-          type: 'tag',
-          id: '' as ObjectId,
-          data: {
-            object: feature,
-            objectType: 'commit',
-            tagName: 'st',
-            message: 'signed body\n',
-            gpgSignature: SIGNATURE,
-            extraHeaders: [],
-            tagger: { ...author, name: 'T' },
-          },
+          };
+          const tag = await writeObject(ctx, {
+            type: 'tag',
+            id: '' as ObjectId,
+            data: {
+              object: feature,
+              objectType: 'commit',
+              tagName: 'st',
+              message: 'signed body\n',
+              gpgSignature: SIGNATURE,
+              extraHeaders: [],
+              tagger: { ...author, name: 'T' },
+            },
+          });
+          await seedRef(ctx, 'refs/tags/st' as RefName, tag, { reflogMessage: 'seed' });
+          const sut = mergedMessage;
+
+          // Act
+          await sut(ctx, 'st');
+
+          // Assert
+          expect(fed).toEqual([
+            `object ${feature}\ntype commit\ntag st\ntagger T <ada@example.com> 1700000000 +0000\n\nsigned body\n`,
+          ]);
         });
-        await seedRef(ctx, 'refs/tags/st' as RefName, tag, { reflogMessage: 'seed' });
-        const sut = mergedMessage;
-
-        // Act
-        await sut(ctx, 'st');
-
-        // Assert
-        expect(fed).toEqual([
-          `object ${feature}\ntype commit\ntag st\ntagger T <ada@example.com> 1700000000 +0000\n\nsigned body\n`,
-        ]);
       });
-    });
-  });
+    },
+  );
 
   describe('Given signed and unsigned annotated tags on diverged commits', () => {
     const SIGNATURE = '-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n';

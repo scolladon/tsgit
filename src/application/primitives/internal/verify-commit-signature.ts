@@ -13,6 +13,7 @@
  *   kind:    equivalent-under-readback
  *   format:  detached-signature-buffer
  */
+import { encodeEscaped } from '../../../domain/objects/encoding.js';
 import type { CommandRunner } from '../../../ports/command-runner.js';
 import type { Context } from '../../../ports/context.js';
 import type { ParsedConfig } from '../config-read.js';
@@ -56,7 +57,7 @@ export interface SignatureVerdict {
 export interface VerifyCommitSignatureInput {
   /** The signed bytes (the commit minus its signature header). */
   readonly payload: Uint8Array;
-  /** The armored detached signature. */
+  /** The armored detached signature; a byte outside UTF-8 is an escape and is staged as that byte. */
   readonly signature: string;
   readonly gpg?: ParsedConfig['gpg'];
 }
@@ -410,7 +411,7 @@ export const verifyCommitSignature = async (
   const sigPath = await stageTempFile(
     ctx,
     `${ctx.layout.gitDir}/${VERIFY_BUFFER_STEM}`,
-    new TextEncoder().encode(input.signature),
+    encodeEscaped(input.signature),
   );
   try {
     return await dispatch(makeRunTool(ctx, runner), format, input, sigPath);

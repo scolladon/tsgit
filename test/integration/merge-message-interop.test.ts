@@ -427,6 +427,57 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — default message', () => {
       });
     });
 
+    describe('When both tools merge a signed tag whose armor holds bytes that are not UTF-8', () => {
+      /** Keeps what it is handed: the payload on its input and the signature file. */
+      const KEEPING_VERIFIER = [
+        '#!/bin/sh',
+        'while [ $# -gt 0 ]; do [ "$1" = --verify ] && sig="$2"; shift; done',
+        'cat > .git/verified-payload',
+        'cp "$sig" .git/verified-signature',
+        'echo "gpg: kept" >&2',
+        'exit 1',
+        '',
+      ].join('\n');
+      const SIGNED_PART = `tag t5\n${TAGGER}\nthe signed part ends HERE\n`;
+      const RAW_ARMOR =
+        '-----BEGIN PGP SIGNATURE-----\nComment: caf\xE9\xE9\n\nAAAA\n-----END PGP SIGNATURE-----\n';
+
+      const rawArmorTag = (dir: string): string => {
+        const signed = `object ${git(dir, 'rev-parse', 's1')}\ntype commit\n${SIGNED_PART}`;
+        const args = ['-C', dir, 'hash-object', '-t', 'tag', '-w', '--literally', '--stdin'];
+        const input = Buffer.from(`${signed}${RAW_ARMOR}`, 'latin1');
+        git(dir, 'update-ref', 'refs/tags/t5', runGit(args, { input }).trim());
+        return signed;
+      };
+
+      it('Then the verifier is handed the signed bytes and the signature byte for byte', async () => {
+        // Arrange
+        await tagBoth();
+        const keeper = path.join(pair.peer, '.git', 'keeping-gpg');
+        await writeFile(keeper, KEEPING_VERIFIER, { mode: 0o755 });
+        let signed = '';
+        for (const dir of [pair.peer, pair.ours]) {
+          git(dir, 'config', 'gpg.program', keeper);
+          signed = rawArmorTag(dir);
+        }
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.merge.run;
+        const kept = (dir: string, name: string) =>
+          readFile(path.join(dir, '.git', name), 'latin1');
+
+        // Act
+        git(pair.peer, 'merge', '-q', '--no-edit', 't5');
+        await sut({ rev: 't5', author: IDENTITY, committer: IDENTITY });
+        await repo.dispose();
+
+        // Assert
+        expect(await kept(pair.peer, 'verified-payload')).toBe(signed);
+        expect(await kept(pair.ours, 'verified-payload')).toBe(signed);
+        expect(await kept(pair.peer, 'verified-signature')).toBe(RAW_ARMOR);
+        expect(await kept(pair.ours, 'verified-signature')).toBe(RAW_ARMOR);
+      });
+    });
+
     describe('When both tools sign the merge of a signed tag', () => {
       it('Then the signature follows the mergetag and the merge commits are identical', async () => {
         // Arrange
