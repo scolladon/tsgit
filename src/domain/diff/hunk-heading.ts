@@ -98,7 +98,8 @@ const isRepetition = (token: string): boolean =>
 
 /**
  * With nothing to repeat, an operator is its own character and an interval is
- * refused. git also refuses `*` or an interval after a repetition.
+ * refused. git also refuses `*` or an interval after a repetition. An interval left
+ * open comes out as `{}`, which no extended regex takes.
  */
 const translateRepetition = (token: string, position: Position): Translated | undefined => {
   const interval = token.startsWith(UNCLOSED_INTERVAL);
@@ -126,7 +127,6 @@ const translateAtom = (token: string): Translated => {
   if (token === GROUP_OPEN) return { extended: '(', position: 'opening' };
   if (token === ALTERNATIVE) return { extended: '|', position: 'opening' };
   if (token === GROUP_CLOSE) return { extended: ')', position: 'atom' };
-  if (token === '\\}') return { extended: '}', position: 'atom' };
   const escaped = LITERAL_WHEN_BARE.has(token) || token === '^' || token === '$';
   return { extended: escaped ? `\\${token}` : token, position: 'atom' };
 };
@@ -136,7 +136,6 @@ const translateToken = (
   position: Position,
   endsBranch: boolean,
 ): Translated | undefined => {
-  if (token === UNCLOSED_INTERVAL) return undefined;
   if (isRepetition(token)) return translateRepetition(token, position);
   return translateAnchor(token, position, endsBranch) ?? translateAtom(token);
 };

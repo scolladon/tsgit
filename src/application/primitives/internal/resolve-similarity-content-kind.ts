@@ -41,8 +41,8 @@ export interface SimilarityContentKindResolver {
 
 /**
  * The `diff.<name>.binary` of the driver that claims the path: the named one if
- * known, else `default`. `undefined` when the attribute alone decides or the
- * driver leaves it unset. Shared with `resolveBinaryOverride`
+ * known, else `default`; `undefined` when the driver leaves it unset. A bare
+ * `diff` or `-diff` answers for itself. Shared with `resolveBinaryOverride`
  * (patch/numstat rendering, `materialise-patch-files.ts`) so the tristate is
  * read from config exactly once per meaning, never duplicated — every
  * consumer of `diff.<name>.binary` (rename/break scoring here, numstat and
@@ -52,7 +52,6 @@ export async function resolveDriverBinary(
   ctx: Context,
   value: AttributeValue,
 ): Promise<boolean | undefined> {
-  if (typeof value === 'boolean') return undefined;
   const override = userdiffBinaryOverride(value, (await readConfig(ctx)).diff);
   return override === undefined ? undefined : override === 'binary';
 }

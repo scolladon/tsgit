@@ -1350,7 +1350,7 @@ const backtrack = (
   for (let from = firstStart(machine, subject); from !== NOWHERE; ) {
     const outcome = attempt(machine, subject, from, budget, accept);
     if (outcome !== 'failed') return outcome === 'matched';
-    if (settled()) return false;
+    if (settled()) break;
     from = nextStart(machine, subject, from);
   }
   return false;
@@ -1404,6 +1404,7 @@ const recordFor = ({ program, rereads }: Backtracker, subject: string): Tried | 
   const size = program.ops.length;
   const pairs = size * (subject.length + 1);
   if (rereads || pairs > MAX_TRIED) return undefined;
+  // Stryker disable next-line BitwiseOperator: equivalent — `pairs` is at most 2^28, so `>>` reads it as `>>>` does.
   return { bits: new Int32Array((pairs >>> 5) + 1), size };
 };
 
@@ -1412,6 +1413,7 @@ const recordTry = ({ bits, size }: Tried, pc: number, at: number): boolean => {
   const pair = at * size + pc;
   const word = bits[pair >>> 5] as number;
   const recorded = word | (1 << (pair & 31));
+  // Stryker disable next-line BitwiseOperator: equivalent — `pair` is below 2^28, so `>>` reads it as `>>>` does.
   bits[pair >>> 5] = recorded;
   return recorded !== word;
 };
@@ -1559,6 +1561,7 @@ const restore: Executor = ({ path, program }) => {
 const restoreEarlier = (path: Path, register: number): void => {
   const { trail } = path;
   const earlier = new Map<number, number>();
+  // Stryker disable next-line ArithmeticOperator: equivalent — a start past the end first reads slots that are not there, and writing one back changes no register.
   for (let at = trail.length - 2; trail[at] !== register; at -= 2) {
     earlier.set(trail[at] as number, trail[at + 1] as number);
   }

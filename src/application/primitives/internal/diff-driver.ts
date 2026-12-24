@@ -78,8 +78,7 @@ const readSide = async (
 };
 
 /** A side that is not there reads as a path with no attribute: git's `default` driver. */
-const readAbsentSide = async (ctx: Context, { type }: DiffChange): Promise<SideReading> => {
-  if (type !== 'add' && type !== 'delete' && type !== 'type-change') return {};
+const readAbsentSide = async (ctx: Context): Promise<SideReading> => {
   const drivers = (await readConfig(ctx)).diff;
   return {
     verdict: userdiffBinaryOverride('unspecified', drivers),
@@ -142,7 +141,7 @@ const driveFile = async (
   const [older, newer, absent] = await Promise.all([
     readSide(ctx, provider, oldSideOf(file)),
     readSide(ctx, provider, newSideOf(file)),
-    readAbsentSide(ctx, file.change),
+    readAbsentSide(ctx),
   ]);
   return {
     ...file,
