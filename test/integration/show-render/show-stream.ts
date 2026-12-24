@@ -6,7 +6,7 @@
  * separator; the tag → target blank line is the same separator (the target
  * inherits the flag). Commits de-duplicate by oid across the whole walk.
  */
-import { encode } from '../../../src/domain/objects/encoding.js';
+import { encodeEscaped } from '../../../src/domain/objects/encoding.js';
 import type { ObjectId } from '../../../src/domain/objects/index.js';
 
 export type ShowStreamNode =
@@ -15,7 +15,7 @@ export type ShowStreamNode =
   | { readonly kind: 'blob'; readonly content: Uint8Array }
   | { readonly kind: 'tag'; readonly text: string; readonly target: ShowStreamNode };
 
-const SEPARATOR = encode('\n');
+const SEPARATOR = encodeEscaped('\n');
 
 interface StreamState {
   shownOne: boolean;
@@ -46,7 +46,7 @@ function emit(
     shownCommits.add(node.id);
   }
   if (state.shownOne) chunks.push(SEPARATOR);
-  chunks.push(encode(node.text));
+  chunks.push(encodeEscaped(node.text));
   state.shownOne = true;
   if (node.kind === 'tag') {
     emit(node.target, chunks, shownCommits, state);

@@ -22,7 +22,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
 import { show } from '../../src/application/commands/show.js';
 import type { Context } from '../../src/ports/context.js';
-import { GIT_AVAILABLE, git, runGit, runGitEnv } from './interop-helpers.js';
+import { cleanHistory, expectSameBytes, utf8CleanHistory } from './commit-text-fixtures.js';
+import { GIT_AVAILABLE, git, runGit, runGitBytes, runGitEnv } from './interop-helpers.js';
+import { buildTwins, disposeStops } from './rebase-patch-fixtures.js';
 import { reconstructShow } from './show-render/reconstruct.js';
 
 const decode = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
@@ -147,6 +149,12 @@ const buildRepo = async (dir: string): Promise<Built> => {
   };
 };
 
+const TEXT_HISTORIES = [
+  { label: 'two commits with an ISO-8859-1 header', build: cleanHistory('header') },
+  { label: 'raw commits that are not UTF-8', build: cleanHistory('raw') },
+  { label: 'UTF-8 commits without an encoding header', build: utf8CleanHistory },
+];
+
 describe.skipIf(!GIT_AVAILABLE)('show interop', () => {
   let dir: string;
   let built: Built;
@@ -161,6 +169,7 @@ describe.skipIf(!GIT_AVAILABLE)('show interop', () => {
 
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true });
+    disposeStops();
   });
 
   // Reconstruct git's default `git show <rev>` from the structured result.
@@ -265,6 +274,26 @@ describe.skipIf(!GIT_AVAILABLE)('show interop', () => {
         throw new Error('expected a commit with a patch');
       }
       expect(result.patch.changes[0]).toMatchObject({ added: 2, deleted: 1, binary: false });
+    });
+  });
+
+  describe.each(TEXT_HISTORIES)('Given $label', ({ build }) => {
+    describe('When show reads them', () => {
+      it('Then the result fields rebuild the bytes git show prints', async () => {
+        // Arrange
+        const textDir = buildTwins(build).ours;
+        const ctx = createNodeContext({ workDir: textDir });
+        const revs = ['HEAD', 'HEAD~1'].map((rev) => git(textDir, 'rev-parse', rev).trim());
+        const peer = runGitBytes(['-C', textDir, 'show', '--no-color', ...revs]);
+        const sut = show;
+
+        // Act
+        const result = await sut(ctx, revs);
+
+        // Assert
+        const items = result.map((item, index) => ({ result: item, rev: revs[index] as string }));
+        expectSameBytes(await reconstructShow(ctx, items), peer);
+      });
     });
   });
 });

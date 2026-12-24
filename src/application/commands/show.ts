@@ -12,6 +12,7 @@
  */
 import { applyGraft } from '../../domain/commit/graft.js';
 import type { StatTreeDiff, TreeDiff } from '../../domain/diff/index.js';
+import { commitText } from '../../domain/objects/commit-text.js';
 import type {
   Commit,
   CommitData,
@@ -55,6 +56,9 @@ export interface ShowCommitResult<D = TreeDiff> {
    * commit reports `parents: []`, as in git). For a masked commit `id` is
    * the true oid while `commit` no longer hashes to it — re-read through
    * `readObject`/`catFile` before re-serialising; never write this back.
+   * The names and the message are converted through the commit's `encoding`
+   * header, which stays in `extraHeaders` and names the charset of the
+   * stored object.
    */
   readonly commit: CommitData;
   /** Diff against the single parent (root: against the empty tree). Absent for merges. */
@@ -155,14 +159,15 @@ async function buildCommit(
   withStat: boolean,
 ): Promise<ShowCommitResult> {
   const { parents, tree } = obj.data;
+  const commit: CommitData = { ...obj.data, ...commitText(obj.data) };
   if (parents.length >= 2) {
     const perParent: TreeDiff[] = [];
     for (const parent of parents)
       perParent.push(await diffCommitAgainstParent(ctx, parent, tree, withStat));
-    return { kind: 'commit', id: obj.id, commit: obj.data, perParent };
+    return { kind: 'commit', id: obj.id, commit, perParent };
   }
   const patch = await diffCommitAgainstParent(ctx, parents[0], tree, withStat);
-  return { kind: 'commit', id: obj.id, commit: obj.data, patch };
+  return { kind: 'commit', id: obj.id, commit, patch };
 }
 
 async function buildTag(ctx: Context, obj: Tag, withStat: boolean): Promise<ShowTagResult> {
