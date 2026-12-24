@@ -1,6 +1,6 @@
 # Plan — commit text encoding
 
-> Source: design doc `docs/design/commit-text-encoding.md` · Rulings `R-1500` to `R-1510`
+> Source: design doc `docs/design/commit-text-encoding.md` · Rulings `R-1500` to `R-1511`
 > The plan is the implementation script AND the knowledge handoff. Part agents start
 > with zero context: whatever a part block omits is paid later as agent rediscovery.
 > `plan-lint.sh` enforces the schema below — the plan phase cannot close without it.
@@ -57,7 +57,7 @@ A row of a later part is not written early: it would be red in this part's gate.
 
 - `createPickCommit` in cherry-pick.ts is not edited: the next backlog item owns it.
 - Nothing about reflogs, a bytes-append port member, the reftable codec, `i18n.commitEncoding` or the config reader. `appendUtf8` stays.
-- merge-log.ts is not edited. The design and R-1508 list the `merge --log` lines among the converted text; git 2.56.1 leaves them raw (Part 5 holds the pin).
+- merge-log.ts is not edited: git 2.56.1 leaves the `merge --log` lines raw, header or not (R-1511; Part 5 holds the pin).
 - git's sources are never opened: every table needed is copied in its part.
 - No follow-up is filed. No breaking change: every commit is a plain `fix`, `feat` or `docs`.
 - Probes that write run in a `mktemp` directory, never in the worktree.
