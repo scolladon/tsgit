@@ -2,6 +2,7 @@ import type { EscapedFlatTree, FlatTree, FlatTreeEntry } from '../diff/flat-tree
 import { MAX_FLAT_TREE_ENTRIES } from '../diff/flat-tree.js';
 import { isSameKind, kindOf } from '../diff/mode-kind.js';
 import { sortByPath } from '../diff/path-compare.js';
+import { wellFormed } from '../objects/encoding.js';
 import type { FileMode, FilePath, ObjectId } from '../objects/index.js';
 import { FILE_MODE } from '../objects/index.js';
 import { applyDirectoryRenames } from './directory-renames.js';
@@ -333,8 +334,9 @@ function isSymlinkKind(mode: FileMode): boolean {
   return mode === FILE_MODE.SYMLINK;
 }
 
+/** A label ends up in a file name, which carries no byte that is not UTF-8. */
 function flattenLabel(label: string): string {
-  return label.replace(/\//g, '_');
+  return wellFormed(label).replace(/\//g, '_');
 }
 
 export function uniquePath(reserved: Set<FilePath>, base: FilePath, label: string): FilePath {

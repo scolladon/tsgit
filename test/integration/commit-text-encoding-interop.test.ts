@@ -8,7 +8,7 @@
  *   unique:         a commit holding bytes that are not UTF-8 keeps its id when read and written back
  *   interopSurface: commit
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openRepository } from '../../src/index.node.js';
@@ -298,6 +298,40 @@ const mergedSide =
     });
     git(dir, 'branch', '-q', '-D', 'topic');
   };
+
+/** Merges a topic off base into side, then stores the merge again under `subject`, byte for byte. */
+const mergeUnderSubject = (dir: string, topic: string, subject: string): void => {
+  git(dir, 'checkout', '-q', '-b', topic, 'main~1');
+  write(dir, topic, `${topic}\n`);
+  commitAll(dir, topic);
+  git(dir, 'checkout', '-q', 'side');
+  git(dir, 'merge', '-q', '--no-ff', '-m', 'merge', topic);
+  amendWith(dir, { headers: '', message: `${subject}\n`, person: ASCII_PERSON });
+  git(dir, 'branch', '-q', '-D', topic);
+};
+
+/** side merges two deleted topics whose names differ by one byte that is not UTF-8. */
+const twinSubjects = (dir: string): void => {
+  forkedAt(dir, 'm', 'm\n');
+  mergeUnderSubject(dir, 't1', "Merge branch 'caf\xE9'");
+  mergeUnderSubject(dir, 't2', "Merge branch 'caf\xE8'");
+};
+
+/** main turns the file `d` into a directory; side edits `d` in a commit titled `caf e9`. */
+const fileUnderDirectory = (dir: string): void => {
+  write(dir, 'd', 'base\n');
+  commitAll(dir, 'base');
+  git(dir, 'branch', 'side');
+  git(dir, 'rm', '-q', 'd');
+  write(dir, 'd/x', 'x\n');
+  commitAll(dir, 'main');
+  git(dir, 'checkout', '-q', 'side');
+  write(dir, 'd', 'side\n');
+  commitAll(dir, 'side');
+  amendRaw(dir, 'raw', 'caf\xE9\n');
+};
+
+const MOVED_ASIDE = /^d~[0-9a-f]+ \(caf\uFFFD\)$/;
 
 const MERGE_HEADERS: Readonly<Record<Source, string>> = {
   header: 'encoding ISO-8859-1\n',
@@ -708,6 +742,60 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
 
           // Assert
           expectSameTextState(result, source);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  // git cannot create the moved file where the file system refuses its name, so only tsgit runs.
+  describe('Given a file edited in a commit titled with a byte that is not UTF-8, under a directory on main', () => {
+    describe('When tsgit rebases the commit and stops on the conflict', () => {
+      it(
+        'Then the file moved aside is on disk under the name the index holds',
+        async () => {
+          // Arrange
+          const { ours } = buildTwins(fileUnderDirectory);
+          const repo = await openRepository({ cwd: ours });
+          const sut = repo.rebase;
+
+          // Act
+          const result = await sut.run({ upstream: 'main' });
+          await repo.dispose();
+
+          // Assert
+          expect(result.kind).toBe('conflict');
+          const moved = readdirSync(ours).filter((name) => MOVED_ASIDE.test(name));
+          expect(moved).toHaveLength(1);
+          expect(readFileSync(path.join(ours, moved[0] as string), 'utf8')).toBe('side\n');
+          expect(git(ours, '-c', 'core.quotePath=false', 'ls-files', '-u')).toContain(
+            `\t${moved[0]}\n`,
+          );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  // git stops at the first label where the file system refuses its name, so only tsgit runs here.
+  describe('Given two merges whose subjects differ by one byte that is not UTF-8', () => {
+    describe('When tsgit rebases them with their merges', () => {
+      it(
+        'Then both merges and both merged files are kept',
+        async () => {
+          // Arrange
+          const { ours } = buildTwins(twinSubjects);
+          const repo = await openRepository({ cwd: ours });
+          const sut = repo.rebase;
+
+          // Act
+          const result = await sut.run({ upstream: 'main', rebaseMerges: true });
+          await repo.dispose();
+
+          // Assert
+          expect(result.kind).toBe('rebased');
+          expect(git(ours, 'ls-tree', '--name-only', 'HEAD')).toBe('c\nm\nt1\nt2\n');
+          expect(git(ours, 'rev-list', '--merges', '--count', 'main..HEAD')).toBe('2\n');
         },
         ROW_TIMEOUT,
       );

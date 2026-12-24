@@ -789,6 +789,8 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
   Not folded: shipping charset tables was refused.
 
+- **(commit text in a name)** A `rebase --rebase-merges` label and the `<path>~<label>` a file/directory conflict moves a file to are built from the commit's well-formed text: a byte that is not UTF-8 is U+FFFD in the ref name, in the todo's `label`, `reset` and `merge` lines and in the moved path — pinned against git 2.56.1 on macOS, which stops at the name (`Illegal byte sequence`); a file system that accepts such a name was not measured. The todo's subjects, the conflict markers and the state files keep the byte. Locus: `src/domain/rebase/merges-script.ts`, `src/domain/merge/three-way-tree.ts`. See [R-1512](RULINGS.md). Not folded: a raw name needs the byte-path port (32.28 above).
+
 - **(commit encoding, UTF-16)** A UTF-16 label on an ASCII commit: tsgit keeps the commit raw and the replay succeeds — pinned against git 2.56.1. git refuses at an even byte count (182 bytes: `unable to parse commit author`, a stop with an empty message and no author script) and replays at an odd one (183 bytes). Locus: `src/domain/objects/charset.ts`. See [R-1509](RULINGS.md). Not folded: replicating the refusal and its stop state was refused.
 
 ## Performance off the hot path

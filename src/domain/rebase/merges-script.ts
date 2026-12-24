@@ -5,6 +5,7 @@
  * points and merged tips so `merge -C` can recreate each merge. Comment lines
  * (`# Branch …`) are left out, as git strips them before writing the todo.
  */
+import { wellFormed } from '../objects/encoding.js';
 import type { ObjectId } from '../objects/index.js';
 import type { RebaseResetLine, RebaseTodoLine } from './todo.js';
 
@@ -45,11 +46,15 @@ interface LabelState {
 
 const utf8Length = (char: string): number => new TextEncoder().encode(char).length;
 
-/** git's label sanitizer: alphanumerics and UTF-8 kept, every other run one dash, length-capped. */
+/**
+ * git's label sanitizer: alphanumerics and UTF-8 kept, every other run one dash, length-capped.
+ * A label names a ref file, and no file name carries a byte that is not UTF-8: such a byte counts
+ * as the replacement character, so two labels that differ by it alone still get two names.
+ */
 const sanitizeLabel = (text: string): string => {
   let out = '';
   let bytes = 0;
-  for (const char of text) {
+  for (const char of wellFormed(text)) {
     if (bytes + 1 >= MAX_LABEL_LENGTH) break;
     const width = utf8Length(char);
     if (ALNUM.test(char) || width > 1) {
