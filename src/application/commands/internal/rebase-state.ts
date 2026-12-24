@@ -14,7 +14,6 @@
  */
 
 import { invalidSequencerTodo } from '../../../domain/commands/error.js';
-import { encodeEscaped } from '../../../domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../domain/objects/index.js';
 import {
   type AuthorIdentity,
@@ -37,6 +36,7 @@ import {
 } from '../../../domain/rebase/index.js';
 import { MERGE_MSG, REBASE_HEAD } from '../../../domain/refs/state-files.js';
 import type { Context } from '../../../ports/context.js';
+import { readEscapedText, writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
 import { deleteRootRef, readRootRef, writeRootRef } from '../../primitives/internal/root-ref.js';
 import { resolveOidPrefix } from '../../primitives/resolve-oid-prefix.js';
 import { readOptionalOidFile } from './oid-file.js';
@@ -237,13 +237,13 @@ const writeRefsToDelete = async (
 /** The live todo as the file being replaced held it: git copies what it has not consumed on as read. */
 const readLiveTodoText = async (ctx: Context): Promise<string> => {
   const name = file(ctx, 'git-rebase-todo');
-  return (await ctx.fs.exists(name)) ? ctx.fs.readUtf8(name) : '';
+  return (await ctx.fs.exists(name)) ? readEscapedText(ctx, name) : '';
 };
 
 export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<void> => {
   const fullTodo = [...stop.done, ...stop.remaining];
   const write = (name: string, body: string): Promise<void> =>
-    ctx.fs.writeUtf8(file(ctx, name), body);
+    writeEscapedText(ctx, file(ctx, name), body);
   await write('head-name', `${stop.headName}\n`);
   await write('onto', `${stop.onto}\n`);
   await write('orig-head', `${stop.origHead}\n`);
@@ -262,7 +262,7 @@ export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<v
   if (stop.rewritten.length > 0) {
     await write('rewritten-list', serializeRewritten(stop.rewritten));
   }
-  await ctx.fs.write(file(ctx, 'patch'), encodeEscaped(stop.patch));
+  await write('patch', stop.patch);
   if (stop.redundantCommits === 'drop') await write(REDUNDANT_COMMITS_FILE, '');
   await write('no-reschedule-failed-exec', '');
   await write('stopped-sha', `${stop.stoppedSha}\n`);
@@ -270,7 +270,7 @@ export const writeRebaseStop = async (ctx: Context, stop: RebaseStop): Promise<v
   await writeStopMarkers(ctx, stop);
   if (stop.messageSquash !== undefined) await write('message-squash', stop.messageSquash);
   if (stop.mergeMsg !== undefined) {
-    await ctx.fs.write(mergeMsgPath(ctx), encodeEscaped(stop.mergeMsg));
+    await writeEscapedText(ctx, mergeMsgPath(ctx), stop.mergeMsg);
   }
   await writeRootRef(ctx, REBASE_HEAD_REF, stop.stoppedSha);
 };
@@ -287,7 +287,7 @@ const ownLineOf = (line: RebaseTodoLine): RebaseTodoLine =>
 const writeRescheduled = async (ctx: Context, stop: RescheduledLine): Promise<void> => {
   const fullTodo = [...stop.done.slice(0, -1), ...stop.remaining];
   const write = (name: string, body: string): Promise<void> =>
-    ctx.fs.writeUtf8(file(ctx, name), body);
+    writeEscapedText(ctx, file(ctx, name), body);
   await write('head-name', `${stop.headName}\n`);
   await write('onto', `${stop.onto}\n`);
   await write('orig-head', `${stop.origHead}\n`);
@@ -335,7 +335,7 @@ const writeRefusedLineFiles = async (ctx: Context, stop: RescheduledPick): Promi
   await writeRewrittenList(ctx, stop.rewritten);
   await writeStopMarkers(ctx, stop.meld ?? {});
   if (stop.meld?.messageSquash !== undefined) {
-    await ctx.fs.writeUtf8(file(ctx, 'message-squash'), stop.meld.messageSquash);
+    await writeEscapedText(ctx, file(ctx, 'message-squash'), stop.meld.messageSquash);
   }
   for (const stale of STALE_STOP_FILES) await writeOrRemove(ctx, stale, undefined);
 };
@@ -354,7 +354,7 @@ export interface RebaseBegun {
 
 export const writeRebaseBegun = async (ctx: Context, state: RebaseBegun): Promise<void> => {
   const write = (name: string, body: string): Promise<void> =>
-    ctx.fs.writeUtf8(file(ctx, name), body);
+    writeEscapedText(ctx, file(ctx, name), body);
   await write('head-name', `${state.headName}\n`);
   await write('onto', `${state.onto}\n`);
   await write('orig-head', `${state.origHead}\n`);
@@ -407,7 +407,7 @@ const writeOrRemove = async (
   name: string,
   body: string | undefined,
 ): Promise<void> => {
-  if (body !== undefined) return ctx.fs.writeUtf8(file(ctx, name), body);
+  if (body !== undefined) return writeEscapedText(ctx, file(ctx, name), body);
   if (await ctx.fs.exists(file(ctx, name))) await ctx.fs.rm(file(ctx, name));
 };
 
@@ -471,7 +471,7 @@ const readTodoSides = async (
   readonly done: ReadonlyArray<ResolvedRebaseTodoEntry>;
   readonly remaining: ReadonlyArray<ResolvedRebaseTodoEntry>;
 }> => ({
-  done: await resolveEntries(ctx, parseRebaseTodo(await ctx.fs.readUtf8(file(ctx, 'done')))),
+  done: await resolveEntries(ctx, parseRebaseTodo(await readEscapedText(ctx, file(ctx, 'done')))),
   remaining: await resolveEntries(ctx, await readLiveTodo(ctx)),
 });
 
@@ -481,7 +481,7 @@ export const readLiveTodo = async (ctx: Context): Promise<ReadonlyArray<RebaseTo
 
 /** The live todo's lines, each with its line in the file: git numbers a parser fault by it. */
 export const readLiveTodoLines = async (ctx: Context): Promise<ReadonlyArray<SourcedTodoLine>> =>
-  parseRebaseTodoLines(await ctx.fs.readUtf8(file(ctx, 'git-rebase-todo')));
+  parseRebaseTodoLines(await readEscapedText(ctx, file(ctx, 'git-rebase-todo')));
 
 /** git counts a comment or a blank line as a todo item: only a file of no byte holds no line. */
 export const liveTodoHoldsNoLine = async (ctx: Context): Promise<boolean> =>
@@ -491,8 +491,8 @@ export const readRebaseState = async (ctx: Context): Promise<RebaseState | undef
   const progress = await readRebaseProgress(ctx);
   if (progress === undefined) return undefined;
   const { headName, onto, origHead, done, remaining, stoppedSha } = progress;
-  const author = parseAuthorScript(await ctx.fs.readUtf8(file(ctx, 'author-script')));
-  const message = await ctx.fs.readUtf8(file(ctx, 'message'));
+  const author = parseAuthorScript(await readEscapedText(ctx, file(ctx, 'author-script')));
+  const message = await readEscapedText(ctx, file(ctx, 'message'));
   const amend = await readOptionalOidFile(ctx, file(ctx, 'amend'));
   const currentFixups = await readCurrentFixups(ctx);
   const rewrittenPending = await readRewrittenPending(ctx);
@@ -543,7 +543,7 @@ export const readRewrittenPending = async (
 /** The group template `message-squash` holds, or `undefined` when absent. */
 export const readMessageSquash = async (ctx: Context): Promise<string | undefined> => {
   const path = file(ctx, 'message-squash');
-  return (await ctx.fs.exists(path)) ? ctx.fs.readUtf8(path) : undefined;
+  return (await ctx.fs.exists(path)) ? readEscapedText(ctx, path) : undefined;
 };
 
 /** Read the accumulated `rewritten-list` old→new pairs (for carry-forward across

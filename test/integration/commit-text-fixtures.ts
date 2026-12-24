@@ -2,12 +2,22 @@
  * Shared objects of the interop suites about commit text that is not UTF-8. Each one is written
  * byte for byte by git, from a string holding one character per byte.
  */
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
 import { expect, vi } from 'vitest';
 import type { ObjectId } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import { runGit, runGitBytes } from './interop-helpers.js';
-import { buildTwins, commitAll, git, write } from './rebase-patch-fixtures.js';
+import {
+  buildTwins,
+  commitAll,
+  DATED_ENV,
+  git,
+  type Line,
+  stateOf,
+  write,
+} from './rebase-patch-fixtures.js';
 
 /** An `encoding ISO-8859-1` header, or no encoding header. */
 export type Source = 'header' | 'raw';
@@ -81,27 +91,59 @@ export const forkedAt = (dir: string, file: string, content: string): void => {
   git(dir, 'checkout', '-q', 'side');
 };
 
-/** main adds `m`; side adds `a` and `b`, two raw commits, and stays checked out. */
-export const cleanHistory =
-  (source: Source): Build =>
+type Amend = (dir: string, message: string) => void;
+
+/** The messages of side's two commits. */
+type Messages = readonly [first: string, second: string];
+
+const amendAs =
+  (source: Source): Amend =>
+  (dir, message) =>
+    amendRaw(dir, source, message);
+
+/** A commit whose author, committer and message are all UTF-8. */
+const amendUtf8: Amend = (dir, message) =>
+  amendWith(dir, {
+    headers: '',
+    message,
+    person: 'J\xC3\xA9 <a\xC3\xA9@x> 1700000000 +0000',
+  });
+
+const UTF8_MESSAGE = 'caf\xC3\xA9\n\nb\xC3\xA9\n';
+
+const cleanOf =
+  (amend: Amend, [first, second]: Messages): Build =>
   (dir) => {
     forkedAt(dir, 'm', 'm\n');
     commitFile(dir, 'a', 'a\n', 'a');
-    amendRaw(dir, source, RAW_MESSAGE);
+    amend(dir, first);
     commitFile(dir, 'b', 'b\n', 'b');
-    amendRaw(dir, source, 's\xE9cond\n');
+    amend(dir, second);
   };
 
-/** main and side both edit `c`; side then adds `n`. side stays checked out. */
-export const conflictHistory =
-  (source: Source): Build =>
+const conflictOf =
+  (amend: Amend, [first, second]: Messages): Build =>
   (dir) => {
     forkedAt(dir, 'c', 'main\n');
     commitFile(dir, 'c', 'side\n', 'side');
-    amendRaw(dir, source, RAW_MESSAGE);
+    amend(dir, first);
     commitFile(dir, 'n', 'n\n', 'next');
-    amendRaw(dir, source, 'n\xE9xt\n');
+    amend(dir, second);
   };
+
+/** main adds `m`; side adds `a` and `b`, two raw commits, and stays checked out. */
+export const cleanHistory = (source: Source): Build =>
+  cleanOf(amendAs(source), [RAW_MESSAGE, 's\xE9cond\n']);
+
+/** main and side both edit `c`; side then adds `n`. side stays checked out. */
+export const conflictHistory = (source: Source): Build =>
+  conflictOf(amendAs(source), [RAW_MESSAGE, 'n\xE9xt\n']);
+
+/** `cleanHistory` in UTF-8 throughout. */
+export const utf8CleanHistory: Build = cleanOf(amendUtf8, [UTF8_MESSAGE, 's\xC3\xA9cond\n']);
+
+/** `conflictHistory` in UTF-8 throughout. */
+export const utf8ConflictHistory: Build = conflictOf(amendUtf8, [UTF8_MESSAGE, 'n\xC3\xA9xt\n']);
 
 export const onMain =
   (build: Build): Build =>
@@ -161,4 +203,58 @@ export const commitOf = (dir: string, rev = 'HEAD'): Uint8Array =>
 export const expectSameBytes = (ours: Uint8Array, theirs: Uint8Array): void => {
   const dump = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
   expect(Buffer.compare(ours, theirs), `git:\n${dump(theirs)}\ntsgit:\n${dump(ours)}`).toBe(0);
+};
+
+/** git's reflog subjects are cut for raw commits: tsgit's reflog keeps U+FFFD for their bytes. */
+const comparableState = (dir: string, source: Source): Readonly<Record<string, string>> => {
+  const state = stateOf(dir);
+  if (source === 'header') return state;
+  return Object.fromEntries(
+    Object.entries(state).map(([name, content]) => [
+      name,
+      name.startsWith('logs/') ? content.replace(/\t.*$/gm, '') : content,
+    ]),
+  );
+};
+
+export const expectSameTextState = (run: Twins, source: Source): void => {
+  expect(comparableState(run.ours, source)).toEqual(comparableState(run.theirs, source));
+};
+
+/** COMMIT_EDITMSG without git's template, which tsgit does not write. */
+export const editMsgOf = (dir: string): string =>
+  readFileSync(path.join(dir, '.git', 'COMMIT_EDITMSG'), 'latin1')
+    .split('\n')
+    .filter((line) => !line.startsWith('#'))
+    .join('\n')
+    .trimEnd();
+
+export interface TodoLine {
+  readonly action: Exclude<Line['action'], 'reword'>;
+  readonly rev: string;
+}
+
+/** git's `sequence.editor`: gives the nth pick of its todo the nth action. */
+const sequenceEditor = (lines: ReadonlyArray<TodoLine>): string => {
+  const edits = lines.map(({ action }, index) => `-e '${index + 1}s/^pick/${action}/'`).join(' ');
+  return `sequence.editor=f() { LC_ALL=C sed ${edits} "$1" > "$1.t" && mv "$1.t" "$1"; }; f`;
+};
+
+/** Rebases side onto main interactively, git on one copy and tsgit on the other, under one clock. */
+export const rebaseBoth = async (run: Twins, lines: ReadonlyArray<TodoLine>): Promise<void> => {
+  const interactive = lines.map(({ action, rev }) => ({ action, oid: revParse(run.theirs, rev) }));
+  const { GIT_SEQUENCE_EDITOR: _ignored, ...env } = DATED_ENV;
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(EPOCH_MILLIS);
+  try {
+    runGit(['-C', run.theirs, '-c', sequenceEditor(lines), 'rebase', '-i', 'main'], { env });
+    const repo = await openRepository({ cwd: run.ours });
+    try {
+      await repo.rebase.run({ upstream: 'main', interactive });
+    } finally {
+      await repo.dispose();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 };
