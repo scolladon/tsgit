@@ -86,7 +86,7 @@ git converts the whole commit buffer or none of it. Pinned:
 | `us-ascii`, `ascii`, `ansi_x3.4-1968`, `iso88591`, `x-cp1252`, `x-user-defined` | none: raw | WHATWG converts them; git's iconv refuses the high bytes or the name |
 | any label holding white space | none: raw | `TextDecoder` trims, git does not |
 | a label whose WHATWG decoder is UTF-16 | none: raw | row 8, R-1509 |
-| any other label `TextDecoder` knows (`fatal`, `ignoreBOM`) | that decoder | same result as git for `iso-8859-2`, `-5`, `-7`, `-8`, `-13`, `-15`, `koi8-r`, `koi8-u`, `macintosh`, `cp866`; pinned `shift_jis`, `euc-jp`, `iso-2022-jp`, `windows-1252`. A spelling the host iconv refuses (`iso88592`, `x-cp1251`) converts here where git stays raw: recorded in known-divergences |
+| any other label `TextDecoder` knows (`fatal`; `ignoreBOM` for a UTF-8 decoder only, since Node 22 drops a leading `FF` byte of windows-1252 text under it) | that decoder | same result as git for `iso-8859-2`, `-5`, `-7`, `-8`, `-13`, `-15`, `koi8-r`, `koi8-u`, `macintosh`, `cp866`; pinned `shift_jis`, `euc-jp`, `iso-2022-jp`, `windows-1252`. A spelling the host iconv refuses (`iso88592`, `x-cp1251`) converts here where git stays raw: recorded in known-divergences |
 | any other label (`cp850`, `cp437`, `x-nope`) | none: raw | row 3, R-1503 |
 
 **Where the platform's tables differ from iconv's** (measured against git for each byte 80–FF, one commit per byte;
