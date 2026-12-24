@@ -280,6 +280,18 @@ export function encodeEscaped(text: string): Uint8Array {
   return out.slice(0, size);
 }
 
+/** A non-character, or a byte no UTF-8 sequence took; with the `u` flag a paired surrogate is neither. */
+const REJECTED_BY_COMMIT_WRITER = /[\p{NChar}\uDC80-\uDCFF]/gu;
+
+const latin1OfBytes = (match: string): string =>
+  Array.from(encodeEscaped(match), (byte) => String.fromCharCode(byte)).join('');
+
+// git's commit writer reads each byte of a sequence it rejects as Latin-1. It rejects every
+// non-character, which its path picker (`gitPickerSequenceLength`) does not.
+export function latin1Repaired(text: string): string {
+  return text.replace(REJECTED_BY_COMMIT_WRITER, latin1OfBytes);
+}
+
 export function splitHeaderAndMessage(text: string): {
   readonly headerPart: string;
   readonly message: string;

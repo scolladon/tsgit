@@ -18,6 +18,7 @@ import {
   hasEscapedBytes,
   hexToBytes,
   indexOf,
+  latin1Repaired,
   parseHeaderLine,
   splitHeaderAndMessage,
   wellFormed,
@@ -906,6 +907,114 @@ describe('encoding', () => {
 
           // Assert
           expect(result).toBe(expected);
+        });
+      });
+    });
+  });
+
+  describe('latin1Repaired', () => {
+    describe('Given a sequence git accepts', () => {
+      describe('When repairing its escaped form', () => {
+        it.each([
+          { label: 'lowest ascii', bytes: [0x01] },
+          { label: 'highest ascii', bytes: [0x7f] },
+          { label: 'C2 80', bytes: [0xc2, 0x80] },
+          { label: 'C2 BF', bytes: [0xc2, 0xbf] },
+          { label: 'DF 80', bytes: [0xdf, 0x80] },
+          { label: 'DF BF', bytes: [0xdf, 0xbf] },
+          { label: 'E0 A0 80', bytes: [0xe0, 0xa0, 0x80] },
+          { label: 'E0 BF BF', bytes: [0xe0, 0xbf, 0xbf] },
+          { label: 'E1 80 80', bytes: [0xe1, 0x80, 0x80] },
+          { label: 'EC BF BF', bytes: [0xec, 0xbf, 0xbf] },
+          { label: 'ED 80 80', bytes: [0xed, 0x80, 0x80] },
+          { label: 'ED 9F BF', bytes: [0xed, 0x9f, 0xbf] },
+          { label: 'EE 80 80', bytes: [0xee, 0x80, 0x80] },
+          { label: 'U+FDCF before the non-character block', bytes: [0xef, 0xb7, 0x8f] },
+          { label: 'U+FDF0 after the non-character block', bytes: [0xef, 0xb7, 0xb0] },
+          { label: 'U+FFFD', bytes: [0xef, 0xbf, 0xbd] },
+          { label: 'F0 90 80 80', bytes: [0xf0, 0x90, 0x80, 0x80] },
+          {
+            label: 'an astral pair ending in an escape-range unit',
+            bytes: [0xf0, 0x90, 0x82, 0x80],
+          },
+          { label: 'an astral emoji', bytes: [0xf0, 0x9f, 0x98, 0x80] },
+          { label: 'F0 BF BF BD', bytes: [0xf0, 0xbf, 0xbf, 0xbd] },
+          { label: 'F1 80 80 80', bytes: [0xf1, 0x80, 0x80, 0x80] },
+          { label: 'F3 BF BF BD', bytes: [0xf3, 0xbf, 0xbf, 0xbd] },
+          { label: 'F4 80 80 80', bytes: [0xf4, 0x80, 0x80, 0x80] },
+          { label: 'F4 8F BF BD', bytes: [0xf4, 0x8f, 0xbf, 0xbd] },
+        ])('Then $label is kept', ({ bytes }) => {
+          // Arrange
+          const sut = latin1Repaired;
+          const input = decodeEscapingInvalid(Uint8Array.from(bytes));
+
+          // Act
+          const result = sut(input);
+
+          // Assert
+          expect(result).toBe(new TextDecoder().decode(Uint8Array.from(bytes)));
+        });
+      });
+    });
+
+    describe('Given a sequence git rejects', () => {
+      describe('When repairing its escaped form', () => {
+        it.each([
+          { label: 'a stray low continuation', bytes: [0x80] },
+          { label: 'a stray high continuation', bytes: [0xbf] },
+          { label: 'a C0 lead', bytes: [0xc0, 0x80] },
+          { label: 'a C1 lead', bytes: [0xc1, 0xbf] },
+          { label: 'a second byte below the range', bytes: [0xc2, 0x7f] },
+          { label: 'a second byte above the range', bytes: [0xdf, 0xc0] },
+          { label: 'an E0 overlong', bytes: [0xe0, 0x9f, 0x80] },
+          { label: 'a third byte below the range', bytes: [0xe0, 0xa0, 0x7f] },
+          { label: 'a third byte above the range', bytes: [0xec, 0x80, 0xc0] },
+          { label: 'the lowest surrogate', bytes: [0xed, 0xa0, 0x80] },
+          { label: 'the highest surrogate', bytes: [0xed, 0xbf, 0xbf] },
+          { label: 'an F0 overlong', bytes: [0xf0, 0x8f, 0x80, 0x80] },
+          { label: 'a bad second byte after F1', bytes: [0xf1, 0x7f, 0x80, 0x80] },
+          { label: 'a bad fourth byte', bytes: [0xf3, 0x80, 0x80, 0x7f] },
+          { label: 'a point beyond Unicode', bytes: [0xf4, 0x90, 0x80, 0x80] },
+          { label: 'an F5 lead', bytes: [0xf5, 0x80, 0x80, 0x80] },
+          { label: 'FE', bytes: [0xfe] },
+          { label: 'FF', bytes: [0xff] },
+          { label: 'a truncated two-byte sequence', bytes: [0xc3] },
+          { label: 'a truncated three-byte sequence', bytes: [0xe2, 0x80] },
+          { label: 'a truncated four-byte sequence', bytes: [0xf0, 0x90, 0x80] },
+          { label: 'U+FDD0', bytes: [0xef, 0xb7, 0x90] },
+          { label: 'U+FDEF', bytes: [0xef, 0xb7, 0xaf] },
+          { label: 'U+FFFE', bytes: [0xef, 0xbf, 0xbe] },
+          { label: 'U+FFFF', bytes: [0xef, 0xbf, 0xbf] },
+          { label: 'U+1FFFE', bytes: [0xf0, 0x9f, 0xbf, 0xbe] },
+          { label: 'U+1FFFF', bytes: [0xf0, 0x9f, 0xbf, 0xbf] },
+          { label: 'U+10FFFE', bytes: [0xf4, 0x8f, 0xbf, 0xbe] },
+          { label: 'U+10FFFF', bytes: [0xf4, 0x8f, 0xbf, 0xbf] },
+        ])('Then each byte of $label becomes its Latin-1 character', ({ bytes }) => {
+          // Arrange
+          const sut = latin1Repaired;
+          const input = decodeEscapingInvalid(Uint8Array.from(bytes));
+
+          // Act
+          const result = sut(input);
+
+          // Assert
+          expect(result).toBe(String.fromCharCode(...bytes));
+        });
+      });
+    });
+
+    describe('Given a rejected byte between two accepted sequences', () => {
+      describe('When repairing', () => {
+        it('Then only that byte changes', () => {
+          // Arrange
+          const sut = latin1Repaired;
+          const input = decodeEscapingInvalid(Uint8Array.of(0xc3, 0xa9, 0xe9, 0xc3, 0xa9));
+
+          // Act
+          const result = sut(input);
+
+          // Assert
+          expect(result).toBe('\xE9\xE9\xE9');
         });
       });
     });
