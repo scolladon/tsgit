@@ -61,7 +61,7 @@ const repairedIdentity = (identity: AuthorIdentity): AuthorIdentity => ({
   email: latin1Repaired(identity.email),
 });
 
-/** `data` itself when nothing changes; header keys and the signature are never touched. */
+/** `data` itself when nothing changes; the signature is never touched. */
 export const repairedCommitData = (data: CommitData): CommitData => {
   const repaired: CommitData = {
     ...data,
@@ -69,7 +69,7 @@ export const repairedCommitData = (data: CommitData): CommitData => {
     committer: repairedIdentity(data.committer),
     message: latin1Repaired(data.message),
     extraHeaders: data.extraHeaders.map(({ key, value }) => ({
-      key,
+      key: latin1Repaired(key),
       value: latin1Repaired(value),
     })),
   };

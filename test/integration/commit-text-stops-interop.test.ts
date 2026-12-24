@@ -17,6 +17,7 @@ import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import {
   amendRaw,
+  amendWith,
   cleanHistory,
   commitOf,
   conflictHistory,
@@ -388,6 +389,29 @@ const concludedRows = (source: Source): ReadonlyArray<Concluded> => {
 
 const CONCLUDED: ReadonlyArray<Concluded> = [...concludedRows('raw'), ...concludedRows('header')];
 
+/**
+ * side sits right on main, so its first pick is a fast-forward and the edit stop amends the
+ * commit as stored: its extra header holds a byte that is not UTF-8 in its key and in its value.
+ */
+const rawHeaderSide = (dir: string): void => {
+  write(dir, 'c', 'x\n');
+  commitAll(dir, 'base');
+  git(dir, 'checkout', '-q', '-b', 'side');
+  write(dir, 'a', 'a\n');
+  commitAll(dir, 'a');
+  amendWith(dir, { headers: 'x\xE9 h\xE9\n', message: 'a\n', person: 'A <a@x> 1700000000 +0000' });
+  write(dir, 'b', 'b\n');
+  commitAll(dir, 'b');
+};
+
+const RAW_HEADER_EDIT_STOP: Concluded = {
+  label: 'an edit stop on a commit whose extra header is not UTF-8',
+  source: 'raw',
+  stop: () => editStop(rawHeaderSide),
+  arrange: stageChange,
+  ...rebaseContinued,
+};
+
 /** git's `sequence.editor`: turns the first pick of its todo into an edit. */
 const EDIT_FIRST_EDITOR = `sequence.editor=f() { LC_ALL=C sed '1s/^pick/edit/' "$1" > "$1.t" && mv "$1.t" "$1"; }; f`;
 
@@ -631,6 +655,28 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
 
         // Assert
         expect(result).toEqual(sut(twins.theirs, row.source));
+      });
+    });
+  });
+
+  describe('Given an edit stop on a commit whose extra header is not UTF-8, key and value', () => {
+    let twins: Twins;
+
+    beforeAll(async () => {
+      twins = await concluded(RAW_HEADER_EDIT_STOP);
+    }, SETUP_TIMEOUT);
+
+    describe('When git and tsgit each amend it and go on', () => {
+      it('Then tsgit writes the amended commit git writes, its header repaired', () => {
+        // Arrange
+        const amended = 'HEAD~1';
+
+        // Act
+        const result = commitOf(twins.ours, amended);
+
+        // Assert
+        expectSameBytes(result, commitOf(twins.theirs, amended));
+        expect(Buffer.from(result).toString('latin1')).toContain('\nx\xC3\xA9 h\xC3\xA9\n');
       });
     });
   });

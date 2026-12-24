@@ -305,11 +305,10 @@ describe('repairedCommitData', () => {
 
   describe('Given a header key and a signature that are not UTF-8', () => {
     describe('When repairing the commit', () => {
-      it('Then both are left alone', () => {
+      it('Then the key is repaired and the signature is left alone', () => {
         // Arrange
         const sut = repairedCommitData;
         const data = commitData({
-          message: LATIN1_BYTE,
           gpgSignature: LATIN1_BYTE,
           extraHeaders: [{ key: LATIN1_BYTE, value: 'v' }],
         });
@@ -319,7 +318,7 @@ describe('repairedCommitData', () => {
 
         // Assert
         expect(result.gpgSignature).toBe(LATIN1_BYTE);
-        expect(result.extraHeaders).toStrictEqual([{ key: LATIN1_BYTE, value: 'v' }]);
+        expect(result.extraHeaders).toStrictEqual([{ key: LATIN1_TEXT, value: 'v' }]);
       });
     });
   });
@@ -329,10 +328,10 @@ describe('repairedCommitData', () => {
       it.each<{ readonly label: string; readonly data: CommitData }>([
         { label: 'plain text', data: commitData({}) },
         {
-          label: 'a header and a signature',
+          label: 'a header and a signature that is not UTF-8',
           data: commitData({
             gpgSignature: LATIN1_BYTE,
-            extraHeaders: [{ key: LATIN1_BYTE, value: 'v' }],
+            extraHeaders: [{ key: 'note', value: 'v' }],
           }),
         },
       ])('Then the same data comes back for $label', ({ data }) => {

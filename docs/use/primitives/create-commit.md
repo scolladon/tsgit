@@ -18,7 +18,7 @@ interface CreateCommitInput {
 
 ## Behaviour
 
-- **Text repair:** names, emails, message and extra header values are stored as UTF-8. Each byte git's commit writer rejects is written as its Latin-1 character: `e9` is stored as `c3 a9`. The 66 Unicode non-characters are rejected too, byte by byte. `U+FFFD` is kept. The signature and the header keys are not touched.
+- **Text repair:** names, emails, message and extra headers, key and value, are stored as UTF-8. Each byte git's commit writer rejects is written as its Latin-1 character: `e9` is stored as `c3 a9`. The 66 Unicode non-characters are rejected too, byte by byte. `U+FFFD` is kept. The signature is not touched.
 - **Input:** a [raw byte escape](../commands/log.md#commit-text) stands for its byte, so it is repaired the same way. A lone surrogate outside `U+DC80` to `U+DCFF` spells no byte and is written as `U+FFFD`.
 - **Warning:** when a commit is repaired, git's warning goes to `logger.warn`, once per commit, when a logger is set:
 

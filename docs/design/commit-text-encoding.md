@@ -132,8 +132,8 @@ functions in git too. On a string that carries escapes the rule is one expressio
 ```
 
 With the `u` flag a paired surrogate never matches. The result holds nothing the rule rejects, so the repair can run
-twice. The repair covers the whole commit: names, message, and the values of extra headers. Pinned: a `mergetag`
-holding `e9` is written `c3 a9`. A signature is made over the repaired text.
+twice. The repair covers the whole commit: names, message, and the extra headers, key and value. Pinned: a `mergetag`
+holding `e9` is written `c3 a9`, and so is a header key holding it. A signature is made over the repaired text.
 
 git also warns. tsgit sends the same lines to `ctx.logger?.warn`, as it does for the rename limit:
 
