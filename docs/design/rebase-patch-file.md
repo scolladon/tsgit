@@ -229,6 +229,7 @@ interactive and `-r` forms.
 |---|---|---|---|
 | `diff` attribute on a file with a NUL, other base | dropped | conflict | same |
 | `-diff`, or above the threshold, other base | replayed, then found empty | dropped (same result) | same |
+| an empty `-diff` file turned into different symlinks | stopped: one id for the pair of sides, not for the two blocks | not run | not run; the branch dropped it until the fold |
 | two bumps of a gitlink with `ignore = all` | dropped | throws `UNSUPPORTED_OPERATION` | same |
 
 ### Refusals
