@@ -1,7 +1,8 @@
 /**
  * The read side of git's `iconv` for a commit's `encoding` label. git converts where `iconv`
  * succeeds; the platform offers WHATWG decoders, whose label list is wider and in places
- * different, so the labels where the two disagree are settled here.
+ * different. The Latin-1, ASCII and UTF labels where the two disagree are settled here; any
+ * other label the platform knows is converted, whether or not the host's `iconv` knows it.
  */
 import { latin1Text } from './encoding.js';
 
