@@ -315,6 +315,35 @@ interface Committed {
   readonly run: () => Promise<Twins>;
 }
 
+/** side squashed into main, both of its commits listed in SQUASH_MSG. */
+const squashMerge = (source: Source): Scenario => ({
+  build: onMain(cleanHistory(source)),
+  theirs: (dir) => git(dir, 'merge', '-q', '--squash', 'side'),
+  ours: (repo) => repo.merge.run({ rev: 'side', squash: true }),
+});
+
+const squashMsg = (dir: string): Uint8Array => readFileSync(path.join(dir, '.git', 'SQUASH_MSG'));
+
+const committedSquashMerge = (source: Source): Committed => {
+  const { build, theirs, ours } = squashMerge(source);
+  return {
+    label: `the commit of a squash merge of ${source} commits`,
+    source,
+    run: () =>
+      runBoth({
+        build,
+        theirs: (dir, picked) => {
+          theirs(dir, picked);
+          git(dir, 'commit', '-q', '--no-edit');
+        },
+        ours: async (repo, picked) => {
+          await ours(repo, picked);
+          await repo.commit({ message: '' });
+        },
+      }),
+  };
+};
+
 const squashSecond = async (source: Source): Promise<Twins> => {
   const twins = buildTwins(cleanHistory(source));
   await rebaseBoth(twins, [
@@ -351,6 +380,8 @@ const replayedThroughEditMsg = (source: Source): ReadonlyArray<Committed> => [
 const THROUGH_EDITMSG: ReadonlyArray<Committed> = [
   ...replayedThroughEditMsg('raw'),
   ...replayedThroughEditMsg('header'),
+  committedSquashMerge('raw'),
+  committedSquashMerge('header'),
   {
     label: 'a commit with a message holding an escape',
     source: 'raw',
@@ -547,6 +578,25 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
 
           // Assert
           expectSameBytes(read(result.ours), read(result.theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each<Source>(['header', 'raw'])('Given a squash merge of %s commits', (source) => {
+    describe('When git and tsgit each run it', () => {
+      it(
+        'Then tsgit leaves the SQUASH_MSG git leaves',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(squashMerge(source));
+
+          // Assert
+          expectSameBytes(squashMsg(result.ours), squashMsg(result.theirs));
         },
         ROW_TIMEOUT,
       );

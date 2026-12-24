@@ -4,6 +4,7 @@ import type { ObjectId } from '../../../../src/domain/objects/index.js';
 
 const ident = (line: string): Uint8Array => new TextEncoder().encode(line);
 const author = ident('a <a@x> 1700000000 +0130');
+const read = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 const ONE = '8f2f9f786f12a60642c4595a9d0dd4269d014377' as ObjectId;
 const TWO = 'dfd974a2faa12ad9d530c1f3041a4b69e82f56c1' as ObjectId;
 
@@ -16,8 +17,14 @@ describe('squashMessage', () => {
 
         // Act
         const result = sut([
-          { id: TWO, mergeParents: [], author, message: 'side two\n' },
-          { id: ONE, mergeParents: [], author, message: 'side one\n\nbody para\n\n  indented\n' },
+          { id: TWO, mergeParents: [], read, author, message: 'side two\n' },
+          {
+            id: ONE,
+            mergeParents: [],
+            read,
+            author,
+            message: 'side one\n\nbody para\n\n  indented\n',
+          },
         ]);
 
         // Assert
@@ -38,7 +45,7 @@ describe('squashMessage', () => {
 
         // Act
         const result = sut([
-          { id: ONE, mergeParents: ['dfd974a', '235c22e'], author, message: 'inner merge\n' },
+          { id: ONE, mergeParents: ['dfd974a', '235c22e'], read, author, message: 'inner merge\n' },
         ]);
 
         // Assert
@@ -57,7 +64,7 @@ describe('squashMessage', () => {
 
         // Act
         const result = sut([
-          { id: ONE, mergeParents: [], author, message: '\n\n  subject  \t\nbody\r\n\n\n' },
+          { id: ONE, mergeParents: [], read, author, message: '\n\n  subject  \t\nbody\r\n\n\n' },
         ]);
 
         // Assert
@@ -75,7 +82,7 @@ describe('squashMessage', () => {
         const sut = squashMessage;
 
         // Act
-        const result = sut([{ id: ONE, mergeParents: [], author, message: '' }]);
+        const result = sut([{ id: ONE, mergeParents: [], read, author, message: '' }]);
 
         // Assert
         expect(result).toBe(
@@ -111,6 +118,7 @@ describe('squashMessage', () => {
           ['-5', '+5', '0x10', '1e3'].map((date) => ({
             id: ONE,
             mergeParents: [],
+            read,
             author: ident(`A <a@b> ${date} +0100`),
             message: 'm\n',
           })),
@@ -131,7 +139,7 @@ describe('squashMessage', () => {
 
         // Act
         const result = sut([
-          { id: ONE, mergeParents: [], author: ident('A <b> <c@d> 7 +0200'), message: 'm\n' },
+          { id: ONE, mergeParents: [], read, author: ident('A <b> <c@d> 7 +0200'), message: 'm\n' },
         ]);
 
         // Assert
@@ -152,7 +160,9 @@ describe('squashMessage', () => {
         const sut = squashMessage;
 
         // Act
-        const result = sut([{ id: ONE, mergeParents: [], author: missing, message: 'body\n' }]);
+        const result = sut([
+          { id: ONE, mergeParents: [], read, author: missing, message: 'body\n' },
+        ]);
 
         // Assert
         expect(result).toBe(`Squashed commit of the following:\n\ncommit ${ONE}\n\n    body\n`);
@@ -165,7 +175,7 @@ describe('squashMessage', () => {
         const sut = squashMessage;
 
         // Act
-        const result = sut([{ id: ONE, mergeParents: [], author: missing, message: '' }]);
+        const result = sut([{ id: ONE, mergeParents: [], read, author: missing, message: '' }]);
 
         // Assert
         expect(result).toBe(`Squashed commit of the following:\n\ncommit ${ONE}\n`);
@@ -180,11 +190,47 @@ describe('squashMessage', () => {
         const sut = squashMessage;
 
         // Act
-        const result = sut([{ id: ONE, mergeParents: [], author, message: '\nsubject\n' }]);
+        const result = sut([{ id: ONE, mergeParents: [], read, author, message: '\nsubject\n' }]);
 
         // Assert
         expect(result).toBe(
           `Squashed commit of the following:\n\ncommit ${ONE}\nAuthor: a <a@x>\nDate:   Tue Nov 14 23:43:20 2023 +0130\n\n    subject\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given a commit whose own reader marks what it reads', () => {
+    describe('When rendered', () => {
+      it('Then the name and the mail are each read through it', () => {
+        // Arrange
+        const marking = (bytes: Uint8Array): string => `[${read(bytes)}]`;
+        const sut = squashMessage;
+
+        // Act
+        const result = sut([{ id: ONE, mergeParents: [], read: marking, author, message: 'm\n' }]);
+
+        // Assert
+        expect(result).toBe(
+          `Squashed commit of the following:\n\ncommit ${ONE}\nAuthor: [a] <[a@x]>\nDate:   Tue Nov 14 23:43:20 2023 +0130\n\n    m\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given an author line without a name', () => {
+    describe('When rendered', () => {
+      it('Then the author line holds the mail after an empty name', () => {
+        // Arrange
+        const nameless = ident('<a@x> 1700000000 +0130');
+        const sut = squashMessage;
+
+        // Act
+        const result = sut([{ id: ONE, mergeParents: [], read, author: nameless, message: 'm\n' }]);
+
+        // Assert
+        expect(result).toBe(
+          `Squashed commit of the following:\n\ncommit ${ONE}\nAuthor:  <a@x>\nDate:   Tue Nov 14 23:43:20 2023 +0130\n\n    m\n`,
         );
       });
     });

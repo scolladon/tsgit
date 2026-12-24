@@ -1,4 +1,5 @@
 import { type SquashedCommit, squashMessage } from '../../../domain/merge/squash-message.js';
+import { commitText, commitTextReader } from '../../../domain/objects/commit-text.js';
 import type { Commit, ObjectId } from '../../../domain/objects/index.js';
 import { parseCommitView } from '../../../domain/pretty/commit-view.js';
 import type { Context } from '../../../ports/context.js';
@@ -12,12 +13,18 @@ const rawAuthor = async (ctx: Context, id: ObjectId): Promise<Uint8Array | undef
 
 /** A commit as `squash_message` prints it: a merge's parents abbreviated. */
 const squashed = async (ctx: Context, commit: Commit): Promise<SquashedCommit> => {
-  const { parents, message } = commit.data;
+  const { parents } = commit.data;
   const merge = parents.length > 1;
   const mergeParents = merge
     ? await Promise.all(parents.map((parent) => abbreviateObjectId(ctx, parent)))
     : [];
-  return { id: commit.id, mergeParents, author: await rawAuthor(ctx, commit.id), message };
+  return {
+    id: commit.id,
+    mergeParents,
+    author: await rawAuthor(ctx, commit.id),
+    message: commitText(commit.data).message,
+    read: commitTextReader(commit.data),
+  };
 };
 
 /** git's `squash_message`: every commit the heads bring in over `head`, newest first. */
