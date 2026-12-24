@@ -5,7 +5,11 @@ import { encode } from '../../../../src/domain/objects/encoding.js';
 import { TsgitError } from '../../../../src/domain/objects/error.js';
 import { ObjectId } from '../../../../src/domain/objects/object-id.js';
 import type { Tag } from '../../../../src/domain/objects/tag.js';
-import { parseTagContent, serializeTagContent } from '../../../../src/domain/objects/tag.js';
+import {
+  parseTagContent,
+  serializeTagContent,
+  signedTagPayload,
+} from '../../../../src/domain/objects/tag.js';
 import { arbObjectId } from './arbitraries.js';
 
 const DUMMY_ID = ObjectId.from('a'.repeat(40));
@@ -784,6 +788,183 @@ describe('tag', () => {
           // Assert
           expect(result.data.gpgSignature).toBeUndefined();
           expect(result.data.message).toBe(body);
+        });
+      });
+    });
+  });
+
+  describe('signedTagPayload', () => {
+    const REQUIRED = `object ${'b'.repeat(40)}\ntype commit\ntag x\ntagger T <t@x> 1700000000 +0000\n`;
+    const ARMOR = '-----BEGIN PGP SIGNATURE-----\nabc\n-----END PGP SIGNATURE-----\n';
+    const bytesOf = (text: string): Uint8Array => Uint8Array.from(Buffer.from(text, 'latin1'));
+
+    describe('Given a signed tag whose header block holds signature headers', () => {
+      describe('When reading the bytes its signature covers', () => {
+        it.each([
+          { label: 'a gpgsig-sha256 header', extra: 'gpgsig-sha256 a\n', kept: '' },
+          { label: 'a gpgsig header', extra: 'gpgsig a\n', kept: '' },
+          {
+            label: 'a folded gpgsig-sha256 header before another header',
+            extra: 'gpgsig-sha256 a\n b\n c\nother x\n',
+            kept: 'other x\n',
+          },
+          {
+            label: 'both signature headers, folded',
+            extra: 'gpgsig a\n b\ngpgsig-sha256 c\n d\n',
+            kept: '',
+          },
+          {
+            label: 'the sha256 header before the sha1 one',
+            extra: 'gpgsig-sha256 c\n d\ngpgsig a\n b\nK v\n',
+            kept: 'K v\n',
+          },
+          { label: 'the signature header twice', extra: 'gpgsig a\n b\ngpgsig c\n d\n', kept: '' },
+          {
+            label: 'a signature header with an empty value, folded',
+            extra: 'gpgsig \n b\nK v\n',
+            kept: 'K v\n',
+          },
+          { label: 'line ends of CR LF', extra: 'gpgsig a\r\n b\r\n', kept: '' },
+          {
+            label: 'a header that only starts with gpgsig, folded',
+            extra: 'gpgsig2 a\n b\n',
+            kept: ' b\n',
+          },
+          { label: 'a bare gpgsig line, folded', extra: 'gpgsig\n b\n', kept: ' b\n' },
+          { label: 'a tab after gpgsig', extra: 'gpgsig\ta\n b\nK v\n', kept: ' b\nK v\n' },
+          { label: 'a gpgsig-sha512 header, folded', extra: 'gpgsig-sha512 a\n b\n', kept: ' b\n' },
+          {
+            label: 'a bare gpgsig-sha256 line, folded',
+            extra: 'gpgsig-sha256\n b\nK v\n',
+            kept: ' b\nK v\n',
+          },
+          {
+            label: 'a header that only starts with gpgsig-sha256, folded',
+            extra: 'gpgsig-sha256x a\n b\nK v\n',
+            kept: ' b\nK v\n',
+          },
+          {
+            label: 'a folded header after a signature header',
+            extra: 'gpgsig a\n b\nK v\n k2\n',
+            kept: 'K v\n k2\n',
+          },
+          {
+            label: 'a folded header before a signature header',
+            extra: 'other x\n c1\ngpgsig a\n',
+            kept: 'other x\n c1\n',
+          },
+          {
+            label: 'a continuation line parted from its signature header',
+            extra: 'gpgsig a\nK v\n b\n',
+            kept: 'K v\n b\n',
+          },
+          {
+            label: 'a near miss, a folded header, then a signature header',
+            extra: 'gpgsig2 a\n b\nK v\n k2\ngpgsig a\n c\n',
+            kept: ' b\nK v\n k2\n',
+          },
+          {
+            label: 'a continuation line under a near miss that follows a folded signature header',
+            extra: 'gpgsig a\n b\ngpgsig-sha512 a\n c\nK v\n',
+            kept: 'K v\n',
+          },
+          {
+            label: 'a continuation line under a bare line that follows a signature header',
+            extra: 'gpgsig \ngpgsig-sha256\n b\nGPGSIG a\n',
+            kept: 'GPGSIG a\n',
+          },
+          {
+            label: 'a line of one carriage return after a signature header',
+            extra: 'gpgsig a\n\r\nK v\n',
+            kept: '\r\nK v\n',
+          },
+          { label: 'an upper-case name', extra: 'GPGSIG a\n', kept: 'GPGSIG a\n' },
+        ])('Then with $label the verifier is handed what git hands it', ({ extra, kept }) => {
+          // Arrange
+          const sut = signedTagPayload;
+          const content = bytesOf(`${REQUIRED}${extra}\nbody\n${ARMOR}`);
+
+          // Act
+          const result = sut(content);
+
+          // Assert
+          expect(result).toEqual(bytesOf(`${REQUIRED}${kept}\nbody\n`));
+        });
+      });
+    });
+
+    describe('Given a signed tag with a signature header outside its usual place', () => {
+      describe('When reading the bytes its signature covers', () => {
+        it.each([
+          {
+            label: 'before the object line',
+            signed: `gpgsig a\n b\n${REQUIRED}\nbody\n`,
+            payload: `${REQUIRED}\nbody\n`,
+          },
+          {
+            label: 'between the required fields',
+            signed: `object ${'b'.repeat(40)}\ngpgsig a\n b\ntype commit\ntag x\n\nbody\n`,
+            payload: `object ${'b'.repeat(40)}\ntype commit\ntag x\n\nbody\n`,
+          },
+          {
+            label: 'as the last header, with no blank line before the signature',
+            signed: `${REQUIRED}gpgsig a\n`,
+            payload: REQUIRED,
+          },
+          {
+            label: 'in the message',
+            signed: `${REQUIRED}\nbody\ngpgsig a\n b\n`,
+            payload: `${REQUIRED}\nbody\ngpgsig a\n b\n`,
+          },
+          {
+            label: 'after a second blank line',
+            signed: `${REQUIRED}K v\n\ngpgsig a\n b\n\nmore\n`,
+            payload: `${REQUIRED}K v\n\ngpgsig a\n b\n\nmore\n`,
+          },
+        ])('Then $label it is dropped from the header block only', ({ signed, payload }) => {
+          // Arrange
+          const sut = signedTagPayload;
+          const content = bytesOf(`${signed}${ARMOR}`);
+
+          // Act
+          const result = sut(content);
+
+          // Assert
+          expect(result).toEqual(bytesOf(payload));
+        });
+      });
+    });
+
+    describe('Given a signed tag holding bytes that are not UTF-8', () => {
+      describe('When reading the bytes its signature covers', () => {
+        it('Then the kept lines come back byte for byte and the signature header is dropped', () => {
+          // Arrange
+          const sut = signedTagPayload;
+          const content = bytesOf(
+            `${REQUIRED}K caf\xE9\ngpgsig \xFF\n \xFE\n\nbody \xE9\xE9\n${ARMOR}`,
+          );
+
+          // Act
+          const result = sut(content);
+
+          // Assert
+          expect(result).toEqual(bytesOf(`${REQUIRED}K caf\xE9\n\nbody \xE9\xE9\n`));
+        });
+      });
+    });
+
+    describe('Given a tag whose message holds two armor blocks', () => {
+      describe('When reading the bytes its signature covers', () => {
+        it('Then they run to the last block, the first one included', () => {
+          // Arrange
+          const sut = signedTagPayload;
+          const content = bytesOf(`${REQUIRED}\nbody\n${ARMOR}more\n${ARMOR}`);
+
+          // Act
+          const result = sut(content);
+
+          // Assert
+          expect(result).toEqual(bytesOf(`${REQUIRED}\nbody\n${ARMOR}more\n`));
         });
       });
     });

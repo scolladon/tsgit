@@ -484,15 +484,29 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — default message', () => {
           label: 'an armor holding bytes that are not UTF-8',
           signedPart: SIGNED_PART,
           armor: RAW_ARMOR,
+          dropped: '',
         },
         {
           label: 'a second armor appended after more text',
           signedPart: `${SIGNED_PART}${ARMOR}forged text\n`,
           armor: ARMOR,
+          dropped: '',
+        },
+        {
+          label: 'a folded signature header for another hash, which the signed bytes leave out',
+          signedPart: `tag t5\n${TAGGER}gpgsig-sha256 a\n b\nother x\n\nthe signed part ends HERE\n`,
+          armor: ARMOR,
+          dropped: 'gpgsig-sha256 a\n b\n',
+        },
+        {
+          label: 'a header that only starts with gpgsig, whose continuation line stays',
+          signedPart: `tag t5\n${TAGGER}gpgsig2 a\n b\n\nthe signed part ends HERE\n`,
+          armor: ARMOR,
+          dropped: 'gpgsig2 a\n',
         },
       ])(
         'Then with $label the verifier is handed the signed bytes and the signature byte for byte',
-        async ({ signedPart, armor }) => {
+        async ({ signedPart, armor, dropped }) => {
           // Arrange
           await tagBoth();
           const keeper = path.join(pair.peer, '.git', 'keeping-gpg');
@@ -513,8 +527,9 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — default message', () => {
           await repo.dispose();
 
           // Assert
-          expect(await kept(pair.peer, 'verified-payload')).toBe(signed);
-          expect(await kept(pair.ours, 'verified-payload')).toBe(signed);
+          const payload = signed.replace(dropped, '');
+          expect(await kept(pair.peer, 'verified-payload')).toBe(payload);
+          expect(await kept(pair.ours, 'verified-payload')).toBe(payload);
           expect(await kept(pair.peer, 'verified-signature')).toBe(armor);
           expect(await kept(pair.ours, 'verified-signature')).toBe(armor);
         },

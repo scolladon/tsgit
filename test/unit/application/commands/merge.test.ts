@@ -5559,6 +5559,51 @@ describe('merge default message', () => {
     },
   );
 
+  describe('Given a signed annotated tag that carries a signature header for another hash', () => {
+    describe('When it is merged under a configured gpg.program', () => {
+      it('Then the verifier is fed the tag object without that header and without its signature', async () => {
+        // Arrange
+        const { ctx: base, feature } = await divergedRepo('[gpg]\n  program = stub-gpg\n');
+        const fed: string[] = [];
+        const ctx: Context = {
+          ...base,
+          command: {
+            run: async (request) => {
+              fed.push(new TextDecoder().decode(request.stdin));
+              return { exitCode: 1, stdout: new Uint8Array(0), stderr: new Uint8Array(0) };
+            },
+          },
+        };
+        const tag = await writeObject(ctx, {
+          type: 'tag',
+          id: '' as ObjectId,
+          data: {
+            object: feature,
+            objectType: 'commit',
+            tagName: 'st',
+            message: 'signed body\n',
+            gpgSignature: '-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n',
+            extraHeaders: [
+              { key: 'gpgsig-sha256', value: 'a\nb' },
+              { key: 'other', value: 'x' },
+            ],
+            tagger: { ...author, name: 'T' },
+          },
+        });
+        await seedRef(ctx, 'refs/tags/st' as RefName, tag, { reflogMessage: 'seed' });
+        const sut = mergedMessage;
+
+        // Act
+        await sut(ctx, 'st');
+
+        // Assert
+        expect(fed).toEqual([
+          `object ${feature}\ntype commit\ntag st\ntagger T <ada@example.com> 1700000000 +0000\nother x\n\nsigned body\n`,
+        ]);
+      });
+    });
+  });
+
   describe('Given signed and unsigned annotated tags on diverged commits', () => {
     const SIGNATURE = '-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n';
 

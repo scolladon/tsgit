@@ -1,9 +1,14 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
+import { decodeEscapingInvalid, encodeEscaped } from '../../../../src/domain/objects/encoding.js';
 import { ObjectId } from '../../../../src/domain/objects/object-id.js';
 import type { Tag, TagData } from '../../../../src/domain/objects/tag.js';
-import { parseTagContent, serializeTagContent } from '../../../../src/domain/objects/tag.js';
+import {
+  parseTagContent,
+  serializeTagContent,
+  signedTagPayload,
+} from '../../../../src/domain/objects/tag.js';
 import {
   arbArmorBlock,
   arbAuthorIdentity,
@@ -59,6 +64,44 @@ const tagBytesOf = (name: Uint8Array, message: Uint8Array): Uint8Array =>
     message,
   ]);
 
+const SIGNATURE_ARMOR = '-----BEGIN PGP SIGNATURE-----\nabc\n-----END PGP SIGNATURE-----\n';
+
+/** Header lines around the signature headers: the two git folds, near misses, continuations. */
+const arbHeaderLine = (): fc.Arbitrary<string> =>
+  fc.constantFrom(
+    'gpgsig a',
+    'gpgsig-sha256 a',
+    'gpgsig ',
+    'gpgsig',
+    'gpgsig\ta',
+    'gpgsig2 a',
+    'gpgsig-sha256',
+    'gpgsig-sha256x a',
+    'gpgsig-sha512 a',
+    'GPGSIG a',
+    ' b',
+    ' ',
+    'K v',
+    'K gpgsig a',
+    '\r',
+    'caf\uDCE9 \uDCFF',
+  );
+
+const arbLines = (maxLength: number): fc.Arbitrary<string> =>
+  fc
+    .array(arbHeaderLine(), { maxLength })
+    .map((lines) => lines.map((line) => `${line}\n`).join(''));
+
+/**
+ * The same answer by pattern: a signature header git folds, with every line after it that
+ * continues it or opens with gpgsig; else any single line that opens with gpgsig.
+ */
+const withoutSignatureHeadersByPattern = (headers: string): string =>
+  headers.replace(
+    /(?<![^\n])(?:gpgsig(?:-sha256)? [^\n]*\n(?:(?: |gpgsig)[^\n]*\n)*|gpgsig[^\n]*\n)/g,
+    '',
+  );
+
 describe('tag byte properties', () => {
   describe('Given any message and tagger name bytes', () => {
     describe('When parsing then serializing', () => {
@@ -109,6 +152,24 @@ describe('tag signature properties', () => {
             expect(result.data.gpgSignature).toBe(data.gpgSignature);
           }),
           { numRuns: 100 },
+        );
+      });
+    });
+  });
+
+  describe('Given a signed tag whose header block mixes signature headers with other lines', () => {
+    describe('When reading the bytes its signature covers', () => {
+      it('Then the header block loses its signature headers and the message loses nothing', () => {
+        // Arrange + Act + Assert
+        fc.assert(
+          fc.property(arbLines(10), fc.option(arbLines(4), { nil: undefined }), (headers, body) => {
+            const sut = signedTagPayload;
+            const message = body === undefined ? '' : `\n${body}`;
+            const content = encodeEscaped(`${headers}${message}${SIGNATURE_ARMOR}`);
+            const expected = `${withoutSignatureHeadersByPattern(headers)}${message}`;
+            expect(decodeEscapingInvalid(sut(content))).toBe(expected);
+          }),
+          { numRuns: 300 },
         );
       });
     });

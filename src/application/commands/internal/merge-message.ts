@@ -8,8 +8,8 @@ import { ancestorSpelling } from '../../../domain/merge/ancestor-spelling.js';
 import { shortlogOrigin } from '../../../domain/merge/merge-shortlog.js';
 import { formatTagMessages, type TagMessage } from '../../../domain/merge/merge-signatures.js';
 import { mergeTitle } from '../../../domain/merge/merge-title.js';
-import { encodeEscaped } from '../../../domain/objects/encoding.js';
 import type { ObjectId, RefName, Tag } from '../../../domain/objects/index.js';
+import { signedTagPayload } from '../../../domain/objects/tag.js';
 import { compilePathnameGlob } from '../../../domain/refs/ref-glob.js';
 import type { Context } from '../../../ports/context.js';
 import { findEntries, type LocatedConfigEntry, readConfig } from '../../primitives/config-read.js';
@@ -72,10 +72,9 @@ const VERIFICATION_FAILED = 'gpg verification failed.\n';
 const signatureReport = async (ctx: Context, tag: Tag, signature: string): Promise<string> => {
   if (tag.data.tagger === undefined) return VERIFICATION_FAILED;
   const raw = (await readRawObject(ctx, tag.id)).content;
-  const payload = raw.subarray(0, raw.length - encodeEscaped(signature).length);
   const { gpg } = await readConfig(ctx);
   const verdict = await verifyCommitSignature(ctx, {
-    payload,
+    payload: signedTagPayload(raw),
     signature,
     ...(gpg === undefined ? {} : { gpg }),
   });

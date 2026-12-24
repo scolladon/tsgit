@@ -55,6 +55,44 @@ function peelTagSignature(rawMessage: string): {
   return { message: rawMessage.slice(0, start), gpgSignature: rawMessage.slice(start) };
 }
 
+const LINE_STARTS = /(?<=\n)/;
+const BLANK_LINE = '\n';
+const CONTINUATION = ' ';
+const SIGNATURE_HEADER = 'gpgsig';
+/** The signature headers git drops with the lines they continue on. */
+const FOLDED_SIGNATURE_HEADERS: ReadonlyArray<string> = ['gpgsig ', 'gpgsig-sha256 '];
+
+// Every line that opens with `gpgsig` goes. A continuation line goes too once one of
+// the two header names git knows has opened, through any `gpgsig` line that follows;
+// under another name alone it stays.
+function withoutSignatureHeaders(headers: ReadonlyArray<string>): ReadonlyArray<string> {
+  const kept: string[] = [];
+  let folded = false;
+  for (const line of headers) {
+    if (line.startsWith(SIGNATURE_HEADER)) {
+      folded = folded || FOLDED_SIGNATURE_HEADERS.some((name) => line.startsWith(name));
+      continue;
+    }
+    if (!line.startsWith(CONTINUATION)) folded = false;
+    if (!folded) kept.push(line);
+  }
+  return kept;
+}
+
+/**
+ * The bytes a tag's signature covers, as git hands them to a verifier: the
+ * content up to the signature, its header block without the signature headers
+ * a tag carries for another hash.
+ */
+export function signedTagPayload(content: Uint8Array): Uint8Array {
+  const text = decodeEscapingInvalid(content);
+  const lines = text.slice(0, signatureStart(text)).split(LINE_STARTS);
+  const blank = lines.indexOf(BLANK_LINE);
+  const headersEnd = blank === -1 ? lines.length : blank;
+  const headers = withoutSignatureHeaders(lines.slice(0, headersEnd));
+  return encodeEscaped([...headers, ...lines.slice(headersEnd)].join(''));
+}
+
 export function parseTagContent(id: ObjectId, content: Uint8Array): Tag {
   const { headerPart, message: rawMessage } = splitHeaderAndMessage(decodeEscapingInvalid(content));
   const lines = headerPart.split('\n');
