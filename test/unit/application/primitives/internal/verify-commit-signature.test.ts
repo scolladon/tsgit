@@ -307,7 +307,7 @@ describe('verifyCommitSignature', () => {
 
   describe('Given an x509 signature', () => {
     describe('When the signature is verified', () => {
-      it('Then gpgsm runs even when gpg.program is configured', async () => {
+      it('Then gpgsm runs even when gpg.program is configured, without the key id option it refuses', async () => {
         // Arrange
         const rig = harness(() => ({ stdout: status('GOODSIG K Who') }));
 
@@ -319,9 +319,10 @@ describe('verifyCommitSignature', () => {
         });
 
         // Assert
-        expect(commandLine(rig.requests[0] as CommandRequest)).toMatch(
-          /^gpgsm --keyid-format=long /,
-        );
+        expect(rig.requests[0]).toMatchObject({
+          command: 'gpgsm',
+          args: ['--status-fd=1', '--verify', rig.bufferPath, '-'],
+        });
         expect(result.result).toBe('G');
       });
     });

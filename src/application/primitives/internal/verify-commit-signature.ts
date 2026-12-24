@@ -251,15 +251,20 @@ const parseGpgStatus = (status: string, output: string): SignatureVerdict => {
   return scan.verdict;
 };
 
+/** git asks gpg for long key ids; gpgsm refuses the option, so git does not pass it there. */
+const OPENPGP_ARGS: ReadonlyArray<string> = ['--keyid-format=long'];
+const X509_ARGS: ReadonlyArray<string> = [];
+
 const verifyWithGpgFamily = async (
   run: RunTool,
   program: string,
+  formatArgs: ReadonlyArray<string>,
   sigPath: string,
   payload: Uint8Array,
 ): Promise<SignatureVerdict> => {
   const tool = await run(
     program,
-    ['--keyid-format=long', '--status-fd=1', '--verify', sigPath, '-'],
+    [...formatArgs, '--status-fd=1', '--verify', sigPath, '-'],
     payload,
   );
   return parseGpgStatus(tool.stdout, tool.stderr);
@@ -384,9 +389,11 @@ const dispatch = (
   sigPath: string,
 ): Promise<SignatureVerdict> => {
   if (format === 'ssh') return verifyWithSsh(run, input.gpg?.ssh, sigPath, input.payload);
-  const program =
-    format === 'x509' ? DEFAULT_X509_PROGRAM : (input.gpg?.program ?? DEFAULT_OPENPGP_PROGRAM);
-  return verifyWithGpgFamily(run, program, sigPath, input.payload);
+  if (format === 'x509') {
+    return verifyWithGpgFamily(run, DEFAULT_X509_PROGRAM, X509_ARGS, sigPath, input.payload);
+  }
+  const program = input.gpg?.program ?? DEFAULT_OPENPGP_PROGRAM;
+  return verifyWithGpgFamily(run, program, OPENPGP_ARGS, sigPath, input.payload);
 };
 
 /**
