@@ -31,10 +31,25 @@ import * as path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LogOptions } from '../../src/application/commands/log.js';
+import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import type { ObjectId } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
+import {
+  amendWith,
+  cleanHistory,
+  expectSameBytes,
+  utf8CleanHistory,
+} from './commit-text-fixtures.js';
 import { buildEqualDateHistory } from './equal-date-history-fixture.js';
-import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import {
+  GIT_AVAILABLE,
+  git,
+  runGit,
+  runGitBytes,
+  runGitEnv,
+  tryRunGitWithExit,
+} from './interop-helpers.js';
+import { buildTwins, disposeStops } from './rebase-patch-fixtures.js';
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: 'Ada',
@@ -423,7 +438,56 @@ const LOG_OID_SEQUENCE_MATRIX: ReadonlyArray<LogOidSequenceScenario> = [
   },
 ];
 
+/** `cleanHistory` whose tip is Shift_JIS: its bytes `83 65` are the one character U+30C6. */
+const shiftJisTip = (dir: string): void => {
+  cleanHistory('raw')(dir);
+  amendWith(dir, {
+    headers: 'encoding Shift_JIS\n',
+    message: '\x83\x65\n',
+    person: 'A <a@x> 1700000000 +0000',
+  });
+};
+
+/** `utf8CleanHistory` whose tip also names its encoding. */
+const utf8HeaderTip = (dir: string): void => {
+  utf8CleanHistory(dir);
+  amendWith(dir, {
+    headers: 'encoding UTF-8\n',
+    message: 'caf\xC3\xA9\n',
+    person: 'J\xC3\xA9 <a\xC3\xA9@x> 1700000000 +0000',
+  });
+};
+
+const TEXT_HISTORIES = [
+  { label: 'two commits with an ISO-8859-1 header', build: cleanHistory('header') },
+  { label: 'a commit with a Shift_JIS header', build: shiftJisTip },
+  { label: 'raw commits that are not UTF-8', build: cleanHistory('raw') },
+  { label: 'UTF-8 commits without an encoding header', build: utf8CleanHistory },
+  { label: 'a commit with a UTF-8 header', build: utf8HeaderTip },
+];
+
+const TEXT_FORMAT = '--format=%an%n%ae%n%cn%n%ce%n%B';
+
+/** What git prints for `TEXT_FORMAT`, rebuilt from the entries `log` returns. */
+const rebuiltText = async (dir: string): Promise<Uint8Array> => {
+  const repo = await openRepository({ cwd: dir });
+  try {
+    const entries = await repo.log();
+    return encodeEscaped(
+      entries
+        .map(
+          ({ author, committer, message }) =>
+            `${author.name}\n${author.email}\n${committer.name}\n${committer.email}\n${message}\n`,
+        )
+        .join(''),
+    );
+  } finally {
+    await repo.dispose();
+  }
+};
+
 describe.skipIf(!GIT_AVAILABLE)('log interop', () => {
+  afterAll(disposeStops);
   describe('Given a diamond with a merge and an annotated tag', () => {
     describe('When log or rev-list runs with each oid-sequence variant', () => {
       it.each(LOG_OID_SEQUENCE_MATRIX)('Then $label', async ({ gitArgs, opts }) => {
@@ -707,4 +771,21 @@ describe.skipIf(!GIT_AVAILABLE)('log interop', () => {
       });
     },
   );
+
+  describe.each(TEXT_HISTORIES)('Given $label', ({ build }) => {
+    describe('When log reads the history', () => {
+      it('Then the entry fields rebuild the bytes git log prints', async () => {
+        // Arrange
+        const dir = buildTwins(build).ours;
+        const peer = runGitBytes(['-C', dir, 'log', TEXT_FORMAT]);
+        const sut = rebuiltText;
+
+        // Act
+        const result = await sut(dir);
+
+        // Assert
+        expectSameBytes(result, peer);
+      });
+    });
+  });
 });

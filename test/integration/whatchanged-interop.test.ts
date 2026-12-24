@@ -28,8 +28,16 @@ import * as path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DiffChange } from '../../src/domain/diff/index.js';
+import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import { openRepository } from '../../src/index.node.js';
-import { GIT_AVAILABLE, git, runGit, runGitEnv } from './interop-helpers.js';
+import {
+  amendWith,
+  cleanHistory,
+  expectSameBytes,
+  utf8CleanHistory,
+} from './commit-text-fixtures.js';
+import { GIT_AVAILABLE, git, runGit, runGitBytes, runGitEnv } from './interop-helpers.js';
+import { buildTwins, disposeStops } from './rebase-patch-fixtures.js';
 
 const SETUP_TIMEOUT = 60_000;
 const ZERO_OID = '0'.repeat(40);
@@ -73,10 +81,60 @@ const rawLine = (c: DiffChange): string => {
 const gitRawLines = (dir: string, oid: string): ReadonlyArray<string> =>
   nonEmptyLines(git(dir, 'diff-tree', '-r', '-M', '--root', '--no-commit-id', '--abbrev=40', oid));
 
+/** `cleanHistory` whose tip is Shift_JIS: its bytes `83 65` are the one character U+30C6. */
+const shiftJisTip = (dir: string): void => {
+  cleanHistory('raw')(dir);
+  amendWith(dir, {
+    headers: 'encoding Shift_JIS\n',
+    message: '\x83\x65\n',
+    person: 'A <a@x> 1700000000 +0000',
+  });
+};
+
+/** `utf8CleanHistory` whose tip also names its encoding. */
+const utf8HeaderTip = (dir: string): void => {
+  utf8CleanHistory(dir);
+  amendWith(dir, {
+    headers: 'encoding UTF-8\n',
+    message: 'caf\xC3\xA9\n',
+    person: 'J\xC3\xA9 <a\xC3\xA9@x> 1700000000 +0000',
+  });
+};
+
+const TEXT_HISTORIES = [
+  { label: 'two commits with an ISO-8859-1 header', build: cleanHistory('header') },
+  { label: 'a commit with a Shift_JIS header', build: shiftJisTip },
+  { label: 'raw commits that are not UTF-8', build: cleanHistory('raw') },
+  { label: 'UTF-8 commits without an encoding header', build: utf8CleanHistory },
+  { label: 'a commit with a UTF-8 header', build: utf8HeaderTip },
+];
+
+const TEXT_ARGS = ['log', '--raw', '--no-merges', '--no-abbrev', '--format=%an%n%B'] as const;
+
+/** What git prints for `TEXT_ARGS`, rebuilt from the entries `whatchanged` returns. */
+const rebuiltText = async (dir: string): Promise<Uint8Array> => {
+  const repo = await openRepository({ cwd: dir });
+  try {
+    const entries = await repo.whatchanged();
+    return encodeEscaped(
+      entries
+        .map(({ author, message, changes }) => {
+          const lines = changes.changes.map((change) => `${rawLine(change)}\n`).join('');
+          return `${author.name}\n${message}\n\n${lines}`;
+        })
+        .join(''),
+    );
+  } finally {
+    await repo.dispose();
+  }
+};
+
 let dir = '';
 let repo: Awaited<ReturnType<typeof openRepository>>;
 
 describe.skipIf(!GIT_AVAILABLE)('whatchanged interop', () => {
+  afterAll(disposeStops);
+
   beforeAll(async () => {
     dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-whatchanged-')));
     runGit(['init', '-q', '-b', 'main', dir]);
@@ -148,6 +206,23 @@ describe.skipIf(!GIT_AVAILABLE)('whatchanged interop', () => {
 
         // Assert
         expect(ours).toEqual(peer);
+      });
+    });
+  });
+
+  describe.each(TEXT_HISTORIES)('Given $label', ({ build }) => {
+    describe('When whatchanged reads the history', () => {
+      it('Then the entry fields rebuild the bytes git log --raw prints', async () => {
+        // Arrange
+        const textDir = buildTwins(build).ours;
+        const peer = runGitBytes(['-C', textDir, ...TEXT_ARGS]);
+        const sut = rebuiltText;
+
+        // Act
+        const result = await sut(textDir);
+
+        // Assert
+        expectSameBytes(result, peer);
       });
     });
   });
