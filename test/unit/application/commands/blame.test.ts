@@ -2067,6 +2067,7 @@ const seedTwinBlock = async (): Promise<{
 
 describe('Given a block added above its twin', () => {
   describe.each([
+    { setting: 'no indentHeuristic', config: '', expected: 'on' },
     { setting: 'indentHeuristic = false', config: '\tindentHeuristic = false\n', expected: 'off' },
     {
       setting: 'true then false',
@@ -2093,5 +2094,28 @@ describe('Given a block added above its twin', () => {
         expect(committedLines(result).map((l) => l.commit)).toEqual(fixture[expected]);
       },
     );
+  });
+});
+
+describe('Given a block added above its twin in the working tree alone', () => {
+  describe.each([
+    { value: 'true', first: 3 },
+    { value: 'false', first: 4 },
+  ])('When the working tree is blamed with indentHeuristic = $value', ({ value, first }) => {
+    it(`Then the four lines from line ${first} on are not committed`, async () => {
+      // Arrange
+      const ctx = await seed();
+      await commitFile(ctx, 'c1', 'f.txt', 'x\n\nf {\na\n}\n');
+      await write(ctx, 'f.txt', 'x\n\nf {\nb\n}\n\nf {\na\n}\n');
+      await write(ctx, '.git/config', `[diff]\n\tindentHeuristic = ${value}\n`);
+      const sut = blame;
+
+      // Act
+      const result = await sut(ctx, 'f.txt', { worktree: true });
+
+      // Assert
+      const added = result.lines.filter((line) => !line.committed).map((line) => line.finalLine);
+      expect(added).toEqual([first, first + 1, first + 2, first + 3]);
+    });
   });
 });

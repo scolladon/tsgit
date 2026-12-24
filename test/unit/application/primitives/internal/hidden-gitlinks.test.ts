@@ -35,4 +35,30 @@ describe('withoutHiddenGitlinks', () => {
       });
     });
   });
+
+  describe.each([
+    { turn: 'a file turned into', oldMode: FILE_MODE.REGULAR, newMode: FILE_MODE.GITLINK },
+    { turn: 'a file made from', oldMode: FILE_MODE.GITLINK, newMode: FILE_MODE.REGULAR },
+  ])('Given $turn an ignored gitlink', ({ oldMode, newMode }) => {
+    describe('When the hidden gitlinks are left out', () => {
+      it('Then the change stays', async () => {
+        // Arrange
+        const change: DiffChange = {
+          type: 'type-change',
+          path: 's' as FilePath,
+          oldId: 'a'.repeat(40) as ObjectId,
+          newId: 'b'.repeat(40) as ObjectId,
+          oldMode,
+          newMode,
+        };
+        const sut = withoutHiddenGitlinks;
+
+        // Act
+        const result = await sut([change], async () => true);
+
+        // Assert
+        expect(result).toEqual([change]);
+      });
+    });
+  });
 });

@@ -1517,6 +1517,7 @@ describe('compileSpanFinder', () => {
     describe('When the span is looked for', () => {
       it.each([
         { pattern: '(a|ab)(c|bcd)(d*)', subject: 'abcd', start: 0, end: 1 },
+        { pattern: '(ab|a)(c|bc)', subject: 'abc-', start: 0, end: 2 },
         { pattern: '((a)|b)*c', subject: 'abc', start: 1, end: 2 },
         { pattern: '((x)?y)?z', subject: 'xyz', start: 0, end: 2 },
         { pattern: '(1+)0\\1', subject: '1101', start: 1, end: 2 },
@@ -1634,6 +1635,7 @@ describe('compileSpanFinder', () => {
     describe('When the span is looked for', () => {
       it.each([
         { pattern: '(a|aa)+c|b', subject: `${'a'.repeat(LATE)}b`, start: LATE, end: LATE + 1 },
+        { pattern: '(a+a+)+c|d', subject: `${run('a')}d`, start: end, end: end + 1 },
         { pattern: '^(|a)*a??', subject: run('a'), start: end - 2, end: end - 1 },
         { pattern: '^(a|aa)+c', subject: `${run('a')}c`, start: end - 1, end },
         { pattern: '^a*a*a*b', subject: `${run('a')}b`, start: 0, end: end + 1 },

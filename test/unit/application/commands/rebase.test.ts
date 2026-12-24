@@ -782,15 +782,16 @@ describe('rebaseRun', () => {
 
   describe('Given a conflicting pick that adds a block above its twin', () => {
     describe.each([
-      { value: 'true', shows: '+2 {\n+4\n+}\n+\n 2 {\n' },
-      { value: 'false', shows: ' 2 {\n+4\n+}\n+\n+2 {\n' },
-    ])('When rebased with diff.indentHeuristic = $value', ({ value, shows }) => {
+      { config: '', shows: '+2 {\n+4\n+}\n+\n 2 {\n' },
+      { config: '[diff]\n\tindentHeuristic = true\n', shows: '+2 {\n+4\n+}\n+\n 2 {\n' },
+      { config: '[diff]\n\tindentHeuristic = false\n', shows: ' 2 {\n+4\n+}\n+\n+2 {\n' },
+    ])('When rebased with the config "$config"', ({ config, shows }) => {
       it('Then the block is slid as the config asks', async () => {
         // Arrange
         const ctx = createMemoryContext();
         await init(ctx);
         await setUser(ctx);
-        await appendConfig(ctx, `[diff]\n\tindentHeuristic = ${value}\n`);
+        await appendConfig(ctx, config);
         await writeAddCommit(ctx, 'f.txt', '1\n\n2 {\n3\n}\n', 'base');
         await branchCreate(ctx, { name: 'topic' });
         await writeAddCommit(ctx, 'f.txt', 'main\n', 'm1');

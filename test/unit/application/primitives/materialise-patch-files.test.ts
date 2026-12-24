@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
 import {
+  type MaterialisePatchFilesOptions,
   materialiseOne,
   materialisePatchFiles,
 } from '../../../../src/application/primitives/materialise-patch-files.js';
@@ -167,11 +168,16 @@ type Entry = readonly [mode: 'REGULAR' | 'EXECUTABLE' | 'SYMLINK' | 'GITLINK', c
 
 /** What `f`, going from `before` to `after`, materialises to under `.gitattributes` and `config`. */
 const materialiseEntry = async (
-  setup: { readonly attributes: string; readonly config: string; readonly command?: CommandRunner },
+  setup: {
+    readonly attributes: string;
+    readonly config: string;
+    readonly command?: CommandRunner;
+    readonly options?: MaterialisePatchFilesOptions;
+  },
   before: Entry | undefined,
   after: Entry | undefined,
 ) => {
-  const { attributes, config, command } = setup;
+  const { attributes, config, command, options = { applyTextconv: true } } = setup;
   const base = createMemoryContext();
   const ctx = command === undefined ? base : { ...base, command };
   await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, attributes);
@@ -186,7 +192,7 @@ const materialiseEntry = async (
     const type = isSameKind(added.newMode, removed.oldMode) ? 'modify' : 'type-change';
     return { type, path: f, ...added, ...removed };
   };
-  const [file] = await materialisePatchFiles(ctx, [change()], { applyTextconv: true });
+  const [file] = await materialisePatchFiles(ctx, [change()], options);
   return file!;
 };
 
@@ -224,6 +230,23 @@ describe('materialisePatchFiles under diff.default.binary', () => {
       });
     },
   );
+
+  describe('Given a caller that reads no attribute', () => {
+    describe('When an added file is materialised with diff.default.binary true', () => {
+      it('Then no surface is settled', async () => {
+        // Arrange
+        const sut = materialiseEntry;
+        const setup = { attributes: '', config: DEFAULT_BINARY, options: {} };
+
+        // Act
+        const file = await sut(setup, undefined, FILE);
+
+        // Assert
+        expect(file.patchBinaryOverride).toBeUndefined();
+        expect(file.numstatBinaryOverride).toBeUndefined();
+      });
+    });
+  });
 
   describe('Given an edited regular file whose own attribute says text', () => {
     describe('When it is materialised with diff.default.binary true', () => {
