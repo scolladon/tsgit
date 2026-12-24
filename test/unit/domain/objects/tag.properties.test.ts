@@ -16,6 +16,10 @@ const DUMMY_ID = ObjectId.from('a'.repeat(40));
 
 const ARMOR_START_PATTERN = /-----BEGIN (?:PGP|SSH) SIGNATURE-----/g;
 
+/** A signature opens a line: git completes the last line of a message before it signs. */
+const completedLastLine = (message: string): string =>
+  message === '' || message.endsWith('\n') ? message : `${message}\n`;
+
 function arbSignedTagData(): fc.Arbitrary<TagData> {
   return fc.record({
     object: arbObjectId(40),
@@ -24,7 +28,8 @@ function arbSignedTagData(): fc.Arbitrary<TagData> {
     tagger: arbAuthorIdentity(),
     message: fc
       .string({ maxLength: 100 })
-      .filter((s) => !s.includes('\0') && !s.includes('-----BEGIN')),
+      .filter((s) => !s.includes('\0') && !s.includes('-----BEGIN'))
+      .map(completedLastLine),
     gpgSignature: arbArmorBlock(),
     extraHeaders: fc.constant([]),
   });

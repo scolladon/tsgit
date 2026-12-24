@@ -14,6 +14,10 @@
  *   format:  detached-signature-buffer
  */
 import { encodeEscaped } from '../../../domain/objects/encoding.js';
+import {
+  SIGNATURE_MARKERS,
+  type SignatureFormat,
+} from '../../../domain/objects/signature-format.js';
 import type { CommandRunner } from '../../../ports/command-runner.js';
 import type { Context } from '../../../ports/context.js';
 import type { ParsedConfig } from '../config-read.js';
@@ -370,15 +374,6 @@ const verifyWithSsh = async (
   );
   return parseSshOutput(verified, found.stderr);
 };
-
-type SignatureFormat = 'openpgp' | 'x509' | 'ssh';
-
-const SIGNATURE_MARKERS: ReadonlyArray<readonly [string, SignatureFormat]> = [
-  ['-----BEGIN PGP SIGNATURE-----', 'openpgp'],
-  ['-----BEGIN PGP MESSAGE-----', 'openpgp'],
-  ['-----BEGIN SIGNED MESSAGE-----', 'x509'],
-  ['-----BEGIN SSH SIGNATURE-----', 'ssh'],
-];
 
 const detectFormat = (signature: string): SignatureFormat | undefined =>
   SIGNATURE_MARKERS.find(([marker]) => signature.startsWith(marker))?.[1];

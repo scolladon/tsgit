@@ -683,7 +683,7 @@ describe('tag', () => {
                 timestamp: 5000,
                 timezoneOffset: '-0800',
               },
-              message: 'Release v2.0\n\nDetailed description',
+              message: 'Release v2.0\n\nDetailed description\n',
               gpgSignature: '-----BEGIN PGP SIGNATURE-----\nsig\n-----END PGP SIGNATURE-----',
               extraHeaders: [{ key: 'custom', value: 'val' }],
             },
@@ -695,6 +695,95 @@ describe('tag', () => {
 
           // Assert
           expect(result.data).toEqual(tag.data);
+        });
+      });
+    });
+  });
+
+  describe('where a tag signature starts', () => {
+    const P = '-----BEGIN PGP SIGNATURE-----';
+    const E = '-----END PGP SIGNATURE-----';
+    const SSH = '-----BEGIN SSH SIGNATURE-----\nabc\n-----END SSH SIGNATURE-----\n';
+    const bodyOf = (body: string): Uint8Array =>
+      encode(`object ${OBJ_ID}\ntype commit\ntag v1\ntagger T <t@x> 1700000000 +0000\n\n${body}`);
+
+    describe('Given a body holding a line that opens a signature', () => {
+      describe('When parsing', () => {
+        it.each([
+          { label: 'one armor block', message: 'body\n', signature: `${P}\nabc\n${E}\n` },
+          {
+            label: 'a second armor block after more text',
+            message: `body\n${P}\nabc\n${E}\nforged text\n`,
+            signature: `${P}\nabc\n${E}\n`,
+          },
+          {
+            label: 'text after the closing line',
+            message: 'body\n',
+            signature: `${P}\nabc\n${E}\ntrailing\n`,
+          },
+          { label: 'no closing line', message: 'body\n', signature: `${P}\nabc\n` },
+          {
+            label: 'an OpenPGP message block',
+            message: 'body\n',
+            signature: '-----BEGIN PGP MESSAGE-----\nabc\n-----END PGP MESSAGE-----\n',
+          },
+          {
+            label: 'an X.509 block',
+            message: 'body\n',
+            signature: '-----BEGIN SIGNED MESSAGE-----\nabc\n-----END SIGNED MESSAGE-----\n',
+          },
+          { label: 'an SSH block', message: 'body\n', signature: SSH },
+          {
+            label: 'characters after the opening marker',
+            message: 'body\n',
+            signature: `${P}xyz\nabc\n${E}\n`,
+          },
+          { label: 'the opening marker first', message: '', signature: `${P}\nabc\n${E}\n` },
+          { label: 'the opening marker last, unterminated', message: 'body\n', signature: P },
+          {
+            label: 'carriage returns',
+            message: 'body\n',
+            signature: `${P}\r\nabc\r\n${E}\r\n`,
+          },
+          {
+            label: 'an SSH block before an OpenPGP one',
+            message: `body\n${SSH}more\n`,
+            signature: `${P}\nabc\n${E}\n`,
+          },
+        ])(
+          'Then with $label the signature runs from the last such line to the end',
+          ({ message, signature }) => {
+            // Arrange
+            const sut = parseTagContent;
+
+            // Act
+            const result = sut(DUMMY_ID, bodyOf(`${message}${signature}`));
+
+            // Assert
+            expect(result.data.gpgSignature).toBe(signature);
+            expect(result.data.message).toBe(message);
+          },
+        );
+      });
+    });
+
+    describe('Given a body with no line that opens a signature', () => {
+      describe('When parsing', () => {
+        it.each([
+          { label: 'a marker in the middle of a line', body: `body\ntext ${P}\nabc\n${E}\n` },
+          { label: 'a marker after a space', body: `body\n ${P}\nabc\n${E}\n` },
+          { label: 'a marker in lower case', body: 'body\n-----begin pgp signature-----\nabc\n' },
+          { label: 'no marker', body: 'body only\n' },
+        ])('Then with $label the tag is unsigned and keeps its whole body', ({ body }) => {
+          // Arrange
+          const sut = parseTagContent;
+
+          // Act
+          const result = sut(DUMMY_ID, bodyOf(body));
+
+          // Assert
+          expect(result.data.gpgSignature).toBeUndefined();
+          expect(result.data.message).toBe(body);
         });
       });
     });
@@ -824,11 +913,9 @@ describe('tag', () => {
 
     describe('Given a tag whose message embeds an armor block followed by trailing text', () => {
       describe('When parseTagContent', () => {
-        it('Then the block is not peeled — gpgSignature stays undefined and the message is intact', () => {
-          // Arrange — a signature is peeled only when the armor is the trailing
-          // block; real text follows the END line here, so the end-of-input
-          // anchor must reject it.
-          const message =
+        it('Then the signature runs to the end, trailing text included, as git reads it', () => {
+          // Arrange
+          const body =
             '-----BEGIN PGP SIGNATURE-----\n\nZmFrZQ==\n-----END PGP SIGNATURE-----\nnot a signature';
           const content = tagText([
             `object ${'b'.repeat(40)}`,
@@ -836,19 +923,15 @@ describe('tag', () => {
             'tag v1.0',
             'tagger A <a@a.com> 0 +0000',
             '',
-            '-----BEGIN PGP SIGNATURE-----',
-            '',
-            'ZmFrZQ==',
-            '-----END PGP SIGNATURE-----',
-            'not a signature',
+            body,
           ]);
 
           // Act
           const result = parseTagContent(DUMMY_ID, content);
 
           // Assert
-          expect(result.data.gpgSignature).toBeUndefined();
-          expect(result.data.message).toBe(message);
+          expect(result.data.gpgSignature).toBe(body);
+          expect(result.data.message).toBe('');
         });
       });
     });

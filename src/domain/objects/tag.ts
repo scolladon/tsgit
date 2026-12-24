@@ -22,6 +22,7 @@ import { invalidTag } from './error.js';
 import type { ObjectType } from './header.js';
 import type { ObjectId } from './object-id.js';
 import { ObjectId as ObjectIdFactory } from './object-id.js';
+import { signatureStart } from './signature-format.js';
 
 export interface TagData {
   readonly object: ObjectId;
@@ -42,21 +43,16 @@ export interface Tag {
 const VALID_OBJECT_TYPES: ReadonlySet<string> = new Set(['blob', 'tree', 'commit', 'tag']);
 
 // A tag's signature is appended to the message body, not carried as a
-// `gpgsig` header (unlike commits) — this peels a trailing armor block off
-// the raw message. The trailing `\n?` tolerates the signer's armor already
-// ending in a newline without swallowing a second one.
-const TAG_SIGNATURE_PATTERN =
-  /-----BEGIN (?:PGP|SSH) SIGNATURE-----[\s\S]*-----END (?:PGP|SSH) SIGNATURE-----\n?$/;
-
+// `gpgsig` header (unlike commits): it runs from where it starts to the end.
 function peelTagSignature(rawMessage: string): {
   readonly message: string;
   readonly gpgSignature: string | undefined;
 } {
-  const match = TAG_SIGNATURE_PATTERN.exec(rawMessage);
-  if (match === null) {
+  const start = signatureStart(rawMessage);
+  if (start === rawMessage.length) {
     return { message: rawMessage, gpgSignature: undefined };
   }
-  return { message: rawMessage.slice(0, match.index), gpgSignature: match[0] };
+  return { message: rawMessage.slice(0, start), gpgSignature: rawMessage.slice(start) };
 }
 
 export function parseTagContent(id: ObjectId, content: Uint8Array): Tag {
