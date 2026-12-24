@@ -313,6 +313,10 @@ Browser bundle, scratch build with esbuild, before the four extra readers: 420,6
 `reencode.ts` moves to the domain core; the encoder tables stay reachable from `archive` only. The caps in
 `.size-limit.json` are raised in a `chore(size):` commit if the clean build needs it.
 
+Raises made, each after a clean build: the domain chunk cap 139 → 139.3 kB for the charset reader, then 139.3 → 139.5 kB
+for the review folds (the signature start rule, the signed tag payload rule), 112 B over; the tarball cap 1638 → 1639 KiB,
+the pack measured at 1,677,426 B, 114 B over.
+
 ### Changes
 
 Sizes are changed lines, unit tests included. Each part is green alone.

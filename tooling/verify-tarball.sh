@@ -677,7 +677,11 @@ done
 # 13 513 B over the old cap, attributable to the built-in hunk heading table, the span finder of
 # the regex engine, the diff driver resolution, the hidden submodules and the added config
 # refusals — runtime code in every distribution form, none removable without dropping the behaviour.
-SIZE_CAP=$((1638 * 1024))
+# Raised 1638 -> 1639 KiB by the commit text encoding work: the measured pack landed at
+# 1 677 426 B, 114 B over the old cap, attributable to the lossless commit parser, the charset
+# reader, the writer repair, the signature start rule and the signed tag payload rule — runtime
+# code in every distribution form, none removable without dropping the behaviour.
+SIZE_CAP=$((1639 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
