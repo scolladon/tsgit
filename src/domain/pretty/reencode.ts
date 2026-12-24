@@ -1,3 +1,4 @@
+import { charsetDecoder } from '../objects/charset.js';
 import { type CommitView, parseCommitView } from './commit-view.js';
 import { buildIso2022JpEncoder, isIso2022JpLabel } from './iso-2022-jp.js';
 
@@ -55,6 +56,7 @@ const SINGLE_BYTE: ReadonlySet<string> = new Set([
   'windows-1258',
   'x-mac-cyrillic',
 ]);
+const UTF16_ENCODING_PREFIX = 'utf-16';
 const BYTE_VALUES = 256;
 const TWO_BYTE_SEQUENCES = 0x10000;
 const BYTE_MASK = 0xff;
@@ -184,10 +186,9 @@ const decodeUtf16 = (bytes: Uint8Array): string | undefined => {
 
 const decodeText = (label: string, bytes: Uint8Array): string | undefined => {
   if (UTF16_LABELS.has(label)) return decodeUtf16(bytes);
-  if (LATIN1_LABELS.has(label))
-    return Array.from(bytes, (byte) => String.fromCharCode(byte)).join('');
-  const decoder = strictDecoder(label);
-  return decoder === undefined ? undefined : tryDecode(decoder, bytes);
+  const platform = strictDecoder(label);
+  if (platform?.encoding.startsWith(UTF16_ENCODING_PREFIX)) return tryDecode(platform, bytes);
+  return charsetDecoder(label)?.(bytes);
 };
 
 /** The bytes in `label`'s encoding as UTF-8, or `undefined` when git's `iconv` would fail. */

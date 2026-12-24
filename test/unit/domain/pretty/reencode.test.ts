@@ -40,6 +40,34 @@ describe('reencode', () => {
     });
   });
 
+  describe('Given the US-ASCII label, When decoding a high byte', () => {
+    it('Then it is unconverted, as iconv refuses it', () => {
+      // Arrange
+      const sut = decodeToUtf8;
+
+      // Act
+      const result = sut('us-ascii', bytesOf(0x80));
+
+      // Assert
+      expect(result).toBeUndefined();
+    });
+  });
+
+  describe.each(['unicode', 'utf-16le'])('Given the %s label', (label) => {
+    describe('When decoding a byte order mark and one little-endian code unit', () => {
+      it('Then the code unit is read and the mark dropped', () => {
+        // Arrange
+        const sut = decodeToUtf8;
+
+        // Act
+        const result = sut(label, bytesOf(0xff, 0xfe, 0x70, 0));
+
+        // Assert
+        expect(result).toEqual(utf8('p'));
+      });
+    });
+  });
+
   describe('Given a label WHATWG does not know, When transcoding', () => {
     it('Then both directions are unconverted', () => {
       // Arrange / Act
