@@ -208,6 +208,16 @@ const textOf = (points: Uint32Array): string =>
 /** Small enough to pass as call arguments. */
 const DECODED_POINTS_PER_CHUNK = 8192;
 
+/** Each byte read as the code point of its value. Chunked: one array element per byte runs out of memory on a large text. */
+export function latin1Text(bytes: Uint8Array): string {
+  let text = '';
+  for (let at = 0; at < bytes.length; at += DECODED_POINTS_PER_CHUNK) {
+    const chunk = bytes.subarray(at, at + DECODED_POINTS_PER_CHUNK);
+    text += Reflect.apply(String.fromCharCode, undefined, chunk);
+  }
+  return text;
+}
+
 // Python's surrogate-escape error handler: each byte of a rejected sequence becomes the lone surrogate
 // U+DC00 + byte, so the string keeps the bytes and stays injective.
 export function decodeEscapingInvalid(bytes: Uint8Array): string {
@@ -283,8 +293,7 @@ export function encodeEscaped(text: string): Uint8Array {
 /** A non-character, or a byte no UTF-8 sequence took; with the `u` flag a paired surrogate is neither. */
 const REJECTED_BY_COMMIT_WRITER = /[\p{NChar}\uDC80-\uDCFF]/gu;
 
-const latin1OfBytes = (match: string): string =>
-  Array.from(encodeEscaped(match), (byte) => String.fromCharCode(byte)).join('');
+const latin1OfBytes = (match: string): string => latin1Text(encodeEscaped(match));
 
 // git's commit writer reads each byte of a sequence it rejects as Latin-1. It rejects every
 // non-character, which its path picker (`gitPickerSequenceLength`) does not.

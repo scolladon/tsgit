@@ -3,6 +3,7 @@
  * succeeds; the platform offers WHATWG decoders, whose label list is wider and in places
  * different, so the labels where the two disagree are settled here.
  */
+import { latin1Text } from './encoding.js';
 
 /** `undefined`: git's iconv would fail on these bytes. */
 export type CharsetDecoder = (bytes: Uint8Array) => string | undefined;
@@ -36,8 +37,7 @@ const REFUSED_LABELS: ReadonlySet<string> = new Set([
 const WHITE_SPACE = /\s/;
 const UTF16_ENCODING_PREFIX = 'utf-16';
 
-const latin1Decoder: CharsetDecoder = (bytes) =>
-  Array.from(bytes, (byte) => String.fromCharCode(byte)).join('');
+const latin1Decoder: CharsetDecoder = latin1Text;
 
 const isKeptRaw = (label: string): boolean =>
   UTF8_LABELS.has(label) || REFUSED_LABELS.has(label) || WHITE_SPACE.test(label);

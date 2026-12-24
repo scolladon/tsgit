@@ -19,6 +19,7 @@ import {
   hexToBytes,
   indexOf,
   latin1Repaired,
+  latin1Text,
   parseHeaderLine,
   splitHeaderAndMessage,
   wellFormed,
@@ -908,6 +909,27 @@ describe('encoding', () => {
           // Assert
           expect(result).toBe(expected);
         });
+      });
+    });
+  });
+
+  describe('latin1Text', () => {
+    describe('Given bytes of every value, shorter and longer than one chunk', () => {
+      describe('When reading them', () => {
+        it.each([0, 1, 8191, 8192, 8193, 16385])(
+          'Then %i bytes read as the code points of their values',
+          (length) => {
+            // Arrange
+            const sut = latin1Text;
+            const input = Uint8Array.from({ length }, (_, at) => (at * 7) % 256);
+
+            // Act
+            const result = sut(input);
+
+            // Assert
+            expect(result).toBe(Buffer.from(input).toString('latin1'));
+          },
+        );
       });
     });
   });

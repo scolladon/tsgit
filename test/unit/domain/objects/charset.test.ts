@@ -32,6 +32,22 @@ describe('charset', () => {
     });
   });
 
+  describe('Given a Latin-1 label and a text longer than one decoding chunk', () => {
+    describe('When decoding it', () => {
+      it('Then every byte is read, the last one included', () => {
+        // Arrange
+        const sut = charsetDecoder;
+        const input = new Uint8Array(8193).fill(0xe9);
+
+        // Act
+        const result = sut('ISO-8859-1')?.(input);
+
+        // Assert
+        expect(result).toBe('\u00E9'.repeat(8193));
+      });
+    });
+  });
+
   describe.each([
     ['shift_jis', [0x83, 0x65], '\u30C6'],
     ['windows-1252', [0x80], '\u20AC'],
