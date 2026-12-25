@@ -65,7 +65,7 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a4c | **conflict label length** | ~~32.113~~ | S | wrong-result: conflict-marker labels and `AUTO_MERGE` take a fixed 7-character oid where git honours `core.abbrev` and the automatic length; above the refusal rows; decision point: supersede R-169 for labels |
 | 4a4d | **rebase patch file** | ~~32.114~~ | L | wrong-result: `rebase-merge/patch` differs from git's at most stops in source code; design committed ([rebase-patch-file](design/rebase-patch-file.md)), rulings settled; right after ~~32.113~~, whose ids and quoting it reuses |
 | 4a4d2 | **commit text encoding** | ~~32.118~~ | M | data-integrity: `rebase`, `cherry-pick` and `revert` write U+FFFD over every byte that is not UTF-8, author name included; above the wrong-result rows, and before 32.115, which copies the same message; decision point: where the text is decoded, and how a parsed commit keeps its own bytes |
-| 4a4d3 | **raw reflog subjects** | 32.119 | M | data-integrity: a reftable compaction destroys a byte git wrote in a log, and every replay of a raw commit writes U+FFFD in the reflog; above the wrong-result rows; ruled apart from ~~32.118~~ ([R-1507](RULINGS.md)) |
+| 4a4d3 | **raw reflog subjects** | ~~32.119~~ | M | data-integrity: a reftable compaction destroys a byte git wrote in a log, and every replay of a raw commit writes U+FFFD in the reflog; above the wrong-result rows; ruled apart from ~~32.118~~ ([R-1507](RULINGS.md)) |
 | 4a4e | **pick message bytes** | 32.115 | S | wrong-result on the default path: a clean `cherry-pick` rewrites the message it copies, so the commit id differs from git's; the `-x` footer after a trailer block is part (b), same function and suites |
 | 4a4f | **pick and revert hooks** | 32.116 | S | wrong-result where one of the two hooks is installed: `prepare-commit-msg` and `post-commit` never run; reuses the rebase hook module |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
@@ -1083,7 +1083,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 
 ### Open (scoped 2026-12-25 — follow-ups surfaced by the commit-text-encoding run, triaged)
 
-- [ ] **32.119** A reflog subject holding a byte no charset names is written as U+FFFD, and a reftable compaction destroys such a byte in a log git wrote — pre-existing, pinned against git 2.56.1. It takes a commit with raw non-UTF-8 bytes and no `encoding` header. On the files backend only the entry being written is damaged: `stash drop` and `reflog delete` keep the bytes of the others. `reflog` show returns U+FFFD for a raw byte on disk. Locus: `appendReflogFile` in `src/application/primitives/record-ref-update.ts`, `src/application/primitives/reflog-store.ts`, `src/domain/refs/reftable/reftable-log.ts`. Size M. Data integrity.
+- [x] **32.119** A reflog subject holding a byte no charset names is written as U+FFFD, and a reftable compaction destroys such a byte in a log git wrote — pre-existing, pinned against git 2.56.1. It takes a commit with raw non-UTF-8 bytes and no `encoding` header. On the files backend only the entry being written is damaged: `stash drop` and `reflog delete` keep the bytes of the others. `reflog` show returns U+FFFD for a raw byte on disk. Locus: `appendReflogFile` in `src/application/primitives/record-ref-update.ts`, `src/application/primitives/reflog-store.ts`, `src/domain/refs/reftable/reftable-log.ts`. Size M. Data integrity.
   ```
   topic: raw commit, message "caf\xe9\n", no encoding header; cherry-pick topic onto main
   last subject of .git/logs/HEAD, after "cherry-pick: "
@@ -1095,4 +1095,4 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
     git:   63 6f 6d 6d 69 74 3a 20 61 72 67 e9
     tsgit: 63 6f 6d 6d 69 74 3a 20 61 72 67 ef bf bd   (git's own entry, rewritten)
   ```
-  Fix, as [R-1507](RULINGS.md) splits it: a bytes-append member on the file system port, the memory adapter's `appendUtf8` (it decodes and rewrites the whole file), the reftable log codec, and `readReflog`. The pins for `rebase`, `revert` and `stash push` are in [commit-text-encoding](design/commit-text-encoding.md). Not folded: out of scope.
+  Fix, as [R-1507](RULINGS.md) splits it: a bytes-append member on the file system port, the memory adapter's `appendUtf8` (it decodes and rewrites the whole file), the reftable log codec, and `readReflog`. The pins for `rebase`, `revert` and `stash push` are in [commit-text-encoding](design/commit-text-encoding.md). Shipped with rulings R-1513 to R-1522; the design is in [raw-reflog-subjects](design/raw-reflog-subjects.md).
