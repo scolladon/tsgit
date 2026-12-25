@@ -80,6 +80,8 @@ export function serializeReflogRewriteLine(entry: ReflogEntry, hexLength: 40 | 6
 }
 
 const LINE_FEED_BYTE = new Uint8Array([0x0a]);
+const TAB_BYTE = 0x09;
+const CLOSE_BYTE = 0x3e;
 
 /**
  * `serializeReflogRewriteLine`'s byte-faithful counterpart. When
@@ -97,9 +99,8 @@ const LINE_FEED_BYTE = new Uint8Array([0x0a]);
  * exception: they are re-emitted from the parsed identity, so they are
  * validated here exactly because the string tier's `serializeIdentity`
  * never sees them on this path. The raw slices carry the one-line
- * invariant: an LF in either slice, or a TAB in the identity, would
- * re-parse as extra fields or extra lines, so both are refused exactly as
- * the string serializers refuse their decoded equivalents.
+ * invariant: an LF in either slice, or a TAB after the identity's first `>`,
+ * would re-parse as extra fields or extra lines, so both are refused.
  */
 export function serializeReflogRewriteLineBytes(
   entry: ReflogEntry,
@@ -112,7 +113,8 @@ export function serializeReflogRewriteLineBytes(
   if (entry.raw.message.includes(0x0a)) {
     throw invalidReflogEntry('message contains a line break');
   }
-  if (entry.raw.identity.includes(0x0a) || entry.raw.identity.includes(0x09)) {
+  const firstClose = entry.raw.identity.indexOf(CLOSE_BYTE);
+  if (entry.raw.identity.includes(0x0a) || entry.raw.identity.includes(TAB_BYTE, firstClose + 1)) {
     throw invalidReflogEntry('invalid identity');
   }
   if (!Number.isSafeInteger(entry.identity.timestamp)) {
@@ -128,9 +130,12 @@ export function serializeReflogRewriteLineBytes(
   return concatBytes([prefix, entry.raw.identity, suffix, entry.raw.message, LINE_FEED_BYTE]);
 }
 
+/** The TAB before the message, or -1. git looks past the first `>`: a name or an email may hold a TAB. */
+const messageTab = (line: string): number => line.indexOf('\t', line.indexOf('>'));
+
 /** Parse one reflog line (LF already stripped). Throws INVALID_REFLOG_ENTRY. */
 export function parseReflogLine(line: string, hexLength: 40 | 64): ReflogEntry {
-  const tab = line.indexOf('\t');
+  const tab = messageTab(line);
   // A tab-less line is git's empty-message form: the committer runs to the end.
   const meta = tab === -1 ? line : line.slice(0, tab);
   const message = tab === -1 ? '' : line.slice(tab + 1);
@@ -245,7 +250,7 @@ function parseReflogEntryFromBytes(
   const newIdStart = hexLength + 1;
   const newIdEnd = newIdStart + hexLength;
   const identityStart = newIdEnd + 1;
-  const tab = projectedLine.indexOf('\t');
+  const tab = messageTab(projectedLine);
   const meta = tab === -1 ? projectedLine : projectedLine.slice(0, tab);
   const identityRegion = meta.slice(identityStart);
   const lastClose = identityRegion.lastIndexOf('>');

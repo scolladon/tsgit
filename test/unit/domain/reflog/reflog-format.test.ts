@@ -328,6 +328,45 @@ describe('parseReflogLine', () => {
     });
   });
 
+  describe('Given a TAB inside the message', () => {
+    describe('When parsing', () => {
+      it('Then only the first TAB after the identity separates, and the message keeps its own', () => {
+        // Arrange
+        const line = `${OID_A} ${OID_B} Ada <ada@example.com> 1716240000 +0000\ta  b\tc`;
+
+        // Act
+        const entry = parseReflogLine(line, 40);
+
+        // Assert
+        expect(entry.message).toBe('a  b\tc');
+      });
+    });
+  });
+
+  describe('Given a TAB inside the identity', () => {
+    describe('When parsing', () => {
+      it.each([
+        { label: 'name', identity: 'J\tX <a@x>', name: 'J\tX', email: 'a@x' },
+        { label: 'email', identity: 'J <a\t@x>', name: 'J', email: 'a\t@x' },
+      ])('Then the $label keeps it, as git does', ({ identity, name, email }) => {
+        // Arrange
+        const line = `${OID_A} ${OID_B} ${identity} 1716240000 +0000\tone`;
+
+        // Act
+        const entry = parseReflogLine(line, 40);
+
+        // Assert
+        expect(entry.identity).toEqual({
+          name,
+          email,
+          timestamp: 1716240000,
+          timezoneOffset: '+0000',
+        });
+        expect(entry.message).toBe('one');
+      });
+    });
+  });
+
   describe('Given an identity whose name contains spaces', () => {
     describe('When parsing', () => {
       it('Then the identity round-trips', () => {
@@ -1160,16 +1199,36 @@ describe('serializeReflogRewriteLineBytes', () => {
     });
   });
 
-  describe('Given raw identity bytes containing a TAB', () => {
+  describe('Given a line on disk whose name and message each hold a TAB', () => {
+    describe('When parsing its bytes and serializing the entry', () => {
+      it('Then every field keeps its TAB and the line comes back byte-exactly', () => {
+        // Arrange
+        const original = bytesFrom(`${OID_A} ${OID_B} J\tX <a@x> 1716240000 +0000\ta  b\tc\n`);
+
+        // Act
+        const [entry] = parseReflogBytes(original, 40);
+        const result = serializeReflogRewriteLineBytes(entry as ReflogEntry, 40);
+
+        // Assert
+        expect(entry?.identity.name).toBe('J\tX');
+        expect(entry?.identity.email).toBe('a@x');
+        expect(entry?.message).toBe('a  b\tc');
+        expect(entry?.raw?.message).toEqual(bytesFrom('a  b\tc'));
+        expect(result).toEqual(original);
+      });
+    });
+  });
+
+  describe('Given raw identity bytes with a TAB after the first `>`', () => {
     describe('When serializing', () => {
-      it('Then throws INVALID_REFLOG_ENTRY — a raw TAB would open a bogus message field', () => {
+      it('Then throws INVALID_REFLOG_ENTRY — that TAB would open a bogus message field', () => {
         // Arrange
         const original = bytesFrom(`${OID_A} ${OID_B} Ada <ada@example.com> 1716240000 +0000\tx\n`);
         const [parsed] = parseReflogBytes(original, 40);
         const entry: ReflogEntry = {
           ...(parsed as ReflogEntry),
           raw: {
-            identity: bytesFrom('Ada\t<ada@example.com>'),
+            identity: bytesFrom('Ada>\t<ada@example.com>'),
             message: (parsed as ReflogEntry).raw?.message as Uint8Array,
           },
         };

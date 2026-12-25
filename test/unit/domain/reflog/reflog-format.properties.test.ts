@@ -151,8 +151,8 @@ describe('Given an arbitrary well-formed multi-line reflog file built directly i
       'Then the original file round-trips byte-exactly at hexLength %i',
       (hexLength) => {
         // Arrange + Act + Assert — the lens a UTF-8 string round trip cannot
-        // cover: identity/message bytes span the full 0x20-0xFF range,
-        // including values that are not valid UTF-8 on their own. Multi-line
+        // cover: identity/message bytes include TAB and values that are not
+        // valid UTF-8 on their own. Multi-line
         // files stress the per-line byte-offset arithmetic that single-line
         // inputs never touch.
         fc.assert(
