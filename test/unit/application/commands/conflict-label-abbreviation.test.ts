@@ -9,6 +9,7 @@ import { init } from '../../../../src/application/commands/init.js';
 import { rebaseRun } from '../../../../src/application/commands/rebase.js';
 import { revertRun } from '../../../../src/application/commands/revert.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -34,16 +35,16 @@ const commitFile = async (
 };
 
 const configure = async (ctx: Context): Promise<void> => {
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, `\n[core]\n\tabbrev = ${ABBREV}\n`);
+  await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(`\n[core]\n\tabbrev = ${ABBREV}\n`));
   invalidateConfigCache(ctx);
 };
 
 const seedRepository = async (): Promise<Context> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(
+  await ctx.fs.append(
     `${ctx.layout.gitDir}/config`,
-    '\n[user]\n\tname = Ada\n\temail = ada@example.com\n',
+    encode('\n[user]\n\tname = Ada\n\temail = ada@example.com\n'),
   );
   return ctx;
 };

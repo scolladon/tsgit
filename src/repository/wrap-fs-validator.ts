@@ -208,9 +208,9 @@ export const wrapFsValidator = (
       guard(p);
       return fs.writeUtf8(p, c);
     },
-    appendUtf8: (p, c) => {
+    append: (p, d) => {
       guard(p);
-      return fs.appendUtf8(p, c);
+      return fs.append(p, d);
     },
     exists: (p) => {
       readGuard(p);

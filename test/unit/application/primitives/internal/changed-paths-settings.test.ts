@@ -8,6 +8,7 @@ import {
 } from '../../../../../src/application/primitives/internal/changed-paths-settings.js';
 import type { CommitGraphBloomSettings } from '../../../../../src/domain/commit/commit-graph.js';
 import type { TsgitError } from '../../../../../src/domain/error.js';
+import { encode } from '../../../../../src/domain/objects/encoding.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
 const STORED_V2: CommitGraphBloomSettings = { hashVersion: 2, numHashes: 6, bitsPerEntry: 12 };
@@ -16,7 +17,7 @@ const STORED_V1: CommitGraphBloomSettings = { ...STORED_V2, hashVersion: 1 };
 const contextWith = async (config: string): Promise<Context> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, `[commitGraph]\n${config}`);
+  await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(`[commitGraph]\n${config}`));
   return ctx;
 };
 

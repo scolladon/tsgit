@@ -78,7 +78,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Trigger:** an interop row the change adds mismatches git for a cause outside the seam the change edits (another command's path), the mismatch is confirmed on main without the change, and the design recommends narrowing the row's comparison and recording the gap in the ledger; or the design shapes the row's fixture so the divergence does not show, and lists it as out of scope; or the change's probes meet again a divergence already recorded in `docs/known-divergences.md`; or the design proposes to match a file git writes for the common shapes and to record in the ledger the shapes that need a rare key or attribute; or the design converts a field in one returning command and lists the other commands that return the same field as out of scope, because the brief fenced them.
 - **Rule:** fold the fix in the current change with its own git pins and a ruling; never narrow a row's comparison or shape its fixture to step around a confirmed divergence; a file git writes is matched in every shape the pins expose, and a rare key or attribute, or the size of the fix, is not a reason to leave a shape out; a field one command starts to return converted is converted in every command that returns it; bring the tally to the user when folds start spawning new edges.
 - **Evidence:** R-1409, R-1413, R-1428, R-1494, R-1506
-- **Counter-cases:** R-1496 — a divergence met outside the file under change, in the state a refused command leaves, whose fix has no known cost, goes to known-divergences with its proof. R-1507 — a shape that needs its own port member and codec, in a change already past the size of its row, ships as its own change (D-14).
+- **Counter-cases:** R-1496 — a divergence met outside the file under change, in the state a refused command leaves, whose fix has no known cost, goes to known-divergences with its proof. R-1507 — a shape that needs its own port member and codec, in a change already past the size of its row, ships as its own change (D-14). R-1521 — a ledger row met again that loses no byte, whose fix is which line each command picks, at calls in command files the change does not edit, one of them a call the next ranked item edits, stays in the ledger.
 
 ## D-12 — An invariant git holds by construction is kept by construction
 
@@ -99,4 +99,11 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Trigger:** the design of a row comes out well above the row's size, and one of its parts is a second mechanism with its own port member, codec and pins; the first mechanism works without it, and leaving it out changes nothing that is right on main.
 - **Rule:** split that part into its own change, ranked right after, with a ruling that names what stays wrong until it ships; the change keeps every row the first mechanism already makes right, and compares the rest only where the text converts.
 - **Evidence:** R-1507
+- **Counter-cases:** none
+
+## D-15 — Text read from stored bytes carries a byte no charset names as an escape, out and in
+
+- **Trigger:** a reader returns text git stores as bytes (a commit message, a reflog subject, the name or email beside it), a stored byte is not UTF-8 and no charset names it, and the design asks what the returned string holds for that byte, or proposes U+FFFD in the string with the bytes in a second field.
+- **Rule:** return the escape, the lone surrogate that stands for the byte, where git prints the byte unchanged, and write a caller's text that holds one as that byte; never return U+FFFD with a byte field beside it. Paths and names keep their own rulings: they stay on the decoded view.
+- **Evidence:** R-1502, R-1514
 - **Counter-cases:** none

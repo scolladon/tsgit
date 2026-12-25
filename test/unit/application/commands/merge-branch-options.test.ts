@@ -9,6 +9,7 @@ import { type MergeRunInput, mergeRun } from '../../../../src/application/comman
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -24,9 +25,9 @@ const commitFile = async (ctx: Context, name: string, body: string): Promise<Obj
 const seed = async (config: string): Promise<Context> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(
+  await ctx.fs.append(
     `${ctx.layout.gitDir}/config`,
-    `\n[user]\n\tname = Ada\n\temail = a@x\n${config}`,
+    encode(`\n[user]\n\tname = Ada\n\temail = a@x\n${config}`),
   );
   await commitFile(ctx, 'f', 'base\n');
   await branchCreate(ctx, { name: 'side' });
@@ -134,9 +135,9 @@ describe('mergeRun with branch.<b>.mergeoptions', () => {
 const diverged = async (config: string, conflict: boolean): Promise<Context> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(
+  await ctx.fs.append(
     `${ctx.layout.gitDir}/config`,
-    `\n[user]\n\tname = Ada\n\temail = a@x\n${config}`,
+    encode(`\n[user]\n\tname = Ada\n\temail = a@x\n${config}`),
   );
   await commitFile(ctx, 'f', 'base\n');
   await branchCreate(ctx, { name: 'side' });

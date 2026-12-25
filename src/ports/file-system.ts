@@ -115,12 +115,12 @@ export interface FileSystem {
   readonly writeUtf8: (path: string, content: string) => Promise<void>;
 
   /**
-   * Append UTF-8 to a file, creating parent directories and the file as
-   * needed. Refuses a directory or a symbolic link at the leaf with
-   * PERMISSION_DENIED. Atomic per-call for line-sized writes (relies on
-   * `O_APPEND`).
+   * Append bytes to a file, creating parent directories and the file as
+   * needed. Never reads or re-encodes what the file already holds. Refuses a
+   * directory or a symbolic link at the leaf with PERMISSION_DENIED. Atomic
+   * per call for line-sized writes (relies on `O_APPEND`).
    */
-  readonly appendUtf8: (path: string, content: string) => Promise<void>;
+  readonly append: (path: string, data: Uint8Array) => Promise<void>;
 
   /** Check if path exists. */
   readonly exists: (path: string) => Promise<boolean>;

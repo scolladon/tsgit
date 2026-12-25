@@ -23,7 +23,7 @@ import { updateRef } from '../../../../src/application/primitives/update-ref.js'
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
-import { decodeEscapingInvalid } from '../../../../src/domain/objects/encoding.js';
+import { decodeEscapingInvalid, encode } from '../../../../src/domain/objects/encoding.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type {
   AuthorIdentity,
@@ -415,9 +415,9 @@ describe('pull', () => {
       it('Then it refuses with PULL_EMPTY_HEAD_MULTIPLE_BRANCHES', async () => {
         // Arrange
         const { ctx, main } = await unbornWithUpstream();
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${ctx.layout.gitDir}/config`,
-          '[branch "fresh"]\n\tmerge = refs/heads/side\n',
+          encode('[branch "fresh"]\n\tmerge = refs/heads/side\n'),
         );
         invalidateConfigCache(ctx);
         const { transport } = buildPullRemote(
@@ -2553,7 +2553,7 @@ const divergedPull = async (
 ) => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, USER);
+  await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(USER));
   const a = await commitFile(ctx, 'a.txt', 'a\n', 'A');
   await branchCreate(ctx, { name: 'feature' });
   await checkout(ctx, { rev: 'feature' });
@@ -2682,7 +2682,7 @@ describe('pull rebasing onto the fetched head', () => {
       const b = await commitFile(ctx, 'b.txt', 'b', 'B');
       await checkout(ctx, { rev: 'main' });
       await seedConfig(ctx, { url: REMOTE_URL, upstream: true });
-      await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '[merge]\n\tff = false\n');
+      await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('[merge]\n\tff = false\n'));
       const { transport } = buildPullRemote(
         [{ name: 'refs/heads/main', id: b }],
         await emptyPack(ctx),
@@ -2774,7 +2774,10 @@ describe('pull rebasing onto the fetched head', () => {
       it('Then it stashes and re-applies the local changes around the rebase', async () => {
         // Arrange
         const { ctx, b } = await divergedPull();
-        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '[rebase]\n\tautostash = true\n');
+        await ctx.fs.append(
+          `${ctx.layout.gitDir}/config`,
+          encode('[rebase]\n\tautostash = true\n'),
+        );
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'dirty\n');
         const sut = pull;
 
@@ -2806,7 +2809,7 @@ describe('pull rebasing onto the fetched head', () => {
       it('Then it stashes and re-applies the local change', async () => {
         // Arrange
         const { ctx } = await divergedPull();
-        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, config);
+        await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(config));
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'dirty\n');
         const sut = pull;
 
@@ -2824,7 +2827,7 @@ describe('pull rebasing onto the fetched head', () => {
     it('Then the option wins and it refuses the dirty tree', async () => {
       // Arrange
       const { ctx } = await divergedPull();
-      await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '[rebase]\n\tautostash = true\n');
+      await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('[rebase]\n\tautostash = true\n'));
       await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'dirty\n');
 
       // Act
@@ -2845,9 +2848,9 @@ describe('pull rebasing onto the fetched head', () => {
       it('Then it refuses the bad boolean, as git reads the key on every pull', async () => {
         // Arrange
         const { ctx } = await divergedPull();
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${ctx.layout.gitDir}/config`,
-          `[${section}]\n\tautostash = maybe\n`,
+          encode(`[${section}]\n\tautostash = maybe\n`),
         );
 
         // Act
@@ -2873,7 +2876,7 @@ describe('pull rebasing onto the fetched head', () => {
         const { ctx: seeded } = await divergedPull();
         const info = vi.fn();
         const ctx = { ...seeded, logger: { ...seeded.logger, info } };
-        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, config);
+        await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(config));
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'dirty\n');
         const sut = pull;
 
@@ -2972,9 +2975,9 @@ describe('pull rebasing over an invalid heading pattern', () => {
       it('Then the refusal reaches the caller with its data', async () => {
         // Arrange
         const { ctx } = await divergedPull({ path: 'c.txt', content: 'theirs\n' });
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${ctx.layout.gitDir}/config`,
-          '[diff "default"]\n\txfuncname = (\n',
+          encode('[diff "default"]\n\txfuncname = (\n'),
         );
         invalidateConfigCache(ctx);
         const sut = pull;
@@ -2997,7 +3000,7 @@ describe('pull rebasing, edge states', () => {
   const seed = async () => {
     const ctx = createMemoryContext();
     await init(ctx);
-    await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, USER);
+    await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(USER));
     const a = await commitFile(ctx, 'a.txt', 'a\n', 'A');
     await branchCreate(ctx, { name: 'feature' });
     await checkout(ctx, { rev: 'feature' });
@@ -3034,7 +3037,7 @@ describe('pull rebasing, edge states', () => {
       // Arrange
       const ctx = createMemoryContext();
       await init(ctx);
-      await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, USER);
+      await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(USER));
       const a = await commitFile(ctx, 'a.txt', 'a\n', 'A');
       await commitFile(ctx, 'm.txt', 'm', 'M');
       await branchCreate(ctx, { name: 'feature' });
@@ -3102,13 +3105,15 @@ describe('pull rebasing, edge states', () => {
 
 describe('pull choosing how to reconcile', () => {
   const settle = (ctx: Context, entries: ReadonlyArray<readonly [string, string, string | null]>) =>
-    ctx.fs.appendUtf8(
+    ctx.fs.append(
       `${ctx.layout.gitDir}/config`,
-      entries
-        .map(([section, key, value]) =>
-          value === null ? `[${section}]\n\t${key}\n` : `[${section}]\n\t${key} = ${value}\n`,
-        )
-        .join(''),
+      encode(
+        entries
+          .map(([section, key, value]) =>
+            value === null ? `[${section}]\n\t${key}\n` : `[${section}]\n\t${key} = ${value}\n`,
+          )
+          .join(''),
+      ),
     );
 
   const outcome = async (ctx: Context, opts: Parameters<typeof pull>[1]) => {

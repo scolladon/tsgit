@@ -42,6 +42,7 @@ import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
 import { maintenance } from '../../src/application/commands/maintenance.js';
 import { disposePackRegistry } from '../../src/application/primitives/read-object.js';
 import { writeObject } from '../../src/application/primitives/write-object.js';
+import { encode } from '../../src/domain/objects/encoding.js';
 import type { ObjectId } from '../../src/domain/objects/index.js';
 import type { Context } from '../../src/ports/context.js';
 import { benchScenario, prepared } from './support/bench-dsl.js';
@@ -146,7 +147,7 @@ benchScenario(
       await bootstrap.dispose();
 
       const ctx = createNodeContext({ workDir: cwd, hooks: false, command: false, ssh: false });
-      await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[gc]\n\tpruneExpire = never\n');
+      await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('\n[gc]\n\tpruneExpire = never\n'));
       for (let i = 0; i < MANY_UNREACHABLE_OBJECT_COUNT; i += 1) {
         await writeObject(ctx, {
           type: 'blob',

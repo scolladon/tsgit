@@ -11,6 +11,7 @@ import * as readObjectModule from '../../../../src/application/primitives/read-o
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import { permissionDenied, type TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { writeRawObjectBytes } from '../primitives/fixtures.js';
@@ -32,7 +33,10 @@ const commitFile = async (ctx: Context, path: string): Promise<void> => {
 const seed = async (): Promise<{ ctx: Context; tagOid: ObjectId }> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
+  await ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('\n[user]\n\tname = Ada\n\temail = a@x\n'),
+  );
   await commitFile(ctx, 'f');
   await branchCreate(ctx, { name: 'side' });
   await checkout(ctx, { rev: 'side' });
@@ -233,7 +237,10 @@ const countedContext = (): CountedContext => {
 /** main holds f; each named branch adds one commit of its own on top of it. HEAD on main. */
 const seedAheadBranches = async (ctx: Context, names: ReadonlyArray<string>): Promise<void> => {
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
+  await ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('\n[user]\n\tname = Ada\n\temail = a@x\n'),
+  );
   await commitFile(ctx, 'f');
   for (const name of names) {
     await branchCreate(ctx, { name });

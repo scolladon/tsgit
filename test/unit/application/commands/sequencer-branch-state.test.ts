@@ -12,6 +12,7 @@ import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { rebaseAbort, rebaseRun, rebaseSkip } from '../../../../src/application/commands/rebase.js';
 import { revertAbort, revertRun, revertSkip } from '../../../../src/application/commands/revert.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -42,7 +43,10 @@ const commitFile = async (ctx: Context, content: string, message: string): Promi
 const seedDiverged = async (): Promise<{ ctx: Context; head: ObjectId }> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
+  await ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('\n[user]\n\tname = Ada\n\temail = a@x\n'),
+  );
   await commitFile(ctx, 'base\n', 'base');
   await branchCreate(ctx, { name: 'feature' });
   await checkout(ctx, { rev: 'feature' });

@@ -20,6 +20,7 @@ import {
   storedBloomFilter,
 } from '../../../../src/domain/commit/commit-graph.js';
 import { fileNotFound, permissionDenied, TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId, Tree } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { buildSeededContext } from './fixtures.js';
@@ -186,9 +187,9 @@ describe('writeSplitCommitGraph', () => {
         ];
         await pointRef(ctx, 'refs/heads/main', low);
         await writeSplitCommitGraph(ctx);
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${commonGitDir(ctx)}/config`,
-          '[commitGraph]\n\tchangedPaths\n\tmaxNewFilters = 1\n',
+          encode('[commitGraph]\n\tchangedPaths\n\tmaxNewFilters = 1\n'),
         );
         await pointRef(ctx, 'refs/heads/next', high);
         const sut = writeSplitCommitGraph;
@@ -661,7 +662,10 @@ describe('writeSplitCommitGraph', () => {
         const ctx = await buildSeededContext();
         const ids = await linearHistory(ctx, 2);
         await pointRef(ctx, 'refs/heads/main', ids[1]!);
-        await ctx.fs.appendUtf8(`${commonGitDir(ctx)}/config`, '[commitGraph]\n\tchangedPaths\n');
+        await ctx.fs.append(
+          `${commonGitDir(ctx)}/config`,
+          encode('[commitGraph]\n\tchangedPaths\n'),
+        );
         const sut = writeSplitCommitGraph;
 
         // Act
@@ -686,12 +690,12 @@ describe('writeSplitCommitGraph', () => {
         const ids = await linearHistory(ctx, 6);
         const config = `${commonGitDir(ctx)}/config`;
         await pointRef(ctx, 'refs/heads/main', ids[4]!);
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           config,
-          '[commitGraph]\n\tchangedPaths\n\tchangedPathsVersion = 2\n',
+          encode('[commitGraph]\n\tchangedPaths\n\tchangedPathsVersion = 2\n'),
         );
         await writeSplitCommitGraph(ctx);
-        await ctx.fs.appendUtf8(config, '\tchangedPaths = false\n\tchangedPathsVersion = -1\n');
+        await ctx.fs.append(config, encode('\tchangedPaths = false\n\tchangedPathsVersion = -1\n'));
         await pointRef(ctx, 'refs/heads/main', ids[5]!);
         const sut = writeSplitCommitGraph;
 
@@ -713,9 +717,9 @@ describe('writeSplitCommitGraph', () => {
         const ctx = await buildSeededContext();
         const ids = await linearHistory(ctx, 3);
         await pointRef(ctx, 'refs/heads/main', ids[2]!);
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${commonGitDir(ctx)}/config`,
-          '[commitGraph]\n\tchangedPaths\n\tmaxNewFilters = 1\n',
+          encode('[commitGraph]\n\tchangedPaths\n\tmaxNewFilters = 1\n'),
         );
         const sut = writeSplitCommitGraph;
 
@@ -756,9 +760,11 @@ describe('writeSplitCommitGraph', () => {
           const parent = await datedCommit(ctx, [], 1_700_001_000);
           const child = await datedCommit(ctx, [parent], 1_700_000_500);
           await pointRef(ctx, 'refs/heads/main', child);
-          await ctx.fs.appendUtf8(
+          await ctx.fs.append(
             `${commonGitDir(ctx)}/config`,
-            `[commitGraph]\n\tchangedPaths\n\tmaxNewFilters = 1\n\tgenerationVersion = ${version}\n`,
+            encode(
+              `[commitGraph]\n\tchangedPaths\n\tmaxNewFilters = 1\n\tgenerationVersion = ${version}\n`,
+            ),
           );
           const sut = writeSplitCommitGraph;
 
@@ -781,7 +787,7 @@ describe('writeSplitCommitGraph', () => {
           // Arrange
           const ctx = await buildSeededContext();
           const config = `${commonGitDir(ctx)}/config`;
-          await ctx.fs.appendUtf8(config, `[commitGraph]\n\tgenerationVersion = ${version}\n`);
+          await ctx.fs.append(config, encode(`[commitGraph]\n\tgenerationVersion = ${version}\n`));
           const ids: ObjectId[] = [];
           for (const offset of [100, 200])
             ids.push(await datedCommit(ctx, ids.slice(-1), 1_700_000_000 + offset));
@@ -790,7 +796,7 @@ describe('writeSplitCommitGraph', () => {
           for (const offset of [300, 400])
             ids.push(await datedCommit(ctx, ids.slice(-1), 1_700_000_000 + offset));
           await pointRef(ctx, 'refs/heads/main', ids[3]!);
-          await ctx.fs.appendUtf8(config, '\tchangedPaths\n\tmaxNewFilters = 1\n');
+          await ctx.fs.append(config, encode('\tchangedPaths\n\tmaxNewFilters = 1\n'));
           const sut = writeSplitCommitGraph;
 
           // Act
@@ -812,9 +818,9 @@ describe('writeSplitCommitGraph', () => {
         const ids = await linearHistory(ctx, 1);
         await pointRef(ctx, 'refs/heads/main', ids[0]!);
         await ctx.fs.writeUtf8(shallowFilePath(commonGitDir(ctx)), `${ids[0]}\n`);
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${commonGitDir(ctx)}/config`,
-          '[commitGraph]\n\tmaxNewFilters = x\n',
+          encode('[commitGraph]\n\tmaxNewFilters = x\n'),
         );
         const sut = writeSplitCommitGraph;
 
@@ -840,9 +846,9 @@ describe('writeSplitCommitGraph', () => {
         const ids = await linearHistory(ctx, 1);
         await pointRef(ctx, 'refs/heads/main', ids[0]!);
         await ctx.fs.writeUtf8(shallowFilePath(commonGitDir(ctx)), `${ids[0]}\n`);
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${commonGitDir(ctx)}/config`,
-          '[commitGraph]\n\tchangedPaths = x\n',
+          encode('[commitGraph]\n\tchangedPaths = x\n'),
         );
         const sut = writeSplitCommitGraph;
 

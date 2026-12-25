@@ -11,7 +11,7 @@ evidence:
 source: { run: wildmatch-bracket-class, phase: review, date: 2026-11-24 }
 status: active
 supersedes: []
-last-verified: 2026-11-25
+last-verified: 2026-12-25
 ---
 # 056 — A new perf row gates a ratio measured in the same process
 

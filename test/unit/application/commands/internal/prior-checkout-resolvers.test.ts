@@ -6,9 +6,11 @@ import { checkout } from '../../../../../src/application/commands/checkout.js';
 import { commit } from '../../../../../src/application/commands/commit.js';
 import { init } from '../../../../../src/application/commands/init.js';
 import { resolveCommitIsh } from '../../../../../src/application/commands/internal/commit-ish.js';
+import { nthPriorCheckout } from '../../../../../src/application/commands/internal/prior-checkout.js';
 import { resolveSequencerRevisions } from '../../../../../src/application/commands/internal/sequencer-revisions.js';
 import { rebaseRun } from '../../../../../src/application/commands/rebase.js';
 import { errorDataCode } from '../../../../../src/domain/error-data-code.js';
+import { encode } from '../../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId } from '../../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
@@ -29,7 +31,10 @@ const commitFile = async (ctx: Context, name: string): Promise<ObjectId> => {
 const switchedRepo = async (): Promise<{ ctx: Context; feature: ObjectId }> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '[user]\n\tname = Ada\n\temail = a@x\n');
+  await ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('[user]\n\tname = Ada\n\temail = a@x\n'),
+  );
   await commitFile(ctx, 'base.txt');
   await branchCreate(ctx, { name: 'feature' });
   await checkout(ctx, { rev: 'feature' });
@@ -137,6 +142,35 @@ describe('Given HEAD switched main → feature → main', () => {
       expect(result.kind).toBe('rebased');
       const tip = (await ctx.fs.readUtf8(`${ctx.layout.gitDir}/refs/heads/main`)).trim();
       expect(tip).not.toBe(feature);
+    });
+  });
+});
+
+describe('Given HEAD left a branch whose name is not UTF-8', () => {
+  describe('When @{-1} is read', () => {
+    it.each([
+      { label: 'a lone byte', bytes: [0xe9], expected: '\uFFFD' },
+      { label: 'a character cut after two bytes', bytes: [0xe2, 0x82], expected: '\uFFFD' },
+      { label: 'two lone bytes', bytes: [0xe9, 0xe9], expected: '\uFFFD\uFFFD' },
+    ])('Then the ref store spelling replaces $label', async ({ bytes, expected }) => {
+      // Arrange
+      const { ctx, feature } = await switchedRepo();
+      await ctx.fs.append(
+        `${ctx.layout.gitDir}/logs/HEAD`,
+        Uint8Array.from([
+          ...encode(`${feature} ${feature} Ada <a@x> 1700000100 +0000\tcheckout: moving from `),
+          ...encode('caf'),
+          ...bytes,
+          ...encode(' to main\n'),
+        ]),
+      );
+      const sut = nthPriorCheckout;
+
+      // Act
+      const result = await sut(ctx, '@{-1}');
+
+      // Assert
+      expect(result).toBe(`caf${expected}`);
     });
   });
 });

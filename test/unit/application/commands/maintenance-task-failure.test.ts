@@ -20,6 +20,7 @@ import * as readObjectMod from '../../../../src/application/primitives/read-obje
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { permissionDenied } from '../../../../src/domain/error.js';
 import { errorDataCode } from '../../../../src/domain/error-data-code.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { FileMode, ObjectId } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../src/ports/context.js';
@@ -124,9 +125,9 @@ describe('maintenance task failure', () => {
       it('Then maintenance itself refuses, as git dies before running the task', async () => {
         // Arrange
         const ctx = await repoWithLayersDirAsFile();
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${ctx.layout.gitDir}/config`,
-          '[core]\n\tdeltaBaseCacheLimit = bogus\n',
+          encode('[core]\n\tdeltaBaseCacheLimit = bogus\n'),
         );
         const sut = maintenance;
 

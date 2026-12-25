@@ -13,10 +13,9 @@ export interface ReflogEntry {
    * (name + email, brackets included); `message` is the verbatim bytes
    * after the TAB, with no trailing LF. Present only on entries the files
    * backend parsed from disk; entries built programmatically (append,
-   * rename) have no on-disk bytes to preserve and stay raw-less. Carrying
-   * these lets a rewrite (`reflog expire`/`delete`) re-emit non-UTF-8
-   * content byte-for-byte instead of mangling it through a decode/re-encode
-   * round trip.
+   * rename) stay raw-less. A rewrite (`reflog expire`/`delete`) copies these
+   * to keep the spacing of an identity that the fields cannot rebuild, such
+   * as `J<a@x>`.
    */
   readonly raw?: { readonly identity: Uint8Array; readonly message: Uint8Array };
 }

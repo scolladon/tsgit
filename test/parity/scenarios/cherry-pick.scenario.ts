@@ -7,6 +7,8 @@
  * Surfaces closed:
  *   commands: cherryPick (run)
  */
+
+import { encode } from '../../../src/domain/objects/encoding.js';
 import { AUTHOR } from '../fixtures.ts';
 import type { Scenario } from './types.ts';
 
@@ -27,7 +29,10 @@ export const cherryPickScenario: Scenario<CherryPickResult> = {
   run: async (repo, inputs) => {
     await repo.init();
     const ctx = repo.ctx;
-    await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = P\n\temail = p@x\n');
+    await ctx.fs.append(
+      `${ctx.layout.gitDir}/config`,
+      encode('\n[user]\n\tname = P\n\temail = p@x\n'),
+    );
     await repo.add(['base.txt']);
     await repo.commit({ message: inputs.message, author: inputs.author });
 

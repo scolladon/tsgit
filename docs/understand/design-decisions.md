@@ -81,6 +81,7 @@ Rulings are ordered by id in the register. This page groups them by subsystem so
 - [R-058 — Reflog integration point (auto-logging via `recordRefUpdate`)](../RULINGS.md)
 - [R-059 — HEAD dual logging](../RULINGS.md)
 - [R-060 — `appendUtf8` port method](../RULINGS.md)
+- [R-1513 — `append(path, bytes)` replaces `appendUtf8`](../RULINGS.md)
 - [R-061 — Reflog identity resolution](../RULINGS.md)
 - [R-062 — Approxidate parser subset](../RULINGS.md)
 - [R-063 — `core.logAllRefUpdates` gate logic](../RULINGS.md)

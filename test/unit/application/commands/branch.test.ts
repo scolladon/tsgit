@@ -28,6 +28,7 @@ import { updateRef } from '../../../../src/application/primitives/update-ref.js'
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeSymbolicRef } from '../../../../src/application/primitives/write-symbolic-ref.js';
 import { fileNotFound, TsgitError } from '../../../../src/domain/index.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, RefName, Tag } from '../../../../src/domain/objects/index.js';
 import { ObjectId, serializeObject, zeroOid } from '../../../../src/domain/objects/index.js';
 import type { ReflogEntry } from '../../../../src/domain/reflog/reflog-entry.js';
@@ -748,9 +749,9 @@ describe('branch', () => {
         // a lenient read-then-rewrite would silently drop it; a
         // byte-preserving move must never parse it at all.
         const { ctx } = await seedWithCommit();
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${ctx.layout.gitDir}/logs/refs/heads/main`,
-          'this is not a valid reflog line at all\n',
+          encode('this is not a valid reflog line at all\n'),
         );
 
         // Act

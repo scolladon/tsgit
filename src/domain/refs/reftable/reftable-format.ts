@@ -23,9 +23,6 @@ export const FOOTER_LENGTH_V1 = 68;
 export const FOOTER_LENGTH_V2 = 72;
 const DIGEST_LENGTH_SHA1 = 20;
 const DIGEST_LENGTH_SHA256 = 32;
-/** git's `ofs-delta`-style varint accepts at most 5 continuation bytes —
- *  the same bound `delta.ts`'s `MAX_VARINT_BYTES` enforces for pack deltas. */
-const MAX_VARINT_BYTES = 5;
 
 interface VersionLayout {
   readonly headerLength: 24 | 28;
@@ -258,15 +255,8 @@ export function readVarint(
 
   let pos = offset;
   let value = bytes[pos]! & 0x7f;
-  let bytesRead = 1;
 
   while ((bytes[pos]! & 0x80) !== 0) {
-    if (bytesRead >= MAX_VARINT_BYTES) {
-      throw invalidReftable(
-        'varint-overflow',
-        `varint at byte ${offset} exceeds ${MAX_VARINT_BYTES} bytes`,
-      );
-    }
     pos += 1;
     if (pos >= bytes.length) {
       throw invalidReftable('truncated', `varint truncated at byte ${offset}`);
@@ -274,10 +264,16 @@ export function readVarint(
     // `(value + 1) * 128 + byte` rather than `((value + 1) << 7) | byte`:
     // JS's bitwise operators coerce both operands through ToInt32 first, so
     // once the accumulator crosses 2**31 the `<<`/`|` form silently wraps to
-    // a negative number instead of continuing the true (and, at 5 bytes,
-    // well within float64's exact-integer range) arithmetic value.
+    // a negative number instead of continuing the true arithmetic value.
     value = (value + 1) * 128 + (bytes[pos]! & 0x7f);
-    bytesRead += 1;
+    // Past this bound a number is no longer exact. git reads 64 bits, so it
+    // takes a later time. The bound also ends a run of continuation bytes.
+    if (value > Number.MAX_SAFE_INTEGER) {
+      throw invalidReftable(
+        'varint-overflow',
+        `varint at byte ${offset} exceeds the largest safe integer`,
+      );
+    }
   }
 
   return { value, nextOffset: pos + 1 };

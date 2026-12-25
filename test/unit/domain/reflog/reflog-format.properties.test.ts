@@ -1,11 +1,13 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { TsgitError } from '../../../../src/domain/error.js';
+import type { ReflogEntry } from '../../../../src/domain/reflog/reflog-entry.js';
 import {
   parseReflog,
   parseReflogBytes,
   parseReflogLenientBytes,
   parseReflogLine,
+  sanitizeReflogMessage,
   serializeReflogLine,
   serializeReflogRewriteLine,
   serializeReflogRewriteLineBytes,
@@ -15,9 +17,45 @@ import {
   arbEntry,
   arbNonZeroTimestamp,
   arbReflogLineBytes,
+  arbSpacedMessage,
 } from './arbitraries.js';
 
 const TEXT_ENCODER = new TextEncoder();
+
+describe('Given an arbitrary message dense in white space', () => {
+  describe('When sanitizeReflogMessage folds it', () => {
+    it('Then only single inner spaces are left of space, tab, CR and LF', () => {
+      // Arrange
+      const sut = sanitizeReflogMessage;
+
+      // Act + Assert
+      fc.assert(
+        fc.property(arbSpacedMessage(), (message) => {
+          const result = sut(message);
+
+          expect(result).not.toMatch(/[\t\r\n]| {2}|^ | $/);
+          expect(result.replace(/ /g, '')).toBe(message.replace(/[ \t\r\n]/g, ''));
+        }),
+        { numRuns: 100 },
+      );
+    });
+
+    it('Then folding the result again changes nothing', () => {
+      // Arrange
+      const sut = sanitizeReflogMessage;
+
+      // Act + Assert
+      fc.assert(
+        fc.property(arbSpacedMessage(), (message) => {
+          const result = sut(message);
+
+          expect(sut(result)).toBe(result);
+        }),
+        { numRuns: 100 },
+      );
+    });
+  });
+});
 
 describe('Given arbitrary bytes of any value', () => {
   describe('When parseReflogLenientBytes parses them', () => {
@@ -113,8 +151,8 @@ describe('Given an arbitrary well-formed multi-line reflog file built directly i
       'Then the original file round-trips byte-exactly at hexLength %i',
       (hexLength) => {
         // Arrange + Act + Assert — the lens a UTF-8 string round trip cannot
-        // cover: identity/message bytes span the full 0x20-0xFF range,
-        // including values that are not valid UTF-8 on their own. Multi-line
+        // cover: identity/message bytes include TAB and values that are not
+        // valid UTF-8 on their own. Multi-line
         // files stress the per-line byte-offset arithmetic that single-line
         // inputs never touch.
         fc.assert(
@@ -149,6 +187,25 @@ describe('Given an arbitrary well-formed multi-line reflog file built directly i
         );
       },
     );
+  });
+});
+
+describe('Given an arbitrary reflog line whose name, email and message hold any bytes', () => {
+  describe('When parsing it then re-serializing the entry without its raw slices', () => {
+    it('Then the strings alone give the line back byte-exactly', () => {
+      // Arrange + Act + Assert
+      fc.assert(
+        fc.property(arbReflogLineBytes(40), (line) => {
+          const [parsed] = parseReflogBytes(line, 40);
+          const { raw: _raw, ...entry } = parsed as ReflogEntry;
+
+          const result = serializeReflogRewriteLineBytes(entry, 40);
+
+          expect(result).toEqual(line);
+        }),
+        { numRuns: 200 },
+      );
+    });
   });
 });
 

@@ -643,6 +643,57 @@ describe('reftable-transaction', () => {
     });
   });
 
+  describe('Given a reflog message whose folded space is byte 2,048', () => {
+    describe('When applyReftableUpdates records it', () => {
+      it('Then the message is folded first and then cut', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const name = ref('refs/heads/long');
+        const message = `${'x'.repeat(2047)}  yy`;
+        const sut = applyReftableUpdates;
+
+        // Act
+        await sut(ctx, [
+          {
+            kind: 'reflogOnly',
+            name,
+            reflog: { oldId: oid(0), newId: oid(1), message, unconditional: true },
+          },
+        ]);
+
+        // Assert
+        const entries = await createReftableRefStore(ctx).readReflog(name);
+        expect(entries[0]?.message).toBe(`${'x'.repeat(2047)} `);
+      });
+    });
+  });
+
+  describe('Given a copied entry whose message is 2,049 bytes long', () => {
+    describe('When reflogReplace writes it', () => {
+      it('Then the message is kept whole', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const name = ref('refs/heads/long');
+        const message = 'x'.repeat(2049);
+        const identity: AuthorIdentity = {
+          name: 'Ada',
+          email: 'ada@example.com',
+          timestamp: 1_700_000_000,
+          timezoneOffset: '+0000',
+        };
+        const entry: ReflogEntry = { oldId: oid(0), newId: oid(1), identity, message };
+        const sut = applyReftableUpdates;
+
+        // Act
+        await sut(ctx, [{ kind: 'reflogReplace', name, entries: [entry] }]);
+
+        // Assert
+        const entries = await createReftableRefStore(ctx).readReflog(name);
+        expect(entries[0]?.message).toBe(message);
+      });
+    });
+  });
+
   describe('Given a ref updated twice, each carrying a reflog entry', () => {
     describe('When reflogReplace rewrites its history to a single entry', () => {
       it('Then only the replacement entry is readable — the old entries are shadowed, not resurrected', async () => {
@@ -686,6 +737,57 @@ describe('reftable-transaction', () => {
         const entries = await store.readReflog(name);
         expect(entries).toHaveLength(1);
         expect(entries[0]?.message).toBe('squashed');
+      });
+    });
+  });
+
+  describe('Given entries whose messages hold white space tsgit would not write', () => {
+    const name = ref('refs/heads/topic');
+    const entryWith = (message: string): ReflogEntry => ({
+      oldId: oid(0),
+      newId: oid(1),
+      identity: {
+        name: 'Ada',
+        email: 'ada@example.com',
+        timestamp: 1_700_000_000,
+        timezoneOffset: '+0000',
+      },
+      message,
+    });
+
+    describe('When reflogReplace copies them', () => {
+      it('Then each message is read back unchanged', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const messages = ['n\u00A0', '\uFEFFb', 'a  b\tc'];
+        const sut = applyReftableUpdates;
+
+        // Act
+        await sut(ctx, [{ kind: 'reflogReplace', name, entries: messages.map(entryWith) }]);
+
+        // Assert
+        const entries = await createReftableRefStore(ctx).readReflog(name);
+        expect(entries.map((entry) => entry.message)).toEqual(messages);
+      });
+    });
+
+    describe('When reflogReplace is given a message holding a line feed', () => {
+      it('Then it refuses the embedded newline instead of folding it', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const sut = applyReftableUpdates;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(ctx, [{ kind: 'reflogReplace', name, entries: [entryWith('a\nb')] }]),
+        );
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_REFTABLE',
+          check: 'record-overrun',
+          reason: 'log message contains an embedded newline: "a\\nb"',
+        });
       });
     });
   });
@@ -2144,6 +2246,46 @@ describe('reftable-transaction', () => {
           kind: 'direct',
           id: oid(2),
         });
+      });
+    });
+  });
+
+  describe('Given two tables, the older one with a log message holding an escape', () => {
+    describe('When packRefs merges them', () => {
+      it('Then the one table left still reads that message', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const dir = commonReftableDir(ctx);
+        const oldBytes = await buildFixtureTable(
+          ctx,
+          [],
+          [liveLog('refs/heads/old', 1, 'caf\uDCE9')],
+          1n,
+          1n,
+        );
+        const newBytes = await buildFixtureTable(
+          ctx,
+          [],
+          [liveLog('refs/heads/other', 2, 'm')],
+          2n,
+          2n,
+        );
+        await writeReftableFiles(ctx, dir, [
+          { name: 'old.ref', bytes: oldBytes },
+          { name: 'other.ref', bytes: newBytes },
+        ]);
+        const sut = packReftableStack;
+
+        // Act
+        await sut(ctx, ctx.layout.gitDir);
+
+        // Assert
+        const { tables } = await loadReftableStack(ctx, dir);
+        expect(tables).toHaveLength(1);
+        const messages = tables
+          .flatMap((table) => [...iterateReftableLogs(table, ref('refs/heads/old'))])
+          .map((record) => (record.entry.kind === 'entry' ? record.entry.message : undefined));
+        expect(messages).toEqual(['caf\uDCE9\n']);
       });
     });
   });

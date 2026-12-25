@@ -16,6 +16,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { __resetConfigCacheForTests } from '../../src/application/primitives/config-read.js';
+import { encode } from '../../src/domain/objects/encoding.js';
 import type { Blob, ObjectId, TreeEntry } from '../../src/domain/objects/index.js';
 import { FILE_MODE } from '../../src/domain/objects/index.js';
 import { treeEntry } from '../../src/domain/objects/tree.js';
@@ -175,9 +176,9 @@ describe('integration/submodules', () => {
         const parentCommit = await writeCommit(repo, parentTree);
         await repo.ctx.fs.writeUtf8(`${repo.ctx.layout.gitDir}/HEAD`, `${parentCommit}\n`);
         // git recurses only into an active, checked-out submodule.
-        await repo.ctx.fs.appendUtf8(
+        await repo.ctx.fs.append(
           `${gitDir}/config`,
-          '[submodule "vendorfoo"]\n\turl = https://e/foo.git\n',
+          encode('[submodule "vendorfoo"]\n\turl = https://e/foo.git\n'),
         );
         await repo.ctx.fs.mkdir(`${childGitDir}/refs`);
         await repo.ctx.fs.mkdir(`${repo.ctx.layout.workDir}/vendorfoo`);

@@ -8,6 +8,7 @@ import {
   type TsgitError,
   unsupportedOperation,
 } from '../../domain/index.js';
+import { concatBytes } from '../../domain/objects/encoding.js';
 import { collapsePosixSegments } from '../../domain/path/collapse-posix-segments.js';
 import type {
   DirEntry,
@@ -178,17 +179,10 @@ export class MemoryFileSystem implements FileSystem {
     await this.write(path, new TextEncoder().encode(content));
   };
 
-  appendUtf8 = async (path: string, content: string): Promise<void> => {
-    const existing = await this.readExistingUtf8(path);
-    await this.writeUtf8(path, existing + content);
-  };
-
-  private async readExistingUtf8(path: string): Promise<string> {
+  append = async (path: string, data: Uint8Array): Promise<void> => {
     const stored = this.files.get(this.walk(path, 'no-follow'));
-    // `TextDecoder().decode(undefined)` is `''`, so a missing file decodes to
-    // the empty string without a separate branch.
-    return new TextDecoder().decode(stored);
-  }
+    await this.write(path, stored === undefined ? data : concatBytes([stored, data]));
+  };
 
   exists = async (path: string): Promise<boolean> => {
     const normalized = this.walk(path, 'follow');

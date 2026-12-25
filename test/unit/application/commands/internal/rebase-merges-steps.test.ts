@@ -27,6 +27,7 @@ import { writeObject } from '../../../../../src/application/primitives/write-obj
 import { writeTree } from '../../../../../src/application/primitives/write-tree.js';
 import type { TsgitError } from '../../../../../src/domain/error.js';
 import type { HookName } from '../../../../../src/domain/hooks/index.js';
+import { encode } from '../../../../../src/domain/objects/encoding.js';
 import {
   type CommitData,
   FILE_MODE,
@@ -46,9 +47,9 @@ const REFLOG_ACTION = 'rebase';
 const newRepo = async (config = '', hooks?: HookRunner): Promise<Context> => {
   const ctx = createMemoryContext(hooks === undefined ? {} : { hooks });
   await init(ctx);
-  await ctx.fs.appendUtf8(
+  await ctx.fs.append(
     `${ctx.layout.gitDir}/config`,
-    `\n[user]\n\tname = Ada\n\temail = a@x\n${config}`,
+    encode(`\n[user]\n\tname = Ada\n\temail = a@x\n${config}`),
   );
   return ctx;
 };

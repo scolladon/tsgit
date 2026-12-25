@@ -15,6 +15,25 @@ export const arbMessage = (): fc.Arbitrary<string> =>
 
 const TZ_OFFSETS = ['+0000', '-0500', '+0900', '+0530'] as const;
 
+/** A message dense in white space, in the characters that only look like it, and in one escape. */
+export const arbSpacedMessage = (): fc.Arbitrary<string> =>
+  fc.string({
+    unit: fc.constantFrom(
+      ' ',
+      '\t',
+      '\r',
+      '\n',
+      '\u000B',
+      '\u000C',
+      '\u00A0',
+      '\u3000',
+      '\uFEFF',
+      'a',
+      '\uDCE9',
+    ),
+    maxLength: 30,
+  });
+
 /** A non-zero timestamp — shared by every arbitrary that must never trip the zero-timestamp refusal. */
 export const arbNonZeroTimestamp = (): fc.Arbitrary<number> =>
   fc.integer({ min: 1, max: 4_000_000_000 });
@@ -79,16 +98,25 @@ const concatByteArrays = (parts: ReadonlyArray<Uint8Array>): Uint8Array => {
   return out;
 };
 
-// A byte an identity name/email may carry: the full latin1-inclusive range
-// (printable ASCII through 0xFF), minus the bracket delimiters that would
+// A byte an identity name/email may carry: TAB, and the full latin1-inclusive
+// range (printable ASCII through 0xFF), minus the bracket delimiters that would
 // shift where the byte-tier parser locates the identity boundaries.
 const arbIdentityByte = (): fc.Arbitrary<number> =>
-  fc.integer({ min: 0x20, max: 0xff }).filter((b) => b !== 0x3c && b !== 0x3e);
+  fc.oneof(
+    { weight: 1, arbitrary: fc.constant(0x09) },
+    {
+      weight: 9,
+      arbitrary: fc.integer({ min: 0x20, max: 0xff }).filter((b) => b !== 0x3c && b !== 0x3e),
+    },
+  );
 
-// A byte a message may carry: the full latin1-inclusive range, which
-// excludes TAB/CR/LF/NUL by starting at 0x20 — none of those bytes has a
-// structural role inside a message once the line's own TAB has been found.
-const arbMessageByte = (): fc.Arbitrary<number> => fc.integer({ min: 0x20, max: 0xff });
+// A byte a message may carry: every byte but LF, which ends the line. TAB is
+// drawn often: a message TAB must never be taken for the separator.
+const arbMessageByte = (): fc.Arbitrary<number> =>
+  fc.oneof(
+    { weight: 1, arbitrary: fc.constant(0x09) },
+    { weight: 9, arbitrary: fc.integer({ min: 0, max: 0xff }).filter((b) => b !== 0x0a) },
+  );
 
 // A ref-name-shaped string built from a safe alphabet only — never a glob
 // metacharacter (`*?[]\`), so a literal reflog-expiry pattern built from a

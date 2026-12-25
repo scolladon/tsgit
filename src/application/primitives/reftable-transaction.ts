@@ -87,6 +87,7 @@ import {
   refNamePrefixes,
 } from '../../domain/refs/ref-name-conflict.js';
 import {
+  cutLogMessage,
   DEFAULT_BLOCK_SIZE,
   DEFAULT_RESTART_INTERVAL,
 } from '../../domain/refs/reftable/reftable-writer.js';
@@ -564,7 +565,7 @@ async function maybeAppendReflog(
       oldId: reflog.oldId,
       newId: reflog.newId,
       identity,
-      message: sanitizeReflogMessage(reflog.message),
+      message: cutLogMessage(sanitizeReflogMessage(reflog.message)),
     },
   });
 }
@@ -613,6 +614,9 @@ function applyDeleteRecords(
  * contract) as fresh log records, each at its own newly allocated index so
  * every entry keeps a distinct `(name, update_index)` key.
  *
+ * An entry is copied as it is. git folds the white space of a message it
+ * writes, never of one it rewrites, so nothing is folded here.
+ *
  * `ReflogEntry` carries no `update_index` of its own — the files backend
  * has no such concept, so nothing upstream of this call could preserve one
  * even if it wanted to. The exact numeric values chosen here are therefore
@@ -636,7 +640,7 @@ function applyReflogReplaceRecords(
         oldId: entry.oldId,
         newId: entry.newId,
         identity: entry.identity,
-        message: sanitizeReflogMessage(entry.message),
+        message: entry.message,
       },
     });
   });

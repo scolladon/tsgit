@@ -12,6 +12,7 @@ import { getRefStore } from '../../../../../src/application/primitives/ref-store
 import { readReflog } from '../../../../../src/application/primitives/reflog-store.js';
 import { updateRef } from '../../../../../src/application/primitives/update-ref.js';
 import { writeSymbolicRef } from '../../../../../src/application/primitives/write-symbolic-ref.js';
+import { encode } from '../../../../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../../../src/domain/objects/index.js';
 import type { Advertisement } from '../../../../../src/domain/protocol/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
@@ -351,7 +352,7 @@ describe('readRemoteHeadPolicy', () => {
         // Arrange
         const { ctx } = await repoWithTracking();
         const lines = values.map((value) => `\tfollowRemoteHEAD = ${value}\n`).join('');
-        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, `[remote "origin"]\n${lines}`);
+        await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(`[remote "origin"]\n${lines}`));
         invalidateConfigCache(ctx);
         const sut = readRemoteHeadPolicy;
 
@@ -369,9 +370,9 @@ describe('readRemoteHeadPolicy', () => {
       it('Then git warns that it is ignored', async () => {
         // Arrange
         const { ctx, warnings } = await repoWithTracking();
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${ctx.layout.gitDir}/config`,
-          '[remote "origin"]\n\tfollowRemoteHEAD = bogus\n',
+          encode('[remote "origin"]\n\tfollowRemoteHEAD = bogus\n'),
         );
         invalidateConfigCache(ctx);
         const sut = readRemoteHeadPolicy;

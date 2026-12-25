@@ -12,6 +12,7 @@ import { revertRun } from '../../../../src/application/commands/revert.js';
 import { readCommitData } from '../../../../src/application/primitives/internal/read-commit-data.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -43,7 +44,7 @@ const divergedRepo = async (): Promise<Context> => {
   const ctx = createMemoryContext({ command: removesOutput(() => created as Context) });
   created = ctx;
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, DRIVER_CONFIG);
+  await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(DRIVER_CONFIG));
   await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitattributes`, 'f merge=custom\n');
   await add(ctx, ['.gitattributes']);
   await commitFile(ctx, 'base\n');

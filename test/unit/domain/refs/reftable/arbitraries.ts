@@ -8,6 +8,7 @@
  * `test/unit/domain/refs/arbitraries.ts` rather than forked a second time.
  */
 import fc from 'fast-check';
+import { decodeEscapingInvalid } from '../../../../../src/domain/objects/encoding.js';
 import type {
   ReftableRefRecord,
   ReftableRefValue,
@@ -84,11 +85,30 @@ export function arbRefRecord(hashId: 'sha1' | 's256'): fc.Arbitrary<ReftableRefR
   });
 }
 
+const LINE_FEED = 0x0a;
+/** NUL, LF, CR, `<` and `>`: the bytes no identity field can hold. */
+const IDENTITY_FORBIDDEN_BYTES: ReadonlySet<number> = new Set([0x00, LINE_FEED, 0x0d, 0x3c, 0x3e]);
+
+/** Any bytes on disk, read as the decoder reads them: valid UTF-8 or not. */
+function arbLogText(
+  constraints: { readonly minLength?: number; readonly maxLength: number },
+  isAllowed: (byte: number) => boolean,
+): fc.Arbitrary<string> {
+  return fc
+    .uint8Array(constraints)
+    .filter((bytes) => bytes.every(isAllowed))
+    .map(decodeEscapingInvalid);
+}
+
 function arbLogMessage(): fc.Arbitrary<string> {
   // No embedded newline: the writer's own canonicalisation rejects one, so
   // the round-trip property's generator must stay inside the safe subset —
   // the rejection path is exercised by its own dedicated example test.
-  return fc.string({ maxLength: 40 }).filter((s) => !s.includes('\n'));
+  return arbLogText({ maxLength: 40 }, (byte) => byte !== LINE_FEED);
+}
+
+function arbIdentityText(): fc.Arbitrary<string> {
+  return arbLogText({ minLength: 1, maxLength: 20 }, (byte) => !IDENTITY_FORBIDDEN_BYTES.has(byte));
 }
 
 /** `tz_offset` bounded to +/-1400 (the widest real-world UTC offset, 14
@@ -108,9 +128,9 @@ function arbLogEntry(hashId: 'sha1' | 's256'): fc.Arbitrary<ReftableLogRecord['e
         oldId: arbObjectId(length),
         newId: arbObjectId(length),
         identity: fc.record({
-          name: fc.string({ minLength: 1, maxLength: 20 }).filter((s) => !/[\n\r\0<>]/.test(s)),
-          email: fc.string({ minLength: 1, maxLength: 20 }).filter((s) => !/[\n\r\0<>]/.test(s)),
-          timestamp: fc.integer({ min: 0, max: 2_000_000_000 }),
+          name: arbIdentityText(),
+          email: arbIdentityText(),
+          timestamp: fc.integer({ min: 0, max: Number.MAX_SAFE_INTEGER }),
           timezoneOffset: arbTzOffset(),
         }),
         message: arbLogMessage(),

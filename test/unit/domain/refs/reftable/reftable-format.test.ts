@@ -10,6 +10,7 @@ import {
   readMagicAndVersion,
   readVarint,
 } from '../../../../../src/domain/refs/reftable/reftable-format.js';
+import { encodeOfsDistance } from '../../../../../src/domain/storage/pack-entry.js';
 import { buildReftable, buildReftableBlock, buildReftableHeader } from './arbitraries.js';
 
 // --- Poke helpers ------------------------------------------------------
@@ -493,11 +494,39 @@ describe('reftable-format', () => {
       });
     });
 
-    describe('Given a sequence whose continuation bit stays set for 5 bytes', () => {
+    describe('Given the varint of the largest safe integer', () => {
+      describe('When reading at offset 0', () => {
+        it('Then decodes it exactly, eight bytes long', () => {
+          // Arrange
+          const sut = readVarint;
+          const bytes = encodeOfsDistance(Number.MAX_SAFE_INTEGER);
+
+          // Act
+          const result = sut(bytes, 0);
+
+          // Assert
+          expect(result).toEqual({ value: Number.MAX_SAFE_INTEGER, nextOffset: 8 });
+        });
+      });
+    });
+
+    describe('Given an eight-byte varint one past the largest safe integer', () => {
       describe('When reading at offset 0', () => {
         it('Then refuses with varint-overflow', () => {
           // Arrange
-          const bytes = Uint8Array.from([0x80, 0x80, 0x80, 0x80, 0x80, 0x01]);
+          const bytes = encodeOfsDistance(Number.MAX_SAFE_INTEGER + 1);
+
+          // Act & Assert
+          expectRefusal(() => readVarint(bytes, 0), 'varint-overflow', 'varint');
+        });
+      });
+    });
+
+    describe('Given a sequence whose continuation bit stays set for 8 bytes', () => {
+      describe('When reading at offset 0', () => {
+        it('Then refuses with varint-overflow', () => {
+          // Arrange
+          const bytes = Uint8Array.from([...new Array(8).fill(0x80), 0x01]);
 
           // Act & Assert
           expectRefusal(() => readVarint(bytes, 0), 'varint-overflow', 'varint');

@@ -372,7 +372,6 @@ const stagedWithMessage = (dir: string): void => {
 
 interface Committed {
   readonly label: string;
-  readonly source: Source;
   readonly run: () => Promise<Twins>;
 }
 
@@ -410,7 +409,6 @@ const committedSquashMerge = (source: Source): Committed => {
   const { build, theirs, ours } = squashMerge(source);
   return {
     label: `the commit of a squash merge of ${source} commits`,
-    source,
     run: () =>
       runBoth({
         build,
@@ -438,7 +436,6 @@ const squashSecond = async (source: Source): Promise<Twins> => {
 const replayedThroughEditMsg = (source: Source): ReadonlyArray<Committed> => [
   {
     label: `a rebase of ${source} commits whose picks a hook appends to`,
-    source,
     run: () =>
       runBoth({
         build: appendingSide(source),
@@ -446,10 +443,9 @@ const replayedThroughEditMsg = (source: Source): ReadonlyArray<Committed> => [
         ours: (repo) => repo.rebase.run({ upstream: 'main' }),
       }),
   },
-  { label: `a squash of ${source} commits`, source, run: () => squashSecond(source) },
+  { label: `a squash of ${source} commits`, run: () => squashSecond(source) },
   {
     label: `a rebase of a merge of ${source} commits`,
-    source,
     run: () =>
       runBoth({
         build: mergedSide(source),
@@ -466,7 +462,6 @@ const THROUGH_EDITMSG: ReadonlyArray<Committed> = [
   committedSquashMerge('header'),
   {
     label: 'a commit with a message holding an escape',
-    source: 'raw',
     run: () =>
       runBoth({
         build: stagedWithMessage,
@@ -717,7 +712,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
     });
   });
 
-  describe.each(THROUGH_EDITMSG)('Given $label', ({ source, run }) => {
+  describe.each(THROUGH_EDITMSG)('Given $label', ({ run }) => {
     let twins: Twins;
 
     beforeAll(async () => {
@@ -745,10 +740,10 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
         const { ours, theirs } = twins;
 
         // Act
-        const result = textStateOf(ours, source);
+        const result = textStateOf(ours);
 
         // Assert
-        expect(result).toEqual(textStateOf(theirs, source));
+        expect(result).toEqual(textStateOf(theirs));
       });
 
       it('Then tsgit leaves the COMMIT_EDITMSG git leaves', () => {
@@ -827,7 +822,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration — commit text that is not UTF-8 a
           const result = await sut(stash(source));
 
           // Assert
-          expectSameTextState(result, source);
+          expectSameTextState(result);
         },
         ROW_TIMEOUT,
       );

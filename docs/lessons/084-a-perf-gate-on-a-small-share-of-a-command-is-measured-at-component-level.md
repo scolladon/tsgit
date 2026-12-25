@@ -9,7 +9,7 @@ evidence:
 source: { run: virtual-merge-base, phase: review, date: 2026-12-09 }
 status: active
 supersedes: []
-last-verified: 2026-12-09
+last-verified: 2026-12-25
 ---
 # 084 — A perf gate on a small share of a command is measured at component level
 

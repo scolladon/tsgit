@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { NodeFileSystem } from '../../../src/adapters/node/node-file-system.js';
 import { TsgitError } from '../../../src/domain/index.js';
+import { encode } from '../../../src/domain/objects/encoding.js';
 import { captureError, dataFor } from '../../fixtures/tsgit-error-data.js';
 
 const makeFs = async (): Promise<{
@@ -131,15 +132,15 @@ describe('NodeFileSystem — write and rename refusal codes (POSIX)', () => {
     });
   });
 
-  describe('Given a directory at the write leaf, When appendUtf8', () => {
+  describe('Given a directory at the write leaf, When append', () => {
     it('Then throws PERMISSION_DENIED', async () => {
       // Arrange
       const sut = env.fs;
-      const leaf = nodePath.join(env.rootDir, 'dir-for-append-utf8');
+      const leaf = nodePath.join(env.rootDir, 'dir-for-append');
       await fsPromises.mkdir(leaf);
 
       // Act
-      const caught = await captureError(() => sut.appendUtf8(leaf, 'hello'));
+      const caught = await captureError(() => sut.append(leaf, encode('hello')));
 
       // Assert
       expect(dataFor(caught, 'PERMISSION_DENIED').path).toBe(leaf);

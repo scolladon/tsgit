@@ -22,6 +22,7 @@ import { resolveRef } from '../../../../src/application/primitives/resolve-ref.j
 import { updateRef } from '../../../../src/application/primitives/update-ref.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
 import type { HookName } from '../../../../src/domain/hooks/hook-name.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { CommitData, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { type HookScript, type ScriptedHookCall, scriptedHookRunner } from './fixtures.js';
@@ -61,7 +62,10 @@ const seed = async (
 ): Promise<{ ctx: Context }> => {
   const ctx = opts.ctx ?? createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
+  await ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('\n[user]\n\tname = Ada\n\temail = a@x\n'),
+  );
   await commitFile(ctx, 'base');
   await branchCreate(ctx, { name: 'topic' });
   await checkout(ctx, { rev: 'topic' });
@@ -272,9 +276,9 @@ describe('rebaseRun with rebaseMerges', () => {
       // Arrange
       const ctx = createMemoryContext();
       await init(ctx);
-      await ctx.fs.appendUtf8(
+      await ctx.fs.append(
         `${ctx.layout.gitDir}/config`,
-        '\n[user]\n\tname = Ada\n\temail = a@x\n',
+        encode('\n[user]\n\tname = Ada\n\temail = a@x\n'),
       );
       await commitFile(ctx, 'base');
       await branchCreate(ctx, { name: 'topic' });
@@ -473,7 +477,10 @@ describe('rebaseRun with rebaseMerges', () => {
 const cousinSeed = async (): Promise<Context> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
+  await ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('\n[user]\n\tname = Ada\n\temail = a@x\n'),
+  );
   await commitFile(ctx, 'base');
   await branchCreate(ctx, { name: 'topic' });
   await checkout(ctx, { rev: 'topic' });
@@ -497,7 +504,10 @@ const conflictingSeed = async (
   ctx: Context = createMemoryContext(),
 ): Promise<{ ctx: Context; merge: ObjectId }> => {
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
+  await ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('\n[user]\n\tname = Ada\n\temail = a@x\n'),
+  );
   await commitFile(ctx, 'base');
   await branchCreate(ctx, { name: 'topic' });
   await checkout(ctx, { rev: 'topic' });
@@ -645,9 +655,9 @@ describe('rebaseContinue into a reset step an untracked occupant refuses', () =>
   const seedStoppedBeforeReset = async (opts: { detached: boolean }): Promise<Seeded> => {
     const ctx = createMemoryContext();
     await init(ctx);
-    await ctx.fs.appendUtf8(
+    await ctx.fs.append(
       `${ctx.layout.gitDir}/config`,
-      '\n[user]\n\tname = Ada\n\temail = a@x\n',
+      encode('\n[user]\n\tname = Ada\n\temail = a@x\n'),
     );
     await commitFile(ctx, 'p');
     await commitFile(ctx, 'k', 'base\n');
@@ -810,7 +820,10 @@ const octopusSeed = async (
   const { runner, log } = scriptedHookRunner(() => ctx, live);
   ctx = createMemoryContext(script === undefined ? {} : { hooks: runner });
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
+  await ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('\n[user]\n\tname = Ada\n\temail = a@x\n'),
+  );
   await commitFile(ctx, 'base');
   await commitFile(ctx, 'f', 'base\n');
   const shape = conflictOn === 'fast-forward' ? 'clean' : conflictOn;

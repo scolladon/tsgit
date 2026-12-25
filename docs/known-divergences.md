@@ -245,7 +245,7 @@ Exit codes and data match git; only the wording or the named path differs.
   tsgit checkout({ rev: 'feat' })   -> ok, createdBranch feat upstream origin / refs/heads/feat; no warning
   ```
 
-- **(write under a file parent)** `NodeFileSystem.write` (`openForWrite`) and `writeUtf8` refuse a write whose immediate parent is a regular file with `FILE_EXISTS`, because the parent `mkdir -p` meets `EEXIST`. `MemoryFileSystem` refuses the same call with `NOT_A_DIRECTORY`. Under a deeper ancestor both adapters say `NOT_A_DIRECTORY`. Both refuse under the same condition, and the port documents the immediate-parent code as adapter-dependent (`src/ports/file-system.ts`). Every application branch on `FILE_EXISTS` follows `writeExclusive`, never `write`/`writeUtf8`/`writeStream`/`appendUtf8`. The work-tree D/F case matches git 2.56.1. Locus: `src/adapters/node/node-file-system.ts` (`openForWrite`, `writeUtf8`). If it is ever fixed, map the parent `mkdir`'s `EEXIST` to `NOT_A_DIRECTORY` as `writeExclusive` does. Not folded: below the filing bar, message only.
+- **(write under a file parent)** `NodeFileSystem.write` (`openForWrite`) and `writeUtf8` refuse a write whose immediate parent is a regular file with `FILE_EXISTS`, because the parent `mkdir -p` meets `EEXIST`. `MemoryFileSystem` refuses the same call with `NOT_A_DIRECTORY`. Under a deeper ancestor both adapters say `NOT_A_DIRECTORY`. Both refuse under the same condition, and the port documents the immediate-parent code as adapter-dependent (`src/ports/file-system.ts`). Every application branch on `FILE_EXISTS` follows `writeExclusive`, never `write`/`writeUtf8`/`writeStream`/`append`. The work-tree D/F case matches git 2.56.1. Locus: `src/adapters/node/node-file-system.ts` (`openForWrite`, `writeUtf8`). If it is ever fixed, map the parent `mkdir`'s `EEXIST` to `NOT_A_DIRECTORY` as `writeExclusive` does. Not folded: below the filing bar, message only.
   ```
   # file p, then write / writeUtf8 on p/leaf and write on p/a/leaf
   node   write FILE_EXISTS · writeUtf8 FILE_EXISTS · write deep NOT_A_DIRECTORY
@@ -700,10 +700,15 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit diffTrees(t1, t2):                add newPath U+FFFD, delete oldPath U+FFFD
   ```
 
-- **(reflog)** A reflog message keeps runs of whitespace and tabs, where git collapses each run to one space — pre-existing, pinned against git 2.56.1 for `commit`, `cherry-pick` and `rebase`. After leading blank lines, `cherry-pick` and `rebase` also write an empty subject. Locus: `sanitizeReflogMessage` in `src/domain/reflog/reflog-format.ts`, and `subjectLine` at the callers. Not folded: out of scope.
+- **(reflog)** After leading blank lines, `cherry-pick`, `rebase` and `stash push` write an empty subject, pinned against git 2.56.1. Locus: `subjectLine` at the callers. Not folded: out of scope.
   ```
-  subject "a  b<TAB>c"        git: "commit: a b c"         tsgit: "commit: a  b<TAB>c"
   message "\n\nlead\n"        git: "cherry-pick: lead"     tsgit: "cherry-pick: "
+  ```
+
+- **(reflog)** A reftable log entry with a time past 2^53 − 1, which git takes, makes tsgit refuse the logs of its whole table with `INVALID_REFTABLE`, and so every ref update — pinned against git 2.56.1. The files backend skips that entry alone. Below the filing bar: the time is 285 million years away. Locus: `readVarint` in `src/domain/refs/reftable/reftable-format.ts`.
+  ```
+  GIT_COMMITTER_DATE='@9007199254740993 +0000' git update-ref -m big refs/heads/side main
+  git reflog show main: its entries      tsgit reflog main: INVALID_REFTABLE, varint-overflow
   ```
 
 - **(rebase)** A todo line names a commit by the first line of its message, where git joins the lines of the first paragraph — pinned against git 2.56.1. It takes a subject that spans several lines. `done`, `git-rebase-todo` and its backup differ; the replay does not. Locus: `subjectLine` in `src/application/commands/rebase.ts`; `foldSubject` already gives git's form. Not folded: out of scope.
@@ -930,6 +935,35 @@ A well-formed repository, but a configuration, layout or argument shape few call
     bundle.verify: U+0063 U+0061 U+0066 U+FFFD
   ```
   Not folded: adds feature behaviour.
+
+- **(tag reflog)** The reflog entry of a created or forced tag reads `tag: <name>`, where git writes `tag: tagging <abbrev> (<what>)` — pre-existing, pinned against git 2.56.1. `<what>` is the subject and date of a commit, else the kind of object. An annotated tag names the object it tags, not the tag object. The id follows `core.abbrev`, and `GIT_REFLOG_ACTION` replaces `tag: tagging <abbrev>`. git logs a tag only with `core.logAllRefUpdates=always` or when the tag already has a log; tsgit has the same rule. Locus: `tagCreate` in `src/application/commands/tag.ts`.
+  ```
+  core.logAllRefUpdates=always; last field of .git/logs/refs/tags/<name>
+                                git                                             tsgit
+  tag of a commit               tag: tagging e832c48 (three, 2023-11-14)        tag: c1
+  annotated, of a commit        tag: tagging e832c48 (three, 2023-11-14)        tag: an
+  lightweight, of a tag         tag: tagging 0a72271 (other tag object)         tag: tt
+  annotated, of a tag           tag: tagging 0a72271 (other tag object)         tag: ann2
+  tag of a tree                 tag: tagging fd43cc8 (tree object)              tag: tr
+  tag of a blob                 tag: tagging d00491f (blob object)              tag: bl
+  forced onto a blob            tag: tagging d00491f (blob object)              tag: c1
+  core.abbrev=12                tag: tagging e832c486d55d (three, 2023-11-14)   not run
+  key unset or true             no log                                          no log
+  key unset, log made by git tag --create-reflog, then forced onto a tag
+                                tag: tagging 0a72271 (other tag object)         tag: cr
+  ```
+  Not folded: out of scope.
+
+- **(reftable.blockSize)** `reftable.blockSize` is never read: tsgit always writes 4,096-byte blocks — pre-existing, pinned against git 2.56.1. A compaction by tsgit also rewrites a table git wrote at the configured size. git reads the result and its `fsck` is clean. git cuts a reflog message at half the block size, so a long message keeps more bytes than git's (see [R-1520](RULINGS.md)). `reftable.restartInterval`, `reftable.indexObjects`, `reftable.geometricFactor` and `reftable.lockTimeout` are not read either (from code, not run). Locus: `writeOptionsFor` in `src/application/primitives/reftable-transaction.ts`.
+  ```
+  reftable.blockSize=1024; bytes 5 to 7 of the table .git/reftable/tables.list names
+    git commit                                  000400
+    tsgit commit                                001000
+    git commit, then a tsgit commit             000400, then 001000
+  then a commit with a 3,000-byte subject; longest message of git log -g --format=%gs
+    git: 512    tsgit: 2048
+  ```
+  Not folded: out of scope.
 
 ## Performance off the hot path
 

@@ -172,6 +172,21 @@ describe('serializeReflogLine', () => {
     });
   });
 
+  describe('Given an entry whose time is not a safe integer', () => {
+    describe('When serializing', () => {
+      it.each([Number.NaN, Number.POSITIVE_INFINITY, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+        'Then the time %s is refused',
+        (timestamp) => {
+          // Arrange
+          const entry: ReflogEntry = { ...ENTRY, identity: { ...IDENTITY, timestamp } };
+
+          // Act & Assert
+          expectInvalidReflogEntry(() => serializeReflogLine(entry, 40), 'invalid identity');
+        },
+      );
+    });
+  });
+
   describe('Given an entry whose identity timestamp is zero', () => {
     describe('When serializing', () => {
       it('Then throws INVALID_REFLOG_ENTRY', () => {
@@ -266,6 +281,21 @@ describe('serializeReflogRewriteLine', () => {
     });
   });
 
+  describe('Given an entry whose time is not a safe integer', () => {
+    describe('When serializing', () => {
+      it.each([Number.NaN, Number.POSITIVE_INFINITY, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+        'Then the time %s is refused',
+        (timestamp) => {
+          // Arrange
+          const entry: ReflogEntry = { ...ENTRY, identity: { ...IDENTITY, timestamp } };
+
+          // Act & Assert
+          expectInvalidReflogEntry(() => serializeReflogRewriteLine(entry, 40), 'invalid identity');
+        },
+      );
+    });
+  });
+
   describe('Given an entry whose identity timestamp is zero', () => {
     describe('When serializing', () => {
       it('Then throws INVALID_REFLOG_ENTRY', () => {
@@ -324,6 +354,57 @@ describe('parseReflogLine', () => {
 
         // Assert
         expect(entry.message).toBe('merge topic: Fast-forward');
+      });
+    });
+  });
+
+  describe('Given a TAB inside the message', () => {
+    describe('When parsing', () => {
+      it('Then only the first TAB after the identity separates, and the message keeps its own', () => {
+        // Arrange
+        const line = `${OID_A} ${OID_B} Ada <ada@example.com> 1716240000 +0000\ta  b\tc`;
+
+        // Act
+        const entry = parseReflogLine(line, 40);
+
+        // Assert
+        expect(entry.message).toBe('a  b\tc');
+      });
+    });
+  });
+
+  describe('Given a TAB inside the identity', () => {
+    describe('When parsing', () => {
+      it.each([
+        { label: 'name', identity: 'J\tX <a@x>', name: 'J\tX', email: 'a@x' },
+        { label: 'email', identity: 'J <a\t@x>', name: 'J', email: 'a\t@x' },
+      ])('Then the $label keeps it, as git does', ({ identity, name, email }) => {
+        // Arrange
+        const line = `${OID_A} ${OID_B} ${identity} 1716240000 +0000\tone`;
+
+        // Act
+        const entry = parseReflogLine(line, 40);
+
+        // Assert
+        expect(entry.identity).toEqual({
+          name,
+          email,
+          timestamp: 1716240000,
+          timezoneOffset: '+0000',
+        });
+        expect(entry.message).toBe('one');
+      });
+    });
+  });
+
+  describe('Given a line with no bracket in its identity, and two pairs in its message', () => {
+    describe('When parsing', () => {
+      it('Then it is refused, as git skips it, and no field is read out of the message', () => {
+        // Arrange
+        const line = `${OID_A} ${OID_B} J\tX 1716240000 +0000\tm > n <x> 1716240000 +0000\tz`;
+
+        // Act & Assert
+        expectInvalidReflogEntry(() => parseReflogLine(line, 40), 'invalid identity');
       });
     });
   });
@@ -614,7 +695,7 @@ describe('parseReflog', () => {
 describe('parseReflogBytes', () => {
   describe('Given a line whose identity name and message each carry a non-UTF-8 byte', () => {
     describe('When parsing', () => {
-      it('Then the display strings carry U+FFFD and raw carries the exact on-disk bytes', () => {
+      it('Then the strings carry the escape of the byte and raw carries the exact on-disk bytes', () => {
         // Arrange — a latin1 0xE9 ("é" in ISO-8859-1) is not valid UTF-8 on
         // its own, in both the identity name and the message.
         const line = bytesFrom(
@@ -631,10 +712,30 @@ describe('parseReflogBytes', () => {
         // Assert
         expect(entries).toHaveLength(1);
         const sut = entries[0] as ReflogEntry;
-        expect(sut.identity.name).toBe('Ad� Lovelace');
-        expect(sut.message).toBe('commit: caf�');
+        expect(sut.identity.name).toBe('Ad\uDCE9 Lovelace');
+        expect(sut.message).toBe('commit: caf\uDCE9');
         expect(sut.raw?.identity).toEqual(bytesFrom('Ad', 0xe9, ' Lovelace <ada@example.com>'));
         expect(sut.raw?.message).toEqual(bytesFrom('commit: caf', 0xe9));
+      });
+    });
+  });
+
+  describe('Given a line whose identity email carries a non-UTF-8 byte', () => {
+    describe('When parsing', () => {
+      it('Then the email carries the escape of the byte', () => {
+        // Arrange
+        const line = bytesFrom(
+          `${OID_A} ${OID_B} Ada <ad`,
+          0xe9,
+          '@example.com> 1716240000 +0000\tx\n',
+        );
+        const sut = parseReflogBytes;
+
+        // Act
+        const result = sut(line, 40);
+
+        // Assert
+        expect(result[0]?.identity.email).toBe('ad\uDCE9@example.com');
       });
     });
   });
@@ -935,6 +1036,27 @@ describe('parseReflogLenientBytes', () => {
     });
   });
 
+  describe('Given a message carrying a non-UTF-8 byte', () => {
+    describe('When parsing', () => {
+      it('Then the message carries the escape of the byte', () => {
+        // Arrange
+        const content = bytesFrom(
+          `${OID_A} ${OID_B} Ada <ada@example.com> 1716240000 +0000\t`,
+          'caf',
+          0xe9,
+          '\n',
+        );
+        const sut = parseReflogLenientBytes;
+
+        // Act
+        const result = sut(content, 40);
+
+        // Assert
+        expect(result[0]?.message).toBe('caf\uDCE9');
+      });
+    });
+  });
+
   describe('Given a parsed entry and the source buffer', () => {
     describe('When the raw slices are inspected', () => {
       it('Then they are copies that share no buffer with the file bytes', () => {
@@ -987,6 +1109,27 @@ describe('serializeReflogRewriteLineBytes', () => {
 
         // Assert
         expect(result).toEqual(new TextEncoder().encode(serializeReflogRewriteLine(entry, 40)));
+      });
+    });
+
+    describe('When serializing a message that holds an escape', () => {
+      it('Then the escaped byte is written back', () => {
+        // Arrange
+        const entry: ReflogEntry = { ...ENTRY, message: 'caf\uDCE9' };
+        const sut = serializeReflogRewriteLineBytes;
+
+        // Act
+        const result = sut(entry, 40);
+
+        // Assert
+        expect(result).toEqual(
+          bytesFrom(
+            `${OID_A} ${OID_B} Ada Lovelace <ada@example.com> 1716240000 +0000\t`,
+            'caf',
+            0xe9,
+            '\n',
+          ),
+        );
       });
     });
   });
@@ -1098,16 +1241,42 @@ describe('serializeReflogRewriteLineBytes', () => {
     });
   });
 
-  describe('Given raw identity bytes containing a TAB', () => {
+  describe('Given a line on disk whose name and message each hold a TAB', () => {
+    describe('When parsing its bytes and serializing the entry', () => {
+      it('Then every field keeps its TAB and the line comes back byte-exactly', () => {
+        // Arrange
+        const original = bytesFrom(`${OID_A} ${OID_B} J\tX <a@x> 1716240000 +0000\ta  b\tc\n`);
+
+        // Act
+        const [entry] = parseReflogBytes(original, 40);
+        const result = serializeReflogRewriteLineBytes(entry as ReflogEntry, 40);
+
+        // Assert
+        expect(entry?.identity.name).toBe('J\tX');
+        expect(entry?.identity.email).toBe('a@x');
+        expect(entry?.message).toBe('a  b\tc');
+        expect(entry?.raw?.message).toEqual(bytesFrom('a  b\tc'));
+        expect(result).toEqual(original);
+      });
+    });
+  });
+
+  describe('Given raw identity bytes no parsed line can give', () => {
     describe('When serializing', () => {
-      it('Then throws INVALID_REFLOG_ENTRY — a raw TAB would open a bogus message field', () => {
+      it.each([
+        { label: 'a TAB after the first closing bracket', identity: 'A <a>\t<b>' },
+        { label: 'a TAB before a bracket that opens nothing', identity: 'A\t>b <a>' },
+        { label: 'no closing bracket', identity: 'A <a' },
+        { label: 'no opening bracket', identity: 'A a>' },
+        { label: 'text after the closing bracket', identity: 'A <a> 7 +0100' },
+      ])('Then $label is refused: the line would read back as other fields', ({ identity }) => {
         // Arrange
         const original = bytesFrom(`${OID_A} ${OID_B} Ada <ada@example.com> 1716240000 +0000\tx\n`);
         const [parsed] = parseReflogBytes(original, 40);
         const entry: ReflogEntry = {
           ...(parsed as ReflogEntry),
           raw: {
-            identity: bytesFrom('Ada\t<ada@example.com>'),
+            identity: bytesFrom(identity),
             message: (parsed as ReflogEntry).raw?.message as Uint8Array,
           },
         };
@@ -1169,6 +1338,18 @@ describe('sanitizeReflogMessage', () => {
           expected: 'before after',
           label: 'a CRLF sequence collapses to a single space',
         },
+        {
+          message: ' \t\r\n',
+          expected: '',
+          label: 'a message of white space only becomes empty',
+        },
+        { message: 'a  b', expected: 'a b', label: 'a run of spaces becomes one space' },
+        { message: 'a\tb', expected: 'a b', label: 'a tab becomes a space' },
+        { message: '\u000Ba', expected: '\u000Ba', label: 'a leading vertical tab is kept' },
+        { message: 'a\u000C', expected: 'a\u000C', label: 'a trailing form feed is kept' },
+        { message: 'n\u00A0', expected: 'n\u00A0', label: 'a trailing U+00A0 is kept' },
+        { message: 'i\u3000', expected: 'i\u3000', label: 'a trailing U+3000 is kept' },
+        { message: '\uFEFFb', expected: '\uFEFFb', label: 'a leading U+FEFF is kept' },
       ])('Then $label', ({ message, expected }) => {
         // Arrange & Act
         const result = sanitizeReflogMessage(message);

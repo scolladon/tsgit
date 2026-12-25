@@ -15,6 +15,7 @@ import { writeObject } from '../../../../src/application/primitives/write-object
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import { TsgitError } from '../../../../src/domain/error.js';
 import { type IndexEntry, STAGE0_FLAGS } from '../../../../src/domain/git-index/index.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type { FilePath, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
@@ -258,9 +259,9 @@ describe('Given a superproject pinning a registered submodule', () => {
     it('Then only the selected submodule is registered', async () => {
       // Arrange — declare a second submodule that the paths filter excludes
       const { ctx } = await seedSuper({ register: false });
-      await ctx.fs.appendUtf8(
+      await ctx.fs.append(
         `${ctx.layout.workDir}/.gitmodules`,
-        '[submodule "other"]\n\tpath = other\n\turl = ../other\n',
+        encode('[submodule "other"]\n\tpath = other\n\turl = ../other\n'),
       );
 
       // Act
@@ -369,9 +370,9 @@ const seedDivergent = async (update: string): Promise<{ ctx: Context; m2: Object
   // update then sees the module already cloned and rebases/merges onto the pin.
   const child = deriveSubmoduleCloneContext(ctx, 'lib', 'lib' as FilePath);
   await clone(child, { url: SUB_URL });
-  await child.fs.appendUtf8(
+  await child.fs.append(
     `${child.layout.gitDir}/config`,
-    `[user]\n\tname = ${IDENTITY.name}\n\temail = ${IDENTITY.email}\n`,
+    encode(`[user]\n\tname = ${IDENTITY.name}\n\temail = ${IDENTITY.email}\n`),
   );
   await materializeWorktreeFromHead(child);
   return { ctx, m2: remote.m2 };

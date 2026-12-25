@@ -56,6 +56,10 @@ import {
 
 const DEEP_TAG_CHAIN = 6;
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 const AUTHOR: AuthorIdentity = {
   name: 'Ada',
   email: 'ada@example.com',

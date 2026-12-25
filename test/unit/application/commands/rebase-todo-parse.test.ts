@@ -20,6 +20,7 @@ import { readReflog } from '../../../../src/application/primitives/reflog-store.
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import { updateRef } from '../../../../src/application/primitives/update-ref.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import { rebaseTodoBackup } from '../../../../src/domain/rebase/index.js';
 import type { Context } from '../../../../src/ports/context.js';
@@ -32,7 +33,7 @@ const AUTHOR: AuthorIdentity = {
 };
 
 const setUser = (ctx: Context): Promise<void> =>
-  ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = rb@x\n');
+  ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('\n[user]\n\tname = Ada\n\temail = rb@x\n'));
 
 const writeAddCommit = async (
   ctx: Context,
@@ -880,7 +881,7 @@ describe('rebaseRun refusing a faulty todo leaves git state', () => {
       it('Then the cleanup refusal wins and nothing starts', async () => {
         // Arrange
         const s = await seed();
-        await s.ctx.fs.appendUtf8(`${s.ctx.layout.gitDir}/config`, '\n[commit]\n\tcleanup\n');
+        await s.ctx.fs.append(`${s.ctx.layout.gitDir}/config`, encode('\n[commit]\n\tcleanup\n'));
         const fired = s.hooks.calls.length;
 
         // Act
@@ -1330,7 +1331,7 @@ describe('rebase resuming a todo that refused', () => {
   });
 
   const valueless = (s: Awaited<ReturnType<typeof seed>>): Promise<void> =>
-    s.ctx.fs.appendUtf8(`${s.ctx.layout.gitDir}/config`, '\n[commit]\n\tcleanup\n');
+    s.ctx.fs.append(`${s.ctx.layout.gitDir}/config`, encode('\n[commit]\n\tcleanup\n'));
 
   describe('Given a refused todo and a valueless commit.cleanup', () => {
     describe('When continue runs', () => {

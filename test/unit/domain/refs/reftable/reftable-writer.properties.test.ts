@@ -2,6 +2,10 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { MemoryCompressor } from '../../../../../src/adapters/memory/memory-compressor.js';
 import type { TsgitError } from '../../../../../src/domain/error.js';
+import {
+  decodeEscapingInvalid,
+  encodeEscaped,
+} from '../../../../../src/domain/objects/encoding.js';
 import { iterateReftableRefs } from '../../../../../src/domain/refs/reftable/reftable-block.js';
 import { parseReftable } from '../../../../../src/domain/refs/reftable/reftable-format.js';
 import {
@@ -11,6 +15,7 @@ import {
 } from '../../../../../src/domain/refs/reftable/reftable-log.js';
 import {
   canonicaliseLogMessage,
+  cutLogMessage,
   serializeReftable,
 } from '../../../../../src/domain/refs/reftable/reftable-writer.js';
 import { arbLogRecord, arbRefRecord, arbWriteOptions, buildReftable } from './arbitraries.js';
@@ -91,6 +96,29 @@ describe('reftable writer properties', () => {
             expect(actualLogs).toEqual(expectedLogs);
           }),
           { numRuns: 200 },
+        );
+      });
+    });
+  });
+
+  describe('Given a message decoded from arbitrary bytes', () => {
+    describe('When cutting it', () => {
+      it('Then its bytes are the first 2,048 bytes of the message', () => {
+        // Arrange
+        const sut = cutLogMessage;
+        const arbMessage = fc
+          .uint8Array({ maxLength: 4096, size: 'max' })
+          .map(decodeEscapingInvalid);
+
+        // Act + Assert
+        fc.assert(
+          fc.property(arbMessage, (message) => {
+            const result = sut(message);
+
+            expect(encodeEscaped(result)).toEqual(encodeEscaped(message).subarray(0, 2048));
+          }),
+          // No shrinking: over arrays this long it takes minutes, and a failure would hang the suite.
+          { numRuns: 100, endOnFailure: true },
         );
       });
     });

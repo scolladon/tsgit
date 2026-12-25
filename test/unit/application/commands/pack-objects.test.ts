@@ -29,6 +29,7 @@ import {
 } from '../../../../src/application/primitives/read-object.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { TsgitError } from '../../../../src/domain/index.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId } from '../../../../src/domain/objects/index.js';
 import { serializeObject } from '../../../../src/domain/objects/index.js';
 import { allObjectIds, parsePackIndex } from '../../../../src/domain/storage/pack-index.js';
@@ -435,7 +436,7 @@ describe('packObjects', () => {
       it('Then it refuses with CONFIG_BAD_NUMERIC_VALUE before building any pack', async () => {
         // Arrange
         const { ctx } = await seedOneCommit();
-        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[pack]\n\tdepth = abc\n');
+        await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('\n[pack]\n\tdepth = abc\n'));
         const sut = packObjects;
 
         // Act

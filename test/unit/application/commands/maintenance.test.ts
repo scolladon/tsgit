@@ -77,6 +77,7 @@ import {
   permissionDenied,
   TsgitError,
 } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import { FILE_MODE, serializeHeader } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
@@ -123,7 +124,7 @@ const writeLooseBlob = (ctx: Context, content: string): Promise<ObjectId> =>
   writeObject(ctx, makeBlob(content));
 
 const appendConfig = (ctx: Context, text: string): Promise<void> =>
-  ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, text);
+  ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(text));
 
 const readConfigText = (ctx: Context): Promise<string> =>
   ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
@@ -2022,9 +2023,9 @@ describe('maintenance', () => {
         const blobId = await writeLooseBlob(ctx, 'named-only-by-an-unreadable-reflog');
         const head = (await ctx.fs.readUtf8(`${ctx.layout.gitDir}/refs/heads/main`)).trim();
         const reflogPath = `${ctx.layout.gitDir}/logs/refs/heads/main`;
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           reflogPath,
-          `${blobId} ${head} Ada <ada@example.com> 1700000000 +0000\treset: moving\n`,
+          encode(`${blobId} ${head} Ada <ada@example.com> 1700000000 +0000\treset: moving\n`),
         );
         await appendConfig(ctx, '\n[gc]\n\tpruneExpire = now\n');
         const originalRead = ctx.fs.read.bind(ctx.fs);

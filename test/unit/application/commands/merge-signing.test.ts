@@ -8,6 +8,7 @@ import { init } from '../../../../src/application/commands/init.js';
 import { type MergeRunInput, mergeRun } from '../../../../src/application/commands/merge.js';
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import {
@@ -49,7 +50,7 @@ const diverged = async (
   await commitFile(ctx, 'theirs');
   await checkout(ctx, { rev: 'main' });
   await commitFile(ctx, 'ours');
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, config);
+  await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(config));
   return { ctx, signer };
 };
 

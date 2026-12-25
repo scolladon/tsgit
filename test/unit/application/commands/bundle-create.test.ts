@@ -16,6 +16,7 @@ import * as readObjectMod from '../../../../src/application/primitives/read-obje
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import { TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import {
   type AuthorIdentity,
   FILE_MODE,
@@ -1038,7 +1039,7 @@ describe('bundleCreate', () => {
       it('Then it refuses with CONFIG_BAD_NUMERIC_VALUE before building any pack', async () => {
         // Arrange
         const { ctx } = await buildTwoCommitRepo();
-        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[pack]\n\tdepth = abc\n');
+        await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('\n[pack]\n\tdepth = abc\n'));
 
         // Act
         let caught: unknown;

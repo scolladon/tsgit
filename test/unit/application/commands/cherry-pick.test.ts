@@ -40,6 +40,7 @@ import { writeSymbolicRef } from '../../../../src/application/primitives/write-s
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
 import { carriedCacheTreeOf } from '../../../../src/domain/git-index/cache-tree-update.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type {
   AuthorIdentity,
@@ -73,7 +74,10 @@ const MAIN_AUTHOR: AuthorIdentity = {
 const work = (ctx: Context, name: string): string => `${ctx.layout.workDir}/${name}`;
 
 const setUser = (ctx: Context): Promise<void> =>
-  ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Picker\n\temail = pick@x\n');
+  ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('\n[user]\n\tname = Picker\n\temail = pick@x\n'),
+  );
 
 const readCommit = async (ctx: Context, id: ObjectId): Promise<CommitData> => {
   const obj = await readObject(ctx, id);

@@ -11,6 +11,7 @@ import { tagCreate } from '../../../../src/application/commands/tag.js';
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -26,7 +27,10 @@ const commitFile = async (ctx: Context, name: string): Promise<ObjectId> => {
 const seedLinear = async (): Promise<{ ctx: Context; commits: ReadonlyArray<ObjectId> }> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
+  await ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('\n[user]\n\tname = Ada\n\temail = a@x\n'),
+  );
   const commits: ObjectId[] = [];
   for (const name of ['a', 'b', 'c', 'd']) commits.push(await commitFile(ctx, name));
   await branchCreate(ctx, { name: 'side', startPoint: commits[1] as ObjectId });
@@ -148,9 +152,9 @@ describe('rebaseRun revisions', () => {
       const { ctx, commits } = await seedLinear();
       await checkout(ctx, { rev: 'side', createBranch: { name: 'feat' } });
       await commitFile(ctx, 'f');
-      await ctx.fs.appendUtf8(
+      await ctx.fs.append(
         `${ctx.layout.gitDir}/config`,
-        '\n[branch "feat"]\n\tremote = .\n\tmerge = refs/heads/main\n',
+        encode('\n[branch "feat"]\n\tremote = .\n\tmerge = refs/heads/main\n'),
       );
 
       // Act

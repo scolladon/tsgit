@@ -77,7 +77,7 @@ const stubFs = (): FileSystem =>
     writeStream: vi.fn(async () => {}),
     writeExclusive: vi.fn(async () => {}),
     writeUtf8: vi.fn(async () => {}),
-    appendUtf8: vi.fn(async () => {}),
+    append: vi.fn(async () => {}),
     exists: vi.fn(async () => true),
     stat: vi.fn(async () => ({})),
     lstat: vi.fn(async () => ({})),

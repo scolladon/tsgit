@@ -493,17 +493,24 @@ export function buildObjBlock(spec: ObjBlockSpec): Uint8Array {
 // are computed against that phantom header too, so the first one is always
 // `LOG_BLOCK_HEADER_LENGTH`, not `0`.
 
+/** A text field of a log record. Bytes go to disk as they are, so a test can
+ *  write what no string encoder produces. */
+type LogText = string | Uint8Array;
+
+const logTextBytes = (text: LogText): Uint8Array =>
+  typeof text === 'string' ? encode(text) : text;
+
 export type LogRecordEntrySpec =
   | { readonly kind: 'deletion' }
   | {
       readonly kind: 'entry';
       readonly oldId: Uint8Array;
       readonly newId: Uint8Array;
-      readonly name: string;
-      readonly email: string;
+      readonly name: LogText;
+      readonly email: LogText;
       readonly timestamp: number;
       readonly tzOffset: string;
-      readonly message: string;
+      readonly message: LogText;
     };
 
 export interface LogRecordSpec {
@@ -533,9 +540,9 @@ function encodeLogKey(refName: string, updateIndex: bigint): Uint8Array {
 }
 
 function encodeLogData(entry: Extract<LogRecordEntrySpec, { kind: 'entry' }>): Uint8Array {
-  const nameBytes = encode(entry.name);
-  const emailBytes = encode(entry.email);
-  const messageBytes = encode(entry.message);
+  const nameBytes = logTextBytes(entry.name);
+  const emailBytes = logTextBytes(entry.email);
+  const messageBytes = logTextBytes(entry.message);
   const tzBytes = new Uint8Array(2);
   new DataView(tzBytes.buffer).setInt16(0, encodeTzOffset(entry.tzOffset));
   return concatParts([

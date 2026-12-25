@@ -13,7 +13,13 @@
  *   kind:    equivalent-under-readback
  *   format:  git-reftable-v1
  */
-import { compareBytes, encode, hexToBytes } from '../../objects/encoding.js';
+import {
+  compareBytes,
+  decodeEscapingInvalid,
+  encode,
+  encodeEscaped,
+  hexToBytes,
+} from '../../objects/encoding.js';
 import type { ObjectId, RefName } from '../../objects/index.js';
 import { crc32 } from '../../storage/crc32.js';
 import { encodeOfsDistance } from '../../storage/pack-entry.js';
@@ -853,6 +859,13 @@ export function buildReftableRefSection(
 
 // --- Log record grammar -----------------------------------------------------
 
+/** Walks back from the end: `/\n+$/` takes quadratic time on a long run that is not at the end. */
+function withoutTrailingLineFeeds(message: string): string {
+  let end = message.length;
+  while (message[end - 1] === '\n') end -= 1;
+  return message.slice(0, end);
+}
+
 /**
  * git's log-message canonicalisation: trailing newlines are stripped, an
  * embedded newline is refused (there is no way to represent it — the format
@@ -860,7 +873,7 @@ export function buildReftableRefSection(
  * message (`''`) canonicalises to `'\n'`, never an absent record.
  */
 export function canonicaliseLogMessage(message: string): string {
-  const stripped = message.replace(/\n+$/, '');
+  const stripped = withoutTrailingLineFeeds(message);
   if (stripped.includes('\n')) {
     throw invalidReftable(
       'record-overrun',
@@ -868,6 +881,18 @@ export function canonicaliseLogMessage(message: string): string {
     );
   }
   return `${stripped}\n`;
+}
+
+/** git keeps at most half a block of a log message. */
+const MAX_LOG_MESSAGE_BYTES = DEFAULT_BLOCK_SIZE / 2;
+const MAX_UTF8_BYTES_PER_UNIT = 3;
+
+/** The first 2,048 bytes of the message; a character split by the cut keeps its first bytes, each as an escape. */
+export function cutLogMessage(message: string): string {
+  if (message.length * MAX_UTF8_BYTES_PER_UNIT <= MAX_LOG_MESSAGE_BYTES) return message;
+  const bytes = encodeEscaped(message);
+  if (bytes.length <= MAX_LOG_MESSAGE_BYTES) return message;
+  return decodeEscapingInvalid(bytes.subarray(0, MAX_LOG_MESSAGE_BYTES));
 }
 
 function encodeLogKey(name: RefName, updateIndex: bigint): Uint8Array {
@@ -881,11 +906,22 @@ function encodeLogKey(name: RefName, updateIndex: bigint): Uint8Array {
   return key;
 }
 
+/** Refuses a time the varint cannot hold: the encoder's loop would not end on Infinity. */
+function encodeLogTime(timestamp: number): Uint8Array {
+  if (!Number.isSafeInteger(timestamp) || timestamp < 0) {
+    throw invalidReftable(
+      'varint-overflow',
+      `log time ${timestamp} is not a whole number from 0 to 2^53 - 1`,
+    );
+  }
+  return encodeOfsDistance(timestamp);
+}
+
 function encodeLogData(entry: Extract<ReftableLogRecord['entry'], { kind: 'entry' }>): Uint8Array {
   const message = canonicaliseLogMessage(entry.message);
-  const nameBytes = encode(entry.identity.name);
-  const emailBytes = encode(entry.identity.email);
-  const messageBytes = encode(message);
+  const nameBytes = encodeEscaped(entry.identity.name);
+  const emailBytes = encodeEscaped(entry.identity.email);
+  const messageBytes = encodeEscaped(message);
   const tzBytes = new Uint8Array(2);
   new DataView(tzBytes.buffer).setInt16(0, encodeTzOffset(entry.identity.timezoneOffset));
   return concatParts([
@@ -895,7 +931,7 @@ function encodeLogData(entry: Extract<ReftableLogRecord['entry'], { kind: 'entry
     nameBytes,
     encodeOfsDistance(emailBytes.length),
     emailBytes,
-    encodeOfsDistance(entry.identity.timestamp),
+    encodeLogTime(entry.identity.timestamp),
     tzBytes,
     encodeOfsDistance(messageBytes.length),
     messageBytes,

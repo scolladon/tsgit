@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryCompressor } from '../../../../../src/adapters/memory/memory-compressor.js';
+import { hexToBytes } from '../../../../../src/domain/objects/encoding.js';
 import { RefName } from '../../../../../src/domain/objects/index.js';
 import { invalidReftable } from '../../../../../src/domain/refs/error.js';
 import {
@@ -69,6 +70,40 @@ function buildLogOnlyReftable(
     logIndexPosition: opts.logIndexPosition ?? 0,
   });
 }
+
+/** The bytes git 2.56.1 writes for a table that holds one log entry of HEAD and no ref. */
+const GIT_LOGS_ONLY_TABLE = [
+  '5245465401001000000000000000000700000000000000076700007c78da63c8f470757461f80f013f9a17fc597fcd',
+  'db60a6f88176e71f6c0957259fee798b4d8cd19139d1a1a275e5b9870c0c0c6245a9c5a925560ab9f9659979e90a25',
+  'f90a2033b9181864181801a7e82b8d5245465401001000000000000000000700000000000000070000000000000000',
+  '00000000000000000000000000000000000000000000000000000000000000003e6f7067',
+].join('');
+
+/** `block` as git writes it first in a file: its declared length counts the file header. */
+function asFirstBlock(block: Uint8Array, headerLength: number): Uint8Array {
+  const bytes = block.slice();
+  const view = new DataView(bytes.buffer);
+  const declared = (view.getUint8(1) << 16) + view.getUint16(2) + headerLength;
+  view.setUint8(1, (declared >>> 16) & 0xff);
+  view.setUint16(2, declared & 0xffff);
+  return bytes;
+}
+
+/** `blocks` right after the header, with the `log_position` of 0 git gives such a table. */
+function buildTableWithoutLogPosition(
+  blocks: ReadonlyArray<Uint8Array>,
+  version: 1 | 2 = 1,
+): Uint8Array {
+  return version === 1
+    ? buildReftable({ version, blocks, logPosition: 0 })
+    : buildReftable({ version, hashId: 'sha1', blocks, logPosition: 0 });
+}
+
+const logBlockOf = (refName: string): Promise<Uint8Array> =>
+  buildReftableLogBlock({ records: [{ refName, updateIndex: 5n, entry: entrySpec() }] }, deflate);
+
+const loggedNames = (table: Awaited<ReturnType<typeof loadReftable>>): ReadonlyArray<string> =>
+  Array.from(iterateReftableLogs(table), (record) => record.name);
 
 /** One `'g'`-type log block whose `block_len` (the 3 bytes right after the
  *  type byte, ALWAYS plaintext — never inside the deflate stream) can be
@@ -242,6 +277,144 @@ const TZ_OFFSET_ROWS: ReadonlyArray<{
 ];
 
 describe('reftable-log', () => {
+  describe('Given a table whose first block is a log block and whose log_position is 0', () => {
+    describe('When loading the bytes git writes for it', () => {
+      it('Then its entry is read', async () => {
+        // Arrange
+        const bytes = hexToBytes(GIT_LOGS_ONLY_TABLE);
+        const sut = loadReftable;
+
+        // Act
+        const result = await sut(bytes, inflateAt);
+
+        // Assert
+        const id = '83a0fcafd64b309917c08743f80660d519e5bced';
+        expect(Array.from(iterateReftableLogs(result))).toStrictEqual([
+          {
+            name: 'HEAD',
+            updateIndex: 7n,
+            entry: {
+              kind: 'entry',
+              oldId: id,
+              newId: id,
+              identity: {
+                name: 'A',
+                email: 'a@x',
+                timestamp: 1_700_000_000,
+                timezoneOffset: '+0000',
+              },
+              message: 'reset: moving to HEAD\n',
+            },
+          },
+        ]);
+      });
+    });
+
+    describe.each([
+      { version: 1, headerLength: 24 },
+      { version: 2, headerLength: 28 },
+    ] as const)(
+      'When loading version $version with two log blocks',
+      ({ version, headerLength }) => {
+        it('Then only the length of the first block counts the file header', async () => {
+          // Arrange
+          const first = asFirstBlock(await logBlockOf('refs/heads/a'), headerLength);
+          const second = await logBlockOf('refs/heads/b');
+          const sut = loadReftable;
+
+          // Act
+          const result = await sut(
+            buildTableWithoutLogPosition([first, second], version),
+            inflateAt,
+          );
+
+          // Assert
+          expect(loggedNames(result)).toEqual(['refs/heads/a', 'refs/heads/b']);
+        });
+      },
+    );
+
+    describe('When the first block declares less than the two headers it must count', () => {
+      it('Then it refuses with block-bounds', async () => {
+        // Arrange
+        const bytes = buildTableWithoutLogPosition([await buildRawLogBlock(10, 27)]);
+        const sut = loadReftable;
+
+        // Act & Assert
+        await expectReftableRefusal(
+          sut(bytes, inflateAt),
+          'declares block_len 27, shorter than the 28-byte header',
+          'block-bounds',
+        );
+      });
+    });
+
+    describe('When the first block declares more than it inflates to', () => {
+      it('Then it refuses with block-bounds', async () => {
+        // Arrange
+        const bytes = buildTableWithoutLogPosition([await buildRawLogBlock(10, 24 + 4 + 11)]);
+        const sut = loadReftable;
+
+        // Act & Assert
+        await expectReftableRefusal(
+          sut(bytes, inflateAt),
+          'inflated to 10 bytes, not its declared 11',
+          'block-bounds',
+        );
+      });
+    });
+
+    describe('When the deflate stream of the first block is cut short', () => {
+      it('Then it refuses with block-bounds', async () => {
+        // Arrange
+        const whole = asFirstBlock(await logBlockOf('refs/heads/a'), 24);
+        const bytes = buildTableWithoutLogPosition([whole.subarray(0, whole.length - 8)]);
+        const sut = loadReftable;
+
+        // Act & Assert
+        await expectReftableRefusal(
+          sut(bytes, inflateAt),
+          'log block at file offset 24 failed to inflate',
+          'block-bounds',
+        );
+      });
+    });
+  });
+
+  describe('Given a table whose log_position is 0 and whose first block is no log block', () => {
+    describe.each([
+      { label: 'a ref block', type: 'r' },
+      { label: 'an object block', type: 'o' },
+      { label: 'an index block', type: 'i' },
+    ])('When its first block is $label', ({ type }) => {
+      it('Then it holds no log block', async () => {
+        // Arrange
+        const block = asFirstBlock(await buildRawLogBlock(10), 24);
+        block[0] = type.charCodeAt(0);
+        const sut = loadReftable;
+
+        // Act
+        const result = await sut(buildTableWithoutLogPosition([block]), inflateAt);
+
+        // Assert
+        expect(result.logBlocks).toEqual([]);
+      });
+    });
+
+    describe('When it holds no block at all', () => {
+      it('Then it holds no log block', async () => {
+        // Arrange
+        const sut = loadReftable;
+
+        // Act
+        const result = await sut(buildTableWithoutLogPosition([]), inflateAt);
+
+        // Assert
+        expect(result.logBlocks).toEqual([]);
+      });
+    });
+  });
+
   describe('Given an arbitrary reflog timezone offset', () => {
     describe('When decoding the stored sint16', () => {
       it.each(TZ_OFFSET_ROWS)(
@@ -465,6 +638,67 @@ describe('reftable-log', () => {
             message: 'commit: analytical engine notes',
           },
         });
+      });
+    });
+  });
+
+  describe('Given a log record with one text field that is not UTF-8', () => {
+    describe('When decoding it', () => {
+      it.each([
+        {
+          field: 'name',
+          overrides: { name: Uint8Array.of(0x4a, 0xe9) },
+          expected: { name: 'J\uDCE9' },
+        },
+        {
+          field: 'email',
+          overrides: { email: Uint8Array.of(0x61, 0xe9, 0x40, 0x78) },
+          expected: { email: 'a\uDCE9@x' },
+        },
+        {
+          field: 'message',
+          overrides: { message: Uint8Array.of(0x63, 0x61, 0x66, 0xe9) },
+          expected: { message: 'caf\uDCE9' },
+        },
+      ])(
+        'Then the decoded $field holds the escape of the byte',
+        async ({ overrides, expected }) => {
+          // Arrange
+          const record = {
+            refName: 'refs/heads/main',
+            updateIndex: 1n,
+            entry: entrySpec(overrides),
+          };
+          const block = await buildReftableLogBlock({ records: [record] }, deflate);
+          const table = await loadReftable(buildLogOnlyReftable([block]), inflateAt);
+          const sut = iterateReftableLogs;
+
+          // Act
+          const [result] = Array.from(sut(table));
+
+          // Assert
+          const entry = result?.entry.kind === 'entry' ? result.entry : undefined;
+          expect({ ...entry?.identity, message: entry?.message }).toMatchObject(expected);
+        },
+      );
+    });
+  });
+
+  describe('Given a log record whose message starts with a byte order mark', () => {
+    describe('When decoding it', () => {
+      it('Then the message keeps the mark', async () => {
+        // Arrange
+        const entry = entrySpec({ message: Uint8Array.of(0xef, 0xbb, 0xbf, 0x62) });
+        const record = { refName: 'refs/heads/main', updateIndex: 1n, entry };
+        const block = await buildReftableLogBlock({ records: [record] }, deflate);
+        const table = await loadReftable(buildLogOnlyReftable([block]), inflateAt);
+        const sut = iterateReftableLogs;
+
+        // Act
+        const [result] = Array.from(sut(table));
+
+        // Assert
+        expect(result?.entry).toMatchObject({ message: '\uFEFFb' });
       });
     });
   });

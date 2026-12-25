@@ -8,7 +8,7 @@
  *   format:  git-reflog-line
  */
 import { parseIdentity, serializeIdentity } from '../objects/author-identity.js';
-import { concatBytes, decodePreservingBom } from '../objects/encoding.js';
+import { concatBytes, decodeEscapingInvalid, encodeEscaped } from '../objects/encoding.js';
 import { ObjectId } from '../objects/object-id.js';
 import { invalidReflogEntry } from './error.js';
 import type { ReflogEntry } from './reflog-entry.js';
@@ -16,14 +16,16 @@ import type { ReflogEntry } from './reflog-entry.js';
 const FIELD_SEPARATOR = ' ';
 const CONTROL_CHARS = /[\n\r]/;
 const LINE_FEED = /\n/;
+const REFLOG_WHITESPACE_RUN = /[ \t\r\n]+/g;
+const EDGE_SPACE = /^ | $/g;
 const TIMEZONE_SHAPE = /^[+-]\d{4}$/;
 const TEXT_ENCODER = new TextEncoder();
 
 /**
- * The two refusals shared by every reflog line serializer, string or bytes:
- * the object id width must match the repository's oid, and the timestamp
- * must be non-zero (git's own rewrite never emits a zero timestamp — a line
- * that did would fail to re-parse, see the zero-timestamp refusal below).
+ * The refusals shared by every reflog line serializer, string or bytes: the
+ * object id width must match the repository's oid, and the timestamp must be a
+ * non-zero safe integer (git's own rewrite never emits a zero timestamp). A
+ * line that broke one of these would fail to re-parse.
  */
 function assertReflogLineFields(entry: ReflogEntry, hexLength: 40 | 64): void {
   if (entry.oldId.length !== hexLength || entry.newId.length !== hexLength) {
@@ -31,6 +33,9 @@ function assertReflogLineFields(entry: ReflogEntry, hexLength: 40 | 64): void {
   }
   if (entry.identity.timestamp === 0) {
     throw invalidReflogEntry('timestamp must be non-zero');
+  }
+  if (!Number.isSafeInteger(entry.identity.timestamp)) {
+    throw invalidReflogEntry('invalid identity');
   }
 }
 
@@ -83,39 +88,33 @@ const LINE_FEED_BYTE = new Uint8Array([0x0a]);
  * `serializeReflogRewriteLine`'s byte-faithful counterpart. When
  * `entry.raw` is present — the files backend attaches it while parsing an
  * entry from disk — the identity and message are re-emitted from their
- * VERBATIM on-disk byte slices instead of the entry's decoded display
- * strings: a display string that lost a non-UTF-8 byte to U+FFFD on read
- * would otherwise re-encode that replacement character on write, mangling
- * the file irreversibly. Only the timestamp/timezone are recomputed from
- * the parsed identity fields (ASCII, decode-invariant either way), matching
- * git's own rewrite recompute. A raw-less entry — built programmatically,
- * never read from disk — falls back to the string serializer, UTF-8 encoded.
+ * VERBATIM on-disk byte slices: git keeps an identity spaced as `J<a@x>`,
+ * which the parsed name and email cannot rebuild. Only the timestamp and
+ * timezone are recomputed from the parsed identity fields, matching git's
+ * own rewrite recompute. A raw-less entry falls back to the string
+ * serializer, each escaped byte written back as itself.
  *
  * When `raw` is present it WINS over the decoded `message` and the
  * identity's name/email PAYLOAD fields — editing those without dropping
  * `raw` changes nothing on disk. The timestamp and timezone are the
- * exception: they are re-emitted from the parsed identity, so they are
- * validated here exactly because the string tier's `serializeIdentity`
- * never sees them on this path. The raw slices carry the one-line
- * invariant: an LF in either slice, or a TAB in the identity, would
- * re-parse as extra fields or extra lines, so both are refused exactly as
- * the string serializers refuse their decoded equivalents.
+ * exception: they are re-emitted from the parsed identity. The timezone is
+ * validated here because the string tier's `serializeIdentity` never sees it
+ * on this path. The raw slices carry the one-line
+ * invariant: an LF in either slice, or an identity no parsed line can give,
+ * would re-parse as other fields or extra lines, so both are refused.
  */
 export function serializeReflogRewriteLineBytes(
   entry: ReflogEntry,
   hexLength: 40 | 64,
 ): Uint8Array {
   if (entry.raw === undefined) {
-    return TEXT_ENCODER.encode(serializeReflogRewriteLine(entry, hexLength));
+    return encodeEscaped(serializeReflogRewriteLine(entry, hexLength));
   }
   assertReflogLineFields(entry, hexLength);
   if (entry.raw.message.includes(0x0a)) {
     throw invalidReflogEntry('message contains a line break');
   }
-  if (entry.raw.identity.includes(0x0a) || entry.raw.identity.includes(0x09)) {
-    throw invalidReflogEntry('invalid identity');
-  }
-  if (!Number.isSafeInteger(entry.identity.timestamp)) {
+  if (!isRawIdentity(latin1Decode(entry.raw.identity))) {
     throw invalidReflogEntry('invalid identity');
   }
   if (!TIMEZONE_SHAPE.test(entry.identity.timezoneOffset)) {
@@ -128,9 +127,25 @@ export function serializeReflogRewriteLineBytes(
   return concatBytes([prefix, entry.raw.identity, suffix, entry.raw.message, LINE_FEED_BYTE]);
 }
 
+/**
+ * The TAB before the message, or -1. As git, it looks past the first `>`: a name or an email may
+ * hold a TAB. A `>` that no `<` precedes closes nothing, so the first TAB of the line counts.
+ */
+const messageTab = (line: string): number => {
+  const close = line.indexOf('>');
+  return line.indexOf('\t', line.indexOf('<') < close ? close : 0);
+};
+
+/** Whether `identity` is a slice the parser can take from a line: `<name><<email>>` and nothing after. */
+const isRawIdentity = (identity: string): boolean =>
+  identity.endsWith('>') &&
+  identity.includes('<') &&
+  !identity.includes('\n') &&
+  messageTab(identity) === -1;
+
 /** Parse one reflog line (LF already stripped). Throws INVALID_REFLOG_ENTRY. */
 export function parseReflogLine(line: string, hexLength: 40 | 64): ReflogEntry {
-  const tab = line.indexOf('\t');
+  const tab = messageTab(line);
   // A tab-less line is git's empty-message form: the committer runs to the end.
   const meta = tab === -1 ? line : line.slice(0, tab);
   const message = tab === -1 ? '' : line.slice(tab + 1);
@@ -227,7 +242,7 @@ function reflogLineByteRanges(
  * Parses one line's grammar from its latin1 projection — `parseReflogLine`
  * itself, unchanged, so there is exactly one grammar for both the string
  * and byte tiers, zero-timestamp refusal included — then rebuilds the entry
- * with display strings UTF-8-decoded from the line's own byte slices and
+ * with strings decoded from the line's own byte slices and
  * the verbatim on-disk `raw` slices attached. The identity/message byte
  * boundaries are recovered from the SAME latin1 projection the grammar
  * parse just validated, so they always agree with what it accepted. Name's
@@ -245,21 +260,22 @@ function parseReflogEntryFromBytes(
   const newIdStart = hexLength + 1;
   const newIdEnd = newIdStart + hexLength;
   const identityStart = newIdEnd + 1;
-  const tab = projectedLine.indexOf('\t');
+  const tab = messageTab(projectedLine);
   const meta = tab === -1 ? projectedLine : projectedLine.slice(0, tab);
   const identityRegion = meta.slice(identityStart);
   const lastClose = identityRegion.lastIndexOf('>');
   const lastOpen = identityRegion.lastIndexOf('<', lastClose);
 
-  // Display decode for one field, in LINE-relative coordinates. All-ASCII
+  // Decode for one field, in LINE-relative coordinates. All-ASCII
   // fields (the overwhelmingly common shape) rebuild a FLAT string from the
   // field's own bytes — byte-identical to a UTF-8 decode for bytes < 0x80,
   // measurably cheaper per entry, and never a slice of the whole-file
   // projection (a V8 SlicedString would pin the entire projection alive
   // through one retained entry). Non-ASCII fields decode from the bytes
-  // with the BOM-preserving decoder: each field is an independent sub-slice,
-  // and a plain decode() would treat its start as a stream start and
-  // silently strip a leading U+FEFF that IS file content.
+  // with the escaping decoder, so a byte that is not UTF-8 can be written
+  // back. It also keeps a leading BOM: each field is an independent
+  // sub-slice, and a plain decode() would treat its start as a stream start
+  // and silently strip a leading U+FEFF that IS file content.
   const decodeField = (fieldStart: number, fieldEnd: number): string => {
     let ascii = true;
     for (let i = fieldStart; i < fieldEnd; i += 1) {
@@ -269,7 +285,7 @@ function parseReflogEntryFromBytes(
       }
     }
     if (ascii) return latin1Decode(bytes.subarray(lineStart + fieldStart, lineStart + fieldEnd));
-    return decodePreservingBom(bytes.subarray(lineStart + fieldStart, lineStart + fieldEnd));
+    return decodeEscapingInvalid(bytes.subarray(lineStart + fieldStart, lineStart + fieldEnd));
   };
 
   const nameStart = identityStart;
@@ -304,10 +320,9 @@ function parseReflogEntryFromBytes(
 /**
  * `parseReflog`'s byte-faithful counterpart: same strict, all-or-nothing
  * contract, but every returned entry carries its verbatim on-disk `raw`
- * slices so a subsequent rewrite can re-emit non-UTF-8 content byte for
- * byte. Display strings are UTF-8-decoded per-field from the file's own
- * bytes rather than from one whole-file decode, so an invalid byte degrades
- * to U+FFFD only where it occurs.
+ * slices so a subsequent rewrite keeps each identity's spacing. Strings are
+ * decoded per field from the file's own bytes; a byte that is not UTF-8
+ * stays in its string as the escape of that byte.
  */
 export function parseReflogBytes(
   bytes: Uint8Array,
@@ -361,9 +376,9 @@ export function parseReflogLenientBytes(
   return entries;
 }
 
-/** Collapse CR/LF to spaces and trim — defends the reflog's one-line invariant. */
+/** git's one-line rule: a run of space, tab, CR and LF becomes one space, and none is left at either end. */
 export function sanitizeReflogMessage(message: string): string {
-  return message.replace(/[\r\n]+/g, ' ').trim();
+  return message.replace(REFLOG_WHITESPACE_RUN, ' ').replace(EDGE_SPACE, '');
 }
 
 // `ObjectId.from` and `parseIdentity` only ever throw `TsgitError`; the catch

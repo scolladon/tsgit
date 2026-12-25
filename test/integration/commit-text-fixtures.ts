@@ -242,20 +242,13 @@ const doneWithSubjects = (dir: string): Readonly<Record<string, string>> => {
   return existsSync(done) ? { 'done, subjects included': readFileSync(done, 'latin1') } : {};
 };
 
-/** git's reflog subjects are cut for raw commits: tsgit's reflog keeps U+FFFD for their bytes. */
-export const textStateOf = (dir: string, source: Source): Readonly<Record<string, string>> => {
-  const state = { ...stateOf(dir), ...doneWithSubjects(dir) };
-  if (source === 'header') return state;
-  return Object.fromEntries(
-    Object.entries(state).map(([name, content]) => [
-      name,
-      name.startsWith('logs/') ? content.replace(/\t.*$/gm, '') : content,
-    ]),
-  );
-};
+export const textStateOf = (dir: string): Readonly<Record<string, string>> => ({
+  ...stateOf(dir),
+  ...doneWithSubjects(dir),
+});
 
-export const expectSameTextState = (run: Twins, source: Source): void => {
-  expect(textStateOf(run.ours, source)).toEqual(textStateOf(run.theirs, source));
+export const expectSameTextState = (run: Twins): void => {
+  expect(textStateOf(run.ours)).toEqual(textStateOf(run.theirs));
 };
 
 /** COMMIT_EDITMSG without git's template, which tsgit does not write. */

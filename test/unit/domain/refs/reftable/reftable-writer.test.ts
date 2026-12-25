@@ -26,6 +26,7 @@ import {
 import {
   buildReftableRefSection,
   canonicaliseLogMessage,
+  cutLogMessage,
   DEFAULT_BLOCK_SIZE,
   DEFAULT_RESTART_INTERVAL,
   type ReftableWriteOptions,
@@ -682,6 +683,134 @@ describe('Given a log message with an embedded newline', () => {
   });
 });
 
+describe('Given a log entry whose time is not a whole number from 0 to 2^53 - 1', () => {
+  describe('When serializing the table', () => {
+    it.each([Number.POSITIVE_INFINITY, Number.NaN, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+      'Then the time %s is refused',
+      async (timestamp) => {
+        // Arrange
+        const sut = serializeReftable;
+        const log: ReftableLogRecord = {
+          name: RefName.from('refs/heads/main'),
+          updateIndex: 1n,
+          entry: {
+            kind: 'entry',
+            oldId: ObjectId.fromRaw(oid(1)),
+            newId: ObjectId.fromRaw(oid(2)),
+            identity: { name: 'A', email: 'a@b.c', timestamp, timezoneOffset: '+0000' },
+            message: 'm',
+          },
+        };
+
+        // Act
+        const result = await sut([], [log], baseOptions(), identityDeflate).then(
+          () => undefined,
+          (error: unknown) => (error as TsgitError).data,
+        );
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_REFTABLE',
+          check: 'varint-overflow',
+          reason: `log time ${timestamp} is not a whole number from 0 to 2^53 - 1`,
+        });
+      },
+    );
+  });
+});
+
+describe('Given a log entry whose time is at a bound of the format', () => {
+  describe('When serializing the table and reading it back', () => {
+    it.each([0, Number.MAX_SAFE_INTEGER])('Then the time %s is kept', async (timestamp) => {
+      // Arrange
+      const sut = serializeReftable;
+      const log: ReftableLogRecord = {
+        name: RefName.from('refs/heads/main'),
+        updateIndex: 1n,
+        entry: {
+          kind: 'entry',
+          oldId: ObjectId.fromRaw(oid(1)),
+          newId: ObjectId.fromRaw(oid(2)),
+          identity: { name: 'A', email: 'a@b.c', timestamp, timezoneOffset: '+0000' },
+          message: 'm',
+        },
+      };
+
+      // Act
+      const bytes = await sut([], [log], baseOptions(), compressor.deflate);
+      const table = await loadReftable(bytes, compressor.streamInflate);
+      const [record] = [...iterateReftableLogs(table)];
+
+      // Assert
+      expect(record?.entry).toMatchObject({ identity: { timestamp } });
+    });
+  });
+});
+
+describe('Given a log message of 200,000 line feeds and one more byte', () => {
+  describe('When canonicalising it', () => {
+    it('Then it is refused in seconds at most: the time is linear in the length', () => {
+      // Arrange
+      const sut = canonicaliseLogMessage;
+      const message = `${'\n'.repeat(200_000)}x`;
+
+      // Act + Assert
+      expectInvalidReftable(() => sut(message), 'record-overrun', 'embedded newline');
+    }, 5_000);
+  });
+});
+
+describe('Given a log message of at most 2,048 bytes', () => {
+  describe('When cutting it', () => {
+    it.each([
+      { label: '2,047 ASCII bytes', message: 'x'.repeat(2047) },
+      { label: '2,048 ASCII bytes', message: 'x'.repeat(2048) },
+      { label: '2,046 bytes of three-byte characters', message: '\u3000'.repeat(682) },
+      { label: 'a lone surrogate and 682 ASCII bytes', message: `\uD800${'x'.repeat(682)}` },
+    ])('Then $label is returned as it is', ({ message }) => {
+      // Arrange
+      const sut = cutLogMessage;
+
+      // Act
+      const result = sut(message);
+
+      // Assert
+      expect(result).toBe(message);
+    });
+  });
+});
+
+describe('Given a log message of more than 2,048 bytes', () => {
+  describe('When cutting it', () => {
+    it.each([
+      {
+        label: 'the cut falls between two ASCII bytes',
+        message: 'x'.repeat(2049),
+        expected: 'x'.repeat(2048),
+      },
+      {
+        label: 'the cut splits a two-byte character',
+        message: 'x'.repeat(2041) + '\u00E9'.repeat(20),
+        expected: `${'x'.repeat(2041)}${'\u00E9'.repeat(3)}\uDCC3`,
+      },
+      {
+        label: 'the cut splits a three-byte character',
+        message: '\u3000'.repeat(683),
+        expected: `${'\u3000'.repeat(682)}\uDCE3\uDC80`,
+      },
+    ])('Then only the first 2,048 bytes stay when $label', ({ message, expected }) => {
+      // Arrange
+      const sut = cutLogMessage;
+
+      // Act
+      const result = sut(message);
+
+      // Assert
+      expect(result).toBe(expected);
+    });
+  });
+});
+
 describe('Given a log record whose message has an embedded newline', () => {
   describe('When serializing the log section', () => {
     it('Then serializeReftable rejects it as an invalid reftable record', async () => {
@@ -706,6 +835,51 @@ describe('Given a log record whose message has an embedded newline', () => {
       ).rejects.toMatchObject({
         data: { code: 'INVALID_REFTABLE', check: 'record-overrun' },
       });
+    });
+  });
+});
+
+describe('Given a log record with one text field that holds an escape', () => {
+  const identity = { name: 'A', email: 'a@b.c', timestamp: 1000, timezoneOffset: '+0000' };
+
+  describe('When serializing the log section', () => {
+    it.each([
+      {
+        field: 'message',
+        text: { identity, message: 'caf\uDCE9' },
+        stored: [0x05, 0x63, 0x61, 0x66, 0xe9, 0x0a],
+      },
+      {
+        field: 'name',
+        text: { identity: { ...identity, name: 'J\uDCE9' }, message: 'm' },
+        stored: [0x02, 0x4a, 0xe9],
+      },
+      {
+        field: 'email',
+        text: { identity: { ...identity, email: 'a\uDCE9@x' }, message: 'm' },
+        stored: [0x04, 0x61, 0xe9, 0x40, 0x78],
+      },
+    ])('Then the $field is stored as its byte count and its bytes', async ({ text, stored }) => {
+      // Arrange
+      const logs: ReftableLogRecord[] = [
+        {
+          name: RefName.from('refs/heads/main'),
+          updateIndex: 0n,
+          entry: {
+            kind: 'entry',
+            oldId: ObjectId.fromRaw(oid(1)),
+            newId: ObjectId.fromRaw(oid(2)),
+            ...text,
+          },
+        },
+      ];
+      const sut = serializeReftable;
+
+      // Act
+      const result = await sut([], logs, baseOptions(), identityDeflate);
+
+      // Assert
+      expect(Buffer.from(result).includes(Buffer.from(stored))).toBe(true);
     });
   });
 });

@@ -11,6 +11,7 @@ import {
 } from '../../../../src/application/primitives/reflog-store.js';
 import { MAX_REFLOG_BYTES } from '../../../../src/application/primitives/types.js';
 import { TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import { ZERO_OID } from '../../../../src/domain/objects/index.js';
 import type { ReflogEntry } from '../../../../src/domain/reflog/index.js';
@@ -106,6 +107,53 @@ describe('reflog-store', () => {
           // Assert
           const raw = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/logs/HEAD`);
           expect(raw).toBe(serializeReflogLine(reflogEntry, 40));
+        });
+      });
+    });
+
+    describe('Given an entry holding the escape of a byte that is not UTF-8', () => {
+      describe('When appendReflog', () => {
+        it.each([
+          {
+            field: 'identity.name',
+            overrides: { identity: { ...IDENTITY, name: 'J\uDCE9' } },
+          },
+          {
+            field: 'identity.email',
+            overrides: { identity: { ...IDENTITY, email: 'a\uDCE9@x' } },
+          },
+          { field: 'message', overrides: { message: 'caf\uDCE9' } },
+        ])('Then the file holds that byte for $field', async ({ overrides }) => {
+          // Arrange
+          const ctx = createMemoryContext();
+          const reflogEntry = entry(overrides);
+          const sut = appendReflog;
+
+          // Act
+          await sut(ctx, HEAD, reflogEntry);
+
+          // Assert
+          const result = await ctx.fs.read(`${ctx.layout.gitDir}/logs/HEAD`);
+          const line = serializeReflogLine(reflogEntry, 40).replace('\uDCE9', '\xE9');
+          expect(Buffer.from(result).toString('latin1')).toBe(line);
+        });
+      });
+    });
+
+    describe('Given a message holding a lone surrogate that names no byte', () => {
+      describe('When appendReflog', () => {
+        it('Then the file holds the replacement character', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          const reflogEntry = entry({ message: 'caf\uD800' });
+          const sut = appendReflog;
+
+          // Act
+          await sut(ctx, HEAD, reflogEntry);
+
+          // Assert
+          const result = await ctx.fs.read(`${ctx.layout.gitDir}/logs/HEAD`);
+          expect(Array.from(result.slice(-4))).toEqual([0xef, 0xbf, 0xbd, 0x0a]);
         });
       });
     });
@@ -236,9 +284,9 @@ describe('reflog-store', () => {
           const first = entry({ message: 'first' });
           const second = entry({ oldId: OID_A, message: 'second' });
           await appendReflog(ctx, HEAD, first);
-          await ctx.fs.appendUtf8(
+          await ctx.fs.append(
             `${ctx.layout.gitDir}/logs/HEAD`,
-            'this is not a valid reflog line at all\n',
+            encode('this is not a valid reflog line at all\n'),
           );
           await appendReflog(ctx, HEAD, second);
 

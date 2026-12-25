@@ -7,6 +7,7 @@ import { maintenance } from '../../../../src/application/commands/maintenance.js
 import { worktreeAdd } from '../../../../src/application/commands/worktree.js';
 import { commonGitDir } from '../../../../src/application/primitives/path-layout.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -65,9 +66,9 @@ describe('maintenance gc worktree prune', () => {
         // Arrange
         const ctx = await seedWithWorktree();
         await ctx.fs.rmRecursive(`${ctx.layout.workDir}/wt`);
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${ctx.layout.gitDir}/config`,
-          '[gc]\n  worktreePruneExpire = now\n',
+          encode('[gc]\n  worktreePruneExpire = now\n'),
         );
         const sut = maintenance;
 
@@ -101,9 +102,9 @@ describe('maintenance gc worktree prune', () => {
         // Arrange
         const ctx = await seedWithWorktree();
         await ctx.fs.writeUtf8(`${adminOf(ctx)}/gitdir`, '');
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${ctx.layout.gitDir}/config`,
-          '[gc]\n  worktreePruneExpire = all\n',
+          encode('[gc]\n  worktreePruneExpire = all\n'),
         );
         const sut = maintenance;
 
@@ -133,7 +134,7 @@ describe('maintenance gc worktree prune', () => {
         const ctx = await seedWithWorktree();
         await ctx.fs.writeUtf8(`${adminOf(ctx)}/gitdir`, '');
         await ctx.fs.writeUtf8(`${adminOf(ctx)}/locked`, '');
-        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '[core]\n  ignoreCase = true\n');
+        await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('[core]\n  ignoreCase = true\n'));
         const sut = maintenance;
 
         // Act
@@ -151,7 +152,7 @@ describe('maintenance gc worktree prune', () => {
         // Arrange
         const ctx = await seedWithWorktree();
         const twinAdmin = await addCaseTwinWorktree(ctx);
-        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '[core]\n  ignoreCase = true\n');
+        await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('[core]\n  ignoreCase = true\n'));
         const sut = maintenance;
 
         // Act
@@ -168,7 +169,10 @@ describe('maintenance gc worktree prune', () => {
         // Arrange
         const ctx = await seedWithWorktree();
         const twinAdmin = await addCaseTwinWorktree(ctx);
-        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '[core]\n  ignoreCase = false\n');
+        await ctx.fs.append(
+          `${ctx.layout.gitDir}/config`,
+          encode('[core]\n  ignoreCase = false\n'),
+        );
         const sut = maintenance;
 
         // Act

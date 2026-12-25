@@ -1323,16 +1323,16 @@ export class NodeFileSystem implements FileSystem {
   // first attempt reports the parent is absent — a SECOND `ENOENT` after
   // `mkdir` succeeded is a real fault (e.g. a concurrent removal), not a
   // transient race, so it propagates rather than looping.
-  appendUtf8 = async (path: string, content: string): Promise<void> => {
+  append = async (path: string, data: Uint8Array): Promise<void> => {
     const real = await this.resolveWrite(path);
     await this.assertWritableLeaf(real, path);
     await runFs(async () => {
       try {
-        await this.fsOps.appendFile(real, content, { encoding: 'utf-8', flag: APPEND_FLAGS });
+        await this.fsOps.appendFile(real, data, { flag: APPEND_FLAGS });
       } catch (err) {
         if (!isErrnoException(err) || err.code !== 'ENOENT') throw err;
         await this.fsOps.mkdir(this.pathPolicy.dirname(real), { recursive: true });
-        await this.fsOps.appendFile(real, content, { encoding: 'utf-8', flag: APPEND_FLAGS });
+        await this.fsOps.appendFile(real, data, { flag: APPEND_FLAGS });
       }
     }, path);
   };
@@ -2008,7 +2008,7 @@ export class NodeFileSystem implements FileSystem {
    * whose leaf realpath would ENOENT, must stay removable) followed by an
    * unconditional per-entry post-check on the joined result. Every write
    * surface resolves through here; surfaces that also dereference their
-   * leaf (`write`/`writeStream`/`writeUtf8`/`writeExclusive`/`appendUtf8`/
+   * leaf (`write`/`writeStream`/`writeUtf8`/`writeExclusive`/`append`/
    * `openWithNoFollow(_, 'write')`/`chmod`) layer their own leaf check on
    * top of the `real` path this returns.
    */
