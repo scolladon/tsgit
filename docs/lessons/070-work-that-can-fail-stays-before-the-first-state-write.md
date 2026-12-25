@@ -10,7 +10,7 @@ evidence:
 source: { run: rebase-todo-backup-default-picks, phase: review, date: 2026-12-01 }
 status: active
 supersedes: []
-last-verified: 2026-12-01
+last-verified: 2026-12-25
 ---
 # 070 — Work that can fail stays before the first state write
 

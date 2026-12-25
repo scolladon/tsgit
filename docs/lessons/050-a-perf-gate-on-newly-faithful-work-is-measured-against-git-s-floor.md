@@ -12,7 +12,7 @@ evidence:
 source: { run: skip-worktree-present-files, phase: implementation, date: 2026-11-22 }
 status: active
 supersedes: []
-last-verified: 2026-11-25
+last-verified: 2026-12-25
 ---
 # 050 — A perf gate on newly faithful work is measured against git's floor
 

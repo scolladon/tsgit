@@ -11,7 +11,7 @@ evidence:
 source: { run: rename-against-type-change, phase: review, date: 2026-12-15 }
 status: active
 supersedes: []
-last-verified: 2026-12-16
+last-verified: 2026-12-25
 ---
 # 086 — A free name is checked against directories
 

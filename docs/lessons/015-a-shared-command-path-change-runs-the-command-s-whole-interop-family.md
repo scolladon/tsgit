@@ -14,7 +14,7 @@ evidence:
 source: { run: forced-checkout-displace-occupant, phase: implementation, date: 2026-10-25 }
 status: active
 supersedes: []
-last-verified: 2026-11-05
+last-verified: 2026-12-25
 ---
 # 015 — A shared command-path change runs the command's whole interop family
 

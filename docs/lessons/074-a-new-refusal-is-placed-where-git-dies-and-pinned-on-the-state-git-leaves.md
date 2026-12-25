@@ -15,7 +15,7 @@ evidence:
 source: { run: sequencer-pick-commit-hooks, phase: review, date: 2026-12-04 }
 status: active
 supersedes: []
-last-verified: 2026-12-24
+last-verified: 2026-12-25
 ---
 # 074 — A new refusal is placed where git dies and pinned on the state git leaves
 

@@ -11,10 +11,11 @@ evidence:
   - docs/design/gc-size-lying-loose-blob.md
   - test/integration/alternates-gc-fsck-interop.test.ts
   - src/application/primitives/internal/object-emit.ts
+  - test/unit/domain/objects/commit.properties.test.ts
 source: { run: gc-size-lying-loose-blob, phase: implementation, date: 2026-10-21 }
 status: active
 supersedes: []
-last-verified: 2026-11-05
+last-verified: 2026-12-25
 ---
 # 005 — A pinned row the design expects to pass is a probe, not a GUARD
 
@@ -47,3 +48,8 @@ Re-check the neighbouring variants of the fixed row (index entry, ref target, ta
 `docs/design/gc-size-lying-loose-blob.md` — rows G8 and G11 and change-set row P6.
 `test/integration/alternates-gc-fsck-interop.test.ts` — the donor-only liar rows, by index and by ref.
 `src/application/primitives/internal/object-emit.ts` — `isBlobByHeader` and the typed `PeeledWant`.
+
+Refreshed 2026-12-25: `test/unit/domain/objects/commit.properties.test.ts`, `NAME_STOPPERS` — a
+plan GUARD drew identity names with a carriage return and failed on its first run: the parser
+keeps one, the identity serialiser refuses it. Both sides were probed only after the part had
+stopped; the generator now leaves the byte out, as it does for angle brackets.

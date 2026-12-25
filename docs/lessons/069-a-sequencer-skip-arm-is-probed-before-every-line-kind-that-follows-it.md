@@ -11,7 +11,7 @@ evidence:
 source: { run: interactive-rebase-empty-pick-stop, phase: review, date: 2026-11-30 }
 status: active
 supersedes: []
-last-verified: 2026-12-24
+last-verified: 2026-12-25
 ---
 # 069 — A sequencer skip arm is probed before every line kind that follows it
 

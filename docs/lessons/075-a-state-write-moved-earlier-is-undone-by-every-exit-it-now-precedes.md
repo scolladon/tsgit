@@ -12,7 +12,7 @@ evidence:
 source: { run: rebase-todo-out-of-range-commit, phase: review, date: 2026-12-06 }
 status: active
 supersedes: []
-last-verified: 2026-12-24
+last-verified: 2026-12-25
 ---
 # 075 — A state write moved earlier is undone by every exit it now precedes
 

@@ -10,7 +10,7 @@ evidence:
 source: { run: rebase-sequencer-state-octopus, phase: review, date: 2026-12-03 }
 status: active
 supersedes: []
-last-verified: 2026-12-23
+last-verified: 2026-12-25
 ---
 # 073 — An interop state snapshot covers every file the change writes
 

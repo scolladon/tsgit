@@ -10,7 +10,7 @@ evidence:
 source: { run: checkout-remote-branch-dwim, phase: implementation, date: 2026-11-27 }
 status: active
 supersedes: []
-last-verified: 2026-11-27
+last-verified: 2026-12-25
 ---
 # 066 — A fixture remote made by cloning carries only the default branch
 

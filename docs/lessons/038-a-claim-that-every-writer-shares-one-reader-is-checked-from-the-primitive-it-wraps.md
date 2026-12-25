@@ -10,10 +10,13 @@ evidence:
   - src/application/commands/merge.ts
   - test/integration/sparse-checkout-worktree-config-interop.test.ts
   - test/unit/application/commands/merge.test.ts
+  - docs/RULINGS.md:1514
+  - docs/RULINGS.md:1517
+  - test/integration/commit-text-encoding-interop.test.ts
 source: { run: sparse-checkout-worktree-config, phase: implementation, date: 2026-11-13 }
 status: active
 supersedes: []
-last-verified: 2026-11-25
+last-verified: 2026-12-25
 ---
 # 038 — A claim that every writer shares one reader is checked from the primitive it wraps
 
@@ -44,3 +47,9 @@ Write the gap into the design's consumer table, folded or deferred, never left o
 `test/integration/sparse-checkout-worktree-config-interop.test.ts` and the "fast-forward merge
 brings a change outside the pattern" row in `test/unit/application/commands/merge.test.ts` turn
 red without it.
+
+Refreshed 2026-12-25: `docs/RULINGS.md:1514` folded five copies of a commit's text as takers of
+the converted text, because they share one decoder. A pin made while planning showed that git
+writes the `merge --log` lines with the bytes as stored, and `docs/RULINGS.md:1517` took that
+copy back out. `test/integration/commit-text-encoding-interop.test.ts`, the rows built with
+`--log`: one row per copy, before the ruling, would have shown it.
