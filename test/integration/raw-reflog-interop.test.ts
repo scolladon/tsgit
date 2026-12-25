@@ -297,6 +297,7 @@ const REWRITERS: ReadonlyArray<Row> = [
   },
   committerRow('a name that holds a TAB', `GIT_COMMITTER_NAME="$(printf 'J\\tX')"`),
   committerRow('an email that holds a TAB', `GIT_COMMITTER_EMAIL="$(printf 'a\\t@x')"`),
+  committerRow('a time of zero', "GIT_COMMITTER_DATE='@0 +0000'"),
   committerRow('a time past 32 bits', "GIT_COMMITTER_DATE='@4300000000 +0000'"),
   committerRow('a time past 35 bits', "GIT_COMMITTER_DATE='@40000000000 +0000'"),
 ];

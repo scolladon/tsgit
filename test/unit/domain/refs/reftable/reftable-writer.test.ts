@@ -719,6 +719,34 @@ describe('Given a log entry whose time is not a whole number from 0 to 2^53 - 1'
   });
 });
 
+describe('Given a log entry whose time is at a bound of the format', () => {
+  describe('When serializing the table and reading it back', () => {
+    it.each([0, Number.MAX_SAFE_INTEGER])('Then the time %s is kept', async (timestamp) => {
+      // Arrange
+      const sut = serializeReftable;
+      const log: ReftableLogRecord = {
+        name: RefName.from('refs/heads/main'),
+        updateIndex: 1n,
+        entry: {
+          kind: 'entry',
+          oldId: ObjectId.fromRaw(oid(1)),
+          newId: ObjectId.fromRaw(oid(2)),
+          identity: { name: 'A', email: 'a@b.c', timestamp, timezoneOffset: '+0000' },
+          message: 'm',
+        },
+      };
+
+      // Act
+      const bytes = await sut([], [log], baseOptions(), compressor.deflate);
+      const table = await loadReftable(bytes, compressor.streamInflate);
+      const [record] = [...iterateReftableLogs(table)];
+
+      // Assert
+      expect(record?.entry).toMatchObject({ identity: { timestamp } });
+    });
+  });
+});
+
 describe('Given a log message of 200,000 line feeds and one more byte', () => {
   describe('When canonicalising it', () => {
     it('Then it is refused in seconds at most: the time is linear in the length', () => {

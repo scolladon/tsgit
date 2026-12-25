@@ -117,7 +117,8 @@ describe('reftable writer properties', () => {
 
             expect(encodeEscaped(result)).toEqual(encodeEscaped(message).subarray(0, 2048));
           }),
-          { numRuns: 100 },
+          // No shrinking: over arrays this long it takes minutes, and a failure would hang the suite.
+          { numRuns: 100, endOnFailure: true },
         );
       });
     });
