@@ -43,6 +43,8 @@ const LOG_TYPE_MASK = 0x7;
  */
 export const LOG_BLOCK_HEADER_LENGTH = 4;
 
+const LOG_BLOCK_TYPE = 'g';
+
 /** The block-type byte an index block opens with — what a log-block walk
  *  meets when it has run out of log blocks and reached the log index. */
 const INDEX_BLOCK_TYPE = 'i';
@@ -71,7 +73,7 @@ export type InflateAt = (
 ) => Promise<{ readonly output: Uint8Array; readonly bytesConsumed: number }>;
 
 export interface LoadedReftable extends Reftable {
-  /** Inflated log-block payloads in file order. Empty when `footer.logPosition === 0`. */
+  /** Inflated log-block payloads in file order. Empty when the table holds no log block. */
   readonly logBlocks: readonly Uint8Array[];
 }
 
@@ -463,12 +465,28 @@ function reachedLogIndex(table: Reftable, offset: number): boolean {
   return blockTypeAt(table, offset) === INDEX_BLOCK_TYPE;
 }
 
+/** Where the log blocks start, undefined when the table holds none. git leaves
+ *  log_position at 0 in a table of logs only: its first block is a log block. */
+function logSectionStart(table: Reftable): number | undefined {
+  if (table.footer.logPosition !== 0) return table.footer.logPosition;
+  const firstBlock = table.header.headerLength;
+  return blockTypeAt(table, firstBlock) === LOG_BLOCK_TYPE ? firstBlock : undefined;
+}
+
+/** The header bytes a log block's block_len counts: its own four, and the file
+ *  header too when git wrote the block as the first of the file. */
+function logBlockHeaderBytes(table: Reftable, offset: number): number {
+  const sharesFileHeader = table.footer.logPosition === 0 && offset === table.header.headerLength;
+  return LOG_BLOCK_HEADER_LENGTH + (sharesFileHeader ? table.header.headerLength : 0);
+}
+
 async function collectLogBlocks(
   table: Reftable,
   inflateAt: InflateAt,
   budget: LogInflationBudget,
 ): Promise<readonly Uint8Array[]> {
-  if (table.footer.logPosition === 0) {
+  const sectionStart = logSectionStart(table);
+  if (sectionStart === undefined) {
     return [];
   }
   // Bounded BEFORE the loop below ever reads at this offset: an unvalidated
@@ -486,7 +504,7 @@ async function collectLogBlocks(
 
   const sectionEnd = logSectionEnd(table);
   const blocks: Uint8Array[] = [];
-  let offset = table.footer.logPosition;
+  let offset = sectionStart;
   let totalInflatedBytes = 0;
   while (offset < sectionEnd && !reachedLogIndex(table, offset)) {
     // The guards above bound the two footer POSITIONS; this bounds the READ
@@ -501,15 +519,16 @@ async function collectLogBlocks(
         `log block at file offset ${offset} needs ${LOG_BLOCK_HEADER_LENGTH} header bytes, past the table's ${table._bytes.length}-byte length`,
       );
     }
-    const declaredPayloadBytes = readUint24(table._view, offset + 1) - LOG_BLOCK_HEADER_LENGTH;
-    // A `block_len` under the header's own 4 bytes makes this negative,
+    const headerBytes = logBlockHeaderBytes(table, offset);
+    const declaredPayloadBytes = readUint24(table._view, offset + 1) - headerBytes;
+    // A `block_len` under the header bytes it counts makes this negative,
     // which would otherwise slip past the `> maxBlockBytes` check below (a
     // negative number is never greater than a positive budget) and reach
     // `inflateAt` with a negative output bound instead of a refusal.
     if (declaredPayloadBytes < 0) {
       throw invalidReftable(
         'block-bounds',
-        `log block at file offset ${offset} declares block_len ${declaredPayloadBytes + LOG_BLOCK_HEADER_LENGTH}, shorter than the ${LOG_BLOCK_HEADER_LENGTH}-byte header it must contain`,
+        `log block at file offset ${offset} declares block_len ${declaredPayloadBytes + headerBytes}, shorter than the ${headerBytes}-byte header it must contain`,
       );
     }
     if (declaredPayloadBytes > budget.maxBlockBytes) {

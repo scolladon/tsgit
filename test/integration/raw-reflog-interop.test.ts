@@ -8,6 +8,7 @@
  *   unique:         reflog bytes outside UTF-8 are written, copied and read as git does
  *   interopSurface: reflog, reftable
  */
+// cspell:words AUTOCOMPACTION
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
@@ -283,6 +284,140 @@ const REWRITERS: ReadonlyArray<Row> = [
   },
 ];
 
+const FILE_HEADER_LENGTH = 24;
+const FOOTER_LENGTH = 68;
+const LOG_POSITION_AT = FILE_HEADER_LENGTH + 24;
+
+const tablesOf = (dir: string): ReadonlyArray<string> =>
+  readFileSync(path.join(dir, '.git/reftable/tables.list'), 'utf8').trim().split('\n');
+
+/** The tables git gives a `log_position` of 0 although their first block is a log block. */
+const logsOnlyTables = (dir: string): ReadonlyArray<string> =>
+  tablesOf(dir).filter((name) => {
+    const bytes = readFileSync(path.join(dir, '.git/reftable', name));
+    const position = bytes.readBigUInt64BE(bytes.length - FOOTER_LENGTH + LOG_POSITION_AT);
+    return bytes[FILE_HEADER_LENGTH] === 'g'.charCodeAt(0) && position === 0n;
+  });
+
+/** Runs git without its automatic compaction, so each command leaves the tables it wrote. */
+const gitUnfolded = (dir: string, ...args: ReadonlyArray<string>): string =>
+  runGit(['-C', dir, ...args], {
+    env: { ...DATED_ENV, GIT_TEST_REFTABLE_AUTOCOMPACTION: 'false' },
+  });
+
+/** `build`, then the proof that the stack it leaves has a table of logs only. */
+const withLogsOnlyTable =
+  (build: (dir: string) => void): Row['seed'] =>
+  (dir) => {
+    build(dir);
+    expect(logsOnlyTables(dir)).not.toEqual([]);
+  };
+
+/** Three ASCII entries or more in the logs of side, main, HEAD and origin/main, and in refs/stash. */
+const seedPlainLogs = (dir: string): void => {
+  write(dir, 'c', 'x\n');
+  commitAll(dir, 'base');
+  git(dir, 'checkout', '-q', '-b', 'side');
+  for (const message of ['s1', 's2']) commitAll(dir, message);
+  git(dir, 'checkout', '-q', 'main');
+  for (const message of ['m1', 'm2']) commitAll(dir, message);
+  git(dir, 'remote', 'add', 'origin', '.');
+  for (const rev of ['side~2', 'side~1', 'side']) {
+    git(dir, 'update-ref', '--create-reflog', '-m', rev, 'refs/remotes/origin/main', rev);
+  }
+  for (const content of ['1\n', '2\n', '3\n']) {
+    write(dir, 'c', content);
+    git(dir, 'stash', 'push', '-q');
+  }
+};
+
+/** A delete of `entry` by git writes a table that holds the records of that log and no ref. */
+const entryDeleted = (entry: string): Row['seed'] =>
+  withLogsOnlyTable((dir) => {
+    seedPlainLogs(dir);
+    gitUnfolded(dir, 'reflog', 'delete', '--rewrite', entry);
+  });
+
+/** The `reset` of a stash push moves no ref the second time: it writes a log entry of HEAD alone. */
+const stashTwice = (dir: string): void => {
+  for (const content of ['1\n', '2\n']) {
+    write(dir, 'c', content);
+    gitUnfolded(dir, 'stash', 'push', '-q');
+  }
+};
+
+const stashedTwice = withLogsOnlyTable((dir) => {
+  write(dir, 'c', 'x\n');
+  commitAll(dir, 'base');
+  stashTwice(dir);
+});
+
+const LOGS_ONLY: ReadonlyArray<Row> = [
+  {
+    label: 'a reflog delete in HEAD',
+    seed: entryDeleted('HEAD@{4}'),
+    ...DELETE_IN_HEAD,
+  },
+  {
+    label: 'a reflog delete in a branch',
+    seed: entryDeleted('side@{1}'),
+    ...DELETE_IN_SIDE,
+  },
+  {
+    label: 'a reflog expire that drops nothing',
+    seed: entryDeleted('HEAD@{4}'),
+    ...EXPIRE_NOTHING,
+  },
+  {
+    label: 'a stash drop',
+    seed: entryDeleted('stash@{1}'),
+    ...DROP_STASH,
+  },
+  {
+    label: 'a rename of a branch',
+    seed: entryDeleted('side@{1}'),
+    ...RENAME_BRANCH,
+  },
+  {
+    label: 'a rename of a remote',
+    seed: entryDeleted('origin/main@{1}'),
+    ...RENAME_REMOTE,
+  },
+  {
+    label: 'a reflog expire in another log',
+    seed: stashedTwice,
+    theirs: (dir) =>
+      git(
+        dir,
+        'reflog',
+        'expire',
+        '--expire=never',
+        '--expire-unreachable=never',
+        'refs/heads/main',
+      ),
+    ours: (repo) =>
+      repo.reflog({
+        action: 'expire',
+        ref: 'refs/heads/main',
+        expire: 'never',
+        expireUnreachable: 'never',
+      }),
+  },
+];
+
+/** `build`, then many small tables, one of them of logs only. */
+const inManyTables = (build: (dir: string) => void): Row['seed'] =>
+  withLogsOnlyTable((dir) => {
+    build(dir);
+    stashTwice(dir);
+    for (const name of ['b1', 'b2', 'b3', 'b4']) gitUnfolded(dir, 'branch', name);
+  });
+
+/** Seeds whose stack a run of commits by tsgit compacts. */
+const COMPACTED: ReadonlyArray<Pick<Row, 'label' | 'seed'>> = [
+  { label: 'ASCII logs', seed: inManyTables(seedPlainLogs) },
+];
+
 /** `reflog show` by tsgit, spelt as `reflogOf` spells git's. */
 const shownBy = async (dir: string, ref: string): Promise<string> => {
   const shown = await withRepository(dir, (repo) => repo.reflog({ ref }));
@@ -353,6 +488,99 @@ describe.skipIf(!GIT_AVAILABLE)('integration — reflog text that is not UTF-8 a
 
         // Assert
         expect(result).toBe(stashListOf(dir));
+      });
+    });
+  });
+
+  describe('Given a reftable stack in which one table holds logs only', () => {
+    describe.each(LOGS_ONLY)('When git and tsgit each run $label', (row) => {
+      it(
+        'Then tsgit leaves the logs git leaves',
+        async () => {
+          // Arrange
+          const sut = runRow;
+
+          // Act
+          const { ours, theirs } = await sut('reftable', row);
+
+          // Assert
+          expect(logsOf(ours, 'reftable')).toEqual(logsOf(theirs, 'reftable'));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe('When tsgit shows the log that table adds an entry to', () => {
+      it('Then it lists the entries git lists', async () => {
+        // Arrange
+        const dir = initRepo('reftable');
+        stashedTwice(dir);
+        const sut = shownBy;
+
+        // Act
+        const result = await sut(dir, 'HEAD');
+
+        // Assert
+        expect(result).toBe(reflogOf(dir, 'HEAD'));
+      });
+    });
+
+    describe('When tsgit lists a stash stack git took an entry out of', () => {
+      it('Then it lists the stashes git lists', async () => {
+        // Arrange
+        const dir = initRepo('reftable');
+        entryDeleted('stash@{1}')(dir);
+        const sut = stashesListedBy;
+
+        // Act
+        const result = await sut(dir);
+
+        // Assert
+        expect(result).toBe(stashListOf(dir));
+      });
+    });
+
+    describe('When tsgit checks the repository', () => {
+      it('Then it reports no damaged table', async () => {
+        // Arrange
+        const dir = initRepo('reftable');
+        stashedTwice(dir);
+        const sut = withRepository;
+
+        // Act
+        const result = await sut(dir, (repo) => repo.fsck());
+
+        // Assert
+        expect(JSON.stringify(result)).not.toContain('badReftableTable');
+      });
+    });
+  });
+
+  describe.each(COMPACTED)('Given a reftable stack of many tables with $label', ({ seed }) => {
+    describe('When twelve commits by tsgit compact the stack', () => {
+      it('Then every entry git wrote is kept', async () => {
+        // Arrange
+        const dir = initRepo('reftable');
+        seed(dir);
+        const refs = ['refs/heads/side', 'refs/stash', 'HEAD'];
+        const tablesBefore = tablesOf(dir);
+        const logsBefore = refs.map((ref) => reflogOf(dir, ref));
+        const sut = withRepository;
+
+        // Act
+        await sut(dir, async (repo) => {
+          for (let index = 0; index < 12; index += 1) {
+            await repo.commit({ message: `c${index}`, allowEmpty: true });
+          }
+        });
+
+        // Assert
+        expect(tablesOf(dir).length).toBeLessThan(tablesBefore.length);
+        expect(tablesOf(dir)).not.toContain(tablesBefore[0]);
+        expect(logsOnlyTables(dir)).toEqual([]);
+        for (const [index, before] of logsBefore.entries()) {
+          expect(reflogOf(dir, refs[index] as string).endsWith(before)).toBe(true);
+        }
       });
     });
   });
