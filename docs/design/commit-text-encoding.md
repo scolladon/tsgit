@@ -72,7 +72,7 @@ git converts the whole commit buffer or none of it. Pinned:
 | header converts every byte | author, committer and message converted |
 | one bad byte anywhere, in another header too | the whole commit stays raw |
 | two `encoding` headers | the first one counts |
-| ` ISO-8859-1 ` with extra spaces | not trimmed: unknown, raw |
+| ` ISO-8859-1 ` with extra spaces | not trimmed by git. macOS iconv refuses the name: raw. git on Linux converts under it |
 | `UTF-8`, `utf8`, any case | no conversion, raw |
 | `mergetag` and other headers carried by an amend | copied raw, then repaired at write |
 | new commit | never has an `encoding` header (`amendedExtraHeaders` drops it already; other writers pass `[]`) |
@@ -84,7 +84,7 @@ git converts the whole commit buffer or none of it. Pinned:
 | none, `utf-8`, `utf8` | none | git skips it |
 | `iso-8859-1`, `iso8859-1`, `iso_8859-1`, `iso_8859-1:1987`, `iso-ir-100`, `csisolatin1`, `latin1`, `latin-1`, `l1`, `cp819`, `ibm819` | byte = code point, so `80` is U+0080 | WHATWG reads these as windows-1252 (`80` = U+20AC) and has no `latin-1` |
 | `us-ascii`, `ascii`, `ansi_x3.4-1968`, `iso88591`, `x-cp1252`, `x-user-defined` | none: raw | WHATWG converts them; git's iconv refuses the high bytes or the name |
-| any label holding white space | none: raw | `TextDecoder` trims, git does not |
+| any label holding white space | none: raw | `TextDecoder` trims, git does not: it hands the label to iconv as written. macOS iconv refuses it, and git on Linux converts under it (ledger row) |
 | a label whose WHATWG decoder is UTF-16 | none: raw | row 8, R-1509 |
 | any other label `TextDecoder` knows (`fatal`; `ignoreBOM` for a UTF-8 decoder only, since Node 22 drops a leading `FF` byte of windows-1252 text under it) | that decoder | same result as git for `iso-8859-2`, `-5`, `-7`, `-8`, `-13`, `-15`, `koi8-r`, `koi8-u`, `macintosh`, `cp866`; pinned `shift_jis`, `euc-jp`, `iso-2022-jp`, `windows-1252`. A spelling the host iconv refuses (`iso88592`, `x-cp1251`) converts here where git stays raw: recorded in known-divergences |
 | any other label (`cp850`, `cp437`, `x-nope`) | none: raw | row 3, R-1503 |
@@ -513,7 +513,7 @@ Single rows, plain rebase:
 
 - **Charsets**: `Shift_JIS` `83 65`, `EUC-JP`, `ISO-2022-JP`, `windows-1252` `80`, `latin1` `80 e9`, `latin-1`, `X-NOPE`, `UTF-8` + `e9`,
   `US-ASCII` + `80`, `Shift_JIS` truncated, a bad byte in another header, two `encoding` headers, a label with spaces.
-  Only bytes on which macOS iconv and glibc agree.
+  Only bytes on which macOS iconv and glibc agree; the label with spaces runs on macOS only, since git on Linux converts under it.
 - **Repair**: every row of the reject table, `EF BF BD`, `EF B7 B0`, and `c3 a9 e9 c3 a9`.
 
 A row expected to pass on main is a guard and is marked so (lesson 005):

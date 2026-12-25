@@ -797,7 +797,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
     n holds a NUL byte                                  =     unchanged
   ```
 
-- **(commit encoding)** A commit's `encoding` label converts through the platform's WHATWG decoders, whose tables differ from git's `iconv` for some character sets — pinned against git 2.56.1 (macOS), each byte 80 to FF, double-byte character sets by sample. Locus: `src/domain/objects/charset.ts`. See [R-1503](RULINGS.md).
+- **(commit encoding)** A commit's `encoding` label converts through the platform's WHATWG decoders, whose tables differ from git's `iconv` for some character sets — pinned against git 2.56.1 (macOS; the label with spaces on Linux too), each byte 80 to FF, double-byte character sets by sample. Locus: `src/domain/objects/charset.ts`. See [R-1503](RULINGS.md).
 
   | Charset | Difference |
   |---|---|
@@ -806,6 +806,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   | `shift_jis`, `euc-jp`, `euc-kr`, `big5` | a few punctuation signs; `shift_jis` `5c` is U+00A5 with macOS iconv; under `euc-jp` and `euc-kr` a lone byte 80–9F other than 8E and 8F (`83 65`) is a control character here where git keeps the commit raw, and so is the byte 80 under `big5` |
   | `gb2312` and its aliases | read as GBK: a pair outside GB 2312 (`83 65`) converts where git keeps the commit raw |
   | `cp850`, `cp437`, `iso-8859-16` on Node 22, and other labels the platform lacks | the text stays raw: `82` is written `c2 82` where git writes `c3 a9` |
+  | a label with spaces around it (`encoding  Shift_JIS `) | the text stays raw on every host, as git with macOS iconv keeps it: `83 65` is written `c2 83 65`. git on Linux converts under it and writes `e3 83 86` |
   | a name the platform knows and macOS iconv refuses, among them `iso88592` to `iso885915`, `x-cp1250` to `x-cp1258`, `x-mac-roman`, `x-mac-cyrillic`, `koi`, `koi8_r`, `dos-874`, `logical`, `visual`, `chinese`, `gb_2312`, `x-gbk`, `x-x-big5`, `ksc5601`, `windows-949` | tsgit converts where git keeps the commit raw: `caf e9` under `x-cp1251` is written `caf d0 b9`, git writes `caf c3 a9`. Which names iconv refuses depends on the host; only macOS was measured |
 
   Not folded: shipping charset tables was refused.
