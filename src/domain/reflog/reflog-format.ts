@@ -97,9 +97,9 @@ const LINE_FEED_BYTE = new Uint8Array([0x0a]);
  * When `raw` is present it WINS over the decoded `message` and the
  * identity's name/email PAYLOAD fields — editing those without dropping
  * `raw` changes nothing on disk. The timestamp and timezone are the
- * exception: they are re-emitted from the parsed identity, so they are
- * validated here exactly because the string tier's `serializeIdentity`
- * never sees them on this path. The raw slices carry the one-line
+ * exception: they are re-emitted from the parsed identity. The timezone is
+ * validated here because the string tier's `serializeIdentity` never sees it
+ * on this path. The raw slices carry the one-line
  * invariant: an LF in either slice, or an identity no parsed line can give,
  * would re-parse as other fields or extra lines, so both are refused.
  */
