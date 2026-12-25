@@ -31,10 +31,20 @@ import * as path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LogOptions } from '../../src/application/commands/log.js';
+import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import type { ObjectId } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
+import { expectSameBytes, TEXT_HISTORIES } from './commit-text-fixtures.js';
 import { buildEqualDateHistory } from './equal-date-history-fixture.js';
-import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import {
+  GIT_AVAILABLE,
+  git,
+  runGit,
+  runGitBytes,
+  runGitEnv,
+  tryRunGitWithExit,
+} from './interop-helpers.js';
+import { buildTwins, disposeStops } from './rebase-patch-fixtures.js';
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: 'Ada',
@@ -423,7 +433,28 @@ const LOG_OID_SEQUENCE_MATRIX: ReadonlyArray<LogOidSequenceScenario> = [
   },
 ];
 
+const TEXT_FORMAT = '--format=%an%n%ae%n%cn%n%ce%n%B';
+
+/** What git prints for `TEXT_FORMAT`, rebuilt from the entries `log` returns. */
+const rebuiltText = async (dir: string): Promise<Uint8Array> => {
+  const repo = await openRepository({ cwd: dir });
+  try {
+    const entries = await repo.log();
+    return encodeEscaped(
+      entries
+        .map(
+          ({ author, committer, message }) =>
+            `${author.name}\n${author.email}\n${committer.name}\n${committer.email}\n${message}\n`,
+        )
+        .join(''),
+    );
+  } finally {
+    await repo.dispose();
+  }
+};
+
 describe.skipIf(!GIT_AVAILABLE)('log interop', () => {
+  afterAll(disposeStops);
   describe('Given a diamond with a merge and an annotated tag', () => {
     describe('When log or rev-list runs with each oid-sequence variant', () => {
       it.each(LOG_OID_SEQUENCE_MATRIX)('Then $label', async ({ gitArgs, opts }) => {
@@ -707,4 +738,21 @@ describe.skipIf(!GIT_AVAILABLE)('log interop', () => {
       });
     },
   );
+
+  describe.each(TEXT_HISTORIES)('Given $label', ({ build }) => {
+    describe('When log reads the history', () => {
+      it('Then the entry fields rebuild the bytes git log prints', async () => {
+        // Arrange
+        const dir = buildTwins(build).ours;
+        const peer = runGitBytes(['-C', dir, 'log', TEXT_FORMAT]);
+        const sut = rebuiltText;
+
+        // Act
+        const result = await sut(dir);
+
+        // Assert
+        expectSameBytes(result, peer);
+      });
+    });
+  });
 });

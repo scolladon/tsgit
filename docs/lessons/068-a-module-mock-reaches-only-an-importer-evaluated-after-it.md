@@ -10,7 +10,7 @@ evidence:
 source: { run: interactive-rebase-empty-pick-stop, phase: validation, date: 2026-11-30 }
 status: active
 supersedes: []
-last-verified: 2026-12-24
+last-verified: 2026-12-25
 ---
 # 068 — A module mock reaches only an importer evaluated after it
 

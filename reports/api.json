@@ -132135,7 +132135,23 @@
 									},
 									{
 										"kind": "text",
-										"text": " before re-serialising; never write this back."
+										"text": " before re-serialising; never write this back.\nThe names and the message are converted through the commit's "
+									},
+									{
+										"kind": "code",
+										"text": "`encoding`"
+									},
+									{
+										"kind": "text",
+										"text": "\nheader, which stays in "
+									},
+									{
+										"kind": "code",
+										"text": "`extraHeaders`"
+									},
+									{
+										"kind": "text",
+										"text": " and names the charset of the\nstored object."
 									}
 								]
 							},

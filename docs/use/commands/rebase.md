@@ -60,6 +60,7 @@ type RebaseResult =
   `git rebase <unrelated>`.
 - **`--onto`.** `run({ upstream: 'main', onto: 'newbase' })` replays
   `merge-base(main, HEAD)..HEAD` onto `newbase`.
+- **Commit text.** A commit the replay creates holds the source commit's names and message converted to UTF-8 through its `encoding` header, as git does, and carries no `encoding` header. A byte that stays unconverted is [repaired](../primitives/create-commit.md#behaviour). The `message`, `author-script` and squash message files of `rebase-merge/` hold the converted text, and an unconverted byte stays that byte (see [`log`'s commit text](log.md#commit-text)); in the squash files, text taken from a commit already written is the repaired one.
 - **Cherry-pick-equivalent drop.** A commit whose change is already upstream
   (compared by patch-id against `mergeBase..upstream`) is removed before the
   replay loop — git's default. It is never reapplied (no `rebase (pick)` reflog).
@@ -268,7 +269,9 @@ await repo.rebase.run({
 - **`edit`.** Returns `{ kind: 'stopped', commit, remaining }` with HEAD detached
   at the produced commit and an `amend` marker on disk. Amend the tree (e.g.
   `repo.add(...)`), then `continue()` (an unchanged tree keeps the commit; a
-  changed tree amends it). `skip()` drops the edit; `abort()` unwinds.
+  changed tree amends it). The amended commit takes its message from
+  `rebase-merge/message`, hand edits included, with comment lines and surplus blank
+  lines stripped, as git does. `skip()` drops the edit; `abort()` unwinds.
 - **squash/fixup chains.** Reproduced faithfully — each member commits with the
   running combination template, cleaned only at the group's end (R-237).
 - **Empty pick.** A `pick`, `reword` or `edit` whose clean replay leaves HEAD's

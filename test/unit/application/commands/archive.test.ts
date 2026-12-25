@@ -2210,6 +2210,34 @@ describe('archive export-subst resolved data', () => {
     });
   });
 
+  describe('Given a signed commit whose armor holds a byte that is not UTF-8', () => {
+    describe('When the entries are iterated', () => {
+      it('Then the verifier receives the signature with that byte as an escape', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/HEAD`, 'ref: refs/heads/main\n');
+        const tree = await writeSpecTree(ctx, [
+          ['.gitattributes', SUBST_ALL],
+          ['f', '$Format:%G?$'],
+        ]);
+        const unsigned = makeCommit(tree);
+        const armor = SIGNATURE.replace('\n\n', '\nComment: caf\uDCE9\n\n');
+        const commitId = await writeObject(ctx, {
+          ...unsigned,
+          data: { ...unsigned.data, gpgSignature: armor },
+        });
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/refs/heads/main`, `${commitId}\n`);
+        const sut = archivedText;
+
+        // Act
+        await sut(ctx, 'HEAD');
+
+        // Assert
+        expect(vi.mocked(verifyCommitSignature).mock.calls[0]?.[1].signature).toBe(`${armor}\n`);
+      });
+    });
+  });
+
   describe('Given a signed commit the verifier finds good', () => {
     describe('When the entries are iterated', () => {
       it('Then the signature placeholders read the verdict', async () => {

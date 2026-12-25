@@ -43,6 +43,7 @@ type RevertResult =
   exclusion each named commit is taken once, in argument order. A named object
   that peels to no commit refuses `CANNOT_PICK_NON_COMMIT`; arguments that
   resolve to no commit at all refuse `EMPTY_COMMIT_SET`.
+- **Commit text.** The `<subject>` quoted in the message is converted through the reverted commit's `encoding` header, as git does (see [`log`'s commit text](log.md#commit-text)). The new commit carries no `encoding` header, and a byte that stays unconverted is [repaired](../primitives/create-commit.md#behaviour).
 - **Name resolution.** Each argument is read as git's `get_oid_basic` reads it:
   the first candidate namespace whose ref resolves wins (`refs/tags/<name>` before
   `refs/heads/<name>`, so a tag `x` shadows a branch `x`), whatever object it

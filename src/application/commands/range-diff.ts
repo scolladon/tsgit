@@ -15,6 +15,7 @@ import {
   revparseUnresolved,
 } from '../../domain/commands/error.js';
 import { foldSubject } from '../../domain/objects/commit-message.js';
+import { commitText } from '../../domain/objects/commit-text.js';
 import { unexpectedObjectType } from '../../domain/objects/error.js';
 import type { Commit, ObjectId } from '../../domain/objects/index.js';
 import {
@@ -86,12 +87,13 @@ const hydrate = async (ctx: Context, commit: Commit): Promise<RenderedPatch> => 
     detectRenames: true,
   });
   const files = await materialisePatchFiles(ctx, diff.changes);
+  const { author, message } = commitText(commit.data);
   return renderRangePatch({
     id: commit.id,
-    authorName: commit.data.author.name,
-    authorEmail: commit.data.author.email,
-    subject: foldSubject(commit.data.message),
-    message: commit.data.message,
+    authorName: author.name,
+    authorEmail: author.email,
+    subject: foldSubject(message),
+    message,
     files,
   });
 };

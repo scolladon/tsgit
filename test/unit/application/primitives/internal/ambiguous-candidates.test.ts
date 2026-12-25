@@ -176,4 +176,40 @@ describe('describeCandidates', () => {
       });
     });
   });
+
+  describe('Given a commit under an ISO-8859-1 header holding a byte that is not UTF-8', () => {
+    describe('When it is described', () => {
+      it('Then its subject keeps the byte as an escape, not converted', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const { tree } = await writeObjects(ctx);
+        const id = await writeObject(ctx, {
+          type: 'commit',
+          id: '' as ObjectId,
+          data: {
+            tree,
+            parents: [],
+            author: AUTHOR,
+            committer: AUTHOR,
+            message: 'caf\uDCE9\n',
+            extraHeaders: [{ key: 'encoding', value: 'ISO-8859-1' }],
+          },
+        });
+        const sut = describeCandidates;
+
+        // Act
+        const result = await sut(ctx, [id]);
+
+        // Assert
+        expect(result.candidates).toEqual([
+          {
+            id,
+            type: 'commit',
+            date: { timestamp: AUTHOR.timestamp, timezoneOffset: '+0200' },
+            subject: 'caf\uDCE9',
+          },
+        ]);
+      });
+    });
+  });
 });

@@ -2321,6 +2321,27 @@ describe('mergeTrees — distinct-types add/add rename conflict', () => {
     });
   });
 
+  describe('Given a label holding a byte that is not UTF-8', () => {
+    describe('When mergeTrees moves the regular file aside', () => {
+      it('Then the moved path holds the replacement character, a name the disk can carry', async () => {
+        // Arrange
+        const sut = mergeTrees;
+        const ours = tree([['f', entry(ID_A, FILE_MODE.SYMLINK)]]);
+        const theirs = tree([['f', entry(ID_B, FILE_MODE.REGULAR)]]);
+
+        // Act
+        const result = await sut(undefined, ours, theirs, noopMerger, {
+          ours: 'HEAD',
+          theirs: '4b74526 (caf\uDCE9)',
+          base: '',
+        });
+
+        // Assert
+        expect(result.conflicts[0]?.theirPath).toBe('f~4b74526 (caf\uFFFD)');
+      });
+    });
+  });
+
   describe('Given f~side already present in ours input tree', () => {
     describe('When ours is regular and theirs is symlink', () => {
       it('Then ourPath=f~HEAD_0 to avoid collision', async () => {

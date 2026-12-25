@@ -21,9 +21,19 @@ import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
 import { type BlameLine, type BlameResult, blame } from '../../src/application/commands/blame.js';
+import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import { ZERO_OID } from '../../src/domain/objects/object-id.js';
 import type { Context } from '../../src/ports/context.js';
-import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import { cleanHistory, expectSameBytes, utf8CleanHistory } from './commit-text-fixtures.js';
+import {
+  GIT_AVAILABLE,
+  git,
+  runGit,
+  runGitBytes,
+  runGitEnv,
+  tryRunGitWithExit,
+} from './interop-helpers.js';
+import { buildTwins, disposeStops } from './rebase-patch-fixtures.js';
 
 /** Porcelain renders the zero oid for the "Not Committed Yet" pseudo-commit. */
 const oidOf = (line: BlameLine): string => (line.committed ? line.commit : ZERO_OID);
@@ -674,6 +684,41 @@ describe.skipIf(!GIT_AVAILABLE)('blame under diff.indentHeuristic (interop)', ()
           expect(scrubNow(renderPorcelain(result))).toBe(scrubNow(expected));
         },
       );
+    });
+  });
+});
+
+const COMMIT_TEXT_BLAMES = [
+  { label: 'a commit with an ISO-8859-1 header', build: cleanHistory('header') },
+  { label: 'a raw commit that is not UTF-8', build: cleanHistory('raw') },
+  { label: 'a UTF-8 commit', build: utf8CleanHistory },
+];
+
+describe.skipIf(!GIT_AVAILABLE)('blame interop — commit text', () => {
+  afterAll(() => {
+    disposeStops();
+  });
+
+  describe.each(COMMIT_TEXT_BLAMES)('Given a line from $label', ({ build }) => {
+    let dir = '';
+
+    beforeAll(() => {
+      dir = buildTwins(build).ours;
+    }, SETUP_TIMEOUT);
+
+    describe('When blame runs on its file', () => {
+      it('Then it reconstructs the bytes of git blame --porcelain', async () => {
+        // Arrange
+        const ctx = createNodeContext({ workDir: dir });
+        const sut = blame;
+
+        // Act
+        const result = await sut(ctx, 'a');
+
+        // Assert
+        const theirs = runGitBytes(['-C', dir, 'blame', '--porcelain', 'HEAD', '--', 'a']);
+        expectSameBytes(encodeEscaped(renderPorcelain(result)), theirs);
+      });
     });
   });
 });

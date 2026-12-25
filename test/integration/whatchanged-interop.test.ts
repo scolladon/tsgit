@@ -28,8 +28,11 @@ import * as path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DiffChange } from '../../src/domain/diff/index.js';
+import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import { openRepository } from '../../src/index.node.js';
-import { GIT_AVAILABLE, git, runGit, runGitEnv } from './interop-helpers.js';
+import { expectSameBytes, TEXT_HISTORIES } from './commit-text-fixtures.js';
+import { GIT_AVAILABLE, git, runGit, runGitBytes, runGitEnv } from './interop-helpers.js';
+import { buildTwins, disposeStops } from './rebase-patch-fixtures.js';
 
 const SETUP_TIMEOUT = 60_000;
 const ZERO_OID = '0'.repeat(40);
@@ -73,10 +76,32 @@ const rawLine = (c: DiffChange): string => {
 const gitRawLines = (dir: string, oid: string): ReadonlyArray<string> =>
   nonEmptyLines(git(dir, 'diff-tree', '-r', '-M', '--root', '--no-commit-id', '--abbrev=40', oid));
 
+const TEXT_ARGS = ['log', '--raw', '--no-merges', '--no-abbrev', '--format=%an%n%B'] as const;
+
+/** What git prints for `TEXT_ARGS`, rebuilt from the entries `whatchanged` returns. */
+const rebuiltText = async (dir: string): Promise<Uint8Array> => {
+  const repo = await openRepository({ cwd: dir });
+  try {
+    const entries = await repo.whatchanged();
+    return encodeEscaped(
+      entries
+        .map(({ author, message, changes }) => {
+          const lines = changes.changes.map((change) => `${rawLine(change)}\n`).join('');
+          return `${author.name}\n${message}\n\n${lines}`;
+        })
+        .join(''),
+    );
+  } finally {
+    await repo.dispose();
+  }
+};
+
 let dir = '';
 let repo: Awaited<ReturnType<typeof openRepository>>;
 
 describe.skipIf(!GIT_AVAILABLE)('whatchanged interop', () => {
+  afterAll(disposeStops);
+
   beforeAll(async () => {
     dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-whatchanged-')));
     runGit(['init', '-q', '-b', 'main', dir]);
@@ -148,6 +173,23 @@ describe.skipIf(!GIT_AVAILABLE)('whatchanged interop', () => {
 
         // Assert
         expect(ours).toEqual(peer);
+      });
+    });
+  });
+
+  describe.each(TEXT_HISTORIES)('Given $label', ({ build }) => {
+    describe('When whatchanged reads the history', () => {
+      it('Then the entry fields rebuild the bytes git log --raw prints', async () => {
+        // Arrange
+        const textDir = buildTwins(build).ours;
+        const peer = runGitBytes(['-C', textDir, ...TEXT_ARGS]);
+        const sut = rebuiltText;
+
+        // Act
+        const result = await sut(textDir);
+
+        // Assert
+        expectSameBytes(result, peer);
       });
     });
   });

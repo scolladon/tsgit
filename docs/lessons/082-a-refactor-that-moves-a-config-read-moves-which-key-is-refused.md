@@ -11,7 +11,7 @@ evidence:
 source: { run: virtual-merge-base, phase: refactoring, date: 2026-12-09 }
 status: active
 supersedes: []
-last-verified: 2026-12-23
+last-verified: 2026-12-25
 ---
 # 082 — A refactor that moves a config read moves which key is refused
 

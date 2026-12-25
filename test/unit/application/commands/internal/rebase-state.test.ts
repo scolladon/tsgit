@@ -20,13 +20,17 @@ vi.resetModules();
 const { createMemoryContext } = await import(
   '../../../../../src/adapters/memory/memory-adapter.js'
 );
-const { rebaseTodoBackup } = await import('../../../../../src/domain/rebase/index.js');
+const { rebaseTodoBackup, serializeAuthorScript, serializeRebaseTodo } = await import(
+  '../../../../../src/domain/rebase/index.js'
+);
 const {
   clearRebaseState,
   deleteRebaseHead,
   readRebaseHead,
   readRebaseProgress,
   readLiveTodo,
+  readLiveTodoLines,
+  readMessageSquash,
   readRebaseState,
   readRedundantCommitPolicy,
   readRewrittenList,
@@ -1336,6 +1340,198 @@ describe('rebase-state', () => {
 
         // Assert — the exists() guard must skip the removal when nothing is there.
         expect(rmSpy).not.toHaveBeenCalled();
+      });
+    });
+  });
+});
+
+describe('rebase-state text that is not UTF-8', () => {
+  const RAW_AUTHOR: AuthorIdentity = { ...ADA, name: 'J\uDCE9', email: 'a\uDCE9@x' };
+  const DONE = [{ action: 'pick', oid: T1, subject: 'd\uDCE9' }] as const;
+  const REMAINING = [{ action: 'pick', oid: T3, subject: 'r\uDCE9' }] as const;
+  const BACKUP = { header: STOP.backup.header, todo: REMAINING };
+  const RAW_STOP = {
+    ...STOP,
+    done: DONE,
+    remaining: REMAINING,
+    stoppedSha: T1,
+    stoppedAuthor: RAW_AUTHOR,
+    message: 'caf\uDCE9\n',
+    messageSquash: 'squ\uDCE9\n',
+    messageFixup: 'fix\uDCE9\n',
+    backup: BACKUP,
+  };
+  const RAW_REFUSAL = {
+    headName: STOP.headName,
+    onto: ONTO,
+    origHead: ORIG,
+    done: DONE,
+    remaining: REMAINING,
+    pickSha: T3,
+    stoppedAuthor: RAW_AUTHOR,
+    meld: { messageSquash: 'squ\uDCE9\n' },
+  };
+  const RAW_BEGUN = {
+    headName: STOP.headName,
+    onto: ONTO,
+    origHead: ORIG,
+    todo: REMAINING,
+    backup: BACKUP,
+  };
+
+  /** The bytes of a text whose only character outside ASCII is the escape of `e9`. */
+  const bytesOf = (text: string): Buffer =>
+    Buffer.from(text.replaceAll('\uDCE9', '\xE9'), 'latin1');
+
+  const bytesOnDisk = (ctx: Context, name: string): Promise<Uint8Array> =>
+    ctx.fs.read(`${ctx.layout.gitDir}/rebase-merge/${name}`);
+
+  describe('Given a stop whose text holds a byte outside UTF-8', () => {
+    describe('When writeRebaseStop persists it', () => {
+      it.each([
+        { name: 'message', text: RAW_STOP.message },
+        { name: 'author-script', text: serializeAuthorScript(RAW_AUTHOR) },
+        { name: 'git-rebase-todo', text: serializeRebaseTodo(REMAINING) },
+        { name: 'git-rebase-todo.backup', text: rebaseTodoBackup(BACKUP.todo, BACKUP.header) },
+        { name: 'done', text: serializeRebaseTodo(DONE) },
+        { name: 'message-squash', text: RAW_STOP.messageSquash },
+        { name: 'message-fixup', text: RAW_STOP.messageFixup },
+      ])('Then $name holds the byte', async ({ name, text }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeRebaseStop;
+
+        // Act
+        await sut(ctx, RAW_STOP);
+
+        // Assert
+        const result = await bytesOnDisk(ctx, name);
+        expect(Buffer.compare(result, bytesOf(text))).toBe(0);
+      });
+    });
+
+    describe('When the state is read back', () => {
+      it('Then readRebaseState returns the text that was written', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseStop(ctx, RAW_STOP);
+        const sut = readRebaseState;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toMatchObject({
+          message: RAW_STOP.message,
+          author: RAW_AUTHOR,
+          done: DONE,
+          remaining: REMAINING,
+        });
+      });
+
+      it('Then readLiveTodoLines returns the subject that was written', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseStop(ctx, RAW_STOP);
+        const sut = readLiveTodoLines;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toMatchObject([{ line: REMAINING[0] }]);
+      });
+
+      it('Then readMessageSquash returns the text that was written', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseStop(ctx, RAW_STOP);
+        const sut = readMessageSquash;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toBe(RAW_STOP.messageSquash);
+      });
+    });
+  });
+
+  describe('Given a live todo that ends in a comment holding a byte outside UTF-8', () => {
+    const KEPT_TODO = `${serializeRebaseTodo(REMAINING)}# caf\uDCE9\n`;
+
+    const withLiveTodo = async (): Promise<Context> => {
+      const ctx = createMemoryContext();
+      await ctx.fs.write(`${ctx.layout.gitDir}/rebase-merge/git-rebase-todo`, bytesOf(KEPT_TODO));
+      return ctx;
+    };
+
+    describe('When writeRebaseStop replaces the todo', () => {
+      it('Then the comment is copied on with its byte', async () => {
+        // Arrange
+        const ctx = await withLiveTodo();
+        const sut = writeRebaseStop;
+
+        // Act
+        await sut(ctx, RAW_STOP);
+
+        // Assert
+        const result = await bytesOnDisk(ctx, 'git-rebase-todo');
+        expect(Buffer.compare(result, bytesOf(KEPT_TODO))).toBe(0);
+      });
+    });
+
+    describe('When writeRescheduledPick replaces the todo', () => {
+      it('Then the comment is copied on with its byte', async () => {
+        // Arrange
+        const ctx = await withLiveTodo();
+        const sut = writeRescheduledPick;
+
+        // Act
+        await sut(ctx, RAW_REFUSAL);
+
+        // Assert
+        const result = await bytesOnDisk(ctx, 'git-rebase-todo');
+        expect(Buffer.compare(result, bytesOf(KEPT_TODO))).toBe(0);
+      });
+    });
+  });
+
+  describe('Given a refused pick whose text holds a byte outside UTF-8', () => {
+    describe('When writeRescheduledPick persists it', () => {
+      it.each([
+        { name: 'author-script', text: serializeAuthorScript(RAW_AUTHOR) },
+        { name: 'git-rebase-todo', text: serializeRebaseTodo(REMAINING) },
+        { name: 'done', text: serializeRebaseTodo(DONE) },
+        { name: 'message-squash', text: RAW_REFUSAL.meld.messageSquash },
+      ])('Then $name holds the byte', async ({ name, text }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeRescheduledPick;
+
+        // Act
+        await sut(ctx, RAW_REFUSAL);
+
+        // Assert
+        const result = await bytesOnDisk(ctx, name);
+        expect(Buffer.compare(result, bytesOf(text))).toBe(0);
+      });
+    });
+  });
+
+  describe('Given a not-started rebase whose text holds a byte outside UTF-8', () => {
+    describe('When writeRebaseBegun persists it', () => {
+      it('Then git-rebase-todo holds the byte', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeRebaseBegun;
+
+        // Act
+        await sut(ctx, RAW_BEGUN);
+
+        // Assert
+        const result = await bytesOnDisk(ctx, 'git-rebase-todo');
+        expect(Buffer.compare(result, bytesOf(serializeRebaseTodo(REMAINING)))).toBe(0);
       });
     });
   });

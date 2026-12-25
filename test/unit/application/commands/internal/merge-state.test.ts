@@ -441,6 +441,49 @@ describe('merge-state', () => {
         });
       });
     });
+
+    describe('Given a MERGE_MSG holding a byte outside UTF-8', () => {
+      describe('When readMergeMsg is called', () => {
+        it('Then the byte reads as its escape', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await init(ctx);
+          await ctx.fs.write(
+            `${ctx.layout.gitDir}/MERGE_MSG`,
+            new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0x0a]),
+          );
+          const sut = readMergeMsg;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result).toBe('caf\uDCE9\n');
+        });
+      });
+    });
+  });
+
+  describe('writeSquashMsg', () => {
+    describe('Given a draft holding an escaped byte', () => {
+      describe('When writeSquashMsg is called', () => {
+        it('Then the file holds the byte and the escape comes back', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await init(ctx);
+          const sut = writeSquashMsg;
+
+          // Act
+          await sut(ctx, 'caf\uDCE9\n');
+          const result = await readSquashMsg(ctx);
+
+          // Assert
+          const onDisk = await ctx.fs.read(`${ctx.layout.gitDir}/SQUASH_MSG`);
+          expect(Array.from(onDisk)).toEqual([0x63, 0x61, 0x66, 0xe9, 0x0a]);
+          expect(result).toBe('caf\uDCE9\n');
+        });
+      });
+    });
   });
 
   describe('clearSquashMsg', () => {

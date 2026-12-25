@@ -85,6 +85,7 @@ type BlameLine = CommittedBlameLine | UncommittedBlameLine;
   author / committer / summary / boundary / previous inline; the renderer dedups
   per-commit headers (`--porcelain`) from the per-line fields
   ([R-257](../../RULINGS.md)).
+- **Commit text:** the author and committer names, emails and `summary` are converted through each commit's `encoding` header, with the same raw byte escape as [`log`](log.md#commit-text).
 - **Merges:** a line is blamed to the parent it is unchanged from; only lines
   differing from **every** parent stay on the merge.
 - **Unparsable parents:** as git's `pass_blame` does, a parent that cannot be read (`Could not read <id>`) or is not a commit (`Object <id> not a commit`) is skipped with a `ctx.logger` warning carrying `{ id }`, and its lines stay with the child; any other failure refuses. Equally-dated suspects are processed in the order they were scheduled.

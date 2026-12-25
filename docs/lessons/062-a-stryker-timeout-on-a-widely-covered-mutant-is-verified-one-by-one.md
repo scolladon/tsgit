@@ -11,10 +11,11 @@ evidence:
   - stryker.config.mjs:65
   - test/unit/application/primitives/is-ignored.test.ts:722-744
   - src/application/primitives/internal/ignore-evaluator.ts:72
+  - src/domain/objects/commit-text.ts
 source: { run: whole-second-stat-match, phase: validation, date: 2026-11-25 }
 status: active
 supersedes: []
-last-verified: 2026-11-26
+last-verified: 2026-12-25
 ---
 # 062 — A Stryker timeout on a widely covered mutant is verified one by one
 
@@ -59,3 +60,8 @@ path 20 000 directories deep. With it in the covering set, nine mutants that nev
 always load (for one, `src/application/primitives/internal/ignore-evaluator.ts:72` forced true)
 read 20 000 rule files and were reported Timeout. Applied by hand with that row set aside, seven
 fail 4 to 95 tests in two seconds and two loop forever.
+
+Refreshed 2026-12-25: `src/domain/objects/commit-text.ts`, `textsOf` — one narrowed bucket, run
+under another session's load, reported 29 Timeout verdicts. By hand, 20 fail tests, 8 loop until
+the watchdog, and one passes every suite: the empty-string fallback for an absent signature. It
+is equivalent and marked inline; the score had counted it as detected.

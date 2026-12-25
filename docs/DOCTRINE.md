@@ -75,10 +75,10 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 ## D-11 — A divergence the change's own pin rows expose is folded, even in a seam the change does not edit
 
-- **Trigger:** an interop row the change adds mismatches git for a cause outside the seam the change edits (another command's path), the mismatch is confirmed on main without the change, and the design recommends narrowing the row's comparison and recording the gap in the ledger; or the design shapes the row's fixture so the divergence does not show, and lists it as out of scope; or the change's probes meet again a divergence already recorded in `docs/known-divergences.md`; or the design proposes to match a file git writes for the common shapes and to record in the ledger the shapes that need a rare key or attribute.
-- **Rule:** fold the fix in the current change with its own git pins and a ruling; never narrow a row's comparison or shape its fixture to step around a confirmed divergence; a file git writes is matched in every shape the pins expose, and a rare key or attribute, or the size of the fix, is not a reason to leave a shape out; bring the tally to the user when folds start spawning new edges.
-- **Evidence:** R-1409, R-1413, R-1428, R-1494
-- **Counter-cases:** R-1496 — a divergence met outside the file under change, in the state a refused command leaves, whose fix has no known cost, goes to known-divergences with its proof.
+- **Trigger:** an interop row the change adds mismatches git for a cause outside the seam the change edits (another command's path), the mismatch is confirmed on main without the change, and the design recommends narrowing the row's comparison and recording the gap in the ledger; or the design shapes the row's fixture so the divergence does not show, and lists it as out of scope; or the change's probes meet again a divergence already recorded in `docs/known-divergences.md`; or the design proposes to match a file git writes for the common shapes and to record in the ledger the shapes that need a rare key or attribute; or the design converts a field in one returning command and lists the other commands that return the same field as out of scope, because the brief fenced them.
+- **Rule:** fold the fix in the current change with its own git pins and a ruling; never narrow a row's comparison or shape its fixture to step around a confirmed divergence; a file git writes is matched in every shape the pins expose, and a rare key or attribute, or the size of the fix, is not a reason to leave a shape out; a field one command starts to return converted is converted in every command that returns it; bring the tally to the user when folds start spawning new edges.
+- **Evidence:** R-1409, R-1413, R-1428, R-1494, R-1506
+- **Counter-cases:** R-1496 — a divergence met outside the file under change, in the state a refused command leaves, whose fix has no known cost, goes to known-divergences with its proof. R-1507 — a shape that needs its own port member and codec, in a change already past the size of its row, ships as its own change (D-14).
 
 ## D-12 — An invariant git holds by construction is kept by construction
 
@@ -92,4 +92,11 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Trigger:** git's own behaviour is destructive or unsafe at an edge (it follows a symlink out of the work tree, or deletes more than a user may expect), and a design proposes that tsgit diverge for safety.
 - **Rule:** copy git; a destructive edge git itself has is not a reason to diverge, and the PR states the edge.
 - **Evidence:** R-1485
+- **Counter-cases:** none
+
+## D-14 — A second mechanism the first does not need ships as its own change when the design outgrows its row
+
+- **Trigger:** the design of a row comes out well above the row's size, and one of its parts is a second mechanism with its own port member, codec and pins; the first mechanism works without it, and leaving it out changes nothing that is right on main.
+- **Rule:** split that part into its own change, ranked right after, with a ruling that names what stays wrong until it ships; the change keeps every row the first mechanism already makes right, and compares the rest only where the text converts.
+- **Evidence:** R-1507
 - **Counter-cases:** none

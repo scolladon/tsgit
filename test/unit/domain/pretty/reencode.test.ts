@@ -27,6 +27,59 @@ describe('reencode', () => {
     });
   });
 
+  describe.each([
+    'ISO-8859-1',
+    'iso8859-1',
+    'ISO_8859-1',
+    'ISO_8859-1:1987',
+    'ISO-IR-100',
+    'csISOLatin1',
+    'latin1',
+    'Latin-1',
+    'L1',
+    'CP819',
+    'IBM819',
+  ])('Given the Latin-1 label %s', (label) => {
+    describe('When decoding a C1 byte and a high byte', () => {
+      it('Then each byte reads as the code point of its value', () => {
+        // Arrange
+        const sut = decodeToUtf8;
+
+        // Act
+        const result = sut(label, bytesOf(0x80, 0xe9));
+
+        // Assert
+        expect(result).toEqual(utf8('\u0080\u00E9'));
+      });
+    });
+
+    describe('When encoding the two code points back', () => {
+      it('Then the two bytes come back', () => {
+        // Arrange
+        const sut = encodeFromUtf8;
+
+        // Act
+        const result = sut(label, utf8('\u0080\u00E9'), buildCharsetEncoder);
+
+        // Assert
+        expect(result).toEqual(bytesOf(0x80, 0xe9));
+      });
+    });
+
+    describe('When naming the charset its encoder is kept under', () => {
+      it('Then it is the label itself, not the charset a platform decoder maps it to', () => {
+        // Arrange
+        const sut = charsetIdentity;
+
+        // Act
+        const result = sut(label.toLowerCase());
+
+        // Assert
+        expect(result).toBe(label.toLowerCase());
+      });
+    });
+  });
+
   describe('Given the ISO-8859-1 label, When decoding a C1 byte', () => {
     it('Then it maps to the same code point as iconv, not windows-1252', () => {
       // Arrange
@@ -37,6 +90,34 @@ describe('reencode', () => {
 
       // Assert
       expect(result).toEqual(utf8('\u0080'));
+    });
+  });
+
+  describe('Given the US-ASCII label, When decoding a high byte', () => {
+    it('Then it is unconverted, as iconv refuses it', () => {
+      // Arrange
+      const sut = decodeToUtf8;
+
+      // Act
+      const result = sut('us-ascii', bytesOf(0x80));
+
+      // Assert
+      expect(result).toBeUndefined();
+    });
+  });
+
+  describe.each(['unicode', 'utf-16le'])('Given the %s label', (label) => {
+    describe('When decoding a byte order mark and one little-endian code unit', () => {
+      it('Then the code unit is read and the mark dropped', () => {
+        // Arrange
+        const sut = decodeToUtf8;
+
+        // Act
+        const result = sut(label, bytesOf(0xff, 0xfe, 0x70, 0));
+
+        // Assert
+        expect(result).toEqual(utf8('p'));
+      });
     });
   });
 
@@ -402,7 +483,7 @@ describe('reencode', () => {
   describe.each([
     ['sjis', 'shift_jis'],
     ['shift_jis', 'shift_jis'],
-    ['l1', 'windows-1252'],
+    ['cp1252', 'windows-1252'],
     ['latin1', 'latin1'],
     ['utf-16', 'utf-16'],
     ['utf-16le', 'utf-16le'],

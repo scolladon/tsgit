@@ -13,7 +13,7 @@ evidence:
 source: { run: is-ignored-leading-directory, phase: review, date: 2026-11-26 }
 status: active
 supersedes: []
-last-verified: 2026-11-27
+last-verified: 2026-12-25
 ---
 # 065 — A refusal folded from git's argument parsing is derived from the whole parse
 

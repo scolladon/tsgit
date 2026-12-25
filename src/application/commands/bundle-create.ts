@@ -8,6 +8,7 @@ import {
   invalidSymmetricRange,
 } from '../../domain/commands/error.js';
 import { foldSubject } from '../../domain/objects/commit-message.js';
+import { commitText } from '../../domain/objects/commit-text.js';
 import type { Commit, GitObject, ObjectId, RefName } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
 import { buildPack } from '../primitives/build-pack.js';
@@ -307,7 +308,7 @@ const makePrerequisites = async (
     // git uses format_subject (%s): folds the whole first paragraph
     // (all non-blank lines before the first blank) into a single line
     const commit = assertBoundaryCommit(obj, oid);
-    return { oid, comment: foldSubject(commit.data.message) };
+    return { oid, comment: foldSubject(commitText(commit.data).message) };
   });
 
 // ─────────────────────────────────────────────────────────────────────────────

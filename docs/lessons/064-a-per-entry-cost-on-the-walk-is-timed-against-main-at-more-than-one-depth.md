@@ -12,7 +12,7 @@ evidence:
 source: { run: is-ignored-leading-directory, phase: implementation, date: 2026-11-26 }
 status: active
 supersedes: []
-last-verified: 2026-11-26
+last-verified: 2026-12-25
 ---
 # 064 — A per-entry cost on the walk is timed against main at more than one depth
 

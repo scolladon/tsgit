@@ -21,6 +21,7 @@ import {
   makePeerPair,
   type PeerPair,
   runGit,
+  runGitBytes,
   runGitEnv,
   tryRunGit,
 } from './interop-helpers.js';
@@ -350,9 +351,15 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — default message', () => {
       '',
     ].join('\n');
 
-    const signedTag = (dir: string, name: string, target: string, tagger: string): void => {
+    const signedTag = (
+      dir: string,
+      name: string,
+      target: string,
+      tagger: string,
+      kind = 'PGP',
+    ): void => {
       const object = git(dir, 'rev-parse', target);
-      const raw = `object ${object}\ntype commit\ntag ${name}\n${tagger}\n${name} body\n-----BEGIN PGP SIGNATURE-----\n\nAAAA${name}\n-----END PGP SIGNATURE-----\n`;
+      const raw = `object ${object}\ntype commit\ntag ${name}\n${tagger}\n${name} body\n-----BEGIN ${kind} SIGNATURE-----\n\nAAAA${name}\n-----END ${kind} SIGNATURE-----\n`;
       const args = ['-C', dir, 'hash-object', '-t', 'tag', '-w', '--literally', '--stdin'];
       git(dir, 'update-ref', `refs/tags/${name}`, runGit(args, { input: raw }).trim());
     };
@@ -426,6 +433,189 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — default message', () => {
         expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
       });
     });
+
+    describe('When both tools merge a signed tag under a verifier whose report is not UTF-8', () => {
+      const RAW_REPORT_VERIFIER = "#!/bin/sh\nprintf 'gpg: caf\\351 report\\n' >&2\nexit 1\n";
+
+      it('Then the merge commits are identical, the report byte repaired as git repairs it', async () => {
+        // Arrange
+        await tagBoth();
+        const verifier = path.join(pair.peer, '.git', 'raw-report-gpg');
+        await writeFile(verifier, RAW_REPORT_VERIFIER, { mode: 0o755 });
+        for (const dir of [pair.peer, pair.ours]) git(dir, 'config', 'gpg.program', verifier);
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.merge.run;
+        const merged = (dir: string): string =>
+          Buffer.from(runGitBytes(['-C', dir, 'cat-file', 'commit', 'HEAD'])).toString('latin1');
+
+        // Act
+        git(pair.peer, 'merge', '-q', '--no-edit', 't1');
+        await sut({ rev: 't1', author: IDENTITY, committer: IDENTITY });
+        await repo.dispose();
+
+        // Assert
+        expect(merged(pair.peer)).toContain('gpg: caf\xC3\xA9 report');
+        expect(merged(pair.ours)).toBe(merged(pair.peer));
+      });
+    });
+
+    describe('When both tools merge a signed tag whose armor is not one plain block', () => {
+      /** Keeps what it is handed: the payload on its input and the signature file. */
+      const KEEPING_VERIFIER = [
+        '#!/bin/sh',
+        'while [ $# -gt 0 ]; do [ "$1" = --verify ] && sig="$2"; shift; done',
+        'cat > .git/verified-payload',
+        'cp "$sig" .git/verified-signature',
+        'echo "gpg: kept" >&2',
+        'exit 1',
+        '',
+      ].join('\n');
+      const SIGNED_PART = `tag t5\n${TAGGER}\nthe signed part ends HERE\n`;
+      const RAW_ARMOR =
+        '-----BEGIN PGP SIGNATURE-----\nComment: caf\xE9\xE9\n\nAAAA\n-----END PGP SIGNATURE-----\n';
+
+      const ARMOR = '-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n';
+
+      /** Writes tag t5 as `signedPart` then `armor`, and returns the bytes before the armor. */
+      const armoredTag = (dir: string, signedPart: string, armor: string): string => {
+        const signed = `object ${git(dir, 'rev-parse', 's1')}\ntype commit\n${signedPart}`;
+        const args = ['-C', dir, 'hash-object', '-t', 'tag', '-w', '--literally', '--stdin'];
+        const input = Buffer.from(`${signed}${armor}`, 'latin1');
+        git(dir, 'update-ref', 'refs/tags/t5', runGit(args, { input }).trim());
+        return signed;
+      };
+
+      it.each([
+        {
+          label: 'an armor holding bytes that are not UTF-8',
+          signedPart: SIGNED_PART,
+          armor: RAW_ARMOR,
+          dropped: '',
+        },
+        {
+          label: 'a second armor appended after more text',
+          signedPart: `${SIGNED_PART}${ARMOR}forged text\n`,
+          armor: ARMOR,
+          dropped: '',
+        },
+        {
+          label: 'a folded signature header for another hash, which the signed bytes leave out',
+          signedPart: `tag t5\n${TAGGER}gpgsig-sha256 a\n b\nother x\n\nthe signed part ends HERE\n`,
+          armor: ARMOR,
+          dropped: 'gpgsig-sha256 a\n b\n',
+        },
+        {
+          label: 'a header that only starts with gpgsig, whose continuation line stays',
+          signedPart: `tag t5\n${TAGGER}gpgsig2 a\n b\n\nthe signed part ends HERE\n`,
+          armor: ARMOR,
+          dropped: 'gpgsig2 a\n',
+        },
+      ])(
+        'Then with $label the verifier is handed the signed bytes and the signature byte for byte',
+        async ({ signedPart, armor, dropped }) => {
+          // Arrange
+          await tagBoth();
+          const keeper = path.join(pair.peer, '.git', 'keeping-gpg');
+          await writeFile(keeper, KEEPING_VERIFIER, { mode: 0o755 });
+          let signed = '';
+          for (const dir of [pair.peer, pair.ours]) {
+            git(dir, 'config', 'gpg.program', keeper);
+            signed = armoredTag(dir, signedPart, armor);
+          }
+          const repo = await openRepository({ cwd: pair.ours });
+          const sut = repo.merge.run;
+          const kept = (dir: string, name: string) =>
+            readFile(path.join(dir, '.git', name), 'latin1');
+
+          // Act
+          git(pair.peer, 'merge', '-q', '--no-edit', 't5');
+          await sut({ rev: 't5', author: IDENTITY, committer: IDENTITY });
+          await repo.dispose();
+
+          // Assert
+          const payload = signed.replace(dropped, '');
+          expect(await kept(pair.peer, 'verified-payload')).toBe(payload);
+          expect(await kept(pair.ours, 'verified-payload')).toBe(payload);
+          expect(await kept(pair.peer, 'verified-signature')).toBe(armor);
+          expect(await kept(pair.ours, 'verified-signature')).toBe(armor);
+        },
+      );
+    });
+
+    describe('When both tools merge a tag signed with ssh and no allowed signers file is configured', () => {
+      it('Then both note the failed verification beneath the signature', async () => {
+        // Arrange
+        await tagBoth();
+        for (const dir of [pair.peer, pair.ours]) signedTag(dir, 't6', 's1', TAGGER, 'SSH');
+        const repo = await openRepository({ cwd: pair.ours });
+        const sut = repo.merge.run;
+        const merged = (dir: string): string => git(dir, 'cat-file', 'commit', 'HEAD');
+
+        // Act
+        git(pair.peer, 'merge', '-q', '--no-edit', 't6');
+        await sut({ rev: 't6', author: IDENTITY, committer: IDENTITY });
+        await repo.dispose();
+
+        // Assert
+        expect(merged(pair.peer)).toContain(
+          '# -----END SSH SIGNATURE-----\n# gpg verification failed.',
+        );
+        expect(merged(pair.ours)).toBe(merged(pair.peer));
+      });
+    });
+
+    /**
+     * Writes one line per step to its error stream; the search names `principal` and exits `find`,
+     * the last step reports a key and exits `last`. The last step reads its input first: git dies
+     * of a broken pipe when the program exits before the payload is written.
+     */
+    const sshStub = (find: number, principal: string, last: number): string =>
+      [
+        '#!/bin/sh',
+        'echo "err $2" >&2',
+        `[ "$2" = find-principals ] && { printf '%s' '${principal}'; exit ${find}; }`,
+        'cat > /dev/null',
+        `echo 'Good "git" signature with ED25519 key SHA256:x'`,
+        `exit ${last}`,
+        '',
+      ].join('\n');
+
+    describe.each([
+      { label: 'fails and the key check passes', find: 1, principal: '', last: 0 },
+      { label: 'names no signer and the key check fails', find: 0, principal: '', last: 1 },
+      { label: 'names a signer and the verification passes', find: 0, principal: 'who\n', last: 0 },
+      { label: 'names a signer and the verification fails', find: 0, principal: 'who\n', last: 1 },
+    ])(
+      'When both tools merge a tag signed with ssh whose signer search $label',
+      ({ find, principal, last }) => {
+        it('Then both record the search errors between the two outputs of the last step', async () => {
+          // Arrange
+          await tagBoth();
+          const keygen = path.join(pair.peer, '.git', 'stub-keygen');
+          await writeFile(keygen, sshStub(find, principal, last), { mode: 0o755 });
+          for (const dir of [pair.peer, pair.ours]) {
+            signedTag(dir, 't7', 's1', TAGGER, 'SSH');
+            git(dir, 'config', 'gpg.ssh.program', keygen);
+            git(dir, 'config', 'gpg.ssh.allowedSignersFile', '/signers');
+          }
+          const repo = await openRepository({ cwd: pair.ours });
+          const sut = repo.merge.run;
+          const merged = (dir: string): string => git(dir, 'cat-file', 'commit', 'HEAD');
+          const lastStep = principal === '' ? 'check-novalidate' : 'verify';
+
+          // Act
+          git(pair.peer, 'merge', '-q', '--no-edit', 't7');
+          await sut({ rev: 't7', author: IDENTITY, committer: IDENTITY });
+          await repo.dispose();
+
+          // Assert
+          expect(merged(pair.peer)).toContain(
+            `# Good "git" signature with ED25519 key SHA256:x\n# err find-principals\n# err ${lastStep}`,
+          );
+          expect(merged(pair.ours)).toBe(merged(pair.peer));
+        });
+      },
+    );
 
     describe('When both tools sign the merge of a signed tag', () => {
       it('Then the signature follows the mergetag and the merge commits are identical', async () => {

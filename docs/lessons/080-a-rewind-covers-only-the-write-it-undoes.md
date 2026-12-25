@@ -12,7 +12,7 @@ evidence:
 source: { run: merge-mode-only-side, phase: review, date: 2026-12-08 }
 status: active
 supersedes: []
-last-verified: 2026-12-08
+last-verified: 2026-12-25
 ---
 # 080 — A rewind covers only the write it undoes
 

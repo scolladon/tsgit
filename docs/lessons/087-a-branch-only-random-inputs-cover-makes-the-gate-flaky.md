@@ -6,10 +6,11 @@ kind: trap
 trigger: the coverage gate turns red on a file the change does not touch, or passes on one run and fails on the next
 evidence:
   - test/unit/domain/merge/directory-renames.test.ts
+  - test/unit/domain/objects/charset.test.ts
 source: { run: rename-against-type-change, phase: implementation, date: 2026-12-15 }
 status: active
 supersedes: []
-last-verified: 2026-12-16
+last-verified: 2026-12-25
 ---
 # 087 — A branch only random inputs cover makes the gate flaky
 
@@ -33,3 +34,7 @@ When a part adds source, read its coverage from the example tests alone.
 
 `test/unit/domain/merge/directory-renames.test.ts`, "ours renamed one file into a directory theirs
 renamed, and another elsewhere": without it, branch coverage is 98.97% with the property test excluded.
+
+Refreshed 2026-12-25: `test/unit/domain/objects/charset.test.ts`, the `windows-1252` rows that
+start with byte FF — a round-trip property reached that input about 8 runs in 100, so full gates
+passed over a decoder that dropped the byte before one failed. The rows fail on every run.

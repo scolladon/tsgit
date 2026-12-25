@@ -82,6 +82,8 @@ interface BundleListHeadsResult {
 }
 ```
 
+`create` takes each `comment` from the boundary commit's converted text, with the same raw byte escape as [`log`](log.md#commit-text); the bundle header holds the byte.
+
 ## Actions
 
 ### `create`

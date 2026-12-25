@@ -1,5 +1,6 @@
 import { formatPlaceholderUnsupported } from '../../../domain/commands/error.js';
 import { type MailmapIndex, mapUser } from '../../../domain/mailmap/index.js';
+import { decodeEscapingInvalid } from '../../../domain/objects/encoding.js';
 import type { ObjectId } from '../../../domain/objects/index.js';
 import { type CommitView, parseCommitView } from '../../../domain/pretty/commit-view.js';
 import type { Decoration } from '../../../domain/pretty/decorations.js';
@@ -141,7 +142,7 @@ const verifySignature = async (
   const signed = splitSignedCommit(raw, signatureHeaderFor(ctx.hashConfig.algorithm));
   if (signed === undefined) return undefined;
   const { gpg } = await readConfig(ctx);
-  const signature = new TextDecoder().decode(signed.signature);
+  const signature = decodeEscapingInvalid(signed.signature);
   return verifyCommitSignature(ctx, {
     payload: signed.payload,
     signature,

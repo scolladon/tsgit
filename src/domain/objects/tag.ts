@@ -12,8 +12,8 @@ import type { AuthorIdentity } from './author-identity.js';
 import { parseIdentity, serializeIdentity } from './author-identity.js';
 import type { ExtraHeader } from './commit.js';
 import {
-  decodePreservingBom,
-  encode,
+  decodeEscapingInvalid,
+  encodeEscaped,
   formatContinuationHeader,
   parseHeaderLine,
   splitHeaderAndMessage,
@@ -22,6 +22,7 @@ import { invalidTag } from './error.js';
 import type { ObjectType } from './header.js';
 import type { ObjectId } from './object-id.js';
 import { ObjectId as ObjectIdFactory } from './object-id.js';
+import { signatureStart } from './signature-format.js';
 
 export interface TagData {
   readonly object: ObjectId;
@@ -42,25 +43,65 @@ export interface Tag {
 const VALID_OBJECT_TYPES: ReadonlySet<string> = new Set(['blob', 'tree', 'commit', 'tag']);
 
 // A tag's signature is appended to the message body, not carried as a
-// `gpgsig` header (unlike commits) — this peels a trailing armor block off
-// the raw message. The trailing `\n?` tolerates the signer's armor already
-// ending in a newline without swallowing a second one.
-const TAG_SIGNATURE_PATTERN =
-  /-----BEGIN (?:PGP|SSH) SIGNATURE-----[\s\S]*-----END (?:PGP|SSH) SIGNATURE-----\n?$/;
-
+// `gpgsig` header (unlike commits): it runs from where it starts to the end.
 function peelTagSignature(rawMessage: string): {
   readonly message: string;
   readonly gpgSignature: string | undefined;
 } {
-  const match = TAG_SIGNATURE_PATTERN.exec(rawMessage);
-  if (match === null) {
+  const start = signatureStart(rawMessage);
+  if (start === rawMessage.length) {
     return { message: rawMessage, gpgSignature: undefined };
   }
-  return { message: rawMessage.slice(0, match.index), gpgSignature: match[0] };
+  return { message: rawMessage.slice(0, start), gpgSignature: rawMessage.slice(start) };
+}
+
+const LINE_STARTS = /(?<=\n)/;
+const BLANK_LINE = '\n';
+const LINE_THEN_BLANK_LINE = '\n\n';
+const CONTINUATION = ' ';
+const SIGNATURE_HEADER = 'gpgsig';
+/** The signature headers git drops with the lines they continue on. */
+const FOLDED_SIGNATURE_HEADERS: ReadonlyArray<string> = ['gpgsig ', 'gpgsig-sha256 '];
+
+// Every line that opens with `gpgsig` goes. A continuation line goes too once one of
+// the two header names git knows has opened, through any `gpgsig` line that follows;
+// under another name alone it stays.
+function withoutSignatureHeaders(headers: ReadonlyArray<string>): ReadonlyArray<string> {
+  const kept: string[] = [];
+  let folded = false;
+  for (const line of headers) {
+    if (line.startsWith(SIGNATURE_HEADER)) {
+      folded = folded || FOLDED_SIGNATURE_HEADERS.some((name) => line.startsWith(name));
+      continue;
+    }
+    if (!line.startsWith(CONTINUATION)) folded = false;
+    if (!folded) kept.push(line);
+  }
+  return kept;
+}
+
+/**
+ * The bytes a tag's signature covers, as git hands them to a verifier: the
+ * content up to the signature, its header block without the signature headers
+ * a tag carries for another hash.
+ */
+export function signedTagPayload(content: Uint8Array): Uint8Array {
+  const text = decodeEscapingInvalid(content);
+  const signed = text.slice(0, signatureStart(text));
+  const headersEnd = headerBlockEnd(signed);
+  const headers = withoutSignatureHeaders(signed.slice(0, headersEnd).split(LINE_STARTS));
+  return encodeEscaped(headers.join('') + signed.slice(headersEnd));
+}
+
+// Only the header block is cut into lines: a message can hold millions of them.
+function headerBlockEnd(signed: string): number {
+  if (signed.startsWith(BLANK_LINE)) return 0;
+  const blank = signed.indexOf(LINE_THEN_BLANK_LINE);
+  return blank === -1 ? signed.length : blank + BLANK_LINE.length;
 }
 
 export function parseTagContent(id: ObjectId, content: Uint8Array): Tag {
-  const { headerPart, message: rawMessage } = splitHeaderAndMessage(decodePreservingBom(content));
+  const { headerPart, message: rawMessage } = splitHeaderAndMessage(decodeEscapingInvalid(content));
   const lines = headerPart.split('\n');
   const { object, objectType, tagName, nextIndex: requiredEnd } = parseRequiredTagFields(lines);
   const { tagger, nextIndex } = parseTaggerField(lines, requiredEnd);
@@ -176,5 +217,5 @@ export function serializeTagContent(tag: Tag): Uint8Array {
   // armor byte-for-byte with no separator and no header wrapping.
   const body =
     data.gpgSignature !== undefined ? `${data.message}${data.gpgSignature}` : data.message;
-  return encode(`${headerText}\n\n${body}`);
+  return encodeEscaped(`${headerText}\n\n${body}`);
 }

@@ -62,6 +62,26 @@ const writeCommitAt = (
   return writeObject(ctx, { type: 'commit', id: '' as ObjectId, data });
 };
 
+/** HEAD on a commit whose names, emails and message each hold the byte `e9`. */
+const seedEscapedCommit = async (extraHeaders: CommitData['extraHeaders']) => {
+  const ctx = createMemoryContext();
+  const identity: AuthorIdentity = { ...author, name: 'J\uDCE9', email: 'a\uDCE9@x' };
+  const id = await writeObject(ctx, {
+    type: 'commit',
+    id: '' as ObjectId,
+    data: {
+      tree: TREE_OID,
+      parents: [],
+      author: identity,
+      committer: identity,
+      message: 'caf\uDCE9',
+      extraHeaders,
+    },
+  });
+  await seedRepo(ctx, { refs: { 'refs/heads/main': id } });
+  return ctx;
+};
+
 /** Seed a 3-commit first-parent chain with distinct committer timestamps. */
 const seedTimestampChain = async () => {
   const ctx = createMemoryContext();
@@ -839,6 +859,44 @@ describe('log', () => {
 
         // Assert
         expect(result.map((entry) => entry.message)).toEqual(['newest']);
+      });
+    });
+  });
+
+  describe('Given a commit with an ISO-8859-1 encoding header', () => {
+    describe('When log reads it', () => {
+      it('Then the author, committer and message come back converted', async () => {
+        // Arrange
+        const ctx = await seedEscapedCommit([{ key: 'encoding', value: 'ISO-8859-1' }]);
+        const sut = log;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        const converted = { ...author, name: 'J\xE9', email: 'a\xE9@x' };
+        expect(result.map((entry) => entry.author)).toEqual([converted]);
+        expect(result.map((entry) => entry.committer)).toEqual([converted]);
+        expect(result.map((entry) => entry.message)).toEqual(['caf\xE9']);
+      });
+    });
+  });
+
+  describe('Given a commit holding bytes outside UTF-8 and no encoding header', () => {
+    describe('When log reads it', () => {
+      it('Then the author, committer and message keep the escapes', async () => {
+        // Arrange
+        const ctx = await seedEscapedCommit([]);
+        const sut = log;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        const raw = { ...author, name: 'J\uDCE9', email: 'a\uDCE9@x' };
+        expect(result.map((entry) => entry.author)).toEqual([raw]);
+        expect(result.map((entry) => entry.committer)).toEqual([raw]);
+        expect(result.map((entry) => entry.message)).toEqual(['caf\uDCE9']);
       });
     });
   });

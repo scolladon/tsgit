@@ -29,7 +29,7 @@ interface AuthorIdentity {
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `message` | `string` | (required) | Commit message. Normalized with git's `stripspace` (see Behaviour) and round-tripped through `.git/COMMIT_EDITMSG` so `commit-msg` hooks can rewrite it. |
+| `message` | `string` | (required) | Commit message. Normalized with git's `stripspace` (see Behaviour) and round-tripped through `.git/COMMIT_EDITMSG` so `commit-msg` hooks can rewrite it. A [raw byte escape](log.md#commit-text) in it is written as its byte: hooks read the byte in `COMMIT_EDITMSG`, and `MERGE_MSG` of a stopped merge holds it too. The commit holds it [repaired](../primitives/create-commit.md#behaviour) (`é` for `e9`), and a signed commit is signed over the repaired text. A lone surrogate outside `U+DC80` to `U+DCFF` spells no byte and is written as `U+FFFD`. |
 | `author` | `AuthorIdentity` | from config; the picked commit's author while `CHERRY_PICK_HEAD` exists | Author identity. `timestamp` and `timezoneOffset` are **required** — tsgit never calls `new Date()` on your behalf. |
 | `committer` | `AuthorIdentity` | `author` | Committer identity. |
 | `noVerify` | `boolean` | `false` | Skip `pre-commit` and `commit-msg` hooks (git's `--no-verify`). |

@@ -61,6 +61,29 @@ const commitWith = async (
 const pointMainAt = (ctx: Context, tip: ObjectId): Promise<unknown> =>
   seedRepo(ctx, { refs: { 'refs/heads/main': tip }, head: 'refs/heads/main' });
 
+/** HEAD on a commit whose names, emails and message each hold the byte `e9`. */
+const seedEscapedCommit = async (
+  extraHeaders: ReadonlyArray<{ readonly key: string; readonly value: string }>,
+): Promise<Context> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  const identity: AuthorIdentity = { ...ident(1000), name: 'J\uDCE9', email: 'a\uDCE9@x' };
+  const id = await writeObject(ctx, {
+    type: 'commit',
+    id: '' as ObjectId,
+    data: {
+      tree: await tree(ctx, { 'a.txt': 'a\n' }),
+      parents: [],
+      author: identity,
+      committer: identity,
+      message: 'caf\uDCE9',
+      extraHeaders,
+    },
+  });
+  await pointMainAt(ctx, id);
+  return ctx;
+};
+
 /** Linear chain: root(add a) → modify a + add b → rename b to c → empty. */
 const seedLinear = async () => {
   const ctx = createMemoryContext();
@@ -317,6 +340,44 @@ describe('whatchanged', () => {
         // Assert
         expect(caught).toBeInstanceOf(Error);
         expect((caught as { data?: { code?: string } }).data?.code).toBe('OBJECT_NOT_FOUND');
+      });
+    });
+  });
+
+  describe('Given a commit with an ISO-8859-1 encoding header', () => {
+    describe('When whatchanged reads it', () => {
+      it('Then the author, committer and message come back converted', async () => {
+        // Arrange
+        const ctx = await seedEscapedCommit([{ key: 'encoding', value: 'ISO-8859-1' }]);
+        const sut = whatchanged;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        const converted = { ...ident(1000), name: 'J\xE9', email: 'a\xE9@x' };
+        expect(result.map((entry) => entry.author)).toEqual([converted]);
+        expect(result.map((entry) => entry.committer)).toEqual([converted]);
+        expect(result.map((entry) => entry.message)).toEqual(['caf\xE9']);
+      });
+    });
+  });
+
+  describe('Given a commit holding bytes outside UTF-8 and no encoding header', () => {
+    describe('When whatchanged reads it', () => {
+      it('Then the author, committer and message keep the escapes', async () => {
+        // Arrange
+        const ctx = await seedEscapedCommit([]);
+        const sut = whatchanged;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        const raw = { ...ident(1000), name: 'J\uDCE9', email: 'a\uDCE9@x' };
+        expect(result.map((entry) => entry.author)).toEqual([raw]);
+        expect(result.map((entry) => entry.committer)).toEqual([raw]);
+        expect(result.map((entry) => entry.message)).toEqual(['caf\uDCE9']);
       });
     });
   });

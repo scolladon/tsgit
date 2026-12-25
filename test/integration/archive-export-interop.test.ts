@@ -28,7 +28,7 @@
  *   interopSurface: archive, verifyBuffer
  */
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -634,7 +634,7 @@ const commitAll = (dir: string, message: string, env: NodeJS.ProcessEnv = {}): v
 /** Writes a commit object by hand, for the headers `git commit` never emits. */
 const commitRaw = (
   dir: string,
-  headers: string,
+  headers: string | Uint8Array,
   message: Uint8Array,
   idents: { readonly author: string; readonly committer: string } = {
     author: AUTHOR_IDENT,
@@ -643,8 +643,13 @@ const commitRaw = (
 ): string => {
   runGit(['-C', dir, 'add', '-A', '-f'], { env: substEnv() });
   const tree = runGit(['-C', dir, 'write-tree'], { env: substEnv() }).trim();
-  const preamble = `tree ${tree}\nparent ${head(dir)}\nauthor ${idents.author}\ncommitter ${idents.committer}\n${headers}\n`;
-  const raw = Buffer.concat([Buffer.from(preamble), message]);
+  const preamble = `tree ${tree}\nparent ${head(dir)}\nauthor ${idents.author}\ncommitter ${idents.committer}\n`;
+  const raw = Buffer.concat([
+    Buffer.from(preamble),
+    Buffer.from(headers),
+    Buffer.from('\n'),
+    message,
+  ]);
   const oid = runGit(['-C', dir, 'hash-object', '-t', 'commit', '--literally', '-w', '--stdin'], {
     input: raw,
     env: substEnv(),
@@ -1225,6 +1230,30 @@ describe.skipIf(!GIT_AVAILABLE)('archive export-subst interop', () => {
     });
   });
 
+  describe('Given a signed commit and a verifier printing a byte that is not UTF-8', () => {
+    describe('When the signer and the report are expanded', () => {
+      it('Then both tools write that byte', async () => {
+        // Arrange
+        const dir = await makeSubstRepo('sig-raw-report', { f: '[$Format:%GS|%GG$]' });
+        commitRaw(dir, `gpgsig ${continuationLines(ARMORED_SIGNATURE)}\n`, Buffer.from('signed\n'));
+        const script = writeScript(
+          dir,
+          'raw-gpg',
+          [
+            'cat >/dev/null',
+            "printf '[GNUPG:] GOODSIG 0123456789ABCDEF T\\351 <t@x>\\n'",
+            "printf 'gpg: caf\\351\\n' >&2",
+            '',
+          ].join('\n'),
+        );
+        git(dir, 'config', 'gpg.program', script);
+
+        // Act / Assert
+        await expectSameExpansion(dir, 'HEAD', { f: '[T\xe9 <t@x>|gpg: caf\xe9\n]' });
+      });
+    });
+  });
+
   describe('Given a commit carrying both gpgsig and gpgsig-sha256 headers', () => {
     describe('When a verifier echoes the signature and payload it receives', () => {
       it('Then both tools hand it the same signature and payload', async () => {
@@ -1250,6 +1279,36 @@ describe.skipIf(!GIT_AVAILABLE)('archive export-subst interop', () => {
         const expanded = gitFiles(dir, 'HEAD').get('f') ?? '';
         expect(expanded).toContain('CANNEDSIGNATUREBLOCK');
         expect(result.get('f')).toBe(expanded);
+      });
+    });
+  });
+
+  describe('Given a signed commit whose armor holds a byte that is not UTF-8', () => {
+    describe('When a verifier keeps the signature file it is handed', () => {
+      it('Then both tools hand it the armor byte for byte', async () => {
+        // Arrange
+        const dir = await makeSubstRepo('sig-raw-armor', { f: '[$Format:%G?$]' });
+        const armor = ARMORED_SIGNATURE.replace('\n\n', '\nComment: caf\xE9\n\n');
+        const header = Buffer.from(`gpgsig ${continuationLines(armor)}\n`, 'latin1');
+        commitRaw(dir, header, Buffer.from('signed\n'));
+        const script = writeScript(
+          dir,
+          'keeping-gpg',
+          'while [ $# -gt 0 ]; do [ "$1" = --verify ] && sig="$2"; shift; done\ncat >/dev/null\ncp "$sig" "$0.kept"\nexit 1\n',
+        );
+        git(dir, 'config', 'gpg.program', script);
+        const kept = (): string => readFileSync(`${script}.kept`, 'latin1');
+        const sut = tsgitFiles;
+
+        // Act
+        gitFiles(dir, 'HEAD');
+        const expected = kept();
+        rmSync(`${script}.kept`);
+        await sut(dir, 'HEAD');
+
+        // Assert
+        expect(expected).toBe(armor);
+        expect(kept()).toBe(armor);
       });
     });
   });
@@ -1287,6 +1346,19 @@ describe.skipIf(!GIT_AVAILABLE)('archive export-subst interop', () => {
           abbrev: `pre-\xc3\xa9 [${short}] mid-\xc3\xa9 [${short}]`,
           header: 'pre-\xe9 only\n[ISO-8859-1]\n',
         });
+      });
+    });
+
+    describe.each([
+      { encoding: 'latin-1', slug: 'enc-latin-dash', byte: '\xe9' },
+      { encoding: 'cp819', slug: 'enc-cp819', byte: '\x80' },
+    ])('When the encoding is the Latin-1 alias $encoding', ({ encoding, slug, byte }) => {
+      it('Then the subject round-trips to the byte the commit holds', async () => {
+        // Arrange
+        const dir = await encodedRepo(slug, encoding, Buffer.from(`caf${byte} subj\n`, 'latin1'));
+
+        // Act / Assert
+        await expectSameExpansion(dir, 'HEAD', { subject: `[${encoding}|caf${byte} subj]` });
       });
     });
 

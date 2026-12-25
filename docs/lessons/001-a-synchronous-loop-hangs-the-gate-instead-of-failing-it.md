@@ -11,7 +11,7 @@ evidence:
 source: { run: lift-delta-chain-read-cap, phase: review, date: 2026-10-20 }
 status: active
 supersedes: []
-last-verified: 2026-10-20
+last-verified: 2026-12-25
 ---
 # 001 — A synchronous loop hangs the gate instead of failing it
 

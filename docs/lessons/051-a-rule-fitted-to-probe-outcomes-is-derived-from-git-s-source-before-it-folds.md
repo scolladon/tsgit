@@ -2,16 +2,19 @@
 subjects:
   - src/application/primitives/internal/sparse-entry-kinds.ts
   - src/application/primitives/materialize-tree.ts
+  - src/domain/objects/tag.ts
 phases: [implementation, review]
 kind: gotcha
 trigger: a fold encodes a rule chosen because it makes every probed row pass, with no git source line behind it
 evidence:
   - src/application/primitives/internal/sparse-entry-kinds.ts
   - test/integration/sparse-gitlink-writers-interop.test.ts
+  - src/domain/objects/tag.ts
+  - test/unit/domain/objects/tag.test.ts
 source: { run: skip-worktree-present-files, phase: review, date: 2026-11-22 }
 status: active
 supersedes: []
-last-verified: 2026-11-25
+last-verified: 2026-12-25
 ---
 # 051 — A rule fitted to probe outcomes is derived from git's source before it folds
 
@@ -33,9 +36,16 @@ Probes confirm a rule; they cannot reveal a dimension none of them varies.
 Before folding a rule inferred from probes, find the git source lines that decide it.
 List every input those lines read, and make sure some probe varies each one.
 Name the rule's inputs in the code (here `refreshedIndex`), not the probes it was fitted to.
+Where the source is not read, search generated inputs against git with a stub that records what it is handed.
 
 ## Evidence
 
 `src/application/primitives/internal/sparse-entry-kinds.ts` — `withEntryKinds` and its
 `refreshedIndex` option; `test/integration/sparse-gitlink-writers-interop.test.ts` — one row
 per writer, refreshing and not.
+
+Refreshed 2026-12-25: `src/domain/objects/tag.ts`, `signedTagPayload` — the rule for the bytes a
+tag's signature covers was written from hand pins and was wrong on shapes they did not hold. A
+seeded search over generated tags, with git's verifier replaced by a stub that records its
+input, found them; the rows of describe `signedTagPayload` in
+`test/unit/domain/objects/tag.test.ts` hold them.

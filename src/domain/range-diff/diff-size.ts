@@ -7,12 +7,12 @@
  */
 
 import { computeHunks } from '../diff/index.js';
+import { encodeEscaped } from '../objects/encoding.js';
 
 const CONTEXT_LINES = 3;
-const encoder = new TextEncoder();
 
 export const diffSize = (a: string, b: string): number =>
-  computeHunks(encoder.encode(a), encoder.encode(b), CONTEXT_LINES).reduce(
+  computeHunks(encodeEscaped(a), encodeEscaped(b), CONTEXT_LINES).reduce(
     (total, hunk) => total + 1 + hunk.body.length, // one `@@` header + every body line
     0,
   );

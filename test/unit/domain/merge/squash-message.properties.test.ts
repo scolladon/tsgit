@@ -9,12 +9,14 @@ import { squashMessage } from '../../../../src/domain/merge/squash-message.js';
 import type { ObjectId } from '../../../../src/domain/objects/index.js';
 
 const author = new TextEncoder().encode('a <a@x> 1700000000 +0000');
+const read = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 const message = fc.string({ unit: fc.constantFrom('a', ' ', '\t', '\n', '\r'), maxLength: 40 });
 const commit = fc.record({
   id: fc.stringMatching(/^[0-9a-f]{40}$/).map((id) => id as ObjectId),
   mergeParents: fc.constant([] as ReadonlyArray<string>),
   author: fc.constant(author),
   message,
+  read: fc.constant(read),
 });
 
 describe('squashMessage properties', () => {

@@ -1238,6 +1238,24 @@ describe('formatCommit signature placeholders', () => {
   const expandSigned = (format: string, signature?: SignatureCheck): string =>
     expand(format, rawCommit(), signature === undefined ? ENV : { ...ENV, signature });
 
+  describe('Given a signer and a verifier report holding a byte that is not UTF-8', () => {
+    describe('When their placeholders are expanded', () => {
+      it('Then each is written with that byte', () => {
+        // Arrange
+        const signature = { ...GOOD, signer: 'T\uDCE9', output: 'gpg: caf\uDCE9\n' };
+        const sut = run;
+
+        // Act
+        const result = sut('%GS|%GG', rawCommit(), { ...ENV, signature });
+
+        // Assert
+        expect('bytes' in result && Buffer.from(result.bytes).toString('latin1')).toBe(
+          'T\xE9|gpg: caf\xE9\n',
+        );
+      });
+    });
+  });
+
   describe('Given a verified signature, When every signature placeholder is expanded', () => {
     it('Then each reads its field', () => {
       // Arrange

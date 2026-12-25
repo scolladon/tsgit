@@ -180,6 +180,7 @@ describe('makeScriptWithMerges', () => {
         { subject: 'a  b', expected: 'a-b' },
         { subject: 'a '.repeat(200), expected: `${'a-'.repeat(116)}a` },
         { subject: 'é'.repeat(117), expected: 'é'.repeat(117) },
+        { subject: 'Merge caf\uDCE9', expected: 'Merge-caf\uFFFD' },
       ])('Then "$subject" sanitizes to "$expected"', ({ subject, expected }) => {
         // Arrange
         const tip = '1'.repeat(40);
@@ -190,6 +191,26 @@ describe('makeScriptWithMerges', () => {
 
         // Assert
         expect(result).toEqual([expected]);
+      });
+    });
+
+    describe('When two subjects name branches that differ by one byte that is not UTF-8', () => {
+      it('Then the second label is suffixed, since both would name one ref file', () => {
+        // Arrange
+        const sut = makeScriptWithMerges;
+        const commits = [
+          ...mergeOf("Merge branch 'caf\uDCE9'"),
+          commit('s2', ['base']),
+          commit('M2', ['M', 's2'], "Merge branch 'caf\uDCE8'"),
+        ];
+
+        // Act
+        const result = sut(input({ commits })).flatMap((line) =>
+          line.action === 'merge' ? line.labels : [],
+        );
+
+        // Assert
+        expect(result).toEqual(['caf\uFFFD', 'caf\uFFFD-2']);
       });
     });
 

@@ -1,13 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import {
   resolveSignRequest,
+  signCommitData,
   signOrThrow,
 } from '../../../../../src/application/commands/internal/sign-request.js';
 import type { ParsedConfig } from '../../../../../src/application/primitives/config-read.js';
+import { createCommit } from '../../../../../src/application/primitives/create-commit.js';
+import { readObject } from '../../../../../src/application/primitives/read-object.js';
 import { TsgitError } from '../../../../../src/domain/error.js';
-import type { AuthorIdentity } from '../../../../../src/domain/objects/index.js';
-import { stubCommandRunner } from '../../primitives/helpers/stub-command-runner.js';
+import {
+  type AuthorIdentity,
+  type Commit,
+  type ObjectId,
+  serializeCommitContent,
+} from '../../../../../src/domain/objects/index.js';
+import { gpgSignerStub, stubCommandRunner } from '../../primitives/helpers/stub-command-runner.js';
 
 const identity: AuthorIdentity = {
   name: 'A U Thor',
@@ -193,6 +201,40 @@ describe('signOrThrow', () => {
           format: 'openpgp',
           output: 'gpg: no key\n',
         });
+      });
+    });
+  });
+});
+
+describe('signCommitData', () => {
+  describe('Given commit data whose message holds an escape', () => {
+    describe('When it is signed', () => {
+      it('Then the signer is handed the bytes the unsigned commit is stored as, without a warning', async () => {
+        // Arrange
+        const runner = gpgSignerStub(
+          '-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n',
+        );
+        const warn = vi.fn();
+        const ctx = { ...createMemoryContext({ command: runner }), logger: { warn } };
+        const data: Commit['data'] = {
+          tree: '4b825dc642cb6eb9a060e54bf8d69288fbee4904' as ObjectId,
+          parents: [],
+          author: { ...identity, name: 'n\uDCE9' },
+          committer: identity,
+          message: 'm\uDCE9\n',
+          extraHeaders: [],
+        };
+        const stored = await readObject(ctx, await createCommit(ctx, data));
+        warn.mockClear();
+        const sut = signCommitData;
+
+        // Act
+        await sut(ctx, {}, data, undefined);
+
+        // Assert
+        const result = runner.calls[0]?.stdin;
+        expect(result).toEqual(serializeCommitContent(stored as Commit));
+        expect(warn).not.toHaveBeenCalled();
       });
     });
   });

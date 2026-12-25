@@ -8,6 +8,7 @@ import {
   encode,
   encodeEscaped,
   hasEscapedBytes,
+  latin1Repaired,
 } from '../../../../src/domain/objects/encoding.js';
 
 const ASCII_MAX = 0x7f;
@@ -15,6 +16,31 @@ const ESCAPE_BASE = 0xdc00;
 
 const arbBytes = (): fc.Arbitrary<Uint8Array> => fc.uint8Array({ maxLength: 12 });
 const arbWellFormed = (): fc.Arbitrary<string> => fc.string({ unit: 'grapheme' });
+
+const NON_CHARACTER = /\p{NChar}/u;
+
+/** Escaped bytes, plain text and non-characters side by side: uniform bytes seldom spell the last. */
+const arbEscapedText = (): fc.Arbitrary<string> =>
+  fc
+    .array(
+      fc.oneof(
+        arbBytes().map(decodeEscapingInvalid),
+        arbWellFormed(),
+        fc.constantFrom(
+          '\uFDD0',
+          '\uFFFE',
+          '\u{1FFFF}',
+          String.fromCodePoint(0x10fffe),
+          '\uFFFD',
+          '\uFDF0',
+        ),
+      ),
+      { maxLength: 6 },
+    )
+    .map((parts) => parts.join(''));
+
+const decodesStrictly = (text: string): string =>
+  new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(encodeEscaped(text));
 
 describe('surrogate-escape codec properties', () => {
   describe('Given arbitrary bytes', () => {
@@ -80,6 +106,51 @@ describe('surrogate-escape codec properties', () => {
               concatBytes([encode(before), Uint8Array.of(invalid), encode(after)]),
             ) ===
             before + String.fromCharCode(ESCAPE_BASE + invalid) + after,
+        );
+
+        // Act & Assert
+        fc.assert(property, { numRuns: 200 });
+      });
+    });
+  });
+});
+
+describe('latin1Repaired properties', () => {
+  describe('Given arbitrary escaped text', () => {
+    describe('When repairing it twice', () => {
+      it('Then the second pass changes nothing', () => {
+        // Arrange
+        const sut = latin1Repaired;
+        const property = fc.property(arbEscapedText(), (text) => sut(sut(text)) === sut(text));
+
+        // Act & Assert
+        fc.assert(property, { numRuns: 200 });
+      });
+    });
+
+    describe('When repairing it once', () => {
+      it('Then its bytes are strict UTF-8 without a non-character', () => {
+        // Arrange
+        const sut = latin1Repaired;
+        const property = fc.property(
+          arbEscapedText(),
+          (text) => !NON_CHARACTER.test(decodesStrictly(sut(text))),
+        );
+
+        // Act & Assert
+        fc.assert(property, { numRuns: 200 });
+      });
+    });
+  });
+
+  describe('Given well-formed text without a non-character', () => {
+    describe('When repairing it', () => {
+      it('Then it is unchanged', () => {
+        // Arrange
+        const sut = latin1Repaired;
+        const property = fc.property(
+          arbWellFormed().filter((text) => !NON_CHARACTER.test(text)),
+          (text) => sut(text) === text,
         );
 
         // Act & Assert

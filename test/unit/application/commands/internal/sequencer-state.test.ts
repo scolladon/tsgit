@@ -134,6 +134,27 @@ describe('sequencer-state', () => {
       });
     });
 
+    describe('When a subject holding an escaped byte is written then read', () => {
+      it('Then the file holds the byte and the escape comes back', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const id = await writeObject(ctx, blobOf(1));
+        const todoSubject = 'caf\uDCE9';
+        const sut = writeSequencerTodo;
+
+        // Act
+        await sut(ctx, [{ command: 'pick', oid: id, subject: todoSubject }]);
+        const result = await readSequencerTodo(ctx);
+
+        // Assert
+        const onDisk = await ctx.fs.read(seqPath(ctx, 'todo'));
+        expect(Array.from(onDisk.subarray(-5))).toEqual([0x63, 0x61, 0x66, 0xe9, 0x0a]);
+        expect(result).toEqual([
+          { command: 'pick', oid: id, subject: todoSubject, written: id.slice(0, 7) },
+        ]);
+      });
+    });
+
     describe('When revert-keyword entries are written then read', () => {
       it('Then writes revert lines and reads them back preserving the command', async () => {
         // Arrange

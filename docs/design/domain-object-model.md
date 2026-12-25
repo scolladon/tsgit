@@ -275,13 +275,13 @@ committer <name> <email> <ts> <tz>\n
 **Field order is mandatory.** Git rejects reordered commits.
 
 **Identity format:** `Name <email> 1234567890 +0200`
-- Name and email are UTF-8
+- Name and email are UTF-8; a byte that is not becomes a lone surrogate `U+DC00 + byte` (see Encoding header)
 - Timestamp is decimal Unix seconds
 - Timezone is `+HHMM` or `-HHMM`
 
 **gpgsig header:** Continuation lines are prefixed with a single space `0x20`. Even empty lines within the PGP block are stored as `0x20 0x0a`. The parser must strip exactly one leading space per continuation line.
 
-**Encoding header:** Commits may contain an `encoding` header (e.g., `encoding ISO-8859-1`). When present, the message body is in that encoding, not UTF-8. We preserve `encoding` as an extra header for roundtrip fidelity but always decode message bodies as UTF-8. This matches isomorphic-git's behavior and covers 99%+ of real-world repos. Full charset support can be added later if needed.
+**Encoding header:** Commits may contain an `encoding` header (e.g., `encoding ISO-8859-1`). When present, the message body is in that encoding, not UTF-8. We preserve `encoding` as an extra header. Parsing is lossless: a byte that is not UTF-8 becomes a lone surrogate `U+DC00 + byte`, and `commitText` converts names and message through the header where a command uses them.
 
 **Parsing algorithm:**
 1. Read lines until blank line `\n\n`

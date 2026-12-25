@@ -2,6 +2,7 @@
 subjects:
   - src/application/**
   - .claude/workflow/mutation.md
+  - src/domain/**
 phases: [validation]
 kind: gotcha
 trigger: a surviving mutant drops a sort, or changes which value a branch hands to a hook, a result field or a file
@@ -10,10 +11,12 @@ evidence:
   - test/integration/hooks-coverage-interop.test.ts
   - src/application/commands/internal/apply-sparse-checkout.ts
   - test/integration/rebase-patch-id-interop.test.ts
+  - test/unit/domain/objects/charset.test.ts
+  - test/unit/domain/objects/commit-text.test.ts
 source: { run: merge-conflict-over-ignored-directory, phase: validation, date: 2026-12-21 }
 status: active
 supersedes: []
-last-verified: 2026-12-24
+last-verified: 2026-12-25
 ---
 # 088 — A survivor on a git-visible choice is probed against git before its kill test
 
@@ -46,3 +49,9 @@ standing with no `MERGE_MSG`, red on the old `draftSourceOf`.
 `test/integration/rebase-patch-id-interop.test.ts`: the two rows of an empty file turned into a symlink.
 Four survivors sat on the binary test of a type change; git takes one patch id for the pair of sides,
 where the code weighed two blocks and dropped a commit git stops on.
+
+Refreshed 2026-12-25: two survivors in `src/domain/objects`, git probed first and in agreement both
+times, so each got a unit row. `test/unit/domain/objects/charset.test.ts`, "a label that names
+UTF-8 by another alias and bytes that are not UTF-8": git prints such a commit raw.
+`test/unit/domain/objects/commit-text.test.ts`, "another header before the encoding header": git
+converts wherever the header stands.

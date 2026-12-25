@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { FILE_MODE, type FilePath, type ObjectId } from '../../../../src/domain/objects/index.js';
+import { diffSize } from '../../../../src/domain/range-diff/diff-size.js';
 import type { CommitPatchInput, RenderedPatch } from '../../../../src/domain/range-diff/index.js';
 import { rangeDiffEntries, renderRangePatch } from '../../../../src/domain/range-diff/index.js';
+import { interleave } from '../../../../src/domain/range-diff/interleave.js';
 
 const oid = (char: string): ObjectId => char.repeat(40) as ObjectId;
 const path = (p: string): FilePath => p as FilePath;
@@ -63,6 +65,47 @@ describe('rangeDiffEntries', () => {
 
       // Assert
       expect(result).toEqual([]);
+    });
+  });
+});
+
+describe('diffSize', () => {
+  describe('Given two texts that differ by one byte outside UTF-8', () => {
+    describe('When measured', () => {
+      it('Then the hunk header and both lines are counted', () => {
+        // Arrange
+        const sut = diffSize;
+
+        // Act
+        const result = sut('caf\uDCE9\n', 'caf\uDCE8\n');
+
+        // Assert
+        expect(result).toBe(3);
+      });
+    });
+  });
+});
+
+describe('interleave', () => {
+  describe('Given a matched pair whose patch texts differ by one byte outside UTF-8', () => {
+    describe('When interleaved', () => {
+      it('Then each side of the diff of diffs holds its own byte', () => {
+        // Arrange
+        const matched = (id: string, patch: string) => [
+          { patch: { id: oid(id), subject: 's', patch, diff: '', diffsize: 0 }, matching: 0 },
+        ];
+        const sut = interleave;
+
+        // Act
+        const result = sut(matched('1', 'caf\uDCE9\n'), matched('2', 'caf\uDCE8\n'));
+
+        // Assert
+        const lines = result[0]?.diffOfDiffs;
+        const hex = (side: ReadonlyArray<Uint8Array> | undefined): ReadonlyArray<string> =>
+          (side ?? []).map((line) => Buffer.from(line).toString('hex'));
+        expect(hex(lines?.oursLines)).toEqual(['636166e90a']);
+        expect(hex(lines?.theirsLines)).toEqual(['636166e80a']);
+      });
     });
   });
 });

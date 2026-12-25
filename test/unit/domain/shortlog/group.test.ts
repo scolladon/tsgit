@@ -100,4 +100,25 @@ describe('groupShortlog', () => {
       expect(result.map((g) => g.name)).toEqual(expectedNames);
     });
   });
+
+  describe('Given names holding bytes outside UTF-8 as escapes', () => {
+    describe('When grouped', () => {
+      it('Then they are ordered by the bytes they stand for', () => {
+        // Arrange
+        const sut = groupShortlog;
+        const entries = [
+          entry('J\uDCE9', 'a@x', 'd', 's4'),
+          entry('J\uDCE8', 'a@x', 'c', 's3'),
+          entry('J\u00E9', 'a@x', 'b', 's2'),
+          entry('J\uDC80', 'a@x', 'a', 's1'),
+        ];
+
+        // Act
+        const result = sut(entries);
+
+        // Assert
+        expect(result.map((g) => g.name)).toEqual(['J\uDC80', 'J\u00E9', 'J\uDCE8', 'J\uDCE9']);
+      });
+    });
+  });
 });

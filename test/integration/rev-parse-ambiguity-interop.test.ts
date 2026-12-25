@@ -13,6 +13,7 @@
  *   unique:         an ambiguous abbreviated id reports git's error and candidate hint once per read git makes, in git's candidate order and filter
  *   interopSurface: revParse
  */
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -27,8 +28,10 @@ import { type RevParseEntry, revParse } from '../../src/application/commands/rev
 import { abbreviateObjectId } from '../../src/application/primitives/abbreviate-object-id.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import type { AmbiguousCandidate } from '../../src/domain/objects/ambiguous-candidate.js';
+import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import { showDate } from '../../src/domain/pretty/date.js';
 import type { Context } from '../../src/ports/context.js';
+import { commitBytes, SOURCES, type Source, writeRawObject } from './commit-text-fixtures.js';
 import {
   disableAutoMaintenance,
   GIT_AVAILABLE,
@@ -505,6 +508,60 @@ describe.skipIf(!GIT_AVAILABLE)(
 
           // Act
           const result = await tsgitOutcome(repo, repo, (ctx) => sut(ctx, argument));
+
+          // Assert
+          expect(result).toEqual(peer);
+        });
+      });
+    });
+  },
+);
+
+/** A commit and two more whose subjects hold a raw byte, the two sharing a prefix. */
+const buildRawSubjectRepository = (repo: string, source: Source): string => {
+  runGit(['init', '-q', '-b', 'main', repo]);
+  disableAutoMaintenance(repo);
+  runGit(['-C', repo, 'commit', '-q', '--allow-empty', '-m', 'base'], { env: identity });
+  const first = writeRawObject(repo, 'commit', commitBytes(repo, source, 'caf\xE9 one\n'));
+  const prefix = first.slice(0, PREFIX_LENGTH);
+  const second = commitBytes(repo, source, `caf\xE9 ${PLACEHOLDER}\n`);
+  writeSharing(repo, 'commit', prefix, Buffer.from(second, 'latin1'));
+  return prefix;
+};
+
+/** git's `error:` and `hint:` lines, one character per byte. */
+const gitDiagnosticBytes = (cwd: string, args: ReadonlyArray<string>): ReadonlyArray<string> =>
+  spawnSync('git', ['-C', cwd, ...args], { env: runGitEnv() })
+    .stderr.toString('latin1')
+    .split('\n')
+    .filter((line) => DIAGNOSTIC.test(line));
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'integration — an ambiguous prefix of raw subjects against git',
+  () => {
+    const repos: string[] = [];
+
+    afterAll(async () => {
+      await Promise.all(repos.map((repo) => rm(repo, { recursive: true, force: true })));
+    });
+
+    describe.each(SOURCES)('Given two %s commits with a raw subject sharing a prefix', (source) => {
+      describe('When git rev-parse and revParse read the prefix', () => {
+        it('Then both list the subjects byte for byte', async () => {
+          // Arrange
+          const repo = await mkdtemp(
+            path.join(os.tmpdir(), 'tsgit-rev-parse-raw-subject-interop-'),
+          );
+          repos.push(repo);
+          const prefix = buildRawSubjectRepository(repo, source);
+          const peer = gitDiagnosticBytes(repo, ['rev-parse', prefix]);
+          const sut = revParse;
+
+          // Act
+          const outcome = await tsgitOutcome(repo, repo, (ctx) => sut(ctx, prefix));
+          const result = outcome.diagnostics.map((line) =>
+            Buffer.from(encodeEscaped(line)).toString('latin1'),
+          );
 
           // Assert
           expect(result).toEqual(peer);

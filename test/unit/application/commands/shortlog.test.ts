@@ -4,8 +4,10 @@ import { add } from '../../../../src/application/commands/add.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { shortlog } from '../../../../src/application/commands/shortlog.js';
-import type { AuthorIdentity } from '../../../../src/domain/objects/index.js';
+import { writeObject } from '../../../../src/application/primitives/write-object.js';
+import type { AuthorIdentity, ObjectId } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { seedRepo } from './fixtures.js';
 
 const ident = (name: string, ts: number, email = `${name}@x`): AuthorIdentity => ({
   name,
@@ -30,7 +32,53 @@ const makeCommit = async (
   return result.id;
 };
 
+/** HEAD on a commit with an ISO-8859-1 header whose names, emails and message hold raw bytes. */
+const seedLatin1Commit = async (): Promise<Context> => {
+  const ctx = createMemoryContext();
+  const id = await writeObject(ctx, {
+    type: 'commit',
+    id: '' as ObjectId,
+    data: {
+      tree: '4b825dc642cb6eb9a060e54bf8d69288fbee4904' as ObjectId,
+      parents: [],
+      author: ident('J\uDCE9', 1000, 'a\uDCE9@x'),
+      committer: ident('K\uDCE8', 1000, 'c\uDCE8@x'),
+      message: 'caf\uDCE9\n',
+      extraHeaders: [{ key: 'encoding', value: 'ISO-8859-1' }],
+    },
+  });
+  await seedRepo(ctx, { refs: { 'refs/heads/main': id } });
+  return ctx;
+};
+
 describe('shortlog', () => {
+  describe('Given a commit with an ISO-8859-1 encoding header', () => {
+    describe('When shortlog groups it', () => {
+      it.each([
+        { by: 'author' as const, name: 'J\xE9', email: 'a\xE9@x' },
+        { by: 'committer' as const, name: 'K\xE8', email: 'c\xE8@x' },
+      ])(
+        'Then the $by name, email and subject come back converted',
+        async ({ by, name, email }) => {
+          // Arrange
+          const ctx = await seedLatin1Commit();
+          const sut = shortlog;
+
+          // Act
+          const result = await sut(ctx, { by });
+
+          // Assert
+          expect(
+            result.map((group) => ({
+              name: group.name,
+              commits: group.commits.map((c) => ({ email: c.email, subject: c.subject })),
+            })),
+          ).toEqual([{ name, commits: [{ email, subject: 'caf\xE9' }] }]);
+        },
+      );
+    });
+  });
+
   describe('Given commits by two authors, When shortlog runs with defaults', () => {
     it('Then groups are byte-sorted by name with oldest-first cleaned subjects', async () => {
       // Arrange

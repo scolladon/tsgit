@@ -27,7 +27,11 @@ import {
 } from '../../domain/merge/strategy-options.js';
 import { trivialMerge } from '../../domain/merge/trivial-merge.js';
 import type { CommitData, ExtraHeader } from '../../domain/objects/commit.js';
-import { encodeEscaped, hasEscapedBytes, wellFormed } from '../../domain/objects/encoding.js';
+import {
+  decodeEscapingInvalid,
+  encodeEscaped,
+  hasEscapedBytes,
+} from '../../domain/objects/encoding.js';
 import { treeDepthExceeded, unexpectedObjectType } from '../../domain/objects/error.js';
 import {
   type AuthorIdentity,
@@ -408,8 +412,7 @@ const settleMessage = async (
   const rev = remotes.map((remote) => remote.name).join(' ');
   const autostash = opts.autostash ?? (await configuredAutostash(ctx, 'merge')) ?? false;
   const log = await settleMergeLog(ctx, opts.log);
-  // A lone surrogate is how the escaped byte form spells a raw byte; a caller's text never means one.
-  const given = opts.message === undefined ? undefined : wellFormed(opts.message);
+  const given = opts.message;
   if (given !== undefined && log.length === 0) {
     return { ...opts, rev, autostash, message: given, messageSource: 'given' };
   }
@@ -1313,8 +1316,6 @@ const mergeSignature = async (
   return signCommitData(ctx, config, data, opts.signKey);
 };
 
-const TAG_DECODER = new TextDecoder();
-
 /** git's `handle_signed_tag`: a parent first named by a signed tag carries that tag object. */
 const signedTagHeader = async (
   ctx: Context,
@@ -1323,7 +1324,7 @@ const signedTagHeader = async (
   if (remote === undefined) return undefined;
   const tag = await readObject(ctx, remote.object);
   if (tag.type !== 'tag' || tag.data.gpgSignature === undefined) return undefined;
-  return mergeTagHeader(TAG_DECODER.decode((await readRawObject(ctx, tag.id)).content));
+  return mergeTagHeader(decodeEscapingInvalid((await readRawObject(ctx, tag.id)).content));
 };
 
 /** git's `append_merge_tag_headers`: one `mergetag` header per signed-tag parent, in parent order. */

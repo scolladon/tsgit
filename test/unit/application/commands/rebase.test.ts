@@ -3431,6 +3431,30 @@ describe('rebaseContinue (edit stop amend hooks)', () => {
     });
   });
 
+  describe('Given the message of an edit stop rewritten by hand', () => {
+    describe('When the rebase continues over staged changes', () => {
+      it('Then the amend commits that text without its comments and blank runs', async () => {
+        // Arrange
+        const { ctx, log } = await stopAtEdit({});
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/rebase-merge/message`,
+          '\n\nhand  \n\n\n# note\nbody\n\n',
+        );
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const result = await readCommit(ctx, await mainTipOid(ctx));
+        expect(result.message).toBe('hand\n\nbody\n');
+        expect(log.find(({ name }) => name === 'prepare-commit-msg')?.file).toBe(
+          'hand\n\n# note\nbody\n',
+        );
+      });
+    });
+  });
+
   describe('Given a prepare-commit-msg hook that refuses', () => {
     describe('When the rebase continues over staged changes at an edit stop', () => {
       it('Then it throws HOOK_FAILED and the stop is kept at the edited commit', async () => {

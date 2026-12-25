@@ -8,6 +8,7 @@
  */
 
 import { diffLines, type LineDiff } from '../diff/index.js';
+import { encodeEscaped } from '../objects/encoding.js';
 import type { ObjectId } from '../objects/index.js';
 import type { MatchedPatch } from './correspond.js';
 import type { RenderedPatch } from './patch-text.js';
@@ -28,8 +29,6 @@ export interface RangeDiffEntry {
   /** The diff-of-diffs (`diffLines(old.patch, new.patch)`); present iff `changed`. */
   readonly diffOfDiffs?: LineDiff;
 }
-
-const encoder = new TextEncoder();
 
 const commit = (patch: RenderedPatch, index: number): RangeDiffCommit => ({
   position: index + 1,
@@ -63,8 +62,8 @@ const pair = (
     ...(changed
       ? {
           diffOfDiffs: diffLines(
-            encoder.encode(oldEntry.patch.patch),
-            encoder.encode(newEntry.patch.patch),
+            encodeEscaped(oldEntry.patch.patch),
+            encodeEscaped(newEntry.patch.patch),
           ),
         }
       : {}),

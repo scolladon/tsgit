@@ -4,6 +4,7 @@
  * the pure {@link makeScriptWithMerges} labels with.
  */
 import { subjectLine } from '../../../domain/objects/commit-message.js';
+import { commitText } from '../../../domain/objects/commit-text.js';
 import { type ObjectId, RefName } from '../../../domain/objects/index.js';
 import {
   makeScriptWithMerges,
@@ -62,7 +63,7 @@ export const rebaseMergesTodo = async (
   const commits: ScriptCommit[] = [];
   for (const commit of range.headSide) {
     const skipped = await range.isUpstream(commit);
-    const subject = subjectLine(commit.data.message);
+    const subject = subjectLine(commitText(commit.data).message);
     commits.push({ id: commit.id, parents: commit.data.parents, subject, skipped });
   }
   return makeScriptWithMerges({

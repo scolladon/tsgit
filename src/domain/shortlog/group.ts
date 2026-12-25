@@ -1,7 +1,6 @@
+import { encodeEscaped } from '../objects/encoding.js';
 import type { ObjectId } from '../objects/index.js';
 import { compareBytes } from '../objects/index.js';
-
-const nameEncoder = new TextEncoder();
 
 /** A walk-ordered commit projection, with the chosen identity already selected. */
 export interface ShortlogEntry {
@@ -29,7 +28,8 @@ export interface ShortlogGroup {
  * `shortlog`. Commits sharing a name merge into one group regardless of email
  * (each commit keeps its own); every group's commits are reversed to oldest
  * first; groups are byte-sorted ascending by name (git's `string_list`
- * `strcmp`, UTF-8 bytes — not JS UTF-16 default sort).
+ * `strcmp`, over the bytes each name stands for, escaped ones included — not
+ * JS UTF-16 default sort).
  */
 export const groupShortlog = (
   entries: ReadonlyArray<ShortlogEntry>,
@@ -43,5 +43,5 @@ export const groupShortlog = (
   }
   return [...buckets.entries()]
     .map(([name, commits]) => ({ name, commits: [...commits].reverse() }))
-    .sort((a, b) => compareBytes(nameEncoder.encode(a.name), nameEncoder.encode(b.name)));
+    .sort((a, b) => compareBytes(encodeEscaped(a.name), encodeEscaped(b.name)));
 };

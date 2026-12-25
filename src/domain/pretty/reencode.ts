@@ -1,3 +1,9 @@
+import {
+  charsetDecoder,
+  LATIN1_LABELS,
+  UTF8_LABELS,
+  UTF16_ENCODING_PREFIX,
+} from '../objects/charset.js';
 import { type CommitView, parseCommitView } from './commit-view.js';
 import { buildIso2022JpEncoder, isIso2022JpLabel } from './iso-2022-jp.js';
 
@@ -18,8 +24,6 @@ export type CharsetEncoders = (label: string) => CharsetEncoder | undefined;
 type CodePointTable = ReadonlyMap<number, Uint8Array>;
 type ByteOrder = 'big-endian' | 'little-endian';
 
-const UTF8_LABELS: ReadonlySet<string> = new Set(['utf-8', 'utf8']);
-const LATIN1_LABELS: ReadonlySet<string> = new Set(['iso-8859-1', 'iso8859-1', 'latin1']);
 const UTF16_LABELS: ReadonlySet<string> = new Set(['utf-16', 'utf16']);
 const UTF16_FIXED_ORDER: ReadonlyMap<string, ByteOrder> = new Map([
   ['utf-16le', 'little-endian'],
@@ -182,12 +186,15 @@ const decodeUtf16 = (bytes: Uint8Array): string | undefined => {
   return tryDecode(new TextDecoder('utf-16be', { fatal: true }), body);
 };
 
+/** The commit reader keeps a UTF-16 label raw; iconv converts it, so that case is decoded here. */
 const decodeText = (label: string, bytes: Uint8Array): string | undefined => {
   if (UTF16_LABELS.has(label)) return decodeUtf16(bytes);
-  if (LATIN1_LABELS.has(label))
-    return Array.from(bytes, (byte) => String.fromCharCode(byte)).join('');
-  const decoder = strictDecoder(label);
-  return decoder === undefined ? undefined : tryDecode(decoder, bytes);
+  const decoder = charsetDecoder(label);
+  if (decoder !== undefined) return decoder(bytes);
+  const platform = strictDecoder(label);
+  return platform?.encoding.startsWith(UTF16_ENCODING_PREFIX)
+    ? tryDecode(platform, bytes)
+    : undefined;
 };
 
 /** The bytes in `label`'s encoding as UTF-8, or `undefined` when git's `iconv` would fail. */

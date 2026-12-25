@@ -11,6 +11,7 @@ import { rangeDiff } from '../../../../src/application/commands/range-diff.js';
 import { createCommit } from '../../../../src/application/primitives/create-commit.js';
 import * as diffTreesMod from '../../../../src/application/primitives/diff-trees.js';
 import { readObject } from '../../../../src/application/primitives/read-object.js';
+import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import type { LineDiff } from '../../../../src/domain/diff/index.js';
 import { TsgitError } from '../../../../src/domain/error.js';
 import type { AuthorIdentity, ObjectId } from '../../../../src/domain/objects/index.js';
@@ -56,6 +57,48 @@ const commitFile = async (
 };
 
 describe('rangeDiff', () => {
+  describe('Given a commit under an encoding header and its UTF-8 twin', () => {
+    describe('When rangeDiff runs', () => {
+      it('Then the pair is unchanged under the converted subject', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        const clock = makeClock();
+        const base = await commitFile(ctx, clock, 'seed', 'seed\n', 'seed');
+        const tip = await commitFile(ctx, clock, 'f.txt', 'x\n', 'add f');
+        const written = await readObject(ctx, tip as ObjectId);
+        if (written.type !== 'commit') throw new Error('expected a commit');
+        const headerTip = await writeObject(ctx, {
+          ...written,
+          id: '' as ObjectId,
+          data: {
+            ...written.data,
+            message: 'caf\uDCE9\n',
+            extraHeaders: [{ key: 'encoding', value: 'ISO-8859-1' }],
+          },
+        });
+        const utf8Tip = await writeObject(ctx, {
+          ...written,
+          id: '' as ObjectId,
+          data: { ...written.data, message: 'caf\u00E9\n' },
+        });
+        const sut = rangeDiff;
+
+        // Act
+        const result = await sut(ctx, {
+          old: { base, tip: headerTip },
+          new: { base, tip: utf8Tip },
+          creationFactor: 999,
+        });
+
+        // Assert
+        expect(result.map(({ status, subject }) => ({ status, subject }))).toEqual([
+          { status: 'unchanged', subject: 'caf\u00E9' },
+        ]);
+      });
+    });
+  });
+
   describe('Given a non-repository context, When rangeDiff runs', () => {
     it('Then it refuses', async () => {
       // Arrange

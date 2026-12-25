@@ -95,6 +95,7 @@ if (merge.kind === 'commit') console.log(merge.perParent?.length); // parent cou
 - Annotated tags are **not** auto-peeled: `show('v1.0')` returns the tag object
   (recursing into its target via `target`), never just the target.
 - `<rev>:<path>` resolves a blob/tree by path inside any tree-ish.
+- **A commit's names and message are converted** through its `encoding` header, with the same raw byte escape as [`log`](log.md#commit-text). The header stays in `commit.extraHeaders` as stored, so you can still print the label. A converted `commit` does not hash to `id`: re-read through `readObject`/`catFile` before re-serialising; never write the converted shape back. A tag's text is not converted.
 - **A `blob` result's `content` is read through git's streaming tier**, like
   `cat-file`'s content route: a loose blob whose header lies about its size
   still serves its real bytes, never a refusal or a claim-length truncation

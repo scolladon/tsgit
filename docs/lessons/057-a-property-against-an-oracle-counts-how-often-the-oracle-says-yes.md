@@ -12,7 +12,7 @@ evidence:
 source: { run: wildmatch-bracket-class, phase: implementation, date: 2026-11-24 }
 status: active
 supersedes: []
-last-verified: 2026-11-24
+last-verified: 2026-12-25
 ---
 # 057 — A property against an oracle counts how often the oracle says yes
 

@@ -1682,7 +1682,7 @@ describe('merge.4b conflict persistence', () => {
 
   describe('Given a conflicting merge whose caller message holds a lone surrogate', () => {
     describe('When merge runs', () => {
-      it('Then .git/MERGE_MSG carries U+FFFD bytes for it, as a commit would', async () => {
+      it('Then .git/MERGE_MSG holds the byte the surrogate spells', async () => {
         // Arrange
         const ctx = createMemoryContext();
         await setupConflictingMerge(ctx);
@@ -1692,8 +1692,8 @@ describe('merge.4b conflict persistence', () => {
 
         // Assert
         const result = await ctx.fs.read(`${ctx.layout.gitDir}/MERGE_MSG`);
-        expect(new TextDecoder().decode(result).startsWith('msg \uFFFD end\n')).toBe(true);
-        expect(result.includes(0xff)).toBe(false);
+        expect(result.includes(0xff)).toBe(true);
+        expect(Buffer.from(result).toString('latin1').startsWith('msg \xFF end\n')).toBe(true);
       });
     });
   });
@@ -5508,11 +5508,136 @@ describe('merge default message', () => {
     });
   });
 
-  describe('Given a signed annotated tag with a tagger under a configured gpg.program', () => {
-    const SIGNATURE = '-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n';
+  describe.each([
+    ['a plain armor', '-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n'],
+    [
+      'an armor holding bytes that are not UTF-8',
+      '-----BEGIN PGP SIGNATURE-----\nComment: caf\uDCE9\uDCE9\n\nAAAA\n-----END PGP SIGNATURE-----\n',
+    ],
+  ])(
+    'Given a signed annotated tag with a tagger and %s under a configured gpg.program',
+    (_label, SIGNATURE) => {
+      describe('When it is merged', () => {
+        it('Then the verifier is fed the tag object without its signature', async () => {
+          // Arrange
+          const { ctx: base, feature } = await divergedRepo('[gpg]\n  program = stub-gpg\n');
+          const fed: string[] = [];
+          const ctx: Context = {
+            ...base,
+            command: {
+              run: async (request) => {
+                fed.push(new TextDecoder().decode(request.stdin));
+                return { exitCode: 1, stdout: new Uint8Array(0), stderr: new Uint8Array(0) };
+              },
+            },
+          };
+          const tag = await writeObject(ctx, {
+            type: 'tag',
+            id: '' as ObjectId,
+            data: {
+              object: feature,
+              objectType: 'commit',
+              tagName: 'st',
+              message: 'signed body\n',
+              gpgSignature: SIGNATURE,
+              extraHeaders: [],
+              tagger: { ...author, name: 'T' },
+            },
+          });
+          await seedRef(ctx, 'refs/tags/st' as RefName, tag, { reflogMessage: 'seed' });
+          const sut = mergedMessage;
 
-    describe('When it is merged', () => {
-      it('Then the verifier is fed the tag object without its signature', async () => {
+          // Act
+          await sut(ctx, 'st');
+
+          // Assert
+          expect(fed).toEqual([
+            `object ${feature}\ntype commit\ntag st\ntagger T <ada@example.com> 1700000000 +0000\n\nsigned body\n`,
+          ]);
+        });
+      });
+    },
+  );
+
+  describe('Given an annotated tag signed with ssh', () => {
+    const SSH_SIGNATURE = '-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n';
+    const SSH_COMMENTED =
+      '# -----BEGIN SSH SIGNATURE-----\n# AAAA\n# -----END SSH SIGNATURE-----\n';
+
+    const sshTaggedRepo = async (config: string) => {
+      const { ctx: base, feature } = await divergedRepo(config);
+      const commands: string[] = [];
+      const ctx: Context = {
+        ...base,
+        command: {
+          run: async (request) => {
+            commands.push(request.command);
+            const step = request.args?.includes('find-principals') ? 'search' : 'check';
+            return {
+              exitCode: 1,
+              stdout: new Uint8Array(0),
+              stderr: new TextEncoder().encode(`${step}: stub\n`),
+            };
+          },
+        },
+      };
+      const tag = await writeObject(ctx, {
+        type: 'tag',
+        id: '' as ObjectId,
+        data: {
+          object: feature,
+          objectType: 'commit',
+          tagName: 'st',
+          message: 'signed body\n',
+          gpgSignature: SSH_SIGNATURE,
+          extraHeaders: [],
+          tagger: { ...author, name: 'T' },
+        },
+      });
+      await seedRef(ctx, 'refs/tags/st' as RefName, tag, { reflogMessage: 'seed' });
+      return { ctx, commands };
+    };
+
+    describe('When it is merged and no allowed signers file is configured', () => {
+      it('Then the failed verification is noted and no verifier runs', async () => {
+        // Arrange
+        const { ctx, commands } = await sshTaggedRepo('[gpg "ssh"]\n  program = stub-keygen\n');
+        const sut = mergedMessage;
+
+        // Act
+        const result = await sut(ctx, 'st');
+
+        // Assert
+        expect(result).toBe(
+          `Merge tag 'st'\n\nsigned body\n\n${SSH_COMMENTED}# gpg verification failed.\n`,
+        );
+        expect(commands).toEqual([]);
+      });
+    });
+
+    describe('When it is merged and an allowed signers file is configured', () => {
+      it('Then both verifier runs are recorded beneath the signature, the search first', async () => {
+        // Arrange
+        const { ctx, commands } = await sshTaggedRepo(
+          '[gpg "ssh"]\n  program = stub-keygen\n  allowedSignersFile = /signers\n',
+        );
+        const sut = mergedMessage;
+
+        // Act
+        const result = await sut(ctx, 'st');
+
+        // Assert
+        expect(result).toBe(
+          `Merge tag 'st'\n\nsigned body\n\n${SSH_COMMENTED}# search: stub\n# check: stub\n`,
+        );
+        expect(commands).toEqual(['stub-keygen', 'stub-keygen']);
+      });
+    });
+  });
+
+  describe('Given a signed annotated tag that carries a signature header for another hash', () => {
+    describe('When it is merged under a configured gpg.program', () => {
+      it('Then the verifier is fed the tag object without that header and without its signature', async () => {
         // Arrange
         const { ctx: base, feature } = await divergedRepo('[gpg]\n  program = stub-gpg\n');
         const fed: string[] = [];
@@ -5533,8 +5658,11 @@ describe('merge default message', () => {
             objectType: 'commit',
             tagName: 'st',
             message: 'signed body\n',
-            gpgSignature: SIGNATURE,
-            extraHeaders: [],
+            gpgSignature: '-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n',
+            extraHeaders: [
+              { key: 'gpgsig-sha256', value: 'a\nb' },
+              { key: 'other', value: 'x' },
+            ],
             tagger: { ...author, name: 'T' },
           },
         });
@@ -5546,7 +5674,7 @@ describe('merge default message', () => {
 
         // Assert
         expect(fed).toEqual([
-          `object ${feature}\ntype commit\ntag st\ntagger T <ada@example.com> 1700000000 +0000\n\nsigned body\n`,
+          `object ${feature}\ntype commit\ntag st\ntagger T <ada@example.com> 1700000000 +0000\nother x\n\nsigned body\n`,
         ]);
       });
     });
@@ -5560,6 +5688,7 @@ describe('merge default message', () => {
       name: string,
       target: ObjectId,
       signature?: string,
+      message: string = `${name} body\r\nline\n`,
     ): Promise<string> => {
       const tag = await writeObject(ctx, {
         type: 'tag',
@@ -5568,7 +5697,7 @@ describe('merge default message', () => {
           object: target,
           objectType: 'commit',
           tagName: name,
-          message: `${name} body\r\nline\n`,
+          message,
           extraHeaders: [],
           ...(signature === undefined ? {} : { gpgSignature: signature }),
         },
@@ -5611,6 +5740,22 @@ describe('merge default message', () => {
 
         // Assert
         expect(result).toEqual([{ key: 'mergetag', value: st.slice(0, -1) }]);
+      });
+    });
+
+    describe('When a signed tag whose message holds a byte that is not UTF-8 is merged', () => {
+      it('Then the mergetag header holds no U+FFFD', async () => {
+        // Arrange
+        const { ctx, feature } = await divergedRepo();
+        await annotatedTag(ctx, 'raw', feature, SIGNATURE, 'caf\uDCE9\n');
+        const sut = mergeHeaders;
+
+        // Act
+        const result = await sut(ctx, 'raw');
+
+        // Assert
+        expect(result.map((header) => header.key)).toEqual(['mergetag']);
+        expect(result[0]?.value).not.toContain('\uFFFD');
       });
     });
 

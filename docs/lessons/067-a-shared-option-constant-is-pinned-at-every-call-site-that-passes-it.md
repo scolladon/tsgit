@@ -11,7 +11,7 @@ evidence:
 source: { run: checkout-remote-branch-dwim, phase: review, date: 2026-11-27 }
 status: active
 supersedes: []
-last-verified: 2026-11-27
+last-verified: 2026-12-25
 ---
 # 067 — A shared option constant is pinned at every call site that passes it
 

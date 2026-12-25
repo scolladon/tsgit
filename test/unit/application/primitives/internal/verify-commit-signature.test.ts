@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { verifyCommitSignature } from '../../../../../src/application/primitives/internal/verify-commit-signature.js';
 import { TsgitError } from '../../../../../src/domain/error.js';
+import { encodeEscaped } from '../../../../../src/domain/objects/encoding.js';
 import type {
   CommandRequest,
   CommandResult,
@@ -10,7 +11,8 @@ import type {
 } from '../../../../../src/ports/command-runner.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
-const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+/** UTF-8, with a lone U+DC80..U+DCFF written as its byte: how a test scripts raw verifier output. */
+const enc = encodeEscaped;
 
 const PGP_SIG = '-----BEGIN PGP SIGNATURE-----\n\nabc\n-----END PGP SIGNATURE-----\n';
 const SSH_SIG = '-----BEGIN SSH SIGNATURE-----\nabc\n-----END SSH SIGNATURE-----\n';
@@ -30,6 +32,8 @@ interface Harness {
   /** The first staged buffer path a verifier was handed. */
   readonly bufferPath: string;
   readonly seenBuffer: string[];
+  /** The bytes of each staged buffer, as the verifier found them. */
+  readonly seenBytes: Uint8Array[];
 }
 
 const STAGED_BUFFER = /\/\.git_vtag_tmp[A-Za-z0-9]{6}$/;
@@ -41,6 +45,7 @@ const commandLine = (request: CommandRequest): string =>
 const harness = (script: (request: CommandRequest) => Scripted | 'throw'): Harness => {
   const requests: CommandRequest[] = [];
   const seenBuffer: string[] = [];
+  const seenBytes: Uint8Array[] = [];
   const stagedPaths: string[] = [];
   const holder: { ctx?: Context } = {};
   const runner: CommandRunner = {
@@ -48,7 +53,9 @@ const harness = (script: (request: CommandRequest) => Scripted | 'throw'): Harne
       requests.push(request);
       const staged = request.args?.find((arg) => STAGED_BUFFER.test(arg)) ?? '';
       stagedPaths.push(staged);
-      seenBuffer.push(new TextDecoder().decode(await holder.ctx?.fs.read(staged)));
+      const buffer = await holder.ctx?.fs.read(staged);
+      seenBytes.push(buffer ?? new Uint8Array(0));
+      seenBuffer.push(new TextDecoder().decode(buffer));
       const scripted = script(request);
       if (scripted === 'throw') throw new Error('spawn failed');
       return {
@@ -67,6 +74,7 @@ const harness = (script: (request: CommandRequest) => Scripted | 'throw'): Harne
       return stagedPaths[0] ?? '';
     },
     seenBuffer,
+    seenBytes,
   };
 };
 
@@ -244,6 +252,44 @@ describe('verifyCommitSignature', () => {
     });
   });
 
+  describe('Given a verifier whose status line and report hold a byte that is not UTF-8', () => {
+    describe('When the signature is verified', () => {
+      it('Then the signer and the report keep the escape of that byte', async () => {
+        // Arrange
+        const rig = harness(() => ({
+          stdout: status('GOODSIG K T\uDCE9 <t@x>'),
+          stderr: 'gpg: caf\uDCE9\n',
+        }));
+        const sut = verifyCommitSignature;
+
+        // Act
+        const result = await sut(rig.ctx, { payload: PAYLOAD, signature: PGP_SIG });
+
+        // Assert
+        expect(result.signer).toBe('T\uDCE9 <t@x>');
+        expect(result.output).toBe('gpg: caf\uDCE9\n');
+      });
+    });
+  });
+
+  describe('Given an openpgp signature whose armor holds a byte that is not UTF-8', () => {
+    describe('When the signature is verified', () => {
+      it('Then the buffer file holds that byte', async () => {
+        // Arrange
+        const rig = harness(() => ({ stdout: status('GOODSIG K Who') }));
+        const armor = (byte: string): string =>
+          `-----BEGIN PGP SIGNATURE-----\nComment: caf${byte}\n\nabc\n-----END PGP SIGNATURE-----\n`;
+        const sut = verifyCommitSignature;
+
+        // Act
+        await sut(rig.ctx, { payload: PAYLOAD, signature: armor('\uDCE9') });
+
+        // Assert
+        expect(Buffer.from(rig.seenBytes[0] ?? []).toString('latin1')).toBe(armor('\xE9'));
+      });
+    });
+  });
+
   describe('Given an openpgp signature and no configured program', () => {
     describe('When the signature is verified', () => {
       it('Then gpg runs', async () => {
@@ -261,7 +307,7 @@ describe('verifyCommitSignature', () => {
 
   describe('Given an x509 signature', () => {
     describe('When the signature is verified', () => {
-      it('Then gpgsm runs even when gpg.program is configured', async () => {
+      it('Then gpgsm runs even when gpg.program is configured, without the key id option it refuses', async () => {
         // Arrange
         const rig = harness(() => ({ stdout: status('GOODSIG K Who') }));
 
@@ -273,9 +319,10 @@ describe('verifyCommitSignature', () => {
         });
 
         // Assert
-        expect(commandLine(rig.requests[0] as CommandRequest)).toMatch(
-          /^gpgsm --keyid-format=long /,
-        );
+        expect(rig.requests[0]).toMatchObject({
+          command: 'gpgsm',
+          args: ['--status-fd=1', '--verify', rig.bufferPath, '-'],
+        });
         expect(result.result).toBe('G');
       });
     });
@@ -426,11 +473,11 @@ describe('verifyCommitSignature', () => {
 
   describe('Given an ssh signature whose verification fails', () => {
     describe('When the signature is verified', () => {
-      it('Then the result is B with the never trust and both outputs', async () => {
+      it('Then the result is B with the never trust, and the search errors sit between both outputs', async () => {
         // Arrange
         const rig = harness((request) =>
           commandLine(request).includes('find-principals')
-            ? { stdout: 'a@b.c\n' }
+            ? { stdout: 'a@b.c\n', stderr: 'search warned\n' }
             : {
                 exitCode: 255,
                 stdout: 'Could not verify signature.\n',
@@ -452,7 +499,7 @@ describe('verifyCommitSignature', () => {
           signer: '',
           key: '',
           output:
-            'Could not verify signature.\nSignature verification failed: incorrect signature\n',
+            'Could not verify signature.\nsearch warned\nSignature verification failed: incorrect signature\n',
         });
       });
     });
@@ -460,7 +507,7 @@ describe('verifyCommitSignature', () => {
 
   describe('Given an ssh signature whose key matches no principal', () => {
     describe('When the signature is verified', () => {
-      it('Then the key is reported with the undefined trust and the no-principal notice', async () => {
+      it('Then the key is reported with the undefined trust and no notice is added to what the verifier wrote', async () => {
         // Arrange
         const rig = harness((request) => {
           if (commandLine(request).includes('find-principals')) {
@@ -484,7 +531,7 @@ describe('verifyCommitSignature', () => {
           key: FPR,
           fingerprint: FPR,
           primaryKeyFingerprint: '',
-          output: `Good "git" signature with ED25519 key ${FPR}\nsig_find_principals: not found\nNo principal matched.\n`,
+          output: `Good "git" signature with ED25519 key ${FPR}\nsig_find_principals: not found\n`,
         });
         expect(rig.requests[1]).toMatchObject({
           command: 'ssh-keygen',
@@ -497,11 +544,11 @@ describe('verifyCommitSignature', () => {
 
   describe('Given an ssh signature that no key check accepts', () => {
     describe('When the signature is verified', () => {
-      it('Then the result is B with the never trust', async () => {
+      it('Then the result is B with the never trust, and the search errors sit between both outputs', async () => {
         // Arrange
         const rig = harness((request) =>
           commandLine(request).includes('find-principals')
-            ? { stdout: '' }
+            ? { stdout: '', stderr: 'search warned\n' }
             : { exitCode: 255, stdout: 'Could not verify signature.\n', stderr: 'bad\n' },
         );
 
@@ -516,7 +563,7 @@ describe('verifyCommitSignature', () => {
         expect(result).toMatchObject({
           result: 'B',
           trust: 'never',
-          output: 'Could not verify signature.\nbad\n',
+          output: 'Could not verify signature.\nsearch warned\nbad\n',
         });
       });
     });

@@ -354,7 +354,7 @@ const filesUnder = (dir: string, prefix: string): ReadonlyArray<string> =>
     return entry.isDirectory() ? filesUnder(dir, name) : [name];
   });
 
-const stateOf = (dir: string): Readonly<Record<string, string>> => {
+export const stateOf = (dir: string): Readonly<Record<string, string>> => {
   const gitDir = path.join(dir, '.git');
   const files = filesUnder(gitDir, '').map((name) => {
     const content = readFileSync(path.join(gitDir, name), 'latin1');

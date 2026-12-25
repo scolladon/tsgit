@@ -17,7 +17,7 @@ evidence:
 source: { run: lift-delta-chain-read-cap, phase: review, date: 2026-10-20 }
 status: active
 supersedes: []
-last-verified: 2026-12-15
+last-verified: 2026-12-25
 ---
 # 003 — Wall-clock budget tests fail under foreign load
 
@@ -81,3 +81,8 @@ the file-event daemon at the top of the CPU list and no foreign test process. On
 `test/integration/merge-tracked-dirty-conflict-refusal-interop.test.ts` ("Y3/reset-adds merge t")
 failed `spawnSync git ETIMEDOUT` in its fixture; the file is absent from the diff and passed
 151/151 alone. The re-run, started at load 4.4, was green with only `test:integration` re-executing.
+
+Refreshed 2026-12-25: on the commit text encoding change, the first full gate went red on
+`test:perf` alone: five budgets in files the change does not touch (regex, reftable seek, two
+archive rows, attributes), 1.05 to 3 times over at load 15 to 22. The second run, at load 5, was
+green on all five.

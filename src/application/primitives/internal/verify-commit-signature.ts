@@ -13,6 +13,8 @@
  *   kind:    equivalent-under-readback
  *   format:  detached-signature-buffer
  */
+import { decodeEscapingInvalid, encodeEscaped } from '../../../domain/objects/encoding.js';
+import { type SignatureFormat, signatureFormat } from '../../../domain/objects/signature-format.js';
 import type { CommandRunner } from '../../../ports/command-runner.js';
 import type { Context } from '../../../ports/context.js';
 import type { ParsedConfig } from '../config-read.js';
@@ -31,8 +33,6 @@ const SHELL_NOT_EXECUTABLE = 126;
 const SHELL_NOT_FOUND = 127;
 const GNUPG_PREFIX = '[GNUPG:] ';
 const VALIDSIG_PRIMARY_FIELD = 9;
-const DECODER = new TextDecoder();
-const NO_PRINCIPAL_NOTICE = 'No principal matched.\n';
 const SSH_USAGE_MARKER = 'usage:';
 const SSH_GOOD_FOR = 'Good "git" signature for ';
 const SSH_GOOD_WITH = 'Good "git" signature with ';
@@ -56,7 +56,7 @@ export interface SignatureVerdict {
 export interface VerifyCommitSignatureInput {
   /** The signed bytes (the commit minus its signature header). */
   readonly payload: Uint8Array;
-  /** The armored detached signature. */
+  /** The armored detached signature; a byte outside UTF-8 is an escape and is staged as that byte. */
   readonly signature: string;
   readonly gpg?: ParsedConfig['gpg'];
 }
@@ -147,8 +147,8 @@ const makeRunTool =
     if (result === undefined || isCannotExec(result.exitCode)) return CANNOT_EXEC;
     return {
       exitCode: result.exitCode,
-      stdout: DECODER.decode(result.stdout ?? EMPTY),
-      stderr: DECODER.decode(result.stderr ?? EMPTY),
+      stdout: decodeEscapingInvalid(result.stdout ?? EMPTY),
+      stderr: decodeEscapingInvalid(result.stderr ?? EMPTY),
     };
   };
 
@@ -247,15 +247,20 @@ const parseGpgStatus = (status: string, output: string): SignatureVerdict => {
   return scan.verdict;
 };
 
+/** git asks gpg for long key ids; gpgsm refuses the option, so git does not pass it there. */
+const OPENPGP_ARGS: ReadonlyArray<string> = ['--keyid-format=long'];
+const X509_ARGS: ReadonlyArray<string> = [];
+
 const verifyWithGpgFamily = async (
   run: RunTool,
   program: string,
+  formatArgs: ReadonlyArray<string>,
   sigPath: string,
   payload: Uint8Array,
 ): Promise<SignatureVerdict> => {
   const tool = await run(
     program,
-    ['--keyid-format=long', '--status-fd=1', '--verify', sigPath, '-'],
+    [...formatArgs, '--status-fd=1', '--verify', sigPath, '-'],
     payload,
   );
   return parseGpgStatus(tool.stdout, tool.stderr);
@@ -284,9 +289,12 @@ const firstLine = (tool: ToolRun, principalsStderr: string): string => {
   return text.slice(0, indexOrEnd(text, '\n', 0));
 };
 
-/** git's `parse_ssh_output`: "Good "git" signature [for <principal>] with <algo> key <fingerprint>". */
+/**
+ * git's `parse_ssh_output`: "Good "git" signature [for <principal>] with <algo> key <fingerprint>".
+ * The recorded output is the last step's, with what the signer search wrote to its error stream in between.
+ */
 const parseSshOutput = (tool: ToolRun, principalsStderr: string): SignatureVerdict => {
-  const output = tool.stdout + tool.stderr;
+  const output = tool.stdout + principalsStderr + tool.stderr;
   const line = firstLine(tool, principalsStderr);
   const withPrincipal = line.startsWith(SSH_GOOD_FOR);
   if (!withPrincipal && !line.startsWith(SSH_GOOD_WITH)) return { ...BAD_SSH, output };
@@ -340,9 +348,7 @@ const verifyWithoutPrincipal = async (
   principalsStderr: string,
 ): Promise<SignatureVerdict> => {
   const tool = await run(program, ['-Y', 'check-novalidate', '-n', 'git', '-s', sigPath], payload);
-  const verdict = parseSshOutput(tool, principalsStderr);
-  if (tool.exitCode !== 0) return verdict;
-  return { ...verdict, output: tool.stdout + principalsStderr + NO_PRINCIPAL_NOTICE + tool.stderr };
+  return parseSshOutput(tool, principalsStderr);
 };
 
 const verifyWithSsh = async (
@@ -370,18 +376,6 @@ const verifyWithSsh = async (
   return parseSshOutput(verified, found.stderr);
 };
 
-type SignatureFormat = 'openpgp' | 'x509' | 'ssh';
-
-const SIGNATURE_MARKERS: ReadonlyArray<readonly [string, SignatureFormat]> = [
-  ['-----BEGIN PGP SIGNATURE-----', 'openpgp'],
-  ['-----BEGIN PGP MESSAGE-----', 'openpgp'],
-  ['-----BEGIN SIGNED MESSAGE-----', 'x509'],
-  ['-----BEGIN SSH SIGNATURE-----', 'ssh'],
-];
-
-const detectFormat = (signature: string): SignatureFormat | undefined =>
-  SIGNATURE_MARKERS.find(([marker]) => signature.startsWith(marker))?.[1];
-
 const dispatch = (
   run: RunTool,
   format: SignatureFormat,
@@ -389,9 +383,11 @@ const dispatch = (
   sigPath: string,
 ): Promise<SignatureVerdict> => {
   if (format === 'ssh') return verifyWithSsh(run, input.gpg?.ssh, sigPath, input.payload);
-  const program =
-    format === 'x509' ? DEFAULT_X509_PROGRAM : (input.gpg?.program ?? DEFAULT_OPENPGP_PROGRAM);
-  return verifyWithGpgFamily(run, program, sigPath, input.payload);
+  if (format === 'x509') {
+    return verifyWithGpgFamily(run, DEFAULT_X509_PROGRAM, X509_ARGS, sigPath, input.payload);
+  }
+  const program = input.gpg?.program ?? DEFAULT_OPENPGP_PROGRAM;
+  return verifyWithGpgFamily(run, program, OPENPGP_ARGS, sigPath, input.payload);
 };
 
 /**
@@ -405,12 +401,12 @@ export const verifyCommitSignature = async (
   input: VerifyCommitSignatureInput,
 ): Promise<SignatureVerdict> => {
   const runner = ctx.command;
-  const format = detectFormat(input.signature);
+  const format = signatureFormat(input.signature);
   if (runner === undefined || format === undefined) return NOT_VERIFIED;
   const sigPath = await stageTempFile(
     ctx,
     `${ctx.layout.gitDir}/${VERIFY_BUFFER_STEM}`,
-    new TextEncoder().encode(input.signature),
+    encodeEscaped(input.signature),
   );
   try {
     return await dispatch(makeRunTool(ctx, runner), format, input, sigPath);

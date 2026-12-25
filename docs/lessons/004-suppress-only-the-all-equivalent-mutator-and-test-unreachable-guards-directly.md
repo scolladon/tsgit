@@ -10,7 +10,7 @@ evidence:
 source: { run: lift-delta-chain-read-cap, phase: validation, date: 2026-10-20 }
 status: active
 supersedes: []
-last-verified: 2026-10-20
+last-verified: 2026-12-25
 ---
 # 004 — Suppress only the all-equivalent mutator, and test unreachable guards directly
 

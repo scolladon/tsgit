@@ -23,8 +23,17 @@ import {
   type RangeDiffEntry,
   rangeDiff as rangeDiffCmd,
 } from '../../src/application/commands/range-diff.js';
+import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import type { Context } from '../../src/ports/context.js';
-import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import { writeRawObject } from './commit-text-fixtures.js';
+import {
+  GIT_AVAILABLE,
+  git,
+  runGit,
+  runGitBytes,
+  runGitEnv,
+  tryRunGitWithExit,
+} from './interop-helpers.js';
 
 const SETUP_TIMEOUT = 60_000;
 
@@ -502,6 +511,146 @@ describe.skipIf(!GIT_AVAILABLE)('range-diff interop — range setup', () => {
           exitCode: 128,
           stderr: `${logged.map((line) => `error: ${line}\n`).join('')}fatal: bad revision '${expression}'\n`,
         });
+      });
+    });
+  });
+});
+
+/** One side's commit over the seed; every string holds one character per byte. */
+interface Side {
+  readonly headers: string;
+  readonly name: string;
+  readonly subjectLine: string;
+  readonly fileLine: string;
+}
+
+interface TextRow {
+  readonly label: string;
+  readonly old: Side;
+  readonly new: Side;
+  readonly status: RangeDiffEntry['status'];
+}
+
+const LATIN1_HEADER = 'encoding ISO-8859-1\n';
+
+const side = (overrides: Partial<Side>): Side => ({
+  headers: '',
+  name: 'J\xE9',
+  subjectLine: 'caf\xE9',
+  fileLine: 'x',
+  ...overrides,
+});
+
+const asciiSide = (fileLine: string): Side => side({ subjectLine: 'cafe', fileLine });
+
+const TEXT_ROWS: ReadonlyArray<TextRow> = [
+  {
+    label: 'a commit under an encoding header and its UTF-8 twin',
+    old: side({ headers: LATIN1_HEADER }),
+    new: side({ name: 'J\xC3\xA9', subjectLine: 'caf\xC3\xA9' }),
+    status: 'unchanged',
+  },
+  {
+    label: 'two commits under an encoding header that differ by one byte',
+    old: side({ headers: LATIN1_HEADER }),
+    new: side({ headers: LATIN1_HEADER, subjectLine: 'caf\xE8' }),
+    status: 'changed',
+  },
+  {
+    label: 'a raw commit and the same text in UTF-8',
+    old: side({}),
+    new: side({ name: 'J\xC3\xA9', subjectLine: 'caf\xC3\xA9' }),
+    status: 'changed',
+  },
+  {
+    label: 'two raw commits that differ by one byte',
+    old: side({}),
+    new: side({ subjectLine: 'caf\xE8' }),
+    status: 'changed',
+  },
+  {
+    label: 'two ASCII commits whose file lines differ by one byte',
+    old: asciiSide('x \xE9'),
+    new: asciiSide('x \xE8'),
+    status: 'changed',
+  },
+  { label: 'a raw commit and itself', old: side({}), new: side({}), status: 'unchanged' },
+  {
+    label: 'two UTF-8 commits that differ by one letter',
+    old: side({ name: 'J\xC3\xA9', subjectLine: 'caf\xC3\xA9' }),
+    new: side({ name: 'J\xC3\xA9', subjectLine: 'caf\xC3\xA8' }),
+    status: 'changed',
+  },
+];
+
+/** The changed lines of the diff of diffs, marker first, one character per byte. */
+const rebuiltChangedLines = (entries: ReadonlyArray<RangeDiffEntry>): ReadonlyArray<string> =>
+  entries.flatMap(({ diffOfDiffs }) => {
+    if (diffOfDiffs === undefined) return [];
+    const marked = (marker: string, lines: ReadonlyArray<Uint8Array>): ReadonlyArray<string> =>
+      lines.map((line) => `${marker}${Buffer.from(line).toString('latin1')}`);
+    return diffOfDiffs.hunks.flatMap((hunk) => {
+      if (hunk.kind === 'common') return [];
+      return hunk.kind === 'ours-only'
+        ? marked('-', diffOfDiffs.oursLines.slice(hunk.oursStart, hunk.oursEnd))
+        : marked('+', diffOfDiffs.theirsLines.slice(hunk.theirsStart, hunk.theirsEnd));
+    });
+  });
+
+/** The changed lines git prints under its summary, past its four-space margin. */
+const printedChangedLines = (printed: Uint8Array): ReadonlyArray<string> =>
+  Buffer.from(printed)
+    .toString('latin1')
+    .split('\n')
+    .filter((line) => /^ {4}[-+]/.test(line))
+    .map((line) => `${line.slice(4)}\n`);
+
+describe.skipIf(!GIT_AVAILABLE)('range-diff interop — commit text', () => {
+  let dir: string;
+  let seed: string;
+
+  beforeAll(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'tsgit-range-diff-text-'));
+    runGit(['init', '-q', '-b', 'main', dir]);
+    await writeAndCommit(dir, 'f', 'seed\n', 'seed');
+    seed = git(dir, 'rev-parse', 'HEAD').trim();
+  }, SETUP_TIMEOUT);
+
+  afterAll(async () => rm(dir, { recursive: true, force: true }));
+
+  const commitSide = async (spec: Side): Promise<string> => {
+    await writeFile(path.join(dir, 'f'), Buffer.from(`${spec.fileLine}\n`, 'latin1'));
+    git(dir, 'add', 'f');
+    const tree = git(dir, 'write-tree').trim();
+    const person = `${spec.name} <a@x> 1700000000 +0000`;
+    const header = `tree ${tree}\nparent ${seed}\nauthor ${person}\ncommitter ${person}\n`;
+    return writeRawObject(dir, 'commit', `${header}${spec.headers}\n${spec.subjectLine}\n`);
+  };
+
+  describe.each(TEXT_ROWS)('Given $label', (row) => {
+    describe('When both tools compare them', () => {
+      it('Then the summary and the changed lines are the bytes git prints', async () => {
+        // Arrange
+        const oldTip = await commitSide(row.old);
+        const newTip = await commitSide(row.new);
+        const ranges = [`${seed}..${oldTip}`, `${seed}..${newTip}`];
+        const compare = ['-C', dir, 'range-diff', '--creation-factor=999'];
+        const summary = runGitBytes([...compare, '-s', ...ranges]);
+        const printed = runGitBytes([...compare, ...ranges]);
+        const ctx = createNodeContext({ workDir: dir });
+        const sut = rangeDiffCmd;
+
+        // Act
+        const result = await sut(ctx, {
+          old: range(seed, oldTip),
+          new: range(seed, newTip),
+          creationFactor: 999,
+        });
+
+        // Assert
+        expect(result.map((entry) => entry.status)).toEqual([row.status]);
+        expect(Buffer.compare(encodeEscaped(reconstructS(result)), summary)).toBe(0);
+        expect(rebuiltChangedLines(result)).toEqual(printedChangedLines(printed));
       });
     });
   });

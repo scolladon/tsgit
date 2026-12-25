@@ -64,7 +64,8 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a4b | **merge over an ignored file** | ~~32.112~~ | S | data-integrity: a merge throws half-way and leaves files with no merge state; above the refusal rows, and before row 5d rewrites the walk |
 | 4a4c | **conflict label length** | ~~32.113~~ | S | wrong-result: conflict-marker labels and `AUTO_MERGE` take a fixed 7-character oid where git honours `core.abbrev` and the automatic length; above the refusal rows; decision point: supersede R-169 for labels |
 | 4a4d | **rebase patch file** | ~~32.114~~ | L | wrong-result: `rebase-merge/patch` differs from git's at most stops in source code; design committed ([rebase-patch-file](design/rebase-patch-file.md)), rulings settled; right after ~~32.113~~, whose ids and quoting it reuses |
-| 4a4d2 | **commit text encoding** | 32.118 | M | data-integrity: `rebase`, `cherry-pick` and `revert` write U+FFFD over every byte that is not UTF-8, author name included; above the wrong-result rows, and before 32.115, which copies the same message; decision point: where the text is decoded, and how a parsed commit keeps its own bytes |
+| 4a4d2 | **commit text encoding** | ~~32.118~~ | M | data-integrity: `rebase`, `cherry-pick` and `revert` write U+FFFD over every byte that is not UTF-8, author name included; above the wrong-result rows, and before 32.115, which copies the same message; decision point: where the text is decoded, and how a parsed commit keeps its own bytes |
+| 4a4d3 | **raw reflog subjects** | 32.119 | M | data-integrity: a reftable compaction destroys a byte git wrote in a log, and every replay of a raw commit writes U+FFFD in the reflog; above the wrong-result rows; ruled apart from ~~32.118~~ ([R-1507](RULINGS.md)) |
 | 4a4e | **pick message bytes** | 32.115 | S | wrong-result on the default path: a clean `cherry-pick` rewrites the message it copies, so the commit id differs from git's; the `-x` footer after a trailer block is part (b), same function and suites |
 | 4a4f | **pick and revert hooks** | 32.116 | S | wrong-result where one of the two hooks is installed: `prepare-commit-msg` and `post-commit` never run; reuses the rebase hook module |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
@@ -1060,7 +1061,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 
 ### Open (scoped 2026-12-24 — follow-ups surfaced by the rebase-patch-file run, triaged)
 
-- [ ] **32.118** Replaying a commit whose bytes are not UTF-8 destroys them — pre-existing, pinned against git 2.56.1. `rebase`, `cherry-pick` and `revert` write U+FFFD into the new commit where git writes the text converted to UTF-8. It takes a commit with an `encoding` header (`i18n.commitEncoding`), or raw non-UTF-8 bytes and no header. A clean replay is enough; a stop also writes the damage into `rebase-merge/message` and `MERGE_MSG`, and `--continue` commits it. The author name is damaged the same way, and `log` returns the damaged text. Locus: `parseCommitContent` in `src/domain/objects/commit.ts:121`, which decodes the header and message with `decodePreservingBom` (`src/domain/objects/encoding.ts`) and never reads the `encoding` header. Data integrity.
+- [x] **32.118** Replaying a commit whose bytes are not UTF-8 destroys them — pre-existing, pinned against git 2.56.1. `rebase`, `cherry-pick` and `revert` write U+FFFD into the new commit where git writes the text converted to UTF-8. It takes a commit with an `encoding` header (`i18n.commitEncoding`), or raw non-UTF-8 bytes and no header. A clean replay is enough; a stop also writes the damage into `rebase-merge/message` and `MERGE_MSG`, and `--continue` commits it. The author name is damaged the same way, and `log` returns the damaged text. Locus: `parseCommitContent` in `src/domain/objects/commit.ts:121`, which decodes the header and message with `decodePreservingBom` (`src/domain/objects/encoding.ts`) and never reads the `encoding` header. Data integrity. Rulings R-1500 to R-1512 are settled; the pins and the design are in [commit-text-encoding](design/commit-text-encoding.md).
   ```
   commit with "encoding ISO-8859-1", author "J\xe9", message "caf\xe9\n"; replayed by each tool
                                 git                                     tsgit
@@ -1079,3 +1080,19 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   log -1 --format='%an %s'      4a c3 a9 20 63 61 66 c3 a9              name "J<U+FFFD>", message "caf<U+FFFD>\n"
   ```
   Fix: read the name and message in the charset the `encoding` header names. With no header, invalid UTF-8 is read as Latin-1 when a commit is written. Decision points: decode in the parser or in the writers; how a parsed commit still serialises back to its own bytes; what to do with a charset the platform cannot decode; and `log` with raw bytes and no header, which git prints unchanged. `src/domain/pretty/reencode.ts` already maps charset labels. The decision replaces the "always decode as UTF-8" line of [domain-object-model](design/domain-object-model.md). To pin first: `commit --amend`, `merge -C`, squash groups, `i18n.commitEncoding` set. Not folded: out of scope.
+
+### Open (scoped 2026-12-25 — follow-ups surfaced by the commit-text-encoding run, triaged)
+
+- [ ] **32.119** A reflog subject holding a byte no charset names is written as U+FFFD, and a reftable compaction destroys such a byte in a log git wrote — pre-existing, pinned against git 2.56.1. It takes a commit with raw non-UTF-8 bytes and no `encoding` header. On the files backend only the entry being written is damaged: `stash drop` and `reflog delete` keep the bytes of the others. `reflog` show returns U+FFFD for a raw byte on disk. Locus: `appendReflogFile` in `src/application/primitives/record-ref-update.ts`, `src/application/primitives/reflog-store.ts`, `src/domain/refs/reftable/reftable-log.ts`. Size M. Data integrity.
+  ```
+  topic: raw commit, message "caf\xe9\n", no encoding header; cherry-pick topic onto main
+  last subject of .git/logs/HEAD, after "cherry-pick: "
+    git:   63 61 66 e9
+    tsgit: 63 61 66 ef bf bd
+
+  reftable repository; git commit -F <file holding "arg\xe9">, then 12 commits by each tool
+  git log -g --format=%gs, the line holding "arg"
+    git:   63 6f 6d 6d 69 74 3a 20 61 72 67 e9
+    tsgit: 63 6f 6d 6d 69 74 3a 20 61 72 67 ef bf bd   (git's own entry, rewritten)
+  ```
+  Fix, as [R-1507](RULINGS.md) splits it: a bytes-append member on the file system port, the memory adapter's `appendUtf8` (it decodes and rewrites the whole file), the reftable log codec, and `readReflog`. The pins for `rebase`, `revert` and `stash push` are in [commit-text-encoding](design/commit-text-encoding.md). Not folded: out of scope.

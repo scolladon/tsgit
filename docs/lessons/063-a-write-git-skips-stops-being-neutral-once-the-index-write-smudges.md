@@ -14,7 +14,7 @@ evidence:
 source: { run: whole-second-stat-match, phase: validation, date: 2026-11-25 }
 status: active
 supersedes: []
-last-verified: 2026-11-25
+last-verified: 2026-12-25
 ---
 # 063 — A write git skips stops being neutral once the index write smudges
 

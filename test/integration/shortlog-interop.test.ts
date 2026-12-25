@@ -22,12 +22,13 @@ import {
   type ShortlogGroup,
   shortlog as shortlogCmd,
 } from '../../src/application/commands/shortlog.js';
+import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import { compareBytes } from '../../src/domain/objects/index.js';
 import type { Context } from '../../src/ports/context.js';
-import { GIT_AVAILABLE, git, runGit, runGitEnv } from './interop-helpers.js';
+import { amendWith, expectSameBytes, type RawCommit } from './commit-text-fixtures.js';
+import { GIT_AVAILABLE, git, runGit, runGitBytes, runGitEnv } from './interop-helpers.js';
 
 const SETUP_TIMEOUT = 60_000;
-const enc = new TextEncoder();
 
 interface Ident {
   readonly name: string;
@@ -93,7 +94,7 @@ const toEmailSubgroups = (groups: ReadonlyArray<ShortlogGroup>): ReadonlyArray<E
     for (const [email, subjects] of byEmail) subs.push({ name: group.name, email, subjects });
   }
   return subs.sort((a, b) =>
-    compareBytes(enc.encode(`${a.name} <${a.email}>`), enc.encode(`${b.name} <${b.email}>`)),
+    compareBytes(encodeEscaped(`${a.name} <${a.email}>`), encodeEscaped(`${b.name} <${b.email}>`)),
   );
 };
 
@@ -102,6 +103,54 @@ const renderEmail = (groups: ReadonlyArray<ShortlogGroup>): string =>
   toEmailSubgroups(groups)
     .map((s) => `${s.name} <${s.email}> (${s.subjects.length}):\n${indent(s.subjects)}\n`)
     .join('');
+
+/** A commit given byte for byte, one character per byte. */
+const rawCommit = (
+  headers: string,
+  name: string,
+  subjectLine: string,
+  email = 'a\xE9@x',
+): RawCommit => ({
+  headers,
+  message: `${subjectLine}\n`,
+  person: `${name} <${email}> 1700000000 +0000`,
+});
+
+/** Oldest first. The last name is UTF-8 and reads as the third once that one is converted. */
+const fourNames = (headers: string): ReadonlyArray<RawCommit> => [
+  rawCommit(headers, 'J\x80', 'caf\xE9 80'),
+  rawCommit(headers, 'J\xE8', 'caf\xE9 e8'),
+  rawCommit(headers, 'J\xE9', 'caf\xE9 e9'),
+  rawCommit('', 'J\xC3\xA9', 'caf\xC3\xA9 c3a9'),
+];
+
+const utf8Commit = (name: string, subjectLine: string): RawCommit =>
+  rawCommit('', name, subjectLine, 'a\xC3\xA9@x');
+
+const NAME_HISTORIES = [
+  { label: 'four names whose bytes are not all UTF-8', commits: fourNames('') },
+  {
+    label: 'the same names, three of them under an ISO-8859-1 header',
+    commits: fourNames('encoding ISO-8859-1\n'),
+  },
+  {
+    label: 'names, emails and subjects in UTF-8',
+    commits: [
+      utf8Commit('J\xC3\xA9', 'caf\xC3\xA9 one'),
+      utf8Commit('J\xC2\x80', 'caf\xC3\xA9 two'),
+      utf8Commit('J\xC3\xA9', 'caf\xC3\xA9 three'),
+    ],
+  },
+];
+
+/** A linear history of exactly `commits`. */
+const buildHistory = async (dir: string, commits: ReadonlyArray<RawCommit>): Promise<void> => {
+  git(dir, 'init', '-q', '-b', 'main');
+  for (const [index, commit] of commits.entries()) {
+    await commitAs(dir, `f${index}`, 'placeholder', ANN);
+    amendWith(dir, commit);
+  }
+};
 
 describe.skipIf(!GIT_AVAILABLE)('shortlog interop', () => {
   let dir = '';
@@ -156,6 +205,38 @@ describe.skipIf(!GIT_AVAILABLE)('shortlog interop', () => {
 
         // Assert
         expect(renderDefault(groups)).toBe(git(dir, 'shortlog', '-c', 'HEAD'));
+      });
+    });
+  });
+
+  describe.each(NAME_HISTORIES)('Given $label', ({ commits }) => {
+    let history = '';
+
+    beforeAll(async () => {
+      history = await mkdtemp(path.join(os.tmpdir(), 'tsgit-shortlog-text-'));
+      await buildHistory(history, commits);
+    }, SETUP_TIMEOUT);
+
+    afterAll(async () => {
+      await rm(history, { recursive: true, force: true });
+    });
+
+    describe('When getting the shortlog summary', () => {
+      it.each([
+        { flags: [], render: renderDefault, label: 'the default summary' },
+        { flags: ['-e'], render: renderEmail, label: 'the per-email summary' },
+      ])('Then $label rebuilds the bytes git prints', async ({ flags, render }) => {
+        // Arrange
+        const sut = shortlogCmd;
+
+        // Act
+        const result = await sut(createNodeContext({ workDir: history }));
+
+        // Assert
+        expectSameBytes(
+          encodeEscaped(render(result)),
+          runGitBytes(['-C', history, 'shortlog', ...flags, 'HEAD']),
+        );
       });
     });
   });

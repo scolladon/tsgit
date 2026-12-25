@@ -15,7 +15,7 @@ evidence:
 source: { run: rev-parse-corrupt-input, phase: review, date: 2026-11-05 }
 status: active
 supersedes: []
-last-verified: 2026-12-24
+last-verified: 2026-12-25
 ---
 # 028 — A row ruled unreachable from the primary entry point is re-probed through every resume path
 

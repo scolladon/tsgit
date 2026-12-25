@@ -53,8 +53,9 @@ interface WhatchangedEntry extends LogEntry {   // id, tree, parents, author, co
   [`diff`](diff.md)'s opt-in.
 - **Raw paths are recursive** — nested files surface as full-path changes, never
   a single sub-tree entry.
-- **`message` is the raw commit message** (with its trailing newline), identical
-  to [`log`](log.md) — no subject folding.
+- **`message` keeps its trailing newline** and has no subject folding. It is
+  converted, with `author` and `committer`, as [`log`'s commit text](log.md#commit-text)
+  describes.
 - **Caller projection — the `--raw` line.** The library ships structured changes,
   not rendering. Reconstruct git's raw line per change:
 

@@ -23,6 +23,7 @@ import {
 import type { Context } from '../../../ports/context.js';
 import { abbreviationOf, type KnownAbbreviations } from '../../primitives/abbreviate-object-id.js';
 import { parseIniSections } from '../../primitives/config-read.js';
+import { readEscapedText, writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
 import { resolveOidPrefix } from '../../primitives/resolve-oid-prefix.js';
 
 export interface SequencerOpts {
@@ -81,7 +82,7 @@ export const writeSequencerTodo = async (
   const abbreviated = await Promise.all(
     entries.map((entry) => abbreviatedEntry(ctx, entry, known)),
   );
-  await ctx.fs.writeUtf8(todoPath(ctx), serializeTodo(abbreviated));
+  await writeEscapedText(ctx, todoPath(ctx), serializeTodo(abbreviated));
 };
 
 /** The todo's lines with their ids as written, not looked up; `undefined` when absent. */
@@ -90,7 +91,7 @@ export const readTodoLines = async (
 ): Promise<ReadonlyArray<TodoEntry> | undefined> => {
   const path = todoPath(ctx);
   if (!(await ctx.fs.exists(path))) return undefined;
-  return parseTodo(await ctx.fs.readUtf8(path));
+  return parseTodo(await readEscapedText(ctx, path));
 };
 
 /**

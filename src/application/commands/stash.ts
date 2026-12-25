@@ -40,6 +40,7 @@ import {
 import type { StatCheck } from '../../domain/git-index/stat-check.js';
 import { type ConflictType, STASH_LABELS } from '../../domain/merge/index.js';
 import { subjectLine } from '../../domain/objects/commit-message.js';
+import { commitText } from '../../domain/objects/commit-text.js';
 import { compareBytes, encodeEscaped, hasEscapedBytes } from '../../domain/objects/encoding.js';
 import { invalidCommit, unexpectedObjectType } from '../../domain/objects/error.js';
 import {
@@ -219,7 +220,7 @@ const resolveBase = async (ctx: Context, head: HeadState): Promise<BaseState> =>
     b,
     bTree: obj.data.tree,
     branchRef: head.kind === 'symbolic' ? head.target : undefined,
-    subject: subjectLine(obj.data.message),
+    subject: subjectLine(commitText(obj.data).message),
     abbrev: await abbreviateObjectId(ctx, b),
   };
 };

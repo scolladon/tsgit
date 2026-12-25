@@ -262,6 +262,84 @@ describe('show', () => {
     });
   });
 
+  describe('Given a commit whose encoding header names ISO-8859-1', () => {
+    describe('When show() runs', () => {
+      it.each([
+        { label: 'a single-parent commit', parentRevs: ['HEAD'] },
+        { label: 'a merge commit', parentRevs: ['HEAD', 'HEAD~1'] },
+      ])(
+        'Then $label returns converted names and message and keeps the header',
+        async ({ parentRevs }) => {
+          // Arrange
+          const ctx = await seedTwoCommits();
+          const head = await readObject(ctx, await resolveRevision(ctx, 'HEAD'));
+          if (head.type !== 'commit') throw new Error('expected commit');
+          const parents: ObjectId[] = [];
+          for (const rev of parentRevs) parents.push(await resolveRevision(ctx, rev));
+          const stored: AuthorIdentity = { ...author, name: 'J\uDCE9', email: 'a\uDCE9@x' };
+          const encoding = { key: 'encoding', value: 'ISO-8859-1' };
+          const id = await writeObject(ctx, {
+            type: 'commit',
+            id: '' as ObjectId,
+            data: {
+              tree: head.data.tree,
+              parents,
+              author: stored,
+              committer: stored,
+              message: 'caf\uDCE9\n',
+              extraHeaders: [encoding],
+            },
+          });
+          const sut = show;
+
+          // Act
+          const result = await sut(ctx, id);
+
+          // Assert
+          if (result.kind !== 'commit') throw new Error('expected commit');
+          const converted: AuthorIdentity = { ...author, name: 'J\xE9', email: 'a\xE9@x' };
+          expect(result.commit).toEqual({
+            tree: head.data.tree,
+            parents,
+            author: converted,
+            committer: converted,
+            message: 'caf\xE9\n',
+            extraHeaders: [encoding],
+          });
+        },
+      );
+    });
+  });
+
+  describe('Given an annotated tag whose message holds a byte outside UTF-8', () => {
+    describe('When show() runs', () => {
+      it('Then the tag message keeps the byte as an escape', async () => {
+        // Arrange
+        const ctx = await seedTwoCommits();
+        const tagId = await writeObject(ctx, {
+          type: 'tag',
+          id: '' as ObjectId,
+          data: {
+            object: await resolveRevision(ctx, 'HEAD'),
+            objectType: 'commit',
+            tagName: 'v1.0',
+            tagger: author,
+            message: 'caf\uDCE9\n',
+            extraHeaders: [],
+          },
+        });
+        const sut = show;
+
+        // Act
+        const result = await sut(ctx, tagId);
+
+        // Assert
+        if (result.kind !== 'tag') throw new Error('expected tag');
+        expect(result.tag.message).toBe('caf\uDCE9\n');
+      });
+    });
+  });
+
   describe('Given multiple revs, When show() runs', () => {
     it('Then one result per rev is returned in order', async () => {
       // Arrange

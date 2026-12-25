@@ -1,4 +1,5 @@
 import { sortInTopologicalOrder } from '../../domain/commit/topological-sort.js';
+import { commitText } from '../../domain/objects/commit-text.js';
 import type { AuthorIdentity, Commit, ObjectId } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
 import { assertOperationalRepositoryWithDiffConfig } from '../primitives/internal/diff-config-gate.js';
@@ -141,7 +142,5 @@ const entryOf = (commit: Commit): LogEntry => ({
   id: commit.id,
   tree: commit.data.tree,
   parents: commit.data.parents,
-  author: commit.data.author,
-  committer: commit.data.committer,
-  message: commit.data.message,
+  ...commitText(commit.data),
 });

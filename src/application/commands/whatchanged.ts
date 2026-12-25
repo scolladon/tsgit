@@ -10,6 +10,7 @@
  * line rendering, oid abbreviation, and date formatting are caller concerns.
  */
 import type { TreeDiff } from '../../domain/diff/index.js';
+import { commitText } from '../../domain/objects/commit-text.js';
 import type { Commit } from '../../domain/objects/index.js';
 import type { Context } from '../../ports/context.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
@@ -61,9 +62,7 @@ const toEntry = (commit: Commit, changes: TreeDiff): WhatchangedEntry => ({
   id: commit.id,
   tree: commit.data.tree,
   parents: commit.data.parents,
-  author: commit.data.author,
-  committer: commit.data.committer,
-  message: commit.data.message,
+  ...commitText(commit.data),
   changes,
 });
 
