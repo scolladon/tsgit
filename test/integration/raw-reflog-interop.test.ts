@@ -29,7 +29,8 @@ const POSIX = process.platform !== 'win32';
 const EPOCH_MILLIS = 1_700_000_000_000;
 const ROW_TIMEOUT = 60_000;
 const PERSON = 'A <a@x> 1700000000 +0000';
-const LOG_FORMAT = '--format=%H%x00%gn%x00%ge%x00%gs';
+/** With `--date=raw`, `%gd` is the ref and the time of the entry: `HEAD@{1700000000 +0000}`. */
+const LOG_FORMAT = ['--date=raw', '--format=%H%x00%gd%x00%gn%x00%ge%x00%gs'];
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'tsgit-raw-reflog-'));
 let made = 0;
@@ -99,7 +100,7 @@ const filesUnder = (dir: string, prefix: string): ReadonlyArray<string> =>
   });
 
 const reflogOf = (dir: string, ref: string): string =>
-  latin1(runGitBytes(['-C', dir, 'reflog', 'show', LOG_FORMAT, ref]));
+  latin1(runGitBytes(['-C', dir, 'reflog', 'show', ...LOG_FORMAT, ref]));
 
 const refsOf = (dir: string): ReadonlyArray<string> => [
   'HEAD',
@@ -254,6 +255,18 @@ const RENAME_REMOTE: Command = {
   ours: (repo) => repo.remote.rename({ from: 'origin', to: 'up' }),
 };
 
+/** `assignment` sets one committer variable of the entry the delete copies. */
+const committerRow = (label: string, assignment: string): Row => ({
+  label: `a reflog delete beside an entry with ${label}`,
+  shell: true,
+  seed: (dir) => {
+    seedHistory(dir);
+    shell(dir, `${assignment} git update-ref -m one refs/heads/side main`);
+    git(dir, 'update-ref', '-m', 'two', 'refs/heads/side', 'main~1');
+  },
+  ...DELETE_IN_SIDE,
+});
+
 const REWRITERS: ReadonlyArray<Row> = [
   { label: 'a reflog delete in a raw log', seed: seedLogs, ...DELETE_IN_HEAD },
   { label: 'a reflog expire that drops nothing', seed: seedLogs, ...EXPIRE_NOTHING },
@@ -282,6 +295,10 @@ const REWRITERS: ReadonlyArray<Row> = [
     },
     ...DELETE_IN_SIDE,
   },
+  committerRow('a name that holds a TAB', `GIT_COMMITTER_NAME="$(printf 'J\\tX')"`),
+  committerRow('an email that holds a TAB', `GIT_COMMITTER_EMAIL="$(printf 'a\\t@x')"`),
+  committerRow('a time past 32 bits', "GIT_COMMITTER_DATE='@4300000000 +0000'"),
+  committerRow('a time past 35 bits', "GIT_COMMITTER_DATE='@40000000000 +0000'"),
 ];
 
 const FOLDED: ReadonlyArray<Row> = [
@@ -467,9 +484,11 @@ const COMPACTED: ReadonlyArray<Pick<Row, 'label' | 'seed'>> = [
 /** `reflog show` by tsgit, spelt as `reflogOf` spells git's. */
 const shownBy = async (dir: string, ref: string): Promise<string> => {
   const shown = await withRepository(dir, (repo) => repo.reflog({ ref }));
-  const lines = (shown.kind === 'show' ? shown.entries : []).map(({ entry }) =>
-    [entry.newId, entry.identity.name, entry.identity.email, entry.message].join('\0'),
-  );
+  const lines = (shown.kind === 'show' ? shown.entries : []).map(({ entry }) => {
+    const { name, email, timestamp, timezoneOffset } = entry.identity;
+    const when = `${ref}@{${timestamp} ${timezoneOffset}}`;
+    return [entry.newId, when, name, email, entry.message].join('\0');
+  });
   return latin1(encodeEscaped(lines.map((line) => `${line}\n`).join('')));
 };
 
@@ -508,7 +527,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration — reflog text that is not UTF-8 a
     );
 
     describe('When tsgit shows a raw log git wrote', () => {
-      it('Then the ids, names, emails and messages give back the bytes git prints', async () => {
+      it('Then the ids, times, names, emails and messages give back the bytes git prints', async () => {
         // Arrange
         const dir = initRepo(backend);
         seedLogs(dir);
@@ -604,11 +623,14 @@ describe.skipIf(!GIT_AVAILABLE)('integration — reflog text that is not UTF-8 a
 
   describe.skipIf(!POSIX)('Given git left a branch whose name is not UTF-8', () => {
     describe('When tsgit is asked for the previous checkout', () => {
-      it('Then the name it reports is the one the branch list shows', async () => {
+      it.each([
+        { label: 'ending in a lone byte', octal: 'caf\\351' },
+        { label: 'cut inside a character', octal: 'caf\\342\\202' },
+      ])('Then a name $label is the one the branch list shows', async ({ octal }) => {
         // Arrange
         const dir = initRepo('reftable');
         seedHistory(dir);
-        const name = `"$(printf 'caf\\351')"`;
+        const name = `"$(printf '${octal}')"`;
         shell(dir, `git checkout -q -b ${name} && git checkout -q main`);
         const sut = withRepository;
 
