@@ -10,7 +10,7 @@
  */
 import { directoryNotEmpty } from '../../domain/error.js';
 import { errorDataCode } from '../../domain/error-data-code.js';
-import { encode } from '../../domain/objects/encoding.js';
+import { encodeEscaped } from '../../domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../domain/objects/object-id.js';
 import type { ReflogEntry } from '../../domain/reflog/reflog-entry.js';
 import { sanitizeReflogMessage, serializeReflogLine } from '../../domain/reflog/reflog-format.js';
@@ -129,5 +129,5 @@ async function clearLogDirectory(ctx: Context, path: string): Promise<void> {
  *  that. */
 async function appendReflogFile(ctx: Context, ref: RefName, entry: ReflogEntry): Promise<void> {
   const path = refReflogPath(ctx, ref);
-  await ctx.fs.append(path, encode(serializeReflogLine(entry, ctx.hashConfig.hexLength)));
+  await ctx.fs.append(path, encodeEscaped(serializeReflogLine(entry, ctx.hashConfig.hexLength)));
 }

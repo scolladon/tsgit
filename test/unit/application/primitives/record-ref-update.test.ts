@@ -228,6 +228,23 @@ describe('recordRefUpdate', () => {
   });
 
   describe('message sanitising', () => {
+    describe('Given a message holding the escape of a byte that is not UTF-8', () => {
+      describe('When recordRefUpdate', () => {
+        it('Then the log line ends in that byte', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          const sut = recordRefUpdate;
+
+          // Act
+          await sut(ctx, BRANCH, ZERO_OID, OID_A, 'commit: caf\uDCE9');
+
+          // Assert
+          const result = await ctx.fs.read(`${ctx.layout.gitDir}/logs/${BRANCH}`);
+          expect(Array.from(result.slice(-5))).toEqual([0x63, 0x61, 0x66, 0xe9, 0x0a]);
+        });
+      });
+    });
+
     describe('Given a message with embedded line breaks', () => {
       describe('When recordRefUpdate', () => {
         it('Then the stored message is collapsed to one line', async () => {

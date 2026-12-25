@@ -111,6 +111,53 @@ describe('reflog-store', () => {
       });
     });
 
+    describe('Given an entry holding the escape of a byte that is not UTF-8', () => {
+      describe('When appendReflog', () => {
+        it.each([
+          {
+            field: 'identity.name',
+            overrides: { identity: { ...IDENTITY, name: 'J\uDCE9' } },
+          },
+          {
+            field: 'identity.email',
+            overrides: { identity: { ...IDENTITY, email: 'a\uDCE9@x' } },
+          },
+          { field: 'message', overrides: { message: 'caf\uDCE9' } },
+        ])('Then the file holds that byte for $field', async ({ overrides }) => {
+          // Arrange
+          const ctx = createMemoryContext();
+          const reflogEntry = entry(overrides);
+          const sut = appendReflog;
+
+          // Act
+          await sut(ctx, HEAD, reflogEntry);
+
+          // Assert
+          const result = await ctx.fs.read(`${ctx.layout.gitDir}/logs/HEAD`);
+          const line = serializeReflogLine(reflogEntry, 40).replace('\uDCE9', '\xE9');
+          expect(Buffer.from(result).toString('latin1')).toBe(line);
+        });
+      });
+    });
+
+    describe('Given a message holding a lone surrogate that names no byte', () => {
+      describe('When appendReflog', () => {
+        it('Then the file holds the replacement character', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          const reflogEntry = entry({ message: 'caf\uD800' });
+          const sut = appendReflog;
+
+          // Act
+          await sut(ctx, HEAD, reflogEntry);
+
+          // Assert
+          const result = await ctx.fs.read(`${ctx.layout.gitDir}/logs/HEAD`);
+          expect(Array.from(result.slice(-4))).toEqual([0xef, 0xbf, 0xbd, 0x0a]);
+        });
+      });
+    });
+
     describe('Given an existing reflog', () => {
       describe('When appendReflog', () => {
         it('Then the new line is appended after the old', async () => {

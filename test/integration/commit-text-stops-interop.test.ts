@@ -174,15 +174,10 @@ interface Row {
   readonly stop: () => Promise<Twins>;
 }
 
-const textStateReader =
-  (source: Source): StateReader =>
-  (dir) =>
-    textStateOf(dir, source);
-
 const conflictRows = (source: Source): ReadonlyArray<Row> => [
   {
     label: `a ${source} commit`,
-    readState: textStateReader(source),
+    readState: textStateOf,
     stop: () => conflictStop(conflictHistory(source)),
   },
 ];
@@ -200,7 +195,7 @@ const CONFLICTS: ReadonlyArray<Row> = [
 const editRows = (source: Source): ReadonlyArray<Row> => [
   {
     label: `a ${source} commit`,
-    readState: textStateReader(source),
+    readState: textStateOf,
     stop: () => editStop(cleanHistory(source)),
   },
 ];
@@ -218,22 +213,22 @@ const EDITS: ReadonlyArray<Row> = [
 const stoppedSequenceRows = (source: Source): ReadonlyArray<Row> => [
   {
     label: `a range of ${source} commits to cherry-pick`,
-    readState: textStateReader(source),
+    readState: textStateOf,
     stop: () => rangePickStop(source),
   },
   {
     label: `a ${source} commit to revert`,
-    readState: textStateReader(source),
+    readState: textStateOf,
     stop: () => revertStop(source),
   },
   {
     label: `a ${source} squash that conflicts`,
-    readState: textStateReader(source),
+    readState: textStateOf,
     stop: () => squashStop(source),
   },
   {
     label: `a rebase -r of ${source} commits that conflicts`,
-    readState: textStateReader(source),
+    readState: textStateOf,
     stop: () => mergesRebaseStop(source),
   },
 ];
@@ -245,7 +240,6 @@ const STOPPED_SEQUENCES: ReadonlyArray<Row> = [
 
 interface ResumedRow extends Resumption {
   readonly label: string;
-  readonly source: Source;
   /** The commits the resumed command makes. */
   readonly made: ReadonlyArray<string>;
 }
@@ -253,7 +247,6 @@ interface ResumedRow extends Resumption {
 const resumedRows = (source: Source): ReadonlyArray<ResumedRow> => [
   {
     label: `a stopped cherry-pick of ${source} commits`,
-    source,
     stop: () => rangePickStop(source),
     command: 'cherry-pick',
     ours: (repo) => repo.cherryPick.continue(),
@@ -261,7 +254,6 @@ const resumedRows = (source: Source): ReadonlyArray<ResumedRow> => [
   },
   {
     label: `a stopped revert of a ${source} commit`,
-    source,
     stop: () => revertStop(source),
     command: 'revert',
     ours: (repo) => repo.revert.continue(),
@@ -317,7 +309,6 @@ const withRepository = async (
 
 interface Concluded {
   readonly label: string;
-  readonly source: Source;
   readonly stop: () => Promise<Twins>;
   /** What the caller does at the stop, on each copy. */
   readonly arrange: (dir: string) => void;
@@ -350,35 +341,30 @@ const concludedRows = (source: Source): ReadonlyArray<Concluded> => {
   return [
     {
       label: `a ${source} edit stop`,
-      source,
       stop: stoppedAtEdit,
       arrange: stageChange,
       ...rebaseContinued,
     },
     {
       label: `a ${source} edit stop whose message is rewritten by hand`,
-      source,
       stop: stoppedAtEdit,
       arrange: rewriteByHand(source),
       ...rebaseContinued,
     },
     {
       label: `a ${source} conflict stop`,
-      source,
       stop: () => conflictStop(conflictHistory(source)),
       arrange: resolveConflict,
       ...rebaseContinued,
     },
     {
       label: `a ${source} squash conflict stop`,
-      source,
       stop: () => squashStop(source),
       arrange: resolveConflict,
       ...rebaseContinued,
     },
     {
       label: `a stopped cherry-pick range of ${source} commits concluded by commit`,
-      source,
       stop: () => rangePickStop(source),
       arrange: resolveConflict,
       theirs: (dir) => git(dir, 'commit', '-q', '--no-edit', '--cleanup=strip'),
@@ -406,7 +392,6 @@ const rawHeaderSide = (dir: string): void => {
 
 const RAW_HEADER_EDIT_STOP: Concluded = {
   label: 'an edit stop on a commit whose extra header is not UTF-8',
-  source: 'raw',
   stop: () => editStop(rawHeaderSide),
   arrange: stageChange,
   ...rebaseContinued,
@@ -445,13 +430,11 @@ interface Handover extends Scenario {
 
 interface HandoverRow extends Handover {
   readonly label: string;
-  readonly source: Source;
 }
 
 const handoverRows = (source: Source): ReadonlyArray<HandoverRow> => [
   {
     label: `a ${source} edit stop`,
-    source,
     ...editRebase(source),
     arrange: stageChange,
     goOn: rebaseContinued,
@@ -459,7 +442,6 @@ const handoverRows = (source: Source): ReadonlyArray<HandoverRow> => [
   },
   {
     label: `a ${source} conflict stop`,
-    source,
     ...conflictRebase(conflictHistory(source)),
     arrange: resolveConflict,
     goOn: rebaseContinued,
@@ -467,7 +449,6 @@ const handoverRows = (source: Source): ReadonlyArray<HandoverRow> => [
   },
   {
     label: `a ${source} squash conflict stop`,
-    source,
     ...squashConflict(source),
     arrange: resolveConflict,
     goOn: rebaseContinued,
@@ -475,7 +456,6 @@ const handoverRows = (source: Source): ReadonlyArray<HandoverRow> => [
   },
   {
     label: `a stopped cherry-pick of ${source} commits`,
-    source,
     ...rangePick(source),
     arrange: resolveConflict,
     goOn: {
@@ -486,7 +466,6 @@ const handoverRows = (source: Source): ReadonlyArray<HandoverRow> => [
   },
   {
     label: `a stopped revert of a ${source} commit`,
-    source,
     ...revertOfSide(source),
     arrange: resolveConflict,
     goOn: {
@@ -532,19 +511,9 @@ const handedOver = async (handover: Handover, { starter, finisher }: Direction):
   return twins;
 };
 
-/**
- * Every reflog. A raw commit's lines are cut before their subject, leaving the ids, who and when:
- * tsgit's reflog keeps U+FFFD for the bytes of the subject.
- */
-const logsOf = (dir: string, source: Source): Readonly<Record<string, string>> =>
-  Object.fromEntries(
-    Object.entries(stateOf(dir))
-      .filter(([name]) => name.startsWith('logs/'))
-      .map(([name, content]) => [
-        name,
-        source === 'raw' ? content.replace(/\t.*$/gm, '') : content,
-      ]),
-  );
+/** Every reflog. */
+const logsOf = (dir: string): Readonly<Record<string, string>> =>
+  Object.fromEntries(Object.entries(stateOf(dir)).filter(([name]) => name.startsWith('logs/')));
 
 const conflicted = (dir: string): Uint8Array => readFileSync(path.join(dir, 'c'));
 
@@ -667,10 +636,10 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
         const { ours, theirs } = twins;
 
         // Act
-        const result = textStateOf(ours, row.source);
+        const result = textStateOf(ours);
 
         // Assert
-        expect(result).toEqual(textStateOf(theirs, row.source));
+        expect(result).toEqual(textStateOf(theirs));
       });
     });
   });
@@ -729,10 +698,10 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
         const { ours, theirs } = twins;
 
         // Act
-        const result = textStateOf(ours, row.source);
+        const result = textStateOf(ours);
 
         // Assert
-        expect(result).toEqual(textStateOf(theirs, row.source));
+        expect(result).toEqual(textStateOf(theirs));
       });
 
       it('Then tsgit leaves the COMMIT_EDITMSG git leaves', () => {
@@ -776,10 +745,10 @@ describe.skipIf(!GIT_AVAILABLE)('integration — a rebase stop on text that is n
         const { ours, theirs } = twins;
 
         // Act
-        const result = logsOf(ours, row.source);
+        const result = logsOf(ours);
 
         // Assert
-        expect(result).toEqual(logsOf(theirs, row.source));
+        expect(result).toEqual(logsOf(theirs));
       });
     });
   });
