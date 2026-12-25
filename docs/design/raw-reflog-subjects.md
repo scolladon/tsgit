@@ -222,10 +222,12 @@ Lesson 093. An escape is one UTF-16 unit for one byte, so each measure is checke
 `wellFormed` is not that spelling: for a character cut after two bytes (`caf\xe2\x82`) it gives two U+FFFD, and the ref store gives one.
 
 **A TAB in the committer.** git accepts `J<TAB>X` as a name and looks for the message after the first `>`. `parseReflogLine` cut the line at
-its first TAB, so the entry did not parse, and the next rewrite of the log lost it. The message TAB is now the first one after the first `>`.
+its first TAB, so the entry did not parse, and the next rewrite of the log lost it. The message TAB is now the first one after
+the first `>` that a `<` precedes. A line with no such pair is cut at its first TAB, as before.
 
 **A time past 32 bits.** A reftable keeps the time as a varint. The writer's varint kept 32 bits, so a rewrite turned 4300000000 into
-5032704, and the reader refused more than 5 bytes. The writer now divides, and the reader takes any value up to 2^53 − 1.
+5032704, and the reader refused more than 5 bytes. The writer now divides, and the reader takes any value up to 2^53 − 1. The writer
+refuses a time that is not a whole number in that range. git takes a later time: `docs/known-divergences.md` records it.
 
 **A long run of line feeds.** A copied entry is no longer folded, so `canonicaliseLogMessage` meets the message as the table holds it. Its
 strip of the last line feeds walks back from the end: the regex it replaces took 5 s on 100,000 of them.

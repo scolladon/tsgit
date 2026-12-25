@@ -705,6 +705,12 @@ A well-formed repository, but a configuration, layout or argument shape few call
   message "\n\nlead\n"        git: "cherry-pick: lead"     tsgit: "cherry-pick: "
   ```
 
+- **(reflog)** A reftable log entry with a time past 2^53 − 1, which git takes, makes tsgit refuse the logs of its whole table with `INVALID_REFTABLE`, and so every ref update — pinned against git 2.56.1. The files backend skips that entry alone. Below the filing bar: the time is 285 million years away. Locus: `readVarint` in `src/domain/refs/reftable/reftable-format.ts`.
+  ```
+  GIT_COMMITTER_DATE='@9007199254740993 +0000' git update-ref -m big refs/heads/side main
+  git reflog show main: its entries      tsgit reflog main: INVALID_REFTABLE, varint-overflow
+  ```
+
 - **(rebase)** A todo line names a commit by the first line of its message, where git joins the lines of the first paragraph — pinned against git 2.56.1. It takes a subject that spans several lines. `done`, `git-rebase-todo` and its backup differ; the replay does not. Locus: `subjectLine` in `src/application/commands/rebase.ts`; `foldSubject` already gives git's form. Not folded: out of scope.
   ```
   message "line1\nline2"      git: pick <oid> # line1 line2      tsgit: pick <oid> # line1
