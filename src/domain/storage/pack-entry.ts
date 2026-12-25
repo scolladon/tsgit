@@ -210,12 +210,13 @@ export function encodePackEntryHeader(type: PackEntryType, size: number): Uint8A
 export function encodeOfsDistance(distance: number): Uint8Array {
   const result: number[] = [];
   result.push(distance & 0x7f);
-  let remaining = distance >>> 7;
+  // A division, not `>>>`: a shift keeps 32 bits, and a distance or a time can hold more.
+  let remaining = Math.floor(distance / 0x80);
 
   while (remaining > 0) {
     remaining -= 1;
     result.push(0x80 | (remaining & 0x7f));
-    remaining >>>= 7;
+    remaining = Math.floor(remaining / 0x80);
   }
 
   result.reverse();

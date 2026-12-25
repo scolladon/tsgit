@@ -130,7 +130,7 @@ function arbLogEntry(hashId: 'sha1' | 's256'): fc.Arbitrary<ReftableLogRecord['e
         identity: fc.record({
           name: arbIdentityText(),
           email: arbIdentityText(),
-          timestamp: fc.integer({ min: 0, max: 2_000_000_000 }),
+          timestamp: fc.integer({ min: 0, max: Number.MAX_SAFE_INTEGER }),
           timezoneOffset: arbTzOffset(),
         }),
         message: arbLogMessage(),

@@ -493,6 +493,8 @@ describe('pack-entry', () => {
         it.each([
           { distance: 128, label: 'distance=128 (minimum requiring continuation)' },
           { distance: 100000, label: 'a large distance (100000)' },
+          { distance: 2 ** 32, label: 'a distance one past 32 bits' },
+          { distance: 4_300_000_000, label: 'a distance of 4,300,000,000' },
         ])('Then baseDistance matches for $label', ({ distance }) => {
           // Arrange
           const distanceBytes = encodeOfsDistance(distance);
@@ -620,7 +622,7 @@ describe('pack-entry', () => {
       describe('When encoding then building entry and parsing', () => {
         it('Then roundtrips', () => {
           fc.assert(
-            fc.property(fc.integer({ min: 1, max: 2 ** 28 }), (distance) => {
+            fc.property(fc.integer({ min: 1, max: 2 ** 35 }), (distance) => {
               // Arrange
               const entryHeader = encodePackEntryHeader(PACK_ENTRY_TYPE.OFS_DELTA, 0);
               const distBytes = encodeOfsDistance(distance);
