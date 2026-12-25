@@ -38,7 +38,8 @@ text), R-1516 (the reftable codec), R-1518 (`@{-n}` gives the well-formed name),
 
 **Pins.** git 2.56.1. macOS arm64 (APFS), and Linux arm64 in a container (overlay on ext4). `env -i`, isolated `HOME`,
 `GIT_CONFIG_NOSYSTEM=1`, signing off, `gc.auto=0`, throwaways only. tsgit is 2c24c184, called **main**. **proto** is a
-scratch copy with the design below applied, run on the same hosts. Bytes are shown as `\xNN`.
+scratch copy with the codec, the order, the name check and the refusals below, run on the same hosts. It does not have `assertStorable`,
+the `import` kind (it marks a `set` instead), the fetch that writes `FETCH_HEAD` before it refuses, or the prune and `remote rename` rules. Bytes are shown as `\xNN`.
 
 ## Requirements
 
@@ -123,7 +124,7 @@ The last row is why the loose half must not wait long (row 5).
 | `fetch`, protocol v2 | all four | one `origin/cafU+FFFD`, the tag `vU+FFFD` | reftable: as git |
 | `fetch` into the files backend, macOS | **stores no ref at all, `main` included**; writes `FETCH_HEAD`; exit 255 | as the two rows above | refused; see "Fetch" |
 | `fetch` into the files backend, Linux | all four | as above | refused |
-| `FETCH_HEAD` | `branch 'caf\xe9' of …` | `\xef\xbf\xbd` | as git |
+| `FETCH_HEAD` | `branch 'caf\xe9' of …` | `\xef\xbf\xbd` | reftable: as git. Files: left empty by the refusal, which the design corrects |
 | `clone`, HEAD on `main` | works on both backends and hosts; the raw names are in **`packed-refs`** | v0: `DUPLICATE_REF` | as git |
 | `clone`, HEAD on `caf\xe9`, files | macOS: exit 128. Linux: done | not run | refused by design, not run |
 | `fetch` after a clone, the raw branch unchanged, files | done, both hosts | not run | done by design, not run |
@@ -356,7 +357,7 @@ row: Linux loose raw names, unless row 5 folds or schedules them.
 | 2 | What a caller's escape in a ref name means | **a** the byte, on every command that takes a name · **b** refused · **c** U+FFFD, as main | a | git takes the bytes as an argument. A name that is shown and refused is the fault of 1b. c acts on another ref. It holds under 1a and 1c. Trade-off: raw-byte-in-caller-ref-name -> escape-in. Basis: R-226, R-1501, the pick of row 1. |
 | 3 | A name that is not the spelling of its bytes: `\uDCC3\uDCA9` for `é`, a lone `\uD800` | **a** refuse, `INVALID_REF` · **b** respell it, as R-985 does for index paths · **c** accept | a | c gives two map keys for one ref and lets U+202E past the name check. b needs every caller to use the returned value; `update-ref.ts:82`, `fetch.ts:770`, `submodule.ts:790` and every `isSafeRefName` take the refusal alone. Main turns these into branches of U+FFFD. Trade-off: ref-name-not-its-spelling -> refuse. Basis: PATTERN(src/domain/refs/ref-validation.ts), DOCTRINE(D-12). |
 | 4 | A write to a raw name on the files backend, until paths can hold the byte | **a** refuse, on every host · **b** main: write the U+FFFD file · **c** write it to `packed-refs` | a | a is macOS git. On Linux git writes, and there a `fetch` that succeeded with a wrong name now throws. b moves a ref the caller did not name, and hides or overwrites a real one. c succeeds where macOS git refuses, and on Linux an existing loose file would shadow the new value. Trade-off: raw-name-without-a-path -> refuse. Basis: R-226, DOCTRINE(D-3), PATTERN(R-1166). |
-| 5 | Loose raw names on Linux (32.28's port) | **a** their own change, ranked right after this one · **b** a, and until then `gc` prunes nothing when the walk lists a loose ref whose file is not found · **c** fold them here | a | They need paths that hold bytes: about 30 call sites of the Node adapter, `readdir` with byte names, the containment check, and the worktree paths that R-973 and R-985 keep off the disk. About 350 source lines, size M to L, with a CI job that runs on Linux only. Parts 1 to 5 work without it. Until it ships, tsgit does not see such a branch, and **its `gc` deletes that branch's commits**, as on main. b costs about 25 lines that the next change removes. ASK(a\|b\|c): D-14 splits a second mechanism, D-5 folds a proven data loss in an edited seam whatever its rarity; and the rank, above 32.115 or not, is the owner's. |
+| 5 | Loose raw names on Linux (32.28's port) | **a** their own change, ranked right after this one · **b** a, and until then `gc` prunes nothing when the walk lists a loose ref whose file is not found · **c** fold them here | a | They need paths that hold bytes: about 30 call sites of the Node adapter, `readdir` with byte names, the containment check, and the worktree paths that R-973 and R-985 keep off the disk. An estimate of 350 source lines, size M to L, with a CI job that runs on Linux only. Parts 1 to 5 work without it. Until it ships, tsgit does not see such a branch, and **its `gc` deletes that branch's commits**, as on main. b costs a few dozen lines (an estimate, not written) that the next change removes. ASK(a\|b\|c): D-14 splits a second mechanism, D-5 folds a proven data loss in an edited seam whatever its rarity; and the rank, above 32.115 or not, is the owner's. |
 | 6 | How `clone` stores a raw name on the files backend | **a** in `packed-refs`, raw names only · **b** every fetched ref in `packed-refs`, as git · **c** refuse the clone | a | git's clone of such a repository works on both hosts because it packs. c would refuse it. b changes the layout and the logs of every clone, which this change does not need: the refs read the same. Trade-off: clone-raw-name-storage -> packed-raw-only. Basis: R-226, owner principle (no scope inflation). |
 | 7 | Protocol, bundle, `FETCH_HEAD`, config and state files | **a** in this change · **b** stores first, the rest as its own change | a | Under b, `branch.caf\xe9.merge` and the advertised names stop matching the store: pull, push and tracking lose the match main has by accident, U+FFFD on both sides. They are the same codec, one swap each. The config swap also stops `config.set` from destroying raw bytes, proven above. Trade-off: every-text-holding-a-ref-name -> fold. Basis: DOCTRINE(D-2), DOCTRINE(D-5), DOCTRINE(D-11). |
 | 8 | A fetch that brings a raw name to the files backend | **a** write `FETCH_HEAD`, store nothing, throw · **b** reject that ref in `updatedRefs`, store the others · **c** store up to the first raw name, then throw | a | a is macOS git: `main` is not stored either. b invents a rejection git does not have; R-944 lists the two git reports per ref. c depends on the order of the map. Trade-off: fetch-unstorable-name -> all-or-nothing. Basis: R-226, DOCTRINE(D-13). |
@@ -399,8 +400,8 @@ macOS: APFS accepts them. Windows was not pinned.
 What the old forms refused stays tested (lesson 095): a dangerous name still fails with `INVALID_REFTABLE` or `INVALID_PACKED_REFS`, raw byte or not;
 U+202E is refused in both spellings.
 
-The suites nearest the change ran on proto: 201 files pass, 9 fail, 35 tests. Thirty spy on `readUtf8` or make it fail; the call is now `read`. Five
-expect U+FFFD and flip: two or three rows of `prior-checkout-resolvers.test.ts`, one of `receive-pack.test.ts`.
+The suites nearest the change ran on proto: 201 files pass, 9 fail, 35 tests. Thirty-one count, stub or fail `readUtf8`; the call is now `read`. Four
+expect U+FFFD and flip: three rows of `prior-checkout-resolvers.test.ts`, one of `receive-pack.test.ts`.
 
 **Properties** (lenses 1 and 4): any safe bytes as names come back from `serializeReftable` and `serializePackedRefs` unchanged and in
 `compareBytes` order; `compareRefNames(a, b)` has the sign of `compareBytes` on the encoded names, over ASCII, astral, U+E000 to U+FFFF and escapes.
