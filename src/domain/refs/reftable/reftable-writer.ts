@@ -859,6 +859,13 @@ export function buildReftableRefSection(
 
 // --- Log record grammar -----------------------------------------------------
 
+/** Walks back from the end: `/\n+$/` takes quadratic time on a long run that is not at the end. */
+function withoutTrailingLineFeeds(message: string): string {
+  let end = message.length;
+  while (message[end - 1] === '\n') end -= 1;
+  return message.slice(0, end);
+}
+
 /**
  * git's log-message canonicalisation: trailing newlines are stripped, an
  * embedded newline is refused (there is no way to represent it — the format
@@ -866,7 +873,7 @@ export function buildReftableRefSection(
  * message (`''`) canonicalises to `'\n'`, never an absent record.
  */
 export function canonicaliseLogMessage(message: string): string {
-  const stripped = message.replace(/\n+$/, '');
+  const stripped = withoutTrailingLineFeeds(message);
   if (stripped.includes('\n')) {
     throw invalidReftable(
       'record-overrun',

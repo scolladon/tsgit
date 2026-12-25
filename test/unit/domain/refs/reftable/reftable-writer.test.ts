@@ -683,6 +683,19 @@ describe('Given a log message with an embedded newline', () => {
   });
 });
 
+describe('Given a log message of 200,000 line feeds and one more byte', () => {
+  describe('When canonicalising it', () => {
+    it('Then it is refused in seconds at most: the time is linear in the length', () => {
+      // Arrange
+      const sut = canonicaliseLogMessage;
+      const message = `${'\n'.repeat(200_000)}x`;
+
+      // Act + Assert
+      expectInvalidReftable(() => sut(message), 'record-overrun', 'embedded newline');
+    }, 5_000);
+  });
+});
+
 describe('Given a log message of at most 2,048 bytes', () => {
   describe('When cutting it', () => {
     it.each([
