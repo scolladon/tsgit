@@ -564,12 +564,17 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — default message', () => {
       });
     });
 
-    /** Writes one line per step to its error stream; the search names `principal` and exits `find`, the last step reports a key and exits `last`. */
+    /**
+     * Writes one line per step to its error stream; the search names `principal` and exits `find`,
+     * the last step reports a key and exits `last`. The last step reads its input first: git dies
+     * of a broken pipe when the program exits before the payload is written.
+     */
     const sshStub = (find: number, principal: string, last: number): string =>
       [
         '#!/bin/sh',
         'echo "err $2" >&2',
         `[ "$2" = find-principals ] && { printf '%s' '${principal}'; exit ${find}; }`,
+        'cat > /dev/null',
         `echo 'Good "git" signature with ED25519 key SHA256:x'`,
         `exit ${last}`,
         '',
