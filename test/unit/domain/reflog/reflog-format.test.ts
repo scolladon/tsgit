@@ -367,6 +367,18 @@ describe('parseReflogLine', () => {
     });
   });
 
+  describe('Given a line with no bracket in its identity, and two pairs in its message', () => {
+    describe('When parsing', () => {
+      it('Then it is refused, as git skips it, and no field is read out of the message', () => {
+        // Arrange
+        const line = `${OID_A} ${OID_B} J\tX 1716240000 +0000\tm > n <x> 1716240000 +0000\tz`;
+
+        // Act & Assert
+        expectInvalidReflogEntry(() => parseReflogLine(line, 40), 'invalid identity');
+      });
+    });
+  });
+
   describe('Given an identity whose name contains spaces', () => {
     describe('When parsing', () => {
       it('Then the identity round-trips', () => {
@@ -1219,16 +1231,22 @@ describe('serializeReflogRewriteLineBytes', () => {
     });
   });
 
-  describe('Given raw identity bytes with a TAB after the first `>`', () => {
+  describe('Given raw identity bytes no parsed line can give', () => {
     describe('When serializing', () => {
-      it('Then throws INVALID_REFLOG_ENTRY — that TAB would open a bogus message field', () => {
+      it.each([
+        { label: 'a TAB after the first closing bracket', identity: 'A <a>\t<b>' },
+        { label: 'a TAB before a bracket that opens nothing', identity: 'A\t>b <a>' },
+        { label: 'no closing bracket', identity: 'A <a' },
+        { label: 'no opening bracket', identity: 'A a>' },
+        { label: 'text after the closing bracket', identity: 'A <a> 7 +0100' },
+      ])('Then $label is refused: the line would read back as other fields', ({ identity }) => {
         // Arrange
         const original = bytesFrom(`${OID_A} ${OID_B} Ada <ada@example.com> 1716240000 +0000\tx\n`);
         const [parsed] = parseReflogBytes(original, 40);
         const entry: ReflogEntry = {
           ...(parsed as ReflogEntry),
           raw: {
-            identity: bytesFrom('Ada>\t<ada@example.com>'),
+            identity: bytesFrom(identity),
             message: (parsed as ReflogEntry).raw?.message as Uint8Array,
           },
         };

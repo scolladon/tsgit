@@ -80,8 +80,6 @@ export function serializeReflogRewriteLine(entry: ReflogEntry, hexLength: 40 | 6
 }
 
 const LINE_FEED_BYTE = new Uint8Array([0x0a]);
-const TAB_BYTE = 0x09;
-const CLOSE_BYTE = 0x3e;
 
 /**
  * `serializeReflogRewriteLine`'s byte-faithful counterpart. When
@@ -99,8 +97,8 @@ const CLOSE_BYTE = 0x3e;
  * exception: they are re-emitted from the parsed identity, so they are
  * validated here exactly because the string tier's `serializeIdentity`
  * never sees them on this path. The raw slices carry the one-line
- * invariant: an LF in either slice, or a TAB after the identity's first `>`,
- * would re-parse as extra fields or extra lines, so both are refused.
+ * invariant: an LF in either slice, or an identity no parsed line can give,
+ * would re-parse as other fields or extra lines, so both are refused.
  */
 export function serializeReflogRewriteLineBytes(
   entry: ReflogEntry,
@@ -113,8 +111,7 @@ export function serializeReflogRewriteLineBytes(
   if (entry.raw.message.includes(0x0a)) {
     throw invalidReflogEntry('message contains a line break');
   }
-  const firstClose = entry.raw.identity.indexOf(CLOSE_BYTE);
-  if (entry.raw.identity.includes(0x0a) || entry.raw.identity.includes(TAB_BYTE, firstClose + 1)) {
+  if (!isRawIdentity(latin1Decode(entry.raw.identity))) {
     throw invalidReflogEntry('invalid identity');
   }
   if (!Number.isSafeInteger(entry.identity.timestamp)) {
@@ -130,8 +127,21 @@ export function serializeReflogRewriteLineBytes(
   return concatBytes([prefix, entry.raw.identity, suffix, entry.raw.message, LINE_FEED_BYTE]);
 }
 
-/** The TAB before the message, or -1. git looks past the first `>`: a name or an email may hold a TAB. */
-const messageTab = (line: string): number => line.indexOf('\t', line.indexOf('>'));
+/**
+ * The TAB before the message, or -1. As git, it looks past the first `>`: a name or an email may
+ * hold a TAB. A `>` that no `<` precedes closes nothing, so the first TAB of the line counts.
+ */
+const messageTab = (line: string): number => {
+  const close = line.indexOf('>');
+  return line.indexOf('\t', line.indexOf('<') < close ? close : 0);
+};
+
+/** Whether `identity` is a slice the parser can take from a line: `<name><<email>>` and nothing after. */
+const isRawIdentity = (identity: string): boolean =>
+  identity.endsWith('>') &&
+  identity.includes('<') &&
+  !identity.includes('\n') &&
+  messageTab(identity) === -1;
 
 /** Parse one reflog line (LF already stripped). Throws INVALID_REFLOG_ENTRY. */
 export function parseReflogLine(line: string, hexLength: 40 | 64): ReflogEntry {
