@@ -218,7 +218,17 @@ Lesson 093. An escape is one UTF-16 unit for one byte, so each measure is checke
 
 **`@{-n}`.** git accepts a branch named `caf\xe9` and logs `checkout: moving from caf\xe9 to main`. tsgit reads the ref itself as
 `refs/heads/caf\uFFFD`. With the escape, `checkout -` would return a `branch` holding the escape, where main returns U+FFFD.
-`branchLeft` takes `wellFormed(...)` of its slice, so the name stays the one the ref store gives (row 6). The proto returns main's result.
+`branchLeft` decodes the bytes of its slice with the decoder of the ref store, so the name stays the one the ref store gives (row 6).
+`wellFormed` is not that spelling: for a character cut after two bytes (`caf\xe2\x82`) it gives two U+FFFD, and the ref store gives one.
+
+**A TAB in the committer.** git accepts `J<TAB>X` as a name and looks for the message after the first `>`. `parseReflogLine` cut the line at
+its first TAB, so the entry did not parse, and the next rewrite of the log lost it. The message TAB is now the first one after the first `>`.
+
+**A time past 32 bits.** A reftable keeps the time as a varint. The writer's varint kept 32 bits, so a rewrite turned 4300000000 into
+5032704, and the reader refused more than 5 bytes. The writer now divides, and the reader takes any value up to 2^53 − 1.
+
+**A long run of line feeds.** A copied entry is no longer folded, so `canonicaliseLogMessage` meets the message as the table holds it. Its
+strip of the last line feeds walks back from the end: the regex it replaces took 5 s on 100,000 of them.
 
 ### Every writer of a reflog string
 
@@ -245,7 +255,8 @@ All of them reach one of two functions, so no command is edited but `prior-check
 | encode one reftable record, no deflate | 2,484 to 3,241 ns | 2,756 to 2,897 ns |
 | read and rewrite a 10,000-entry table | 64 to 90 ms | 69 to 76 ms |
 
-On the same process and the same run the new line cost 8 to 94 ns more than the old one. One append to a file was measured at 15 µs or more
+On the same process and the same run the new line cost 8 to 94 ns more than the old one. That figure leaves the folding out. With it, one
+new line costs about 370 ns more (10,000 entries, medians of 25 runs: 4.9 ms on main, 8.6 ms here), of which the fold is 330 ns. One append to a file was measured at 15 µs or more
 by the session-cache design. The reftable rows are within noise. The ASCII path of the files parser
 does not change. No bench pair is added: the added work is a scan in memory, once per entry (D-7, second counter-case).
 
