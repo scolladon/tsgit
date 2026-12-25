@@ -26,6 +26,7 @@ import {
 import {
   buildReftableRefSection,
   canonicaliseLogMessage,
+  cutLogMessage,
   DEFAULT_BLOCK_SIZE,
   DEFAULT_RESTART_INTERVAL,
   type ReftableWriteOptions,
@@ -678,6 +679,57 @@ describe('Given a log message with an embedded newline', () => {
 
       // Act + Assert
       expectInvalidReftable(() => sut('line one\nline two'), 'record-overrun', 'embedded newline');
+    });
+  });
+});
+
+describe('Given a log message of at most 2,048 bytes', () => {
+  describe('When cutting it', () => {
+    it.each([
+      { label: '2,047 ASCII bytes', message: 'x'.repeat(2047) },
+      { label: '2,048 ASCII bytes', message: 'x'.repeat(2048) },
+      { label: '2,046 bytes of three-byte characters', message: '\u3000'.repeat(682) },
+      { label: 'a lone surrogate and 682 ASCII bytes', message: `\uD800${'x'.repeat(682)}` },
+    ])('Then $label is returned as it is', ({ message }) => {
+      // Arrange
+      const sut = cutLogMessage;
+
+      // Act
+      const result = sut(message);
+
+      // Assert
+      expect(result).toBe(message);
+    });
+  });
+});
+
+describe('Given a log message of more than 2,048 bytes', () => {
+  describe('When cutting it', () => {
+    it.each([
+      {
+        label: 'the cut falls between two ASCII bytes',
+        message: 'x'.repeat(2049),
+        expected: 'x'.repeat(2048),
+      },
+      {
+        label: 'the cut splits a two-byte character',
+        message: 'x'.repeat(2041) + '\u00E9'.repeat(20),
+        expected: `${'x'.repeat(2041)}${'\u00E9'.repeat(3)}\uDCC3`,
+      },
+      {
+        label: 'the cut splits a three-byte character',
+        message: '\u3000'.repeat(683),
+        expected: `${'\u3000'.repeat(682)}\uDCE3\uDC80`,
+      },
+    ])('Then only the first 2,048 bytes stay when $label', ({ message, expected }) => {
+      // Arrange
+      const sut = cutLogMessage;
+
+      // Act
+      const result = sut(message);
+
+      // Assert
+      expect(result).toBe(expected);
     });
   });
 });

@@ -87,6 +87,7 @@ import {
   refNamePrefixes,
 } from '../../domain/refs/ref-name-conflict.js';
 import {
+  cutLogMessage,
   DEFAULT_BLOCK_SIZE,
   DEFAULT_RESTART_INTERVAL,
 } from '../../domain/refs/reftable/reftable-writer.js';
@@ -564,7 +565,7 @@ async function maybeAppendReflog(
       oldId: reflog.oldId,
       newId: reflog.newId,
       identity,
-      message: sanitizeReflogMessage(reflog.message),
+      message: cutLogMessage(sanitizeReflogMessage(reflog.message)),
     },
   });
 }

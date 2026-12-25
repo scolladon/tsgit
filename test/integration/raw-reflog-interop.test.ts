@@ -314,6 +314,21 @@ const COPIED: ReadonlyArray<Row> = [
   copiedRow('a reflog delete beside an entry starting with U+FEFF', '\\357\\273\\277b'),
 ];
 
+const longRow = (label: string, message: string): Row => ({
+  label,
+  seed: seedHistory,
+  theirs: (dir) => git(dir, 'update-ref', '-m', message, 'refs/heads/side', 'main'),
+  ours: moveSide(message),
+});
+
+const LONG: ReadonlyArray<Row> = [
+  longRow('a message cut between two characters', 'x'.repeat(2040) + '\u00E9'.repeat(20)),
+  longRow('a message cut inside a character', 'x'.repeat(2041) + '\u00E9'.repeat(20)),
+  longRow('a message of 2,048 bytes', 'x'.repeat(2048)),
+  longRow('a message of 2,049 bytes', 'x'.repeat(2049)),
+  longRow('a message whose folded space is byte 2,048', `${'x'.repeat(2047)}  yy`),
+];
+
 const FILE_HEADER_LENGTH = 24;
 const FOOTER_LENGTH = 68;
 const LOG_POSITION_AT = FILE_HEADER_LENGTH + 24;
@@ -472,7 +487,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration — reflog text that is not UTF-8 a
   });
 
   describe.each(BACKENDS)('Given a repository on the %s backend', (backend) => {
-    describe.each(runnable([...WRITERS, ...REWRITERS, ...FOLDED, ...COPIED]))(
+    describe.each(runnable([...WRITERS, ...REWRITERS, ...FOLDED, ...COPIED, ...LONG]))(
       'When git and tsgit each run $label',
       (row) => {
         it(

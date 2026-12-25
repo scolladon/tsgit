@@ -643,6 +643,57 @@ describe('reftable-transaction', () => {
     });
   });
 
+  describe('Given a reflog message whose folded space is byte 2,048', () => {
+    describe('When applyReftableUpdates records it', () => {
+      it('Then the message is folded first and then cut', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const name = ref('refs/heads/long');
+        const message = `${'x'.repeat(2047)}  yy`;
+        const sut = applyReftableUpdates;
+
+        // Act
+        await sut(ctx, [
+          {
+            kind: 'reflogOnly',
+            name,
+            reflog: { oldId: oid(0), newId: oid(1), message, unconditional: true },
+          },
+        ]);
+
+        // Assert
+        const entries = await createReftableRefStore(ctx).readReflog(name);
+        expect(entries[0]?.message).toBe(`${'x'.repeat(2047)} `);
+      });
+    });
+  });
+
+  describe('Given a copied entry whose message is 2,049 bytes long', () => {
+    describe('When reflogReplace writes it', () => {
+      it('Then the message is kept whole', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const name = ref('refs/heads/long');
+        const message = 'x'.repeat(2049);
+        const identity: AuthorIdentity = {
+          name: 'Ada',
+          email: 'ada@example.com',
+          timestamp: 1_700_000_000,
+          timezoneOffset: '+0000',
+        };
+        const entry: ReflogEntry = { oldId: oid(0), newId: oid(1), identity, message };
+        const sut = applyReftableUpdates;
+
+        // Act
+        await sut(ctx, [{ kind: 'reflogReplace', name, entries: [entry] }]);
+
+        // Assert
+        const entries = await createReftableRefStore(ctx).readReflog(name);
+        expect(entries[0]?.message).toBe(message);
+      });
+    });
+  });
+
   describe('Given a ref updated twice, each carrying a reflog entry', () => {
     describe('When reflogReplace rewrites its history to a single entry', () => {
       it('Then only the replacement entry is readable — the old entries are shadowed, not resurrected', async () => {

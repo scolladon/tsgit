@@ -13,7 +13,13 @@
  *   kind:    equivalent-under-readback
  *   format:  git-reftable-v1
  */
-import { compareBytes, encode, encodeEscaped, hexToBytes } from '../../objects/encoding.js';
+import {
+  compareBytes,
+  decodeEscapingInvalid,
+  encode,
+  encodeEscaped,
+  hexToBytes,
+} from '../../objects/encoding.js';
 import type { ObjectId, RefName } from '../../objects/index.js';
 import { crc32 } from '../../storage/crc32.js';
 import { encodeOfsDistance } from '../../storage/pack-entry.js';
@@ -868,6 +874,18 @@ export function canonicaliseLogMessage(message: string): string {
     );
   }
   return `${stripped}\n`;
+}
+
+/** git keeps at most half a block of a log message. */
+const MAX_LOG_MESSAGE_BYTES = DEFAULT_BLOCK_SIZE / 2;
+const MAX_UTF8_BYTES_PER_UNIT = 3;
+
+/** The first 2,048 bytes of the message; a character split by the cut keeps its first bytes, each as an escape. */
+export function cutLogMessage(message: string): string {
+  if (message.length * MAX_UTF8_BYTES_PER_UNIT <= MAX_LOG_MESSAGE_BYTES) return message;
+  const bytes = encodeEscaped(message);
+  if (bytes.length <= MAX_LOG_MESSAGE_BYTES) return message;
+  return decodeEscapingInvalid(bytes.subarray(0, MAX_LOG_MESSAGE_BYTES));
 }
 
 function encodeLogKey(name: RefName, updateIndex: bigint): Uint8Array {
