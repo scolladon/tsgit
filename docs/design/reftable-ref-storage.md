@@ -501,8 +501,8 @@ empty stack). §4 gives the code, §11 the interop shape.
 
 #### 1.11 Format variations the spec permits that git 2.55.0 did not emit
 
-Every fixture built here used git's own writer, so three legal shapes went **unexercised**. They
-are recorded as parser obligations rather than pins, because the honest statement is "the spec
+Every fixture built here used git's own writer, so three legal shapes went **unexercised**. git
+2.56.1 was later seen to write one of them, the log-only table. The others are recorded as parser obligations rather than pins, because the honest statement is "the spec
 permits this and no measurement covers it" — a reftable can be written by JGit, libgit2, or
 Gerrit, and a reader that assumes git's writer choices is wrong on their output.
 
@@ -1365,7 +1365,7 @@ spot in this repository". Here the two ship together by construction: `serialize
 `parseReftable` are a codec pair in one directory with a round-trip property (§Test strategy), the
 transaction writes the same `tables.list` grammar the loader reads, and the compaction metric is
 computed from the same footer/header sizes the parser reports. The one deliberate asymmetry is
-R12: the parser accepts shapes (unaligned files, log-only files, multi-level indexes, 2–3 log
+R12: the parser accepts shapes (unaligned files, multi-level indexes, 2–3 log
 blocks with no index) that the writer never emits, because the writer emits what git emits and the
 parser must accept what any implementation emits.
 
@@ -1434,12 +1434,13 @@ Stryker mutates it).
 - Index/obj records: `block_position` absolute, `cnt_3` 1–7, `cnt_3 == 0` → `cnt_large`, the
   `cnt_3 == 0 && cnt_large == 0` scan-all case, and `position_delta` accumulation.
 - Stack merge: newest-table-wins, and tombstone-beats-older-live — the §1.4 two-table fixture.
-- **R12 — the shapes git's writer never emits (§1.11).** `block_size = 0` unaligned with two ref
+- **R12 — the shapes outside the measured fixtures (§1.11).** `block_size = 0` unaligned with two ref
   blocks and a mandatory ref index; a log-only file whose first log block starts at byte 24 with no
   ref section; a two-level ref index whose first-level `block_position` targets another `'i'`
   block; and **a 3-log-block table with `log_index_position == 0` (S3)**, which git *does* emit and
   the spec forbids. The first three are hand-built with `serializeReftable` plus a test-only option
-  bag; the fourth is a real git fixture.
+  bag; the fourth is a real git fixture. The log-only table git writes, with `log_position` 0, is
+  pinned by git's own bytes and by an interop test.
 
 *Write side.*
 

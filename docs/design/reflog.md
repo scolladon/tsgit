@@ -230,8 +230,8 @@ Adapter implementations:
 
 This is the same atomicity model git relies on: the ref `.lock` protects the
 ref *file*; the reflog append itself rides `O_APPEND`. The contract is
-exercised by the shared `file-system.contract.ts` suite, so all three adapters
-get coverage.
+exercised by the shared `file-system.contract.ts` suite on the node and memory
+adapters. The browser adapter has its own unit tests.
 
 ## 5. Application primitives — `src/application/primitives/`
 
