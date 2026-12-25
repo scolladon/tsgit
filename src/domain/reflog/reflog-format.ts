@@ -22,10 +22,10 @@ const TIMEZONE_SHAPE = /^[+-]\d{4}$/;
 const TEXT_ENCODER = new TextEncoder();
 
 /**
- * The two refusals shared by every reflog line serializer, string or bytes:
- * the object id width must match the repository's oid, and the timestamp
- * must be non-zero (git's own rewrite never emits a zero timestamp — a line
- * that did would fail to re-parse, see the zero-timestamp refusal below).
+ * The refusals shared by every reflog line serializer, string or bytes: the
+ * object id width must match the repository's oid, and the timestamp must be a
+ * non-zero safe integer (git's own rewrite never emits a zero timestamp). A
+ * line that broke one of these would fail to re-parse.
  */
 function assertReflogLineFields(entry: ReflogEntry, hexLength: 40 | 64): void {
   if (entry.oldId.length !== hexLength || entry.newId.length !== hexLength) {
@@ -33,6 +33,9 @@ function assertReflogLineFields(entry: ReflogEntry, hexLength: 40 | 64): void {
   }
   if (entry.identity.timestamp === 0) {
     throw invalidReflogEntry('timestamp must be non-zero');
+  }
+  if (!Number.isSafeInteger(entry.identity.timestamp)) {
+    throw invalidReflogEntry('invalid identity');
   }
 }
 
@@ -112,9 +115,6 @@ export function serializeReflogRewriteLineBytes(
     throw invalidReflogEntry('message contains a line break');
   }
   if (!isRawIdentity(latin1Decode(entry.raw.identity))) {
-    throw invalidReflogEntry('invalid identity');
-  }
-  if (!Number.isSafeInteger(entry.identity.timestamp)) {
     throw invalidReflogEntry('invalid identity');
   }
   if (!TIMEZONE_SHAPE.test(entry.identity.timezoneOffset)) {

@@ -172,6 +172,21 @@ describe('serializeReflogLine', () => {
     });
   });
 
+  describe('Given an entry whose time is not a safe integer', () => {
+    describe('When serializing', () => {
+      it.each([Number.NaN, Number.POSITIVE_INFINITY, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+        'Then the time %s is refused',
+        (timestamp) => {
+          // Arrange
+          const entry: ReflogEntry = { ...ENTRY, identity: { ...IDENTITY, timestamp } };
+
+          // Act & Assert
+          expectInvalidReflogEntry(() => serializeReflogLine(entry, 40), 'invalid identity');
+        },
+      );
+    });
+  });
+
   describe('Given an entry whose identity timestamp is zero', () => {
     describe('When serializing', () => {
       it('Then throws INVALID_REFLOG_ENTRY', () => {
@@ -263,6 +278,21 @@ describe('serializeReflogRewriteLine', () => {
           'object id does not match the repository oid width',
         );
       });
+    });
+  });
+
+  describe('Given an entry whose time is not a safe integer', () => {
+    describe('When serializing', () => {
+      it.each([Number.NaN, Number.POSITIVE_INFINITY, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+        'Then the time %s is refused',
+        (timestamp) => {
+          // Arrange
+          const entry: ReflogEntry = { ...ENTRY, identity: { ...IDENTITY, timestamp } };
+
+          // Act & Assert
+          expectInvalidReflogEntry(() => serializeReflogRewriteLine(entry, 40), 'invalid identity');
+        },
+      );
     });
   });
 
