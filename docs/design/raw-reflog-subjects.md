@@ -2,7 +2,7 @@
 
 > Brief: a reflog line that holds a byte outside UTF-8 loses it. tsgit writes U+FFFD, reads U+FFFD, and a compaction of a
 > reftable destroys the byte in a log git wrote. git keeps every byte (backlog 32.119).
-> Status: self-reviewed ×3. Rows 1 and 9 wait for the owner; the text below is written on their recommendation.
+> Status: self-reviewed ×3, implemented. Every row is ruled: R-1513 to R-1522.
 
 <!-- cspell:words FFFD udce xbdad xbdb xbfb -->
 
