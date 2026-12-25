@@ -2,7 +2,7 @@
  * git's `interpret_nth_prior_checkout`: `@{-<n>}` names the branch the n-th
  * most recent `checkout: moving from <branch> to …` in HEAD's reflog left.
  */
-import { wellFormed } from '../../../domain/objects/encoding.js';
+import { decodePreservingBom, encodeEscaped } from '../../../domain/objects/encoding.js';
 import type { RefName } from '../../../domain/objects/index.js';
 import type { Context } from '../../../ports/context.js';
 import { readReflogLenient } from '../../primitives/reflog-store.js';
@@ -13,12 +13,13 @@ const SWITCH_PREFIX = 'checkout: moving from ';
 const SWITCH_SEPARATOR = ' to ';
 
 /** The branch a reflog message records leaving, or `undefined` for any other message.
- *  Spelt as the ref store spells names, so it carries no escaped byte. */
+ *  Decoded from its bytes as the ref store decodes names: no escaped byte, and one U+FFFD for a
+ *  character cut short, where one per byte would name no branch. */
 const branchLeft = (message: string): string | undefined => {
   if (!message.startsWith(SWITCH_PREFIX)) return undefined;
   const target = message.slice(SWITCH_PREFIX.length);
   const end = target.indexOf(SWITCH_SEPARATOR);
-  return end === -1 ? undefined : wellFormed(target.slice(0, end));
+  return end === -1 ? undefined : decodePreservingBom(encodeEscaped(target.slice(0, end)));
 };
 
 const nthBranchLeft = async (ctx: Context, nth: number): Promise<string | undefined> => {

@@ -148,15 +148,19 @@ describe('Given HEAD switched main → feature → main', () => {
 
 describe('Given HEAD left a branch whose name is not UTF-8', () => {
   describe('When @{-1} is read', () => {
-    it('Then the name carries U+FFFD in place of the byte, as the ref store spells it', async () => {
+    it.each([
+      { label: 'a lone byte', bytes: [0xe9], expected: '\uFFFD' },
+      { label: 'a character cut after two bytes', bytes: [0xe2, 0x82], expected: '\uFFFD' },
+      { label: 'two lone bytes', bytes: [0xe9, 0xe9], expected: '\uFFFD\uFFFD' },
+    ])('Then the ref store spelling replaces $label', async ({ bytes, expected }) => {
       // Arrange
       const { ctx, feature } = await switchedRepo();
-      const latin1Name = [0x63, 0x61, 0x66, 0xe9];
       await ctx.fs.append(
         `${ctx.layout.gitDir}/logs/HEAD`,
         Uint8Array.from([
           ...encode(`${feature} ${feature} Ada <a@x> 1700000100 +0000\tcheckout: moving from `),
-          ...latin1Name,
+          ...encode('caf'),
+          ...bytes,
           ...encode(' to main\n'),
         ]),
       );
@@ -166,7 +170,7 @@ describe('Given HEAD left a branch whose name is not UTF-8', () => {
       const result = await sut(ctx, '@{-1}');
 
       // Assert
-      expect(result).toBe('caf\uFFFD');
+      expect(result).toBe(`caf${expected}`);
     });
   });
 });
