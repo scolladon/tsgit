@@ -21,6 +21,7 @@ import { resolveRef } from '../../../../src/application/primitives/resolve-ref.j
 import { updateRef } from '../../../../src/application/primitives/update-ref.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
@@ -35,7 +36,7 @@ const AUTHOR: AuthorIdentity = {
 };
 
 const setUser = (ctx: Context): Promise<void> =>
-  ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = rb@x\n');
+  ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('\n[user]\n\tname = Ada\n\temail = rb@x\n'));
 
 const writeAddCommit = async (
   ctx: Context,

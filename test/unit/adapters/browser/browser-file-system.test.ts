@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { BrowserFileSystem } from '../../../../src/adapters/browser/browser-file-system.js';
 import { errorDataCode } from '../../../../src/domain/error-data-code.js';
 import { TsgitError } from '../../../../src/domain/index.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 
 describe('BrowserFileSystem', () => {
   describe('Given a browser file system', () => {
@@ -255,7 +256,7 @@ describe('BrowserFileSystem beneath a regular file', () => {
       invoke: (sut: BrowserFileSystem) => sut.writeExclusive(beneath, new Uint8Array([1])),
     },
     { name: 'writeUtf8', invoke: (sut: BrowserFileSystem) => sut.writeUtf8(beneath, 'x') },
-    { name: 'appendUtf8', invoke: (sut: BrowserFileSystem) => sut.appendUtf8(beneath, 'x') },
+    { name: 'append', invoke: (sut: BrowserFileSystem) => sut.append(beneath, encode('x')) },
     { name: 'exists', invoke: (sut: BrowserFileSystem) => sut.exists(beneath) },
     { name: 'stat', invoke: (sut: BrowserFileSystem) => sut.stat(beneath) },
     { name: 'lstat', invoke: (sut: BrowserFileSystem) => sut.lstat(beneath) },
@@ -952,6 +953,43 @@ describe('BrowserFileSystem write / writeStream — resolves the written stat', 
         // Assert
         expect(result).toEqual(await sut.lstat('f'));
         expect(result.size).toBe(3);
+      });
+    });
+  });
+});
+
+describe('BrowserFileSystem append', () => {
+  describe('Given a file already holding three bytes', () => {
+    describe('When append is called', () => {
+      it('Then the data is written once at the end of the kept content', async () => {
+        // Arrange
+        const createWritableOptions: unknown[] = [];
+        const written: unknown[] = [];
+        const close = vi.fn(async () => undefined);
+        const fileHandle = {
+          getFile: async () => ({ size: 3 }),
+          createWritable: async (options: unknown) => {
+            createWritableOptions.push(options);
+            return {
+              write: async (chunk: unknown) => {
+                written.push(chunk);
+              },
+              close,
+            };
+          },
+        };
+        const sut = new BrowserFileSystem({
+          getFileHandle: async () => fileHandle,
+        } as unknown as FileSystemDirectoryHandle);
+        const data = new Uint8Array([0xe9, 0x0a]);
+
+        // Act
+        await sut.append('f', data);
+
+        // Assert
+        expect(createWritableOptions).toEqual([{ keepExistingData: true }]);
+        expect(written).toEqual([{ type: 'write', position: 3, data }]);
+        expect(close).toHaveBeenCalledTimes(1);
       });
     });
   });

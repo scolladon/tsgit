@@ -8,6 +8,7 @@ import { init } from '../../../../../src/application/commands/init.js';
 import { rebaseMergesTodo } from '../../../../../src/application/commands/internal/rebase-merges-todo.js';
 import { mergeRun } from '../../../../../src/application/commands/merge.js';
 import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
+import { encode } from '../../../../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
@@ -17,9 +18,9 @@ const ABBREV = 10;
 const newRepo = async (config = ''): Promise<Context> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(
+  await ctx.fs.append(
     `${ctx.layout.gitDir}/config`,
-    `\n[user]\n\tname = Ada\n\temail = a@x\n${config}`,
+    encode(`\n[user]\n\tname = Ada\n\temail = a@x\n${config}`),
   );
   return ctx;
 };

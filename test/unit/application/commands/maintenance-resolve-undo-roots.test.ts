@@ -19,7 +19,7 @@ import { readIndex } from '../../../../src/application/primitives/read-index.js'
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
-import { hexToBytes } from '../../../../src/domain/objects/encoding.js';
+import { encode, hexToBytes } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { serializeIndexFixtureAsync } from '../primitives/fixtures.js';
@@ -47,7 +47,7 @@ const seed = async (): Promise<Context> => {
   await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'hello');
   await add(ctx, ['a.txt']);
   await commit(ctx, { message: 'seed', author: AUTHOR });
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '[gc]\n  pruneExpire = now\n');
+  await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('[gc]\n  pruneExpire = now\n'));
   return ctx;
 };
 

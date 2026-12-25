@@ -33,6 +33,7 @@ import { readReflog } from '../../../../src/application/primitives/reflog-store.
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import { writeSymbolicRef } from '../../../../src/application/primitives/write-symbolic-ref.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type {
   AuthorIdentity,
   CommitData,
@@ -52,7 +53,10 @@ const MAIN_AUTHOR: AuthorIdentity = {
 const work = (ctx: Context, name: string): string => `${ctx.layout.workDir}/${name}`;
 
 const setUser = (ctx: Context): Promise<void> =>
-  ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Vera\n\temail = vera@x\n');
+  ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('\n[user]\n\tname = Vera\n\temail = vera@x\n'),
+  );
 
 const readCommit = async (ctx: Context, id: ObjectId): Promise<CommitData> => {
   const obj = await readObject(ctx, id);

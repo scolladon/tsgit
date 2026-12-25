@@ -4,6 +4,7 @@ import { init } from '../../../../../src/application/commands/init.js';
 import { resolveCurrentIdentity } from '../../../../../src/application/commands/internal/current-identity.js';
 import { __resetConfigCacheForTests } from '../../../../../src/application/primitives/config-read.js';
 import type { TsgitError } from '../../../../../src/domain/error.js';
+import { encode } from '../../../../../src/domain/objects/encoding.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
 const seed = async (): Promise<Context> => {
@@ -19,9 +20,9 @@ describe('resolveCurrentIdentity', () => {
       it('Then returns the config name/email with a current timestamp', async () => {
         // Arrange
         const ctx = await seed();
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${ctx.layout.gitDir}/config`,
-          '\n[user]\n\tname = Ada\n\temail = a@x\n',
+          encode('\n[user]\n\tname = Ada\n\temail = a@x\n'),
         );
         __resetConfigCacheForTests();
 

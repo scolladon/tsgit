@@ -10,6 +10,7 @@ import { readObject } from '../../../../src/application/primitives/read-object.j
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -47,7 +48,7 @@ type Shape = 'clean' | 'conflict' | 'fast-forward';
 const repo = async (shape: Shape, config = ''): Promise<Repo> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, config);
+  await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(config));
   const base = await commitFile(ctx, 'f', 'base\n', 'base');
   await branchCreate(ctx, { name: 'feature' });
   await checkout(ctx, { rev: 'feature' });

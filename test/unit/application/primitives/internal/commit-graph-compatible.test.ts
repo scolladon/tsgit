@@ -6,6 +6,7 @@ import {
   hasReplaceRefs,
   unsupportedChangedPathsVersion,
 } from '../../../../../src/application/primitives/internal/commit-graph-compatible.js';
+import { encode } from '../../../../../src/domain/objects/encoding.js';
 
 const OID = 'a'.repeat(40);
 const PARENT = 'B'.repeat(40);
@@ -103,7 +104,7 @@ describe('hasReplaceRefs', () => {
         if (ref !== undefined) {
           await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/packed-refs`, `${OID} ${ref}\n`);
         }
-        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, config);
+        await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(config));
         const sut = hasReplaceRefs;
 
         // Act
@@ -130,7 +131,7 @@ describe('unsupportedChangedPathsVersion', () => {
         // Arrange
         const ctx = createMemoryContext();
         await init(ctx);
-        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, `[commitGraph]\n\t${config}\n`);
+        await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(`[commitGraph]\n\t${config}\n`));
         const sut = unsupportedChangedPathsVersion;
 
         // Act

@@ -493,7 +493,7 @@ describe('ref-store — a directory at a ref or log path', () => {
         await base.fs.writeUtf8(logPath, '');
         const ctx: Context = {
           ...base,
-          fs: { ...base.fs, appendUtf8: async (p) => Promise.reject(refusal(p)) },
+          fs: { ...base.fs, append: async (p) => Promise.reject(refusal(p)) },
         };
         const sut = createRefStore(ctx);
 

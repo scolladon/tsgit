@@ -18,6 +18,7 @@ import { writeObject } from '../../../../src/application/primitives/write-object
 import { writeSplitCommitGraph } from '../../../../src/application/primitives/write-split-commit-graph.js';
 import { parseCommitGraphLayer, positionOf } from '../../../../src/domain/commit/commit-graph.js';
 import { notADirectory, permissionDenied, TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type {
   AuthorIdentity,
   ObjectId,
@@ -421,12 +422,12 @@ describe('writeCommitGraph', () => {
         });
         await ctx.fs.writeUtf8(`${commonGitDir(ctx)}/refs/heads/main`, `${id}\n`);
         const config = `${commonGitDir(ctx)}/config`;
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           config,
-          '[commitGraph]\n\tchangedPaths\n\tchangedPathsVersion = 2\n',
+          encode('[commitGraph]\n\tchangedPaths\n\tchangedPathsVersion = 2\n'),
         );
         await writeSplitCommitGraph(ctx);
-        await ctx.fs.appendUtf8(config, '\tchangedPathsVersion = -1\n');
+        await ctx.fs.append(config, encode('\tchangedPathsVersion = -1\n'));
         const sut = writeCommitGraph;
 
         // Act

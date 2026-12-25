@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryFileSystem } from '../../../../src/adapters/memory/memory-file-system.js';
 import { TsgitError } from '../../../../src/domain/index.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import { fileSystemContractTests } from '../../ports/file-system.contract.js';
 
 describe('MemoryFileSystem', () => {
@@ -527,7 +528,7 @@ describe('MemoryFileSystem', () => {
           name: 'writeExclusive',
           create: (sut: MemoryFileSystem) => sut.writeExclusive(target, new Uint8Array([1])),
         },
-        { name: 'appendUtf8', create: (sut: MemoryFileSystem) => sut.appendUtf8(target, 'line') },
+        { name: 'append', create: (sut: MemoryFileSystem) => sut.append(target, encode('line')) },
         { name: 'mkdir', create: (sut: MemoryFileSystem) => sut.mkdir(target) },
         { name: 'symlink', create: (sut: MemoryFileSystem) => sut.symlink('elsewhere', target) },
         {
@@ -2016,7 +2017,7 @@ describe('MemoryFileSystem', () => {
     });
 
     describe('Given a directory holding a child occupies the target path', () => {
-      describe('When appendUtf8 is called', () => {
+      describe('When append is called', () => {
         it('Then throws PERMISSION_DENIED, and the child is unchanged — nothing was written before the refusal', async () => {
           // Arrange
           const sut = new MemoryFileSystem({ rootDir: '/repo' });
@@ -2026,7 +2027,7 @@ describe('MemoryFileSystem', () => {
           // Act
           let caught: unknown;
           try {
-            await sut.appendUtf8('/repo/occupied-dir', 'hello');
+            await sut.append('/repo/occupied-dir', encode('hello'));
           } catch (err) {
             caught = err;
           }
@@ -2091,7 +2092,7 @@ describe('MemoryFileSystem', () => {
     });
 
     describe('Given a symlink occupies the target path', () => {
-      describe('When appendUtf8 is called', () => {
+      describe('When append is called', () => {
         it('Then throws PERMISSION_DENIED, and readlink is unchanged', async () => {
           // Arrange
           const sut = new MemoryFileSystem({ rootDir: '/repo' });
@@ -2101,7 +2102,7 @@ describe('MemoryFileSystem', () => {
           // Act
           let caught: unknown;
           try {
-            await sut.appendUtf8('/repo/occupied-link', 'hello');
+            await sut.append('/repo/occupied-link', encode('hello'));
           } catch (err) {
             caught = err;
           }

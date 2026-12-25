@@ -13,6 +13,7 @@ import { readObject } from '../../../../src/application/primitives/read-object.j
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -31,7 +32,7 @@ const stashRef = async (ctx: Context): Promise<string> =>
   (await getRefStore(ctx).resolveDirect('refs/stash' as RefName)).kind;
 
 const ctxAppend = async (ctx: Context, config: string): Promise<void> => {
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, config);
+  await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(config));
   invalidateConfigCache(ctx);
 };
 
@@ -45,9 +46,9 @@ const seed = async (
   const logger = { info: vi.fn(), warn: vi.fn() };
   const ctx = { ...createMemoryContext(), logger };
   await init(ctx);
-  await ctx.fs.appendUtf8(
+  await ctx.fs.append(
     `${ctx.layout.gitDir}/config`,
-    `\n[user]\n\tname = Ada\n\temail = a@x\n${opts.config ?? ''}`,
+    encode(`\n[user]\n\tname = Ada\n\temail = a@x\n${opts.config ?? ''}`),
   );
   await commitFile(ctx, 'base');
   await commitFile(ctx, 'f');

@@ -9,6 +9,7 @@ import { resolveCommitIsh } from '../../../../../src/application/commands/intern
 import { resolveSequencerRevisions } from '../../../../../src/application/commands/internal/sequencer-revisions.js';
 import { rebaseRun } from '../../../../../src/application/commands/rebase.js';
 import { errorDataCode } from '../../../../../src/domain/error-data-code.js';
+import { encode } from '../../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId } from '../../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
@@ -29,7 +30,10 @@ const commitFile = async (ctx: Context, name: string): Promise<ObjectId> => {
 const switchedRepo = async (): Promise<{ ctx: Context; feature: ObjectId }> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '[user]\n\tname = Ada\n\temail = a@x\n');
+  await ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('[user]\n\tname = Ada\n\temail = a@x\n'),
+  );
   await commitFile(ctx, 'base.txt');
   await branchCreate(ctx, { name: 'feature' });
   await checkout(ctx, { rev: 'feature' });

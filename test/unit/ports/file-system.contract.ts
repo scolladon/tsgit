@@ -2,6 +2,7 @@ import * as os from 'node:os';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { errorDataCode } from '../../../src/domain/error-data-code.js';
 import { TsgitError } from '../../../src/domain/index.js';
+import { encode } from '../../../src/domain/objects/encoding.js';
 import type { FileStat, FileSystem } from '../../../src/ports/file-system.js';
 
 export interface FileSystemContractEnv {
@@ -77,7 +78,7 @@ const pathCalls: ReadonlyArray<PathCall> = [
       ),
   },
   { name: 'writeUtf8', invoke: (e, p) => e.fs.writeUtf8(p, '') },
-  { name: 'appendUtf8', invoke: (e, p) => e.fs.appendUtf8(p, '') },
+  { name: 'append', invoke: (e, p) => e.fs.append(p, encode('')) },
   { name: 'exists', invoke: (e, p) => e.fs.exists(p) },
   { name: 'stat', invoke: (e, p) => e.fs.stat(p) },
   { name: 'lstat', invoke: (e, p) => e.fs.lstat(p) },
@@ -191,7 +192,7 @@ const createCalls: ReadonlyArray<PathCall> = [
   { name: 'write', invoke: (e, p) => e.fs.write(p, new Uint8Array([1])) },
   { name: 'writeExclusive', invoke: (e, p) => e.fs.writeExclusive(p, new Uint8Array([1])) },
   { name: 'writeUtf8', invoke: (e, p) => e.fs.writeUtf8(p, 'content') },
-  { name: 'appendUtf8', invoke: (e, p) => e.fs.appendUtf8(p, 'content') },
+  { name: 'append', invoke: (e, p) => e.fs.append(p, encode('content')) },
   {
     name: 'writeStream',
     invoke: (e, p) =>
@@ -1231,7 +1232,7 @@ export function fileSystemContractTests(createSut: () => Promise<FileSystemContr
       await env.fs.write(`${linkDir}/w.bin`, writeData);
       await env.fs.writeExclusive(`${linkDir}/we.bin`, exclusiveData);
       await env.fs.writeUtf8(`${linkDir}/wu.txt`, 'utf8');
-      await env.fs.appendUtf8(`${linkDir}/au.txt`, 'appended');
+      await env.fs.append(`${linkDir}/au.txt`, encode('appended'));
       await env.fs.writeStream(`${linkDir}/ws.bin`, source());
 
       // Assert
@@ -1458,48 +1459,71 @@ export function fileSystemContractTests(createSut: () => Promise<FileSystemContr
       expect(await env.fs.readUtf8(path)).toBe('nested');
     });
 
-    it('Given non-existent path, When appendUtf8, Then creates the file with the content', async () => {
+    it('Given non-existent path, When append, Then creates the file with the content', async () => {
       // Arrange
       const path = `${env.rootDir}/append-new.txt`;
 
       // Act
-      await env.fs.appendUtf8(path, 'first line\n');
+      await env.fs.append(path, encode('first line\n'));
 
       // Assert
       expect(await env.fs.readUtf8(path)).toBe('first line\n');
     });
 
-    it('Given nested path, When appendUtf8, Then creates parent directories', async () => {
+    it('Given nested path, When append, Then creates parent directories', async () => {
       // Arrange
       const path = `${env.rootDir}/logs/refs/heads/main`;
 
       // Act
-      await env.fs.appendUtf8(path, 'entry\n');
+      await env.fs.append(path, encode('entry\n'));
 
       // Assert
       expect(await env.fs.readUtf8(path)).toBe('entry\n');
     });
 
-    it('Given an existing file, When appendUtf8, Then content is appended after the existing data', async () => {
+    it('Given an existing file, When append, Then content is appended after the existing data', async () => {
       // Arrange
       const path = `${env.rootDir}/append-existing.txt`;
       await env.fs.writeUtf8(path, 'first\n');
 
       // Act
-      await env.fs.appendUtf8(path, 'second\n');
+      await env.fs.append(path, encode('second\n'));
 
       // Assert
       expect(await env.fs.readUtf8(path)).toBe('first\nsecond\n');
     });
 
-    it('Given sequential appendUtf8 calls, When reading, Then all writes accumulate in order', async () => {
+    it('Given a file holding a byte that is not UTF-8, When append, Then the stored bytes are kept', async () => {
+      // Arrange
+      const path = `${env.rootDir}/append-raw.txt`;
+      await env.fs.write(path, new Uint8Array([0x63, 0xe9, 0x0a]));
+
+      // Act
+      await env.fs.append(path, new Uint8Array([0x78, 0x0a]));
+
+      // Assert
+      expect(await env.fs.read(path)).toEqual(new Uint8Array([0x63, 0xe9, 0x0a, 0x78, 0x0a]));
+    });
+
+    it('Given a missing file, When append is given bytes that are not UTF-8, Then the file holds those bytes', async () => {
+      // Arrange
+      const path = `${env.rootDir}/append-raw-new.txt`;
+
+      // Act
+      await env.fs.append(path, new Uint8Array([0xe9, 0x0a]));
+
+      // Assert
+      expect(await env.fs.read(path)).toEqual(new Uint8Array([0xe9, 0x0a]));
+    });
+
+    it('Given sequential append calls, When reading, Then all writes accumulate in order', async () => {
       // Arrange
       const path = `${env.rootDir}/append-seq.txt`;
 
       // Act
-      await env.fs.appendUtf8(path, 'a\n');
-      await env.fs.appendUtf8(path, 'b\n');
-      await env.fs.appendUtf8(path, 'c\n');
+      await env.fs.append(path, encode('a\n'));
+      await env.fs.append(path, encode('b\n'));
+      await env.fs.append(path, encode('c\n'));
 
       // Assert
       expect(await env.fs.readUtf8(path)).toBe('a\nb\nc\n');

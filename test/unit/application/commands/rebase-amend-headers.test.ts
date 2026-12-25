@@ -12,6 +12,7 @@ import { readObject } from '../../../../src/application/primitives/read-object.j
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import { updateRef } from '../../../../src/application/primitives/update-ref.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { CommitData, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -44,7 +45,10 @@ const seedHeaderedCommit = async (): Promise<{
 }> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
+  await ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('\n[user]\n\tname = Ada\n\temail = a@x\n'),
+  );
   const base = await commitFile(ctx, 'a');
   const plain = await commitFile(ctx, 'x');
   const data: CommitData = {

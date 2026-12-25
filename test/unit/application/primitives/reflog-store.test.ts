@@ -11,6 +11,7 @@ import {
 } from '../../../../src/application/primitives/reflog-store.js';
 import { MAX_REFLOG_BYTES } from '../../../../src/application/primitives/types.js';
 import { TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import { ZERO_OID } from '../../../../src/domain/objects/index.js';
 import type { ReflogEntry } from '../../../../src/domain/reflog/index.js';
@@ -236,9 +237,9 @@ describe('reflog-store', () => {
           const first = entry({ message: 'first' });
           const second = entry({ oldId: OID_A, message: 'second' });
           await appendReflog(ctx, HEAD, first);
-          await ctx.fs.appendUtf8(
+          await ctx.fs.append(
             `${ctx.layout.gitDir}/logs/HEAD`,
-            'this is not a valid reflog line at all\n',
+            encode('this is not a valid reflog line at all\n'),
           );
           await appendReflog(ctx, HEAD, second);
 

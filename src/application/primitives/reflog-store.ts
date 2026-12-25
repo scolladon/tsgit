@@ -6,6 +6,7 @@
  * `RefStore.listReflogs`.
  */
 
+import { encode } from '../../domain/objects/encoding.js';
 import type { RefName } from '../../domain/objects/object-id.js';
 import type { ReflogEntry } from '../../domain/reflog/reflog-entry.js';
 import { serializeReflogLine } from '../../domain/reflog/reflog-format.js';
@@ -15,9 +16,9 @@ import { getRefStore } from './ref-store.js';
 
 /** Append one entry to `ref`'s reflog, creating the file and parents as needed. */
 export async function appendReflog(ctx: Context, ref: RefName, entry: ReflogEntry): Promise<void> {
-  await ctx.fs.appendUtf8(
+  await ctx.fs.append(
     refReflogPath(ctx, ref),
-    serializeReflogLine(entry, ctx.hashConfig.hexLength),
+    encode(serializeReflogLine(entry, ctx.hashConfig.hexLength)),
   );
 }
 

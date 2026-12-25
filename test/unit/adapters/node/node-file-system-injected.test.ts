@@ -23,6 +23,7 @@ import { posixPolicy, windowsPolicy } from '../../../../src/adapters/node/path-p
 import type { SyncIoPolicy, TurnBudget } from '../../../../src/adapters/node/sync-io-budget.js';
 import { errorDataCode } from '../../../../src/domain/error-data-code.js';
 import { TsgitError } from '../../../../src/domain/index.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import { dataFor } from '../../../fixtures/tsgit-error-data.js';
 import {
   eacces,
@@ -2389,8 +2390,8 @@ describe('NodeFileSystem — leaf no-follow composition (DI)', () => {
       });
     });
 
-    describe('When appendUtf8 is called', () => {
-      it('Then fsOps.appendFile receives the utf-8 encoding AND O_APPEND composed with O_NOFOLLOW', async () => {
+    describe('When append is called', () => {
+      it('Then fsOps.appendFile receives the bytes AND O_APPEND composed with O_NOFOLLOW', async () => {
         // Arrange
         const rootDir = '/root';
         const appendFile = vi.fn().mockResolvedValue(undefined);
@@ -2401,11 +2402,10 @@ describe('NodeFileSystem — leaf no-follow composition (DI)', () => {
         const sut = new NodeFileSystem(rootDir, { pathPolicy: posixPolicy, fsOps: fsOps });
 
         // Act
-        await sut.appendUtf8('/root/log.txt', 'entry\n');
+        await sut.append('/root/log.txt', encode('entry\n'));
 
         // Assert
-        expect(appendFile).toHaveBeenCalledWith('/root/log.txt', 'entry\n', {
-          encoding: 'utf-8',
+        expect(appendFile).toHaveBeenCalledWith('/root/log.txt', encode('entry\n'), {
           flag: APPEND_FLAGS,
         });
       });
@@ -2437,8 +2437,8 @@ describe('NodeFileSystem — leaf no-follow composition (DI)', () => {
   });
 
   describe('Given a contained target whose parent directory is missing', () => {
-    describe('When appendUtf8 retries the append after creating the parent', () => {
-      it('Then the retry carries the same utf-8 encoding AND O_APPEND composed with O_NOFOLLOW', async () => {
+    describe('When append retries the append after creating the parent', () => {
+      it('Then the retry carries the same bytes AND O_APPEND composed with O_NOFOLLOW', async () => {
         // Arrange — the retry opens its own descriptor rather than continuing
         // the first attempt, so it owes the same no-follow guarantee: a
         // symlink planted at the leaf between the ENOENT and the retry would
@@ -2453,12 +2453,11 @@ describe('NodeFileSystem — leaf no-follow composition (DI)', () => {
         const sut = new NodeFileSystem(rootDir, { pathPolicy: posixPolicy, fsOps: fsOps });
 
         // Act
-        await sut.appendUtf8('/root/logs/HEAD.log', 'entry\n');
+        await sut.append('/root/logs/HEAD.log', encode('entry\n'));
 
         // Assert
         expect(appendFile).toHaveBeenCalledTimes(2);
-        expect(appendFile).toHaveBeenNthCalledWith(2, '/root/logs/HEAD.log', 'entry\n', {
-          encoding: 'utf-8',
+        expect(appendFile).toHaveBeenNthCalledWith(2, '/root/logs/HEAD.log', encode('entry\n'), {
           flag: APPEND_FLAGS,
         });
       });
@@ -2662,9 +2661,9 @@ describe('NodeFileSystem — leaf no-follow composition (DI)', () => {
   });
 });
 
-describe('NodeFileSystem.appendUtf8 — attempt-first, mkdir only on ENOENT (DI)', () => {
+describe('NodeFileSystem.append — attempt-first, mkdir only on ENOENT (DI)', () => {
   describe('Given the parent directory already exists', () => {
-    describe('When appendUtf8 is called', () => {
+    describe('When append is called', () => {
       it('Then the append succeeds and mkdir is never called', async () => {
         // Arrange
         const rootDir = '/root';
@@ -2678,7 +2677,7 @@ describe('NodeFileSystem.appendUtf8 — attempt-first, mkdir only on ENOENT (DI)
         const sut = new NodeFileSystem(rootDir, { pathPolicy: posixPolicy, fsOps: fsOps });
 
         // Act
-        await sut.appendUtf8('/root/logs/HEAD.log', 'entry\n');
+        await sut.append('/root/logs/HEAD.log', encode('entry\n'));
 
         // Assert
         expect(appendFile).toHaveBeenCalledTimes(1);
@@ -2688,7 +2687,7 @@ describe('NodeFileSystem.appendUtf8 — attempt-first, mkdir only on ENOENT (DI)
   });
 
   describe('Given the parent directory is missing (first append throws ENOENT)', () => {
-    describe('When appendUtf8 is called', () => {
+    describe('When append is called', () => {
       it('Then it retries in order: appendFile, mkdir, appendFile', async () => {
         // Arrange — the retry-count/order mutant kill: a plain call-count
         // assertion alone would not distinguish "mkdir first" from
@@ -2718,7 +2717,7 @@ describe('NodeFileSystem.appendUtf8 — attempt-first, mkdir only on ENOENT (DI)
         const sut = new NodeFileSystem(rootDir, { pathPolicy: posixPolicy, fsOps: fsOps });
 
         // Act
-        await sut.appendUtf8('/root/logs/HEAD.log', 'entry\n');
+        await sut.append('/root/logs/HEAD.log', encode('entry\n'));
 
         // Assert
         expect(calls).toEqual(['appendFile', 'mkdir', 'appendFile']);
@@ -2727,7 +2726,7 @@ describe('NodeFileSystem.appendUtf8 — attempt-first, mkdir only on ENOENT (DI)
   });
 
   describe('Given a non-ENOENT failure on the first append (EACCES)', () => {
-    describe('When appendUtf8 is called', () => {
+    describe('When append is called', () => {
       it('Then PERMISSION_DENIED propagates and mkdir is never called', async () => {
         // Arrange — the errno-filter mutant kill: only ENOENT may trigger
         // the mkdir-and-retry fallback.
@@ -2744,7 +2743,7 @@ describe('NodeFileSystem.appendUtf8 — attempt-first, mkdir only on ENOENT (DI)
         // Act
         let caught: unknown;
         try {
-          await sut.appendUtf8('/root/logs/HEAD.log', 'entry\n');
+          await sut.append('/root/logs/HEAD.log', encode('entry\n'));
         } catch (err) {
           caught = err;
         }
@@ -2758,7 +2757,7 @@ describe('NodeFileSystem.appendUtf8 — attempt-first, mkdir only on ENOENT (DI)
   });
 
   describe('Given a second ENOENT persists after mkdir (a real fault, not a transient race)', () => {
-    describe('When appendUtf8 is called', () => {
+    describe('When append is called', () => {
       it('Then FILE_NOT_FOUND propagates instead of looping', async () => {
         // Arrange — the retry-count mutant kill: exactly one retry, never a
         // loop. mkdir resolving yet the second append still ENOENT is a
@@ -2777,7 +2776,7 @@ describe('NodeFileSystem.appendUtf8 — attempt-first, mkdir only on ENOENT (DI)
         // Act
         let caught: unknown;
         try {
-          await sut.appendUtf8('/root/logs/HEAD.log', 'entry\n');
+          await sut.append('/root/logs/HEAD.log', encode('entry\n'));
         } catch (err) {
           caught = err;
         }

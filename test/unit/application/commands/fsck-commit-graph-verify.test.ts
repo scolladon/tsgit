@@ -25,6 +25,7 @@ import {
   positionOf,
 } from '../../../../src/domain/commit/commit-graph.js';
 import { serializeCommitGraph } from '../../../../src/domain/commit/commit-graph-writer.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { ObjectId } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -284,7 +285,10 @@ describe('fsck commit-graph verify', () => {
         // Arrange
         const { ctx, root } = await repoWithGraph();
         await patchEntry(ctx, root, setParent1(0));
-        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tcommitGraph = false\n');
+        await ctx.fs.append(
+          `${ctx.layout.gitDir}/config`,
+          encode('[core]\n\tcommitGraph = false\n'),
+        );
         const sut = fsck;
 
         // Act

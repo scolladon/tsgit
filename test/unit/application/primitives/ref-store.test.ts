@@ -19,6 +19,7 @@ import {
   TsgitError,
   unsupportedOperation,
 } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { ReflogEntry } from '../../../../src/domain/reflog/index.js';
 import type { Context } from '../../../../src/ports/context.js';
@@ -3938,9 +3939,9 @@ describe('ref-store', () => {
         const first = reflogEntry({ message: 'first' });
         const second = reflogEntry({ oldId: first.newId, message: 'second' });
         await appendReflog(ctx, 'refs/heads/main' as RefName, first);
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${ctx.layout.gitDir}/logs/refs/heads/main`,
-          'this is not a valid reflog line at all\n',
+          encode('this is not a valid reflog line at all\n'),
         );
         await appendReflog(ctx, 'refs/heads/main' as RefName, second);
         const sut = createRefStore(ctx);
@@ -4005,9 +4006,9 @@ describe('ref-store', () => {
         const first = reflogEntry({ message: 'first' });
         const second = reflogEntry({ oldId: first.newId, message: 'second' });
         await appendReflog(ctx, 'refs/heads/main' as RefName, first);
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${ctx.layout.gitDir}/logs/refs/heads/main`,
-          'this is not a valid reflog line at all\n',
+          encode('this is not a valid reflog line at all\n'),
         );
         await appendReflog(ctx, 'refs/heads/main' as RefName, second);
         const before = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/logs/refs/heads/main`);
@@ -4052,9 +4053,9 @@ describe('ref-store', () => {
         const first = reflogEntry({ message: 'first' });
         const second = reflogEntry({ oldId: first.newId, message: 'second' });
         await appendReflog(ctx, 'refs/heads/main' as RefName, first);
-        await ctx.fs.appendUtf8(
+        await ctx.fs.append(
           `${ctx.layout.gitDir}/logs/refs/heads/main`,
-          'this is not a valid reflog line at all\n',
+          encode('this is not a valid reflog line at all\n'),
         );
         await appendReflog(ctx, 'refs/heads/main' as RefName, second);
         const before = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/logs/refs/heads/main`);

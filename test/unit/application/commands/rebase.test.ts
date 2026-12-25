@@ -39,7 +39,11 @@ import { writeTree } from '../../../../src/application/primitives/write-tree.js'
 import type { TsgitError } from '../../../../src/domain/error.js';
 import { carriedCacheTreeOf } from '../../../../src/domain/git-index/cache-tree-update.js';
 import type { HookName } from '../../../../src/domain/hooks/index.js';
-import { decodeEscapingInvalid, hexToBytes } from '../../../../src/domain/objects/encoding.js';
+import {
+  decodeEscapingInvalid,
+  encode,
+  hexToBytes,
+} from '../../../../src/domain/objects/encoding.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type {
   AuthorIdentity,
@@ -73,7 +77,7 @@ const amendRewrites = (runner: MemoryHookRunner) =>
   runner.calls.filter((call) => call.name === 'post-rewrite' && call.args[0] === 'amend');
 const work = (ctx: Context, name: string): string => `${ctx.layout.workDir}/${name}`;
 const setUser = (ctx: Context): Promise<void> =>
-  ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = rb@x\n');
+  ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('\n[user]\n\tname = Ada\n\temail = rb@x\n'));
 
 const readCommit = async (ctx: Context, id: ObjectId): Promise<CommitData> => {
   const obj = await readObject(ctx, id);
@@ -161,7 +165,7 @@ const seedInvalidHeading = async (): Promise<{
   await checkout(ctx, { rev: 'main' });
   await writeAddCommit(ctx, 'f.txt', 'l1\nMAIN\n', 'm1');
   await checkout(ctx, { rev: 'topic' });
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '[diff "default"]\n\txfuncname = (\n');
+  await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('[diff "default"]\n\txfuncname = (\n'));
   invalidateConfigCache(ctx);
   return { ctx, base, topic };
 };
@@ -8169,7 +8173,7 @@ const seedFlatPicks = async (
   ctx = createMemoryContext({ hooks: runner });
   await init(ctx);
   await setUser(ctx);
-  if (config !== '') await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, config);
+  if (config !== '') await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(config));
   await writeAddCommit(ctx, 'base.txt', 'base\n', 'base');
   await branchCreate(ctx, { name: 'topic' });
   await checkout(ctx, { rev: 'topic' });
@@ -8553,7 +8557,7 @@ describe('rebaseRun (flat pick commit hooks)', () => {
       const refusedStop = async (): Promise<Context> => {
         const { ctx } = await seedFlatPicks({ 'prepare-commit-msg': { exitCode: 1 } });
         await rebaseRun(ctx, { upstream: 'main' }).catch(() => undefined);
-        await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[commit]\n\tcleanup\n');
+        await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('\n[commit]\n\tcleanup\n'));
         invalidateConfigCache(ctx);
         return ctx;
       };
@@ -8855,7 +8859,7 @@ describe('rebaseRun (interactive pick-step commit hooks)', () => {
 const HOOK_TEXT = '\n# hook note\nadded  \n\n';
 
 const appendingHook: HookScript = {
-  effect: async (ctx) => ctx.fs.appendUtf8(`${ctx.layout.gitDir}/COMMIT_EDITMSG`, HOOK_TEXT),
+  effect: async (ctx) => ctx.fs.append(`${ctx.layout.gitDir}/COMMIT_EDITMSG`, encode(HOOK_TEXT)),
 };
 
 interface MeldSeed {
@@ -8878,7 +8882,7 @@ const seedMeldOntoBase = async (
   ctx = createMemoryContext({ hooks: runner });
   await init(ctx);
   await setUser(ctx);
-  if (config !== '') await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, config);
+  if (config !== '') await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(config));
   const base = await writeAddCommit(ctx, 'base.txt', 'base\n', 'base');
   const t1 = await writeAddCommit(ctx, 't1.txt', 't1\n', 't1\n');
   const t2 = await writeAddCommit(ctx, 't2.txt', 't2\n', 't2\n');

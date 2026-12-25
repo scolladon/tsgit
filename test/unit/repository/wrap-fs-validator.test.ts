@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { TsgitError } from '../../../src/domain/error.js';
+import { encode } from '../../../src/domain/objects/encoding.js';
 import type { FileStat, FileSystem } from '../../../src/ports/file-system.js';
 import { wrapFsValidator } from '../../../src/repository/wrap-fs-validator.js';
 
@@ -12,7 +13,7 @@ const stubFs = (): FileSystem =>
     write: vi.fn(async () => {}),
     writeExclusive: vi.fn(async () => {}),
     writeUtf8: vi.fn(async () => {}),
-    appendUtf8: vi.fn(async () => {}),
+    append: vi.fn(async () => {}),
     exists: vi.fn(async () => true),
     stat: vi.fn(async () => ({})),
     lstat: vi.fn(async () => ({})),
@@ -363,7 +364,7 @@ describe('wrapFsValidator — coverage of every wrapped method', () => {
         ['readUtf8', (s: FileSystem) => s.readUtf8('/repo/x')],
         ['writeExclusive', (s: FileSystem) => s.writeExclusive('/repo/x', new Uint8Array(0))],
         ['writeUtf8', (s: FileSystem) => s.writeUtf8('/repo/x', '')],
-        ['appendUtf8', (s: FileSystem) => s.appendUtf8('/repo/x', '')],
+        ['append', (s: FileSystem) => s.append('/repo/x', encode(''))],
         ['exists', (s: FileSystem) => s.exists('/repo/x')],
         ['stat', (s: FileSystem) => s.stat('/repo/x')],
         ['lstat', (s: FileSystem) => s.lstat('/repo/x')],
@@ -392,7 +393,7 @@ describe('wrapFsValidator — coverage of every wrapped method', () => {
         ['readUtf8', (s: FileSystem) => s.readUtf8('/etc/x')],
         ['writeExclusive', (s: FileSystem) => s.writeExclusive('/etc/x', new Uint8Array(0))],
         ['writeUtf8', (s: FileSystem) => s.writeUtf8('/etc/x', '')],
-        ['appendUtf8', (s: FileSystem) => s.appendUtf8('/etc/x', '')],
+        ['append', (s: FileSystem) => s.append('/etc/x', encode(''))],
         ['exists', (s: FileSystem) => s.exists('/etc/x')],
         ['stat', (s: FileSystem) => s.stat('/etc/x')],
         ['lstat', (s: FileSystem) => s.lstat('/etc/x')],
@@ -592,7 +593,7 @@ describe('wrapFsValidator — guardReads: false (branded first-party adapters)',
         ],
         ['writeExclusive', (s: FileSystem) => s.writeExclusive('/etc/x', new Uint8Array(0))],
         ['writeUtf8', (s: FileSystem) => s.writeUtf8('/etc/x', '')],
-        ['appendUtf8', (s: FileSystem) => s.appendUtf8('/etc/x', '')],
+        ['append', (s: FileSystem) => s.append('/etc/x', encode(''))],
         ['mkdir', (s: FileSystem) => s.mkdir('/etc/x')],
         ['rm', (s: FileSystem) => s.rm('/etc/x')],
         ['chmod', (s: FileSystem) => s.chmod('/etc/x', 0o644)],

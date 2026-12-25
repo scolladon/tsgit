@@ -12,6 +12,7 @@ import { rebaseRun } from '../../../../src/application/commands/rebase.js';
 import { revertRun } from '../../../../src/application/commands/revert.js';
 import { sparseCheckoutSet } from '../../../../src/application/commands/sparse-checkout.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -32,7 +33,10 @@ const writeAddCommit = async (ctx: Context, name: string, message: string): Prom
 const seedDivergent = async (): Promise<{ ctx: Context; mainTip: ObjectId }> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.appendUtf8(`${ctx.layout.gitDir}/config`, '\n[user]\n\tname = Ada\n\temail = a@x\n');
+  await ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode('\n[user]\n\tname = Ada\n\temail = a@x\n'),
+  );
   await writeAddCommit(ctx, 'base.txt', 'base');
   await branchCreate(ctx, { name: 'topic' });
   await checkout(ctx, { rev: 'topic' });
