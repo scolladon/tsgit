@@ -157,6 +157,22 @@ describe('commitText', () => {
     });
   });
 
+  describe('Given another header before the encoding header', () => {
+    describe('When reading its text', () => {
+      it('Then the encoding header still converts the commit', () => {
+        // Arrange
+        const sut = commitText;
+        const data = latin1Commit([{ key: 'note', value: 'kept' }, encodingHeader('ISO-8859-1')]);
+
+        // Act
+        const result = sut(data);
+
+        // Assert
+        expect(result.message).toBe(`subject ${LATIN1_TEXT}\n`);
+      });
+    });
+  });
+
   describe('Given no conversion applies', () => {
     describe('When reading its text', () => {
       it.each([

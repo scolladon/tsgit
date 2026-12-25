@@ -87,6 +87,23 @@ describe('charset', () => {
     });
   });
 
+  describe('Given a label that names UTF-8 by another alias and bytes that are not UTF-8', () => {
+    describe('When decoding', () => {
+      it('Then there is no text', () => {
+        // Arrange
+        const sut = charsetDecoder;
+
+        // Act
+        const decode = sut('unicode-1-1-utf-8');
+        const result = decode?.(bytesOf(0x63, 0xe9));
+
+        // Assert
+        expect(decode).toBeDefined();
+        expect(result).toBeUndefined();
+      });
+    });
+  });
+
   describe('Given a Shift_JIS lead byte with nothing after it', () => {
     describe('When decoding', () => {
       it('Then there is no text', () => {

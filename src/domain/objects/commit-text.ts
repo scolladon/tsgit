@@ -17,6 +17,7 @@ const textsOf = (data: CommitData): ReadonlyArray<string> => [
   data.committer.name,
   data.committer.email,
   data.message,
+  // Stryker disable next-line StringLiteral: equivalent — an absent signature adds a text every decoder accepts and the repair keeps, as any ASCII literal would
   data.gpgSignature ?? '',
   ...data.extraHeaders.flatMap(({ key, value }) => [key, value]),
 ];
