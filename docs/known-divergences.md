@@ -184,6 +184,15 @@ A damaged object, ref, index or state file, or a file the process cannot read.
       tsgit: kind=reverted
   ```
 
+- **(signed tag, millions of empty lines)** Merging a forged signed tag whose signature marker is followed by 100 MiB of line feeds ends the process out of memory — pre-existing. The tag takes 458 KB on disk. `commentLines` (`src/domain/merge/merge-signatures.ts`) cuts the whole signature into an array of lines to comment each one. The abort cannot be caught. git 2.56.1 merges a tag of that size in under 6 s when the lines sit before the marker. Re-run smaller, with the heap capped:
+  ```
+  formatTagMessages([{ origin: 'v', body: 'b\n', signature: '\n'.repeat(n * 1048576) }])
+  node --max-old-space-size=128
+    n=1, n=2: ok, 2 and 4 MiB of output
+    n=4, n=8: FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory (exit 134)
+  ```
+  Commenting the text without the array would close it. Not folded: out of scope.
+
 ## Message only
 
 Exit codes and data match git; only the wording or the named path differs.
@@ -247,6 +256,16 @@ Exit codes and data match git; only the wording or the named path differs.
   ```
 
 - **(diff textconv)** When a textconv driver converts both sides of a modify to the same bytes, `renderPatch` still emits the file's `diff --git` / `index` / `---` / `+++` header with no hunk, where git prints nothing for that file — pinned against git 2.56.1, `*.txt diff=x`, `diff.x.textconv=': x'`. The structured diff matches git's raw diff. Locus: `src/domain/diff/patch-serializer.ts`. Not folded: out of scope.
+
+- **(rebase --continue, hook message)** After a conflict stop, `prepare-commit-msg` reads the text of `rebase-merge/message` with its blank runs and trailing spaces, where git strips them before the hook runs — pre-existing, pinned against git 2.56.1. The commits are the same: tsgit strips after the hook. Only a hook that reads the raw text sees a difference, and only when the message file was edited by hand or holds blank runs. git also adds its editor template (see the COMMIT_EDITMSG row above). Locus: `commitStoppedResolution` in `src/application/commands/rebase.ts`.
+  ```
+  rebase stops on a conflict; printf '\n\nhand  \n\n\nbody\n\n' >.git/rebase-merge/message
+  resolve, add, rebase --continue; prepare-commit-msg copies $1
+    git hook reads:   "hand\n\nbody\n\n# Please enter the commit message for your chang…"
+    tsgit hook reads: "\n\nhand  \n\n\nbody\n\n"
+    both commit:      "hand\n\nbody\n"
+  ```
+  Not folded: out of scope.
 
 ## Rare configuration and edge input
 
@@ -799,6 +818,118 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
 - **(signed tag, a header before the tagger)** A hand-built tag with a header line between `tag` and `tagger`, `gpgsig-sha256 a` or any other name: git still finds the tagger, so a merge runs the verifier and records its report — pinned against git 2.56.1. tsgit reads the tagger on the line after `tag` only: the tag reads as naming no tagger, and the merge notes `gpg verification failed.` with no verifier run. tsgit never reports a good signature here, and no git command writes this order. Locus: `src/domain/objects/tag.ts`. Not folded: which line names the tagger decides how every tag parses and serialises back.
 
+- **(i18n.commitEncoding)** `i18n.commitEncoding` is read nowhere, so a commit is always written as UTF-8 with no `encoding` header — pre-existing, pinned against git 2.56.1. git converts a replayed message to that charset and adds the header. A plain `git commit` adds the header and keeps the bytes it was given. The commit id differs from git's; the text tsgit writes is valid UTF-8 and is not lost. Locus: `src/application/primitives/create-commit.ts`.
+  ```
+  git config i18n.commitEncoding ISO-8859-1
+  cherry-pick of a UTF-8 commit, message "café"
+    git:   encoding ISO-8859-1; message 63 61 66 e9 0a
+    tsgit: no encoding header;  message 63 61 66 c3 a9 0a
+  commit with the UTF-8 message "café"
+    git:   encoding ISO-8859-1; message 63 61 66 c3 a9 0a
+    tsgit: no encoding header;  message 63 61 66 c3 a9 0a
+  ```
+  Not folded: out of scope.
+
+- **(user.name bytes)** A raw byte in `user.name` is written to the commit author as U+FFFD, where git writes its Latin-1 repair — pre-existing, pinned against git 2.56.1. It takes a repository config file saved in a charset other than UTF-8. The config reader decodes the file before the commit writer sees the name. Locus: `src/application/primitives/config-read.ts`.
+  ```
+  printf '[user]\n\tname = R\351\n' >>.git/config; commit
+    git:   author name 52 c3 a9
+    tsgit: author name 52 ef bf bd
+  ```
+  Not folded: out of scope (config text, not commit text).
+
+- **(identity, carriage return)** A carriage return inside an identity name or mail is refused with `INVALID_IDENTITY`, where git keeps it — pre-existing, pinned against git 2.56.1. git `fsck` accepts the commit. So `cherry-pick` of a commit git wrote with one refuses, and `commit` with such an author refuses. Locus: `CONTROL_CHARS` in `src/domain/objects/author-identity.ts`.
+  ```
+  git -c "user.name=$(printf 'a\rb')" commit --allow-empty -m x   -> author a\rb <u@x> …
+  topic: a commit whose author is "a\rb <a@x>"; git fsck exits 0
+  cherry-pick topic
+    git:   exit 0, author a\rb <a@x>
+    tsgit: threw {"code":"INVALID_IDENTITY","reason":"name contains forbidden control character"}
+  ```
+  Not folded: needs its own decision.
+
+- **(identity line spacing)** A commit whose identity line is not in canonical form parses, but does not serialise back to its own bytes, so `primitives.writeObject` of the object that was read refuses with `OBJECT_HASH_MISMATCH` — pre-existing. An exception to [R-1501](RULINGS.md). Two forms were tried: two spaces before the date, which git 2.56.1 `fsck` accepts, and no space before the mail, which it reports as `missingSpaceBeforeEmail`. Both are hand-built. Locus: `parseIdentity` in `src/domain/objects/author-identity.ts`, which drops the spacing.
+  ```
+  commit with "author A <a@b>  1 +0000", stored with git hash-object -t commit -w --stdin
+  writeObject(await readObject(id))
+    threw {"code":"OBJECT_HASH_MISMATCH","expected":"f48fafeb…","actual":"f6af8fdf…"}
+  same commit with one space: the id is kept
+  ```
+  Not folded: needs its own decision.
+
+- **(header after gpgsig)** A commit that holds another extra header after `gpgsig` parses, but serialises back with `gpgsig` last, so `primitives.writeObject` of the object that was read refuses with `OBJECT_HASH_MISMATCH` — pre-existing. An exception to [R-1501](RULINGS.md). git 2.56.1 `hash-object` accepts the commit without `--literally`. The parsed commit holds `gpgSignature` apart from `extraHeaders`, so their order is lost. Locus: `parseOptionalHeaders` and `commitHeaderLines` in `src/domain/objects/commit.ts`.
+  ```
+  commit with "gpgsig SIG\nx-note v\n" after the committer line, stored with git hash-object -t commit -w --stdin
+  writeObject(await readObject(id))
+    threw {"code":"OBJECT_HASH_MISMATCH","expected":"3de7817e…","actual":"189897db…"}
+  the same headers as "x-note v\ngpgsig SIG\n": the id is kept
+  ```
+  Not folded: needs its own decision.
+
+- **(ssh signature, verify time)** An ssh signature is checked at the current time, where git checks it at the date the signed object names — pre-existing, pinned against git 2.56.1. It shows with an `allowedSignersFile` that holds `valid-before` or `valid-after`. Seen on a merge of a signed tag, whose message records the report. A key that has expired since loses its signer. A key that was not yet valid at the tag's date is given one. The first case also writes the time of the merge into the message, so the commit id changes from run to run. git passes `-O verify-time=<date>` to `find-principals`, `check-novalidate` and `verify`; tsgit never does. Locus: `verifyWithSsh` in `src/application/primitives/internal/verify-commit-signature.ts`.
+  ```
+  tag dated 2023-11-14, signed with an ssh key; git merge v
+  signers file: t@x valid-before="20240101" ssh-ed25519 …
+    git:   # Good "git" signature for t@x with ED25519 key …
+    tsgit: # Good "git" signature with ED25519 key …
+           # …: key has expired: verify time 2026-12-25T02:19:01 > valid-before 2024-01-01T00:00:00
+           # No principal matched.
+  signers file: t@x valid-after="20240101" ssh-ed25519 …
+    git:   # Good "git" signature with ED25519 key …
+           # …: key is not yet valid: verify time 2023-11-14T23:13:20 < valid-after 2024-01-01T00:00:00
+           # No principal matched.
+    tsgit: # Good "git" signature for t@x with ED25519 key …
+  ```
+  Not folded: adds feature behaviour.
+
+- **(home directory in config paths)** A leading `~/` in a repository-local config pathname is not expanded when a repository is opened with `openRepository` — pre-existing, pinned against git 2.56.1. The layout it builds holds no home directory. So `core.hooksPath = ~/hooks` runs no hook and reports nothing, `core.excludesFile = ~/ign` is ignored, `fsck.skipList = ~/skip` refuses, and `gpg.ssh.allowedSignersFile = ~/allowed` loses the signer of a valid signature. Locus: `resolveNodeLayout` in `src/index.node.ts`, which never sets `homeDir`; `verifyWithSsh` in `src/application/primitives/internal/verify-commit-signature.ts`, which passes both `gpg.ssh` paths on unexpanded. Reading the global config (32.7) needs the same home directory.
+  ```
+  repository-local config, each key set to a literal ~/ path that exists
+                                        git                                tsgit
+  core.hooksPath, post-commit hook      ran                                did not run, no error
+  core.excludesFile holding "zz"        zz ignored                         zz untracked
+  fsck.skipList                         exit 0                             FSCK_SKIP_LIST_UNREADABLE
+  gpg.ssh.allowedSignersFile,           Good "git" signature for t@x       Good "git" signature with …
+    merge of an ssh-signed tag                                             No principal matched.
+  ```
+  Not folded: needs its own decision; over the net-zero cap of [R-1170](RULINGS.md).
+
+- **(gpg.ssh.revocationFile missing)** A `gpg.ssh.revocationFile` that names a missing file fails every ssh signature, where git leaves the option out — pre-existing, pinned against git 2.56.1. tsgit adds `-r <file>` whenever the key is set, and `ssh-keygen` refuses. No bad signature is reported as good. Locus: `sshVerifyArgs` in `src/application/primitives/internal/verify-commit-signature.ts`.
+  ```
+  gpg.ssh.allowedSignersFile lists the signer; gpg.ssh.revocationFile=<d>/missing; merge of an ssh-signed tag
+    git:   # Good "git" signature for t@x with ED25519 key …
+    tsgit: # Could not verify signature.
+  ```
+  Not folded: adds feature behaviour.
+
+- **(merge of a tag with an empty message)** `MERGE_MSG` holds a blank line after the title, where git writes the title alone — pre-existing, pinned against git 2.56.1. `git tag -a -m ""` writes such a tag. It shows with `commit: false` and at a conflict stop. The commit message is the same in both tools. Locus: `formatTagMessages` in `src/domain/merge/merge-signatures.ts`, which adds its line feed before an empty body.
+  ```
+  git tag -a -m "" empty topic
+  merge --no-commit empty, .git/MERGE_MSG     git: "Merge tag 'empty'\n"
+                                              tsgit: "Merge tag 'empty'\n\n"
+  merge empty, conflict in a, .git/MERGE_MSG  git: "Merge tag 'empty'\n\n# Conflicts:\n#\ta\n"
+                                              tsgit: "Merge tag 'empty'\n\n\n# Conflicts:\n#\ta\n"
+  merge empty, the commit message             both: "Merge tag 'empty'\n"
+  ```
+  Not folded: out of scope.
+
+- **(tag with no blank line)** A tag that ends at its tagger line, with no blank line and no message, is refused with `INVALID_TAG` — pre-existing, pinned against git 2.56.1. git `mktag` writes it, `fsck` accepts it and `merge` merges it. `git tag` never writes this form. Locus: `parseTagContent` in `src/domain/objects/tag.ts`; the final line feed is read as one more, empty, header line. The commit parser already handles this (`withoutFinalNewline` in `src/domain/objects/commit.ts`).
+  ```
+  printf 'object <id>\ntype commit\ntag t\ntagger T <t@x> 1700000000 +0000\n' | git mktag   -> exit 0
+  merge t
+    git:   exit 0, message "Merge tag 't'\n"
+    tsgit: threw {"code":"INVALID_TAG","reason":"unexpected continuation line without preceding header"}
+  ```
+  Not folded: needs its own decision (a tag must still serialise back to its own bytes).
+
+- **(bundle prerequisite comment)** A prerequisite comment that holds a byte outside UTF-8 reads back from the header with U+FFFD, where `bundle.create` returns the escape for the same byte — read with a bundle git 2.56.1 wrote. The byte on disk is right. git `bundle verify` does not print the comment. The one decode covers ref names too, so a change must say what a raw byte in a ref name becomes. Locus: `decodeHeaderLines` in `src/domain/bundle/parse-bundle-header.ts`.
+  ```
+  prerequisite commit with the raw subject "caf\xe9"; code points of prerequisites[0].comment
+    bundle.create: U+0063 U+0061 U+0066 U+DCE9
+    bundle.verify: U+0063 U+0061 U+0066 U+FFFD
+  ```
+  Not folded: adds feature behaviour.
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
@@ -921,3 +1052,21 @@ git supports a form that tsgit does not offer, and no caller has asked for it.
     tsgit: contacts https://example.com/pulled and names it (from code; the start-refresh-interop twin recorded "Merge branch 'u3' of https://example.com/pulled")
   ```
   Not folded: needs a probe.
+
+- **(gpg.x509.program, gpg.openpgp.program)** `gpg.x509.program` and `gpg.openpgp.program` are read nowhere, so the configured verifier is not the one that runs — pre-existing, pinned against git 2.56.1. Seen on a merge of a signed tag, whose message records the verifier's report. An X.509 signature always goes to `gpgsm`; an OpenPGP one goes to `gpg.program`, else `gpg`. git prefers `gpg.openpgp.program` over `gpg.program`. X.509 signing is refused by [R-443](RULINGS.md). Locus: `mergeGpgSsh` in `src/application/primitives/config-read.ts`, `dispatch` in `src/application/primitives/internal/verify-commit-signature.ts`.
+  ```
+  stub-x509, stub-openpgp, stub-gpg: stubs that print "<name> ran" on stderr and exit 1; merge of a signed tag
+                                                    git runs       tsgit runs
+  SIGNED MESSAGE, gpg.x509.program=stub-x509        stub-x509      gpgsm
+  PGP SIGNATURE, gpg.openpgp.program=stub-openpgp   stub-openpgp   gpg
+  PGP SIGNATURE, the same and gpg.program=stub-gpg  stub-openpgp   stub-gpg
+  ```
+  Not folded: adds feature behaviour.
+
+- **(:(optional) config paths)** The `:(optional)` prefix of a config pathname is understood nowhere — pre-existing, pinned against git 2.56.1. Seen with `gpg.ssh.allowedSignersFile` on a merge of an ssh-signed tag. Before a missing file git reads the key as unset. Before a file that exists git reads that file. tsgit gives `ssh-keygen` the whole value as a file name. Locus: `src/application/commands/internal/merge-message.ts`, `src/application/primitives/internal/verify-commit-signature.ts`.
+  ```
+  gpg.ssh.allowedSignersFile   git                                 tsgit
+  :(optional)<d>/missing       # gpg verification failed.          # Good "git" signature with …  # No principal matched.
+  :(optional)<d>/allowed       # Good "git" signature for t@x …    # Good "git" signature with …  # No principal matched.
+  ```
+  Not folded: adds feature behaviour.
