@@ -1,11 +1,11 @@
 # Plan — raw reflog subjects
 
-> Source: design doc `docs/design/raw-reflog-subjects.md` · Rulings `R-1513 to R-1521`
+> Source: design doc `docs/design/raw-reflog-subjects.md` · Rulings `R-1513 to R-1522`
 > The plan is the implementation script AND the knowledge handoff. Part agents start
 > with zero context: whatever a part block omits is paid later as agent rediscovery.
 > `plan-lint.sh` enforces the schema below — the plan phase cannot close without it.
 
-<!-- cspell:words FFFD udce xbdad xbdb xbfb DCDFF -->
+<!-- cspell:words FFFD udce xbdad xbdb xbfb DCDFF AUTOCOMPACTION fcafd -->
 
 ## Shared context (binds every part)
 
@@ -21,18 +21,21 @@ reflog, after          63 61 66 e9
 | 1 | the port appends bytes | no change in the logs | none | — |
 | 2 | a written line keeps its bytes | writers fixed | none | 1 |
 | 3 | a read line keeps its bytes | readers fixed | none | 2 |
-| 4 | the reftable codec keeps its bytes | none | writers, readers, rewriters fixed | 3 |
-| 5 | git's folding, never on a copied entry | fixed | fixed | 4 |
-| 6 | the cut at 2,048 bytes | none | fixed | 5 |
-| 7 | docs, ledger, `reports/api.json` | — | — | 6 |
+| 4 | a reftable that holds logs only is read | none | entries no longer lost | 3 |
+| 5 | the reftable codec keeps its bytes | none | writers, readers, rewriters fixed | 4 |
+| 6 | git's folding, never on a copied entry | fixed | fixed | 5 |
+| 7 | the cut at 2,048 bytes | none | fixed | 6 |
+| 8 | docs, ledger, `reports/api.json` | — | — | 7 |
 
 The design's part 2 is two parts here (2 and 3): together they held more than five RED→GREEN cycles and more than six files.
-Several parts share a file on purpose: the interop suite is created in part 2 and grows in parts 3 to 6, and the two codec modules and
+Part 4 is not in the design: a ruling folded it in after the first plan. It stands alone because it repairs whole lost entries, not
+bytes, and it comes before part 5 so that every reftable row of the raw suite runs on the stacks git really leaves.
+Several parts share a file on purpose: the interop suite is created in part 2 and grows in parts 3 to 7, and the two codec modules and
 the transaction change one behaviour per part, each with its own red rows and its own commit.
 
 **Not in the plan.** The empty subject after leading blank lines (it stays in `docs/known-divergences.md`), ref names in a
 reftable (`decodeSafeRefName`, `encodeLogKey`, `splitLogKey` keep their calls), `reftable.blockSize`, the tag reflog message,
-`createPickCommit`.
+`createPickCommit`, and the `log_position` tsgit writes in its own table of logs only (the header length, which git reads).
 
 ### Tools that exist
 
@@ -60,11 +63,11 @@ All in `src/domain/objects/encoding.ts`:
   state is a blocker to report, not a row to adjust.
 - Clean code: functions under 20 lines, early returns, `const`, named constants, comments that say why.
 - `npm run check:test-pyramid` refuses a test title that is not Given / When / Then and a body without its three sections.
-- The phase gate `npm run validate` is the session's. `reports/api.json` is regenerated once, in part 7, when the source is final:
+- The phase gate `npm run validate` is the session's. `reports/api.json` is regenerated once, in part 8, when the source is final:
   it is a pre-push gate, not a part gate.
-- Size caps are close: with a prototype of parts 1 to 6, the `domain` chunk is 139,487 of 139,500 bytes and the no-build browser
-  bundle 401,934 of 402,000. Both pass, but any larger form may not. A cap is raised by the session, after a clean build, in its own
-  `chore(size):` commit. No part works around a cap.
+- Size caps. With a prototype of parts 1 to 7 the `domain` chunk is 139,541 bytes over a cap of 139,500, so it FAILS by 41 bytes, and the
+  no-build browser bundle is 401,969 of 402,000. Before part 4 the chunk had 13 bytes left. The session raises the cap after a clean
+  build, in its own `chore(size):` commit: expect it. No part works around a cap, and no part gate runs it.
 
 ### Probe protocol (binds every agent)
 
@@ -88,33 +91,37 @@ Always:
 Measured with git 2.56.1 on a prototype, with the suite of part 2 grown to its final form. `R` red, `g` green. A column is the
 state AFTER that part; "start" is the branch before part 2.
 
-| Row | files: start, 2, 3, 4, 5, 6 | reftable: start, 2, 3, 4, 5, 6 |
+| Row | files: start, 2, 3, 4, 5, 6, 7 | reftable: start, 2, 3, 4, 5, 6, 7 |
 |---|---|---|
-| 7 writers | R g g g g g | R R R g g g |
-| 6 rewriters | g g g g g g | R R R g g g |
-| `reflog` show, `stash list` | R R g g g g | R R R g g g |
-| compaction by 12 commits | — | R R R g g g |
-| previous checkout of a raw branch name | — | g g g g g g |
-| folding: 5 `update-ref` rows and the `commit` row | R R R R g g | R R R R g g |
-| folding: spaces and line breaks | g g g g g g | g g g g g g |
-| copied entries, 2 rows | g g g g g g | R R R R g g |
-| 2,040 × `x` + 20 × `é`; 2,041 × `x` + 20 × `é`; 2,049 × `x` | g g g g g g | R R R R R g |
-| 2,048 × `x` | g g g g g g | g g g g g g |
-| 2,047 × `x`, two spaces, `yy` | R R R R g g | R R R R R g |
+| 7 writers | R g g g g g g | R R R R g g g |
+| 6 rewriters, raw logs | g g g g g g g | R R R R g g g |
+| `reflog` show, `stash list`, raw logs | R R g g g g g | R R R R g g g |
+| a table of logs only: 7 rewriter rows, `reflog` show, `stash list` | — | R R R g g g g |
+| a table of logs only: `fsck` reports no damaged table | — | g g g g g g g |
+| compaction by 12 commits, ASCII logs | — | R R R g g g g |
+| compaction by 12 commits, raw bytes | — | R R R R g g g |
+| previous checkout of a raw branch name | — | g g g g g g g |
+| folding: 5 `update-ref` rows and the `commit` row | R R R R R g g | R R R R R g g |
+| folding: spaces and line breaks | g g g g g g g | g g g g g g g |
+| copied entries, 2 rows | g g g g g g g | R R R R R g g |
+| 2,040 × `x` + 20 × `é`; 2,041 × `x` + 20 × `é`; 2,049 × `x` | g g g g g g g | R R R R R R g |
+| 2,048 × `x` | g g g g g g g | g g g g g g g |
+| 2,047 × `x`, two spaces, `yy` | R R R R R g g | R R R R R R g |
 
 **Reftable rewrite rows are deterministic by construction.** A `reflog delete` in another log does not always rewrite a small stack,
-and raw bytes then survive by luck. So each row uses one of two shapes:
+and an entry or a byte then survives by luck. So each row uses one of these shapes:
 
 | Row | Shape |
 |---|---|
-| `reflog delete`, `stash drop`, raw committer, both copied entries | deletes in the SAME log as the raw entries |
-| `reflog expire --all`, `branch -m`, `remote rename` | writes the records of the raw log itself again |
-| compaction | FORCES a compaction: git builds the stack with `reftable.geometricFactor=1`, tsgit commits 12 times, and the test asserts that `tables.list` got shorter and that its first table is gone |
+| `reflog delete`, `stash drop`, raw committer, both copied entries | deletes in the SAME log as the entries it checks |
+| `reflog expire --all`, `branch -m`, `remote rename` | writes the records of the checked log itself again |
+| `reflog expire` in another log, over a table of logs only | measured to merge the stack: red in every run before the fix, green in every run after |
+| compaction, both seeds | FORCES a compaction: git leaves many small tables, tsgit commits 12 times, and the test asserts that `tables.list` got shorter, that its first table is gone and that no table git wrote with logs only is left |
 
-**A trap the seeds avoid.** git may leave a reftable that holds logs only, for example after a second `stash push`. Its footer gives
-`log_position` 0, and tsgit reads none of its entries: an older defect, reported apart, not fixed here. So `seedLogs` ends with
-`git pack-refs --all`, and the compaction test compares the logs of `side` and `refs/stash` only, never `HEAD`. A row that loses a whole
-entry instead of a byte has met this trap: report it, do not work around it in `src`.
+**No seed steps around a table of logs only.** git leaves one after a second `stash push`, or after a `reflog delete`. Part 4 makes tsgit
+read it. The seeds of the raw suite do not pack the stack, and the compaction test compares `HEAD` too. The seeds of part 4 PROVE the
+table is there before tsgit runs: they turn git's automatic compaction off with `GIT_TEST_REFTABLE_AUTOCOMPACTION=false`, a switch of git itself, because
+`reftable.geometricFactor=1` still folds a small stack.
 
 ## Part 1 — the port appends bytes
 
@@ -132,7 +139,7 @@ Files. The script of this part edits most of them; you edit the first three line
 
 **Public surface: PUBLIC.** `append` is a new required member of the exported FileSystem interface, and `appendUtf8` is removed. It is the
 breaking part of the change. Gates: the compiler finds every implementer and every double (three adapters, the wrapper, the test
-doubles); the doc pages that name the member and reports/api.json are updated in part 7. There is no new error code, no new barrel entry
+doubles); the doc pages that name the member and reports/api.json are updated in part 8. There is no new error code, no new barrel entry
 and no new command, so the exhaustiveness switches, the barrel tests, the facade key list and the doc-coverage gate do not move.
 
 Now, in the port:
@@ -447,7 +454,7 @@ amendWith(dir, { headers, message, person }), which stores a commit byte for byt
    };
 
    /** `seedHistory`, then two raw entries in refs/stash and in the logs of side, main and HEAD. */
-   const writeRawLogs = (dir: string): void => {
+   const seedLogs = (dir: string): void => {
      seedHistory(dir);
      for (const content of ['1\n', '2\n']) {
        write(dir, 'c', content);
@@ -459,12 +466,6 @@ amendWith(dir, { headers, message, person }), which stores a commit byte for byt
      git(dir, 'checkout', '-q', 'main');
      commitBytes(dir, 'one\xE9');
      commitBytes(dir, 'two\xE9');
-   };
-
-   /** `writeRawLogs` with the stack packed, so no table of it holds logs only. */
-   const seedLogs = (dir: string): void => {
-     writeRawLogs(dir);
-     git(dir, 'pack-refs', '--all');
    };
 
    const filesUnder = (dir: string, prefix: string): ReadonlyArray<string> =>
@@ -557,7 +558,7 @@ amendWith(dir, { headers, message, person }), which stores a commit byte for byt
    });
    ```
 
-   Writers, then rewriters:
+   Writers, then rewriters. The commands stand apart from their seeds, because part 4 runs them over other seeds:
 
    ```ts
    const WRITERS: ReadonlyArray<Row> = [
@@ -599,33 +600,45 @@ amendWith(dir, { headers, message, person }), which stores a commit byte for byt
      },
    ];
 
+   type Command = Pick<Row, 'theirs' | 'ours'>;
+
+   const DELETE_IN_HEAD: Command = {
+     theirs: (dir) => git(dir, 'reflog', 'delete', 'HEAD@{1}'),
+     ours: (repo) => repo.reflog({ action: 'delete', ref: 'HEAD', index: 1 }),
+   };
+
+   const DELETE_IN_SIDE: Command = {
+     theirs: (dir) => git(dir, 'reflog', 'delete', 'side@{0}'),
+     ours: (repo) => repo.reflog({ action: 'delete', ref: 'side', index: 0 }),
+   };
+
+   const EXPIRE_NOTHING: Command = {
+     theirs: (dir) =>
+       git(dir, 'reflog', 'expire', '--expire=never', '--expire-unreachable=never', '--all'),
+     ours: (repo) =>
+       repo.reflog({ action: 'expire', all: true, expire: 'never', expireUnreachable: 'never' }),
+   };
+
+   const DROP_STASH: Command = {
+     theirs: (dir) => git(dir, 'stash', 'drop', '-q', 'stash@{1}'),
+     ours: (repo) => repo.stash.drop({ index: 1 }),
+   };
+
+   const RENAME_BRANCH: Command = {
+     theirs: (dir) => git(dir, 'branch', '-m', 'side', 'moved'),
+     ours: (repo) => repo.branch.rename({ from: 'side', to: 'moved' }),
+   };
+
+   const RENAME_REMOTE: Command = {
+     theirs: (dir) => git(dir, 'remote', 'rename', 'origin', 'up'),
+     ours: (repo) => repo.remote.rename({ from: 'origin', to: 'up' }),
+   };
+
    const REWRITERS: ReadonlyArray<Row> = [
-     {
-       label: 'a reflog delete in a raw log',
-       seed: seedLogs,
-       theirs: (dir) => git(dir, 'reflog', 'delete', 'HEAD@{1}'),
-       ours: (repo) => repo.reflog({ action: 'delete', ref: 'HEAD', index: 1 }),
-     },
-     {
-       label: 'a reflog expire that drops nothing',
-       seed: seedLogs,
-       theirs: (dir) =>
-         git(dir, 'reflog', 'expire', '--expire=never', '--expire-unreachable=never', '--all'),
-       ours: (repo) =>
-         repo.reflog({ action: 'expire', all: true, expire: 'never', expireUnreachable: 'never' }),
-     },
-     {
-       label: 'a stash drop in a raw stack',
-       seed: seedLogs,
-       theirs: (dir) => git(dir, 'stash', 'drop', '-q', 'stash@{1}'),
-       ours: (repo) => repo.stash.drop({ index: 1 }),
-     },
-     {
-       label: 'a rename of a branch with a raw log',
-       seed: seedLogs,
-       theirs: (dir) => git(dir, 'branch', '-m', 'side', 'moved'),
-       ours: (repo) => repo.branch.rename({ from: 'side', to: 'moved' }),
-     },
+     { label: 'a reflog delete in a raw log', seed: seedLogs, ...DELETE_IN_HEAD },
+     { label: 'a reflog expire that drops nothing', seed: seedLogs, ...EXPIRE_NOTHING },
+     { label: 'a stash drop in a raw stack', seed: seedLogs, ...DROP_STASH },
+     { label: 'a rename of a branch with a raw log', seed: seedLogs, ...RENAME_BRANCH },
      {
        label: 'a rename of a remote with a raw log',
        shell: true,
@@ -635,8 +648,7 @@ amendWith(dir, { headers, message, person }), which stores a commit byte for byt
          const message = `"$(printf 'f\\351')"`;
          shell(dir, `git update-ref --create-reflog -m ${message} refs/remotes/origin/main side`);
        },
-       theirs: (dir) => git(dir, 'remote', 'rename', 'origin', 'up'),
-       ours: (repo) => repo.remote.rename({ from: 'origin', to: 'up' }),
+       ...RENAME_REMOTE,
      },
      {
        label: 'a reflog delete beside an entry whose committer is raw',
@@ -648,13 +660,12 @@ amendWith(dir, { headers, message, person }), which stores a commit byte for byt
          shell(dir, `${name} ${email} git update-ref -m one refs/heads/side main`);
          git(dir, 'update-ref', '-m', 'two', 'refs/heads/side', 'main~1');
        },
-       theirs: (dir) => git(dir, 'reflog', 'delete', 'side@{0}'),
-       ours: (repo) => repo.reflog({ action: 'delete', ref: 'side', index: 0 }),
+       ...DELETE_IN_SIDE,
      },
    ];
    ```
 
-   Suite (`FOLDED`, `COPIED` and `LONG` join the list in parts 5 and 6):
+   Suite (`FOLDED`, `COPIED` and `LONG` join the list in parts 6 and 7):
 
    ```ts
    describe.skipIf(!GIT_AVAILABLE)('integration — reflog text that is not UTF-8 against git', () => {
@@ -686,7 +697,7 @@ amendWith(dir, { headers, message, person }), which stores a commit byte for byt
    });
    ```
 
-   Three things not to change. `seedLogs` packs the stack (see the trap above). `reflog expire` names BOTH cutoffs: with `--expire=never` alone, git's default for unreachable entries drops the
+   Two things not to change. `reflog expire` names BOTH cutoffs: with `--expire=never` alone, git's default for unreachable entries drops the
    old entries under the real clock, and tsgit keeps them under the fake one. The rows that pass a raw byte through a shell use octal
    in `printf`, because `dash` has no `\x`; they do not run on Windows.
 2. RED — remove the cut from the commit-text fixtures and the stops suite. 20 of the 205 tests of the two suites fail, each on `e9` against
@@ -765,7 +776,28 @@ repository whose HEAD went main, feature, main, and returns { ctx, feature }.
 ### TDD steps
 
 1. RED — `raw-reflog-interop.test.ts`: add the two reader tests inside the backend describe, after the rows. Both fail: the strings hold U+FFFD, so they
-   encode to `ef bf bd`.
+   encode to `ef bf bd`. Two helpers, before the suite:
+
+   ```ts
+   /** `reflog show` by tsgit, spelt as `reflogOf` spells git's. */
+   const shownBy = async (dir: string, ref: string): Promise<string> => {
+     const shown = await withRepository(dir, (repo) => repo.reflog({ ref }));
+     const lines = (shown.kind === 'show' ? shown.entries : []).map(({ entry }) =>
+       [entry.newId, entry.identity.name, entry.identity.email, entry.message].join('\0'),
+     );
+     return latin1(encodeEscaped(lines.map((line) => `${line}\n`).join('')));
+   };
+
+   const stashListOf = (dir: string): string =>
+     latin1(runGitBytes(['-C', dir, 'stash', 'list', '--format=%gs']));
+
+   const stashesListedBy = async (dir: string): Promise<string> => {
+     const { entries } = await withRepository(dir, (repo) => repo.stash.list());
+     return latin1(encodeEscaped(entries.map(({ message }) => `${message}\n`).join('')));
+   };
+   ```
+
+   The tests:
 
    ```ts
        describe('When tsgit shows a raw log git wrote', () => {
@@ -773,15 +805,13 @@ repository whose HEAD went main, feature, main, and returns { ctx, feature }.
            // Arrange
            const dir = initRepo(backend);
            seedLogs(dir);
+           const sut = shownBy;
 
            // Act
-           const result = await withRepository(dir, (repo) => repo.reflog({ ref: 'HEAD' }));
+           const result = await sut(dir, 'HEAD');
 
            // Assert
-           const lines = (result.kind === 'show' ? result.entries : []).map(({ entry }) =>
-             [entry.newId, entry.identity.name, entry.identity.email, entry.message].join('\0'),
-           );
-           expect(latin1(encodeEscaped(`${lines.join('\n')}\n`))).toBe(reflogOf(dir, 'HEAD'));
+           expect(result).toBe(reflogOf(dir, 'HEAD'));
          });
        });
 
@@ -790,21 +820,20 @@ repository whose HEAD went main, feature, main, and returns { ctx, feature }.
            // Arrange
            const dir = initRepo(backend);
            seedLogs(dir);
+           const sut = stashesListedBy;
 
            // Act
-           const result = await withRepository(dir, (repo) => repo.stash.list());
+           const result = await sut(dir);
 
            // Assert
-           const messages = result.entries.map(({ message }) => `${message}\n`).join('');
-           const theirs = runGitBytes(['-C', dir, 'stash', 'list', '--format=%gs']);
-           expect(latin1(encodeEscaped(messages))).toBe(latin1(theirs));
+           expect(result).toBe(stashListOf(dir));
          });
        });
    ```
 
 2. RED — `reflog-format.test.ts`, describe "parseReflogBytes": the test "Then the display strings carry U+FFFD and raw carries the exact on-disk bytes" becomes "Then
    the strings carry the escape of the byte and raw carries the exact on-disk bytes", with `'Ad\uDCE9 Lovelace'` and `'commit: caf\uDCE9'`. It is the only
-   existing unit test that changes in parts 2 to 6. Add a row for the email, and one row through `parseReflogLenientBytes`. They fail: U+FFFD.
+   existing unit test that changes in parts 2 to 7. Add a row for the email, and one row through `parseReflogLenientBytes`. They fail: U+FFFD.
 3. GREEN — `decodeField`.
 4. RED — `reflog-format.test.ts`, describe "serializeReflogRewriteLineBytes", in "Given an entry with no raw slices": a message `caf\uDCE9` gives the bytes `63 61 66 e9`.
    Fails: `ef bf bd`.
@@ -834,7 +863,535 @@ npm run check:test-pyramid
 
 `fix(reflog): return the bytes of an entry that is not UTF-8 in its strings`
 
-## Part 4 — a reftable log record keeps its bytes
+## Part 4 — a table that holds logs only is read
+
+### Context
+
+- `src/domain/refs/reftable/reftable-log.ts` — collectLogBlocks, the constant beside INDEX_BLOCK_TYPE, and the comment of LoadedReftable.logBlocks
+- `test/unit/domain/refs/reftable/reftable-log.test.ts`
+- `test/integration/raw-reflog-interop.test.ts` — the harness of part 2, the reader helpers of part 3
+
+Nothing new is exported.
+
+**The defect.** When a table has no ref, git writes its first log block right after the file header and leaves `log_position` at 0 in the footer. collectLogBlocks takes 0 for
+"no logs": tsgit reads none of the entries, or none of the deletions, and its next merge of the stack drops them from disk.
+
+~~~
+one commit, then two stash pushes by git            git reflog show HEAD     tsgit
+before any tsgit write                              3 entries                2 entries
+after a tsgit reflog expire of refs/heads/main      2 entries                2 entries      (git's own expire leaves 3)
+~~~
+
+The bytes git writes (177 bytes, version 1):
+
+~~~
+offset 24   67          'g', a log block
+offset 25   00 00 7c    124 = 24 (file header) + 4 (block header) + 96 (inflated payload)
+footer      log_position = 0
+~~~
+
+So the length of that one block counts the file header, as the length of a first ref block does. Every later block counts its own four header bytes only.
+
+**The fix**, all in reftable-log.ts. Two private functions before collectLogBlocks:
+
+~~~ts
+const LOG_BLOCK_TYPE = 'g';
+
+/** Where the log blocks start, undefined when the table holds none. git leaves
+ *  log_position at 0 in a table of logs only: its first block is a log block. */
+function logSectionStart(table: Reftable): number | undefined {
+  if (table.footer.logPosition !== 0) return table.footer.logPosition;
+  const firstBlock = table.header.headerLength;
+  return blockTypeAt(table, firstBlock) === LOG_BLOCK_TYPE ? firstBlock : undefined;
+}
+
+/** The header bytes a log block's block_len counts: its own four, and the file
+ *  header too when git wrote the block as the first of the file. */
+function logBlockHeaderBytes(table: Reftable, offset: number): number {
+  const sharesFileHeader = table.footer.logPosition === 0 && offset === table.header.headerLength;
+  return LOG_BLOCK_HEADER_LENGTH + (sharesFileHeader ? table.header.headerLength : 0);
+}
+~~~
+
+In collectLogBlocks:
+
+| Now | After |
+|---|---|
+| returns [] when footer.logPosition is 0 | sectionStart = logSectionStart(table); returns [] when it is undefined |
+| let offset = table.footer.logPosition | let offset = sectionStart |
+| declaredPayloadBytes = readUint24(…) - LOG_BLOCK_HEADER_LENGTH | headerBytes = logBlockHeaderBytes(table, offset), then readUint24(…) - headerBytes |
+| the reason "declares block_len N, shorter than the 4-byte header it must contain" | N = declaredPayloadBytes + headerBytes, and headerBytes in place of the constant; unchanged for every other block |
+
+The comment of logBlocks, "Empty when footer.logPosition === 0", becomes wrong: "Empty when the table holds no log block."
+
+**What does not change.** logSectionEnd, reachedLogIndex, logBlockBounds, walkLogBlockRecords. The read of the first block's type is always in bounds: parseReftable has already checked that the
+header and the footer are there, and in an empty table that byte is the footer's own `R`. tsgit's own table of logs only gives `log_position` the header length, not 0, and its
+length does not count the header: it takes the unchanged path. Do not touch the writer.
+
+**Restart offsets.** Those of the first block are biased by the file header too. Checked: in src, nothing reads LogBlockBounds.restartOffsets of a log block. The two binary searches that use
+restart offsets are in reftable-block.ts and take ref and index blocks. The integrity check of the reftable store loads each table and walks it forward. So no verifier needs a change;
+the fsck row below pins it.
+
+Test helpers. reftable-log.test.ts: buildRawLogBlock(payloadLength, declaredLengthOverride), buildReftableLogBlock, buildReftable({ version, blocks, logPosition }), entrySpec(), deflate, inflateAt, and
+expectReftableRefusal(promise, reasonContains, check), which asserts the code, the reason and the check. Existing rows that must stay green: every table whose log_position is the header length, and the
+row "shorter than" of an ordinary block (block_len 2, 4-byte header).
+
+### TDD steps
+
+1. RED — `raw-reflog-interop.test.ts`. Every row is in ASCII: raw bytes are part 5's. Helpers and rows, after `REWRITERS`. A comment right after the header block of the file,
+   `// cspell:words AUTOCOMPACTION`, keeps the spelling gate green.
+
+   ```ts
+   const FILE_HEADER_LENGTH = 24;
+   const FOOTER_LENGTH = 68;
+   const LOG_POSITION_AT = FILE_HEADER_LENGTH + 24;
+
+   const tablesOf = (dir: string): ReadonlyArray<string> =>
+     readFileSync(path.join(dir, '.git/reftable/tables.list'), 'utf8').trim().split('\n');
+
+   /** The tables git gives a `log_position` of 0 although their first block is a log block. */
+   const logsOnlyTables = (dir: string): ReadonlyArray<string> =>
+     tablesOf(dir).filter((name) => {
+       const bytes = readFileSync(path.join(dir, '.git/reftable', name));
+       const position = bytes.readBigUInt64BE(bytes.length - FOOTER_LENGTH + LOG_POSITION_AT);
+       return bytes[FILE_HEADER_LENGTH] === 'g'.charCodeAt(0) && position === 0n;
+     });
+
+   /** Runs git without its automatic compaction, so each command leaves the tables it wrote. */
+   const gitUnfolded = (dir: string, ...args: ReadonlyArray<string>): string =>
+     runGit(['-C', dir, ...args], {
+       env: { ...DATED_ENV, GIT_TEST_REFTABLE_AUTOCOMPACTION: 'false' },
+     });
+
+   /** `build`, then the proof that the stack it leaves has a table of logs only. */
+   const withLogsOnlyTable =
+     (build: (dir: string) => void): Row['seed'] =>
+     (dir) => {
+       build(dir);
+       expect(logsOnlyTables(dir)).not.toEqual([]);
+     };
+
+   /** Three ASCII entries or more in the logs of side, main, HEAD and origin/main, and in refs/stash. */
+   const seedPlainLogs = (dir: string): void => {
+     write(dir, 'c', 'x\n');
+     commitAll(dir, 'base');
+     git(dir, 'checkout', '-q', '-b', 'side');
+     for (const message of ['s1', 's2']) commitAll(dir, message);
+     git(dir, 'checkout', '-q', 'main');
+     for (const message of ['m1', 'm2']) commitAll(dir, message);
+     git(dir, 'remote', 'add', 'origin', '.');
+     for (const rev of ['side~2', 'side~1', 'side']) {
+       git(dir, 'update-ref', '--create-reflog', '-m', rev, 'refs/remotes/origin/main', rev);
+     }
+     for (const content of ['1\n', '2\n', '3\n']) {
+       write(dir, 'c', content);
+       git(dir, 'stash', 'push', '-q');
+     }
+   };
+
+   /** A delete of `entry` by git writes a table that holds the records of that log and no ref. */
+   const entryDeleted = (entry: string): Row['seed'] =>
+     withLogsOnlyTable((dir) => {
+       seedPlainLogs(dir);
+       gitUnfolded(dir, 'reflog', 'delete', '--rewrite', entry);
+     });
+
+   /** The `reset` of a stash push moves no ref the second time: it writes a log entry of HEAD alone. */
+   const stashTwice = (dir: string): void => {
+     for (const content of ['1\n', '2\n']) {
+       write(dir, 'c', content);
+       gitUnfolded(dir, 'stash', 'push', '-q');
+     }
+   };
+
+   const stashedTwice = withLogsOnlyTable((dir) => {
+     write(dir, 'c', 'x\n');
+     commitAll(dir, 'base');
+     stashTwice(dir);
+   });
+
+   const LOGS_ONLY: ReadonlyArray<Row> = [
+     {
+       label: 'a reflog delete in HEAD',
+       seed: entryDeleted('HEAD@{4}'),
+       ...DELETE_IN_HEAD,
+     },
+     {
+       label: 'a reflog delete in a branch',
+       seed: entryDeleted('side@{1}'),
+       ...DELETE_IN_SIDE,
+     },
+     {
+       label: 'a reflog expire that drops nothing',
+       seed: entryDeleted('HEAD@{4}'),
+       ...EXPIRE_NOTHING,
+     },
+     {
+       label: 'a stash drop',
+       seed: entryDeleted('stash@{1}'),
+       ...DROP_STASH,
+     },
+     {
+       label: 'a rename of a branch',
+       seed: entryDeleted('side@{1}'),
+       ...RENAME_BRANCH,
+     },
+     {
+       label: 'a rename of a remote',
+       seed: entryDeleted('origin/main@{1}'),
+       ...RENAME_REMOTE,
+     },
+     {
+       label: 'a reflog expire in another log',
+       seed: stashedTwice,
+       theirs: (dir) =>
+         git(
+           dir,
+           'reflog',
+           'expire',
+           '--expire=never',
+           '--expire-unreachable=never',
+           'refs/heads/main',
+         ),
+       ours: (repo) =>
+         repo.reflog({
+           action: 'expire',
+           ref: 'refs/heads/main',
+           expire: 'never',
+           expireUnreachable: 'never',
+         }),
+     },
+   ];
+   ```
+
+   Then the seeds of the compaction. Part 5 adds a second line to `COMPACTED`:
+
+   ```ts
+   /** `build`, then many small tables, one of them of logs only. */
+   const inManyTables = (build: (dir: string) => void): Row['seed'] =>
+     withLogsOnlyTable((dir) => {
+       build(dir);
+       stashTwice(dir);
+       for (const name of ['b1', 'b2', 'b3', 'b4']) gitUnfolded(dir, 'branch', name);
+     });
+
+   /** Seeds whose stack a run of commits by tsgit compacts. */
+   const COMPACTED: ReadonlyArray<Pick<Row, 'label' | 'seed'>> = [
+     { label: 'ASCII logs', seed: inManyTables(seedPlainLogs) },
+   ];
+   ```
+
+   The suite, after the describe of the backends:
+
+   ```ts
+     describe('Given a reftable stack in which one table holds logs only', () => {
+       describe.each(LOGS_ONLY)('When git and tsgit each run $label', (row) => {
+         it(
+           'Then tsgit leaves the logs git leaves',
+           async () => {
+             // Arrange
+             const sut = runRow;
+
+             // Act
+             const { ours, theirs } = await sut('reftable', row);
+
+             // Assert
+             expect(logsOf(ours, 'reftable')).toEqual(logsOf(theirs, 'reftable'));
+           },
+           ROW_TIMEOUT,
+         );
+       });
+
+       describe('When tsgit shows the log that table adds an entry to', () => {
+         it('Then it lists the entries git lists', async () => {
+           // Arrange
+           const dir = initRepo('reftable');
+           stashedTwice(dir);
+           const sut = shownBy;
+
+           // Act
+           const result = await sut(dir, 'HEAD');
+
+           // Assert
+           expect(result).toBe(reflogOf(dir, 'HEAD'));
+         });
+       });
+
+       describe('When tsgit lists a stash stack git took an entry out of', () => {
+         it('Then it lists the stashes git lists', async () => {
+           // Arrange
+           const dir = initRepo('reftable');
+           entryDeleted('stash@{1}')(dir);
+           const sut = stashesListedBy;
+
+           // Act
+           const result = await sut(dir);
+
+           // Assert
+           expect(result).toBe(stashListOf(dir));
+         });
+       });
+
+       describe('When tsgit checks the repository', () => {
+         it('Then it reports no damaged table', async () => {
+           // Arrange
+           const dir = initRepo('reftable');
+           stashedTwice(dir);
+           const sut = withRepository;
+
+           // Act
+           const result = await sut(dir, (repo) => repo.fsck());
+
+           // Assert
+           expect(JSON.stringify(result)).not.toContain('badReftableTable');
+         });
+       });
+     });
+
+     describe.each(COMPACTED)('Given a reftable stack of many tables with $label', ({ seed }) => {
+       describe('When twelve commits by tsgit compact the stack', () => {
+         it('Then every entry git wrote is kept', async () => {
+           // Arrange
+           const dir = initRepo('reftable');
+           seed(dir);
+           const refs = ['refs/heads/side', 'refs/stash', 'HEAD'];
+           const tablesBefore = tablesOf(dir);
+           const logsBefore = refs.map((ref) => reflogOf(dir, ref));
+           const sut = withRepository;
+
+           // Act
+           await sut(dir, async (repo) => {
+             for (let index = 0; index < 12; index += 1) {
+               await repo.commit({ message: `c${index}`, allowEmpty: true });
+             }
+           });
+
+           // Assert
+           expect(tablesOf(dir).length).toBeLessThan(tablesBefore.length);
+           expect(tablesOf(dir)).not.toContain(tablesBefore[0]);
+           expect(logsOnlyTables(dir)).toEqual([]);
+           for (const [index, before] of logsBefore.entries()) {
+             expect(reflogOf(dir, refs[index] as string).endsWith(before)).toBe(true);
+           }
+         });
+       });
+     });
+   ```
+
+   Measured before the fix, then after it:
+
+   | Row | Before | After | Why it is red |
+   |---|---|---|---|
+   | a reflog delete in HEAD | RED | green | the wrong entry goes, and one is lost |
+   | a reflog delete in a branch | RED | green | the entry git deleted comes back |
+   | a reflog expire that drops nothing | RED | green | the entry git deleted comes back |
+   | a stash drop | RED | green | the stash git took out comes back |
+   | a rename of a branch | RED | green | the entry git deleted comes back under the new name |
+   | a rename of a remote | RED | green | the same |
+   | a reflog expire in another log | RED | green | the last entry of HEAD is gone from disk |
+   | `reflog` show | RED | green | 2 entries, git shows 3 |
+   | `stash list` | RED | green | a stash too many |
+   | compaction, ASCII logs | RED | green | entries of HEAD are gone from disk |
+   | `fsck` reports no damaged table | GUARD | green | an unread table is not a damaged one; it fails if the block length is taken without the file header |
+
+   Two traps, both met on the prototype. `HEAD@{1}` as the deleted entry gives green rows by luck, since the entries around it read alike: keep `HEAD@{4}`. `git stash drop` also moves a ref, so its
+   table is not of logs only: keep `reflog delete --rewrite stash@{1}`.
+2. RED — `reftable-log.test.ts`. Helpers beside `buildLogOnlyReftable`; import `hexToBytes` from the domain's encoding module:
+
+   ```ts
+   /** The bytes git 2.56.1 writes for a table that holds one log entry of HEAD and no ref. */
+   const GIT_LOGS_ONLY_TABLE = [
+     '5245465401001000000000000000000700000000000000076700007c78da63c8f470757461f80f013f9a17fc597fcd',
+     'db60a6f88176e71f6c0957259fee798b4d8cd19139d1a1a275e5b9870c0c0c6245a9c5a925560ab9f9659979e90a25',
+     'f90a2033b9181864181801a7e82b8d5245465401001000000000000000000700000000000000070000000000000000',
+     '00000000000000000000000000000000000000000000000000000000000000003e6f7067',
+   ].join('');
+
+   /** `block` as git writes it first in a file: its declared length counts the file header. */
+   function asFirstBlock(block: Uint8Array, headerLength: number): Uint8Array {
+     const bytes = block.slice();
+     const view = new DataView(bytes.buffer);
+     const declared = (view.getUint8(1) << 16) + view.getUint16(2) + headerLength;
+     view.setUint8(1, (declared >>> 16) & 0xff);
+     view.setUint16(2, declared & 0xffff);
+     return bytes;
+   }
+
+   /** `blocks` right after the header, with the `log_position` of 0 git gives such a table. */
+   function buildTableWithoutLogPosition(
+     blocks: ReadonlyArray<Uint8Array>,
+     version: 1 | 2 = 1,
+   ): Uint8Array {
+     return version === 1
+       ? buildReftable({ version, blocks, logPosition: 0 })
+       : buildReftable({ version, hashId: 'sha1', blocks, logPosition: 0 });
+   }
+
+   const logBlockOf = (refName: string): Promise<Uint8Array> =>
+     buildReftableLogBlock({ records: [{ refName, updateIndex: 5n, entry: entrySpec() }] }, deflate);
+
+   const loggedNames = (table: Awaited<ReturnType<typeof loadReftable>>): ReadonlyArray<string> =>
+     Array.from(iterateReftableLogs(table), (record) => record.name);
+   ```
+
+   Rows, first in the describe "reftable-log" (`biome check --write` rewraps two lines):
+
+   ```ts
+     describe('Given a table whose first block is a log block and whose log_position is 0', () => {
+       describe('When loading the bytes git writes for it', () => {
+         it('Then its entry is read', async () => {
+           // Arrange
+           const bytes = hexToBytes(GIT_LOGS_ONLY_TABLE);
+           const sut = loadReftable;
+
+           // Act
+           const result = await sut(bytes, inflateAt);
+
+           // Assert
+           const id = '83a0fcafd64b309917c08743f80660d519e5bced';
+           expect(Array.from(iterateReftableLogs(result))).toStrictEqual([
+             {
+               name: 'HEAD',
+               updateIndex: 7n,
+               entry: {
+                 kind: 'entry',
+                 oldId: id,
+                 newId: id,
+                 identity: {
+                   name: 'A',
+                   email: 'a@x',
+                   timestamp: 1_700_000_000,
+                   timezoneOffset: '+0000',
+                 },
+                 message: 'reset: moving to HEAD\n',
+               },
+             },
+           ]);
+         });
+       });
+
+       describe.each([
+         { version: 1, headerLength: 24 },
+         { version: 2, headerLength: 28 },
+       ] as const)('When loading version $version with two log blocks', ({ version, headerLength }) => {
+         it('Then only the length of the first block counts the file header', async () => {
+           // Arrange
+           const first = asFirstBlock(await logBlockOf('refs/heads/a'), headerLength);
+           const second = await logBlockOf('refs/heads/b');
+           const sut = loadReftable;
+
+           // Act
+           const result = await sut(buildTableWithoutLogPosition([first, second], version), inflateAt);
+
+           // Assert
+           expect(loggedNames(result)).toEqual(['refs/heads/a', 'refs/heads/b']);
+         });
+       });
+
+       describe('When the first block declares less than the two headers it must count', () => {
+         it('Then it refuses with block-bounds', async () => {
+           // Arrange
+           const bytes = buildTableWithoutLogPosition([await buildRawLogBlock(10, 27)]);
+           const sut = loadReftable;
+
+           // Act & Assert
+           await expectReftableRefusal(
+             sut(bytes, inflateAt),
+             'declares block_len 27, shorter than the 28-byte header',
+             'block-bounds',
+           );
+         });
+       });
+
+       describe('When the first block declares more than it inflates to', () => {
+         it('Then it refuses with block-bounds', async () => {
+           // Arrange
+           const bytes = buildTableWithoutLogPosition([await buildRawLogBlock(10, 24 + 4 + 11)]);
+           const sut = loadReftable;
+
+           // Act & Assert
+           await expectReftableRefusal(
+             sut(bytes, inflateAt),
+             'inflated to 10 bytes, not its declared 11',
+             'block-bounds',
+           );
+         });
+       });
+
+       describe('When the deflate stream of the first block is cut short', () => {
+         it('Then it refuses with block-bounds', async () => {
+           // Arrange
+           const whole = asFirstBlock(await logBlockOf('refs/heads/a'), 24);
+           const bytes = buildTableWithoutLogPosition([whole.subarray(0, whole.length - 8)]);
+           const sut = loadReftable;
+
+           // Act & Assert
+           await expectReftableRefusal(
+             sut(bytes, inflateAt),
+             'log block at file offset 24 failed to inflate',
+             'block-bounds',
+           );
+         });
+       });
+     });
+
+     describe('Given a table whose log_position is 0 and whose first block is no log block', () => {
+       describe.each([
+         { label: 'a ref block', type: 'r' },
+         { label: 'an object block', type: 'o' },
+         { label: 'an index block', type: 'i' },
+       ])('When its first block is $label', ({ type }) => {
+         it('Then it holds no log block', async () => {
+           // Arrange
+           const block = asFirstBlock(await buildRawLogBlock(10), 24);
+           block[0] = type.charCodeAt(0);
+           const sut = loadReftable;
+
+           // Act
+           const result = await sut(buildTableWithoutLogPosition([block]), inflateAt);
+
+           // Assert
+           expect(result.logBlocks).toEqual([]);
+         });
+       });
+
+       describe('When it holds no block at all', () => {
+         it('Then it holds no log block', async () => {
+           // Arrange
+           const sut = loadReftable;
+
+           // Act
+           const result = await sut(buildTableWithoutLogPosition([]), inflateAt);
+
+           // Assert
+           expect(result.logBlocks).toEqual([]);
+         });
+       });
+     });
+   ```
+
+   Measured: the 6 tests of the first describe are RED (the entries are missing, or nothing is refused, because the table is taken for an empty one); the 4 tests of the second are GUARD, they yield no
+   logs before and after.
+3. GREEN — the fix above. With it, all the unit tests under `test/unit/domain/refs` and `test/unit/application` pass unchanged.
+4. GUARD — `reftable-ref-storage-interop.test.ts` and the rows of parts 2 and 3: they pass before and after.
+5. REFACTOR — the comment of `logBlocks`. `collectLogBlocks` was long before this part: do not restructure it here.
+
+### Gate
+
+```bash
+npx vitest run test/unit/domain/refs test/unit/application/primitives/load-reftable-stack.test.ts test/unit/application/primitives/reftable-ref-store.test.ts test/unit/application/primitives/reftable-transaction.test.ts test/integration/raw-reflog-interop.test.ts test/integration/reftable-ref-storage-interop.test.ts
+npm run check:types
+./node_modules/.bin/biome check src/domain/refs/reftable/reftable-log.ts test/unit/domain/refs/reftable/reftable-log.test.ts test/integration/raw-reflog-interop.test.ts
+npm run check:spelling
+npm run check:test-pyramid
+```
+
+### Commit
+
+`fix(reftable): read the entries of a table that holds logs only, as git does`
+
+
+## Part 5 — a reftable log record keeps its bytes
 
 ### Context
 
@@ -860,7 +1417,7 @@ one and adds one: an escape is never a line feed. readReflog of the reftable sto
 decodes nothing.
 
 Not fixed by this part: applyReflogReplaceRecords still trims the entries it copies, so an entry that ends in U+00A0 or starts with U+FEFF loses it until
-part 5.
+part 6.
 
 Test helpers. reftable-log.test.ts: entrySpec(overrides), buildReftableLogBlock({ records }, deflate), buildLogOnlyReftable([block]), loadReftable(bytes, inflateAt).
 reftable-writer.test.ts: identityDeflate (the log block stays readable in the output), baseOptions(), makeLogs(n), oid(fill). reftable-transaction.test.ts:
@@ -871,40 +1428,16 @@ withReftableStorage(ctx), packReftableStack(ctx, gitDir). arbitraries.ts: privat
 
 1. RED — `raw-reflog-interop.test.ts`: `BACKENDS` becomes `['files', 'reftable']`. On the reftable backend the 7 writers, the 6 rewriters and the 2 readers are
    RED: git reads `ef bf bd` in tsgit's stack, or tsgit returns U+FFFD. Each rewriter deletes in, or writes again, the raw log itself.
-2. RED — the same suite, the compaction. It FORCES one, and asserts that the table list got shorter. Fails on the bytes, not on the table count.
-   The second describe is a GUARD: the previous checkout names the branch the list shows, today and after. It pins a refusal, because tsgit cannot look
+2. RED — the same suite, the compaction over raw logs: add this line to `COMPACTED`. Fails on the bytes: part 4 already keeps every entry.
+
+   ```ts
+     { label: 'raw bytes in its logs', seed: inManyTables(seedLogs) },
+   ```
+
+   GUARD — a new describe: the previous checkout names the branch the list shows, today and after. It pins a refusal, because tsgit cannot look
    up a raw name that git wrote in a reftable: names are out of scope, and `checkout -` on such a branch refuses `PATHSPEC_NO_MATCH` today.
 
    ```ts
-     describe('Given a reftable stack of many tables whose logs git wrote with raw bytes', () => {
-       describe('When twelve commits by tsgit compact the stack', () => {
-         it('Then the entries of the other logs keep their bytes', async () => {
-           // Arrange
-           const dir = initRepo('reftable');
-           git(dir, 'config', 'reftable.geometricFactor', '1');
-           writeRawLogs(dir);
-           git(dir, 'config', '--unset', 'reftable.geometricFactor');
-           const untouched = ['refs/heads/side', 'refs/stash'];
-           const tables = (): ReadonlyArray<string> =>
-             readFileSync(path.join(dir, '.git/reftable/tables.list'), 'utf8').trim().split('\n');
-           const tablesBefore = tables();
-           const logsBefore = untouched.map((ref) => reflogOf(dir, ref));
-
-           // Act
-           await withRepository(dir, async (repo) => {
-             for (let index = 0; index < 12; index += 1) {
-               await repo.commit({ message: `c${index}`, allowEmpty: true });
-             }
-           });
-
-           // Assert
-           expect(tables().length).toBeLessThan(tablesBefore.length);
-           expect(tables()).not.toContain(tablesBefore[0]);
-           expect(untouched.map((ref) => reflogOf(dir, ref))).toEqual(logsBefore);
-         });
-       });
-     });
-
      describe.skipIf(!POSIX)('Given git left a branch whose name is not UTF-8', () => {
        describe('When tsgit is asked for the previous checkout', () => {
          it('Then the name it reports is the one the branch list shows', async () => {
@@ -962,7 +1495,7 @@ npm run check:test-pyramid
 
 `fix(reftable): keep the bytes of a log record that is not UTF-8 through every rewrite`
 
-## Part 5 — git's folding rule, and none for a copied entry
+## Part 6 — git's folding rule, and none for a copied entry
 
 ### Context
 
@@ -1035,8 +1568,7 @@ Measured on a prototype: no existing unit test pins the old rule, and the whole 
        shell(dir, `git update-ref -m "$(printf '${octal}')" refs/heads/side main`);
        git(dir, 'update-ref', '-m', 'last', 'refs/heads/side', 'main~1');
      },
-     theirs: (dir) => git(dir, 'reflog', 'delete', 'side@{0}'),
-     ours: (repo) => repo.reflog({ action: 'delete', ref: 'side', index: 0 }),
+     ...DELETE_IN_SIDE,
    });
 
    const COPIED: ReadonlyArray<Row> = [
@@ -1083,7 +1615,7 @@ npm run check:test-pyramid
 
 `fix(reflog): fold the white space of a message as git does, and never in a copied entry`
 
-## Part 6 — a reftable message is cut at 2,048 bytes
+## Part 7 — a reftable message is cut at 2,048 bytes
 
 ### Context
 
@@ -1126,7 +1658,7 @@ The final line feed that canonicaliseLogMessage adds comes after the cut, so a f
 1. `raw-reflog-interop.test.ts`: add the rows below and `...LONG` to the list.
    - RED on reftable: 2,040 × `x` + 20 × `é`; 2,041 × `x` + 20 × `é`; 2,049 × `x`; 2,047 × `x`, two spaces, `yy`. tsgit keeps them whole.
    - GUARD on reftable: 2,048 × `x`. git keeps it whole.
-   - GUARD on files: all five. Neither tool cuts there, and part 5 folds the fifth.
+   - GUARD on files: all five. Neither tool cuts there, and part 6 folds the fifth.
 
    ```ts
    const longRow = (label: string, message: string): Row => ({
@@ -1178,13 +1710,13 @@ npm run check:test-pyramid
 
 `fix(reftable): cut a reflog message at 2,048 bytes, as git does`
 
-## Part 7 — docs, ledger and API report
+## Part 8 — docs, ledger and API report
 
 ### Context
 
 Docs only: it lands after the code it documents.
 
-- `docs/design/*.md` — reflog.md and ports-and-adapters.md
+- `docs/design/*.md` — reflog.md, ports-and-adapters.md and reftable-ref-storage.md
 - `docs/understand/*.md` — design-decisions.md and security.md
 - `docs/use/**/*.md` — errors.md, commands/reflog.md, commands/stash.md, primitives/update-ref.md, primitives/internals.md
 - `docs/known-divergences.md`
@@ -1195,6 +1727,7 @@ Docs only: it lands after the code it documents.
 | design/reflog.md | section 4, "Port addition", its code block and adapter table; the sentence on appendReflog and appendUtf8 in 5.1 | the member is append(path, bytes); the memory row joins the stored bytes; appendReflog encodes the line, an escape as its byte |
 | design/reflog.md | the file tree, the slice list, the port contract line and the table row for ruling 060 | name the current member |
 | design/ports-and-adapters.md | the memory adapter's bullet on write, "writeUtf8, writeStream and appendUtf8 delegate to it" | append |
+| design/reftable-ref-storage.md | the table of shapes the spec permits, row "log-only files", which says "none seen", "files with .log extension" and dispatch on the footer | git 2.56.1 writes them as .ref tables: first block a log block, `log_position` 0, block length counting the file header. The obligation becomes: look at the type of the first block when `log_position` is 0 |
 | understand/design-decisions.md | "Reflog (Phase 17.1)" | the line on ruling 060 stays as history; add a line for R-1513, which replaces the member |
 | understand/security.md | the bullet "Writes", the list of refused surfaces | append |
 | use/errors.md | the row PERMISSION_DENIED, the list of non-exclusive writes | append |
@@ -1210,6 +1743,8 @@ The text to add, in the words of each page:
   encode it. An entry read from a files log also carries raw.
 - update-ref.md: a run of space, tab, CR and LF in reflogMessage becomes one space, none is left at either end, and other white space is kept. A raw byte escape is written as its byte. On the
   reftable backend the message is cut at 2,048 bytes, which may split a character.
+
+The ledger holds no row about a table of logs only (checked): there is nothing to remove for part 4.
 
 The ledger row after the edit: "(reflog)" After leading blank lines, cherry-pick, rebase and stash push write an empty subject, pinned against git 2.56.1; the locus is subjectLine at the
 callers; the example keeps its second line only. The first half (runs of white space) is fixed and leaves.
