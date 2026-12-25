@@ -494,13 +494,20 @@ const KEPT: ReadonlyArray<Rewritten> = [
   raw('plain UTF-8 under a UTF-8 header', '\xC3\xA9\n', 'encoding UTF-8\n'),
 ];
 
+/**
+ * The iconv of macOS refuses a label with spaces around it, so git keeps the text raw there, as
+ * tsgit does on every host. git on Linux converts under the same label.
+ */
+const SPACED_LABEL = raw('a label with spaces', '\x83\x65\n', 'encoding  Shift_JIS \n');
+const HOST_ICONV_REFUSES_SPACED_LABEL = process.platform === 'darwin';
+
 const REPAIRED: ReadonlyArray<Rewritten> = [
   raw('an unknown label', '\xE9\n', 'encoding X-NOPE\n'),
   raw('a UTF-8 label over a byte that is not UTF-8', '\xE9\n', 'encoding UTF-8\n'),
   raw('a US-ASCII label over a high byte', '\x80\n', 'encoding US-ASCII\n'),
   raw('a truncated Shift_JIS character', '\xE9\n', 'encoding Shift_JIS\n'),
   raw('a bad Shift_JIS byte in another header', '\x83\x65\n', 'encoding Shift_JIS\nx-note \x81\n'),
-  raw('a label with spaces', '\x83\x65\n', 'encoding  Shift_JIS \n'),
+  ...(HOST_ICONV_REFUSES_SPACED_LABEL ? [SPACED_LABEL] : []),
   raw('a lone lead byte', '\xE9\n'),
   raw('an overlong two-byte form', '\xC0\x80\n'),
   raw('an overlong three-byte form', '\xE0\x80\x80\n'),
