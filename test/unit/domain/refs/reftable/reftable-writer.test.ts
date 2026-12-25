@@ -710,6 +710,51 @@ describe('Given a log record whose message has an embedded newline', () => {
   });
 });
 
+describe('Given a log record with one text field that holds an escape', () => {
+  const identity = { name: 'A', email: 'a@b.c', timestamp: 1000, timezoneOffset: '+0000' };
+
+  describe('When serializing the log section', () => {
+    it.each([
+      {
+        field: 'message',
+        text: { identity, message: 'caf\uDCE9' },
+        stored: [0x05, 0x63, 0x61, 0x66, 0xe9, 0x0a],
+      },
+      {
+        field: 'name',
+        text: { identity: { ...identity, name: 'J\uDCE9' }, message: 'm' },
+        stored: [0x02, 0x4a, 0xe9],
+      },
+      {
+        field: 'email',
+        text: { identity: { ...identity, email: 'a\uDCE9@x' }, message: 'm' },
+        stored: [0x04, 0x61, 0xe9, 0x40, 0x78],
+      },
+    ])('Then the $field is stored as its byte count and its bytes', async ({ text, stored }) => {
+      // Arrange
+      const logs: ReftableLogRecord[] = [
+        {
+          name: RefName.from('refs/heads/main'),
+          updateIndex: 0n,
+          entry: {
+            kind: 'entry',
+            oldId: ObjectId.fromRaw(oid(1)),
+            newId: ObjectId.fromRaw(oid(2)),
+            ...text,
+          },
+        },
+      ];
+      const sut = serializeReftable;
+
+      // Act
+      const result = await sut([], logs, baseOptions(), identityDeflate);
+
+      // Assert
+      expect(Buffer.from(result).includes(Buffer.from(stored))).toBe(true);
+    });
+  });
+});
+
 describe('Given a single deletion log record for update_index 1', () => {
   describe('When the raw (un-inflated, since identityDeflate is a pass-through) key bytes are inspected directly', () => {
     it('Then the trailing 8 bytes equal 2^64 - 1 - update_index, not merely REVERSE_INT64_MAX applied twice', async () => {

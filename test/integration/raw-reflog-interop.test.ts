@@ -24,7 +24,7 @@ import { commitAll, DATED_ENV, git, write } from './rebase-patch-fixtures.js';
 
 type Backend = 'files' | 'reftable';
 
-const BACKENDS: ReadonlyArray<Backend> = ['files'];
+const BACKENDS: ReadonlyArray<Backend> = ['files', 'reftable'];
 const POSIX = process.platform !== 'win32';
 const EPOCH_MILLIS = 1_700_000_000_000;
 const ROW_TIMEOUT = 60_000;
@@ -416,6 +416,7 @@ const inManyTables = (build: (dir: string) => void): Row['seed'] =>
 /** Seeds whose stack a run of commits by tsgit compacts. */
 const COMPACTED: ReadonlyArray<Pick<Row, 'label' | 'seed'>> = [
   { label: 'ASCII logs', seed: inManyTables(seedPlainLogs) },
+  { label: 'raw bytes in its logs', seed: inManyTables(seedLogs) },
 ];
 
 /** `reflog show` by tsgit, spelt as `reflogOf` spells git's. */
@@ -552,6 +553,32 @@ describe.skipIf(!GIT_AVAILABLE)('integration — reflog text that is not UTF-8 a
 
         // Assert
         expect(JSON.stringify(result)).not.toContain('badReftableTable');
+      });
+    });
+  });
+
+  describe.skipIf(!POSIX)('Given git left a branch whose name is not UTF-8', () => {
+    describe('When tsgit is asked for the previous checkout', () => {
+      it('Then the name it reports is the one the branch list shows', async () => {
+        // Arrange
+        const dir = initRepo('reftable');
+        seedHistory(dir);
+        const name = `"$(printf 'caf\\351')"`;
+        shell(dir, `git checkout -q -b ${name} && git checkout -q main`);
+        const sut = withRepository;
+
+        // Act
+        const result = await sut(dir, async (repo) => ({
+          listed: (await repo.branch.list()).branches.map((branch) => branch.name),
+          refusal: await repo.branch.delete({ name: '@{-1}' }).then(
+            () => undefined,
+            (err: unknown) => (err as { readonly data: unknown }).data,
+          ),
+        }));
+
+        // Assert
+        expect(result.listed).toContain('refs/heads/caf\uFFFD');
+        expect(result.refusal).toEqual({ code: 'BRANCH_NOT_FOUND', name: 'refs/heads/caf\uFFFD' });
       });
     });
   });

@@ -2148,6 +2148,46 @@ describe('reftable-transaction', () => {
     });
   });
 
+  describe('Given two tables, the older one with a log message holding an escape', () => {
+    describe('When packRefs merges them', () => {
+      it('Then the one table left still reads that message', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const dir = commonReftableDir(ctx);
+        const oldBytes = await buildFixtureTable(
+          ctx,
+          [],
+          [liveLog('refs/heads/old', 1, 'caf\uDCE9')],
+          1n,
+          1n,
+        );
+        const newBytes = await buildFixtureTable(
+          ctx,
+          [],
+          [liveLog('refs/heads/other', 2, 'm')],
+          2n,
+          2n,
+        );
+        await writeReftableFiles(ctx, dir, [
+          { name: 'old.ref', bytes: oldBytes },
+          { name: 'other.ref', bytes: newBytes },
+        ]);
+        const sut = packReftableStack;
+
+        // Act
+        await sut(ctx, ctx.layout.gitDir);
+
+        // Assert
+        const { tables } = await loadReftableStack(ctx, dir);
+        expect(tables).toHaveLength(1);
+        const messages = tables
+          .flatMap((table) => [...iterateReftableLogs(table, ref('refs/heads/old'))])
+          .map((record) => (record.entry.kind === 'entry' ? record.entry.message : undefined));
+        expect(messages).toEqual(['caf\uDCE9\n']);
+      });
+    });
+  });
+
   describe('Given a reftable stack with two tables', () => {
     describe('When packRefs forces a whole-stack compaction', () => {
       it('Then each table is read at most once (no discarded existingNames probe)', async () => {

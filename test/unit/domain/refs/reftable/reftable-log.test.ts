@@ -642,6 +642,67 @@ describe('reftable-log', () => {
     });
   });
 
+  describe('Given a log record with one text field that is not UTF-8', () => {
+    describe('When decoding it', () => {
+      it.each([
+        {
+          field: 'name',
+          overrides: { name: Uint8Array.of(0x4a, 0xe9) },
+          expected: { name: 'J\uDCE9' },
+        },
+        {
+          field: 'email',
+          overrides: { email: Uint8Array.of(0x61, 0xe9, 0x40, 0x78) },
+          expected: { email: 'a\uDCE9@x' },
+        },
+        {
+          field: 'message',
+          overrides: { message: Uint8Array.of(0x63, 0x61, 0x66, 0xe9) },
+          expected: { message: 'caf\uDCE9' },
+        },
+      ])(
+        'Then the decoded $field holds the escape of the byte',
+        async ({ overrides, expected }) => {
+          // Arrange
+          const record = {
+            refName: 'refs/heads/main',
+            updateIndex: 1n,
+            entry: entrySpec(overrides),
+          };
+          const block = await buildReftableLogBlock({ records: [record] }, deflate);
+          const table = await loadReftable(buildLogOnlyReftable([block]), inflateAt);
+          const sut = iterateReftableLogs;
+
+          // Act
+          const [result] = Array.from(sut(table));
+
+          // Assert
+          const entry = result?.entry.kind === 'entry' ? result.entry : undefined;
+          expect({ ...entry?.identity, message: entry?.message }).toMatchObject(expected);
+        },
+      );
+    });
+  });
+
+  describe('Given a log record whose message starts with a byte order mark', () => {
+    describe('When decoding it', () => {
+      it('Then the message keeps the mark', async () => {
+        // Arrange
+        const entry = entrySpec({ message: Uint8Array.of(0xef, 0xbb, 0xbf, 0x62) });
+        const record = { refName: 'refs/heads/main', updateIndex: 1n, entry };
+        const block = await buildReftableLogBlock({ records: [record] }, deflate);
+        const table = await loadReftable(buildLogOnlyReftable([block]), inflateAt);
+        const sut = iterateReftableLogs;
+
+        // Act
+        const [result] = Array.from(sut(table));
+
+        // Assert
+        expect(result?.entry).toMatchObject({ message: '\uFEFFb' });
+      });
+    });
+  });
+
   describe('Given a log record whose ref name embeds a newline', () => {
     describe('When iterating', () => {
       it('Then refuses rather than yielding a name that could forge a line downstream', async () => {

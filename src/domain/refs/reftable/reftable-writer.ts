@@ -13,7 +13,7 @@
  *   kind:    equivalent-under-readback
  *   format:  git-reftable-v1
  */
-import { compareBytes, encode, hexToBytes } from '../../objects/encoding.js';
+import { compareBytes, encode, encodeEscaped, hexToBytes } from '../../objects/encoding.js';
 import type { ObjectId, RefName } from '../../objects/index.js';
 import { crc32 } from '../../storage/crc32.js';
 import { encodeOfsDistance } from '../../storage/pack-entry.js';
@@ -883,9 +883,9 @@ function encodeLogKey(name: RefName, updateIndex: bigint): Uint8Array {
 
 function encodeLogData(entry: Extract<ReftableLogRecord['entry'], { kind: 'entry' }>): Uint8Array {
   const message = canonicaliseLogMessage(entry.message);
-  const nameBytes = encode(entry.identity.name);
-  const emailBytes = encode(entry.identity.email);
-  const messageBytes = encode(message);
+  const nameBytes = encodeEscaped(entry.identity.name);
+  const emailBytes = encodeEscaped(entry.identity.email);
+  const messageBytes = encodeEscaped(message);
   const tzBytes = new Uint8Array(2);
   new DataView(tzBytes.buffer).setInt16(0, encodeTzOffset(entry.identity.timezoneOffset));
   return concatParts([

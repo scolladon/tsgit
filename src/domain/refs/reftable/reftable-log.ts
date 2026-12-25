@@ -13,7 +13,7 @@
 
 import { TsgitError } from '../../error.js';
 import type { AuthorIdentity } from '../../objects/author-identity.js';
-import { decode } from '../../objects/encoding.js';
+import { decodeEscapingInvalid } from '../../objects/encoding.js';
 import { ObjectId, type RefName } from '../../objects/index.js';
 import type { ReflogEntry } from '../../reflog/reflog-entry.js';
 import { invalidReftable } from '../error.js';
@@ -161,10 +161,10 @@ function decodeLogData(
     bytes,
     newIdOffset + digestLength,
   );
-  const name = decode(bytes.subarray(afterNameLen, afterNameLen + nameLen));
+  const name = decodeEscapingInvalid(bytes.subarray(afterNameLen, afterNameLen + nameLen));
 
   const { value: emailLen, nextOffset: afterEmailLen } = readVarint(bytes, afterNameLen + nameLen);
-  const email = decode(bytes.subarray(afterEmailLen, afterEmailLen + emailLen));
+  const email = decodeEscapingInvalid(bytes.subarray(afterEmailLen, afterEmailLen + emailLen));
 
   const { value: timestamp, nextOffset: afterTimestamp } = readVarint(
     bytes,
@@ -181,7 +181,9 @@ function decodeLogData(
   const afterTz = afterTimestamp + TZ_OFFSET_WIDTH;
 
   const { value: messageLen, nextOffset: afterMessageLen } = readVarint(bytes, afterTz);
-  const message = decode(bytes.subarray(afterMessageLen, afterMessageLen + messageLen));
+  const message = decodeEscapingInvalid(
+    bytes.subarray(afterMessageLen, afterMessageLen + messageLen),
+  );
 
   return {
     oldId,
