@@ -8,7 +8,7 @@
  *   format:  git-reflog-line
  */
 import { parseIdentity, serializeIdentity } from '../objects/author-identity.js';
-import { concatBytes, decodePreservingBom } from '../objects/encoding.js';
+import { concatBytes, decodeEscapingInvalid, encodeEscaped } from '../objects/encoding.js';
 import { ObjectId } from '../objects/object-id.js';
 import { invalidReflogEntry } from './error.js';
 import type { ReflogEntry } from './reflog-entry.js';
@@ -83,13 +83,11 @@ const LINE_FEED_BYTE = new Uint8Array([0x0a]);
  * `serializeReflogRewriteLine`'s byte-faithful counterpart. When
  * `entry.raw` is present — the files backend attaches it while parsing an
  * entry from disk — the identity and message are re-emitted from their
- * VERBATIM on-disk byte slices instead of the entry's decoded display
- * strings: a display string that lost a non-UTF-8 byte to U+FFFD on read
- * would otherwise re-encode that replacement character on write, mangling
- * the file irreversibly. Only the timestamp/timezone are recomputed from
- * the parsed identity fields (ASCII, decode-invariant either way), matching
- * git's own rewrite recompute. A raw-less entry — built programmatically,
- * never read from disk — falls back to the string serializer, UTF-8 encoded.
+ * VERBATIM on-disk byte slices: git keeps an identity spaced as `J<a@x>`,
+ * which the parsed name and email cannot rebuild. Only the timestamp and
+ * timezone are recomputed from the parsed identity fields, matching git's
+ * own rewrite recompute. A raw-less entry falls back to the string
+ * serializer, each escaped byte written back as itself.
  *
  * When `raw` is present it WINS over the decoded `message` and the
  * identity's name/email PAYLOAD fields — editing those without dropping
@@ -106,7 +104,7 @@ export function serializeReflogRewriteLineBytes(
   hexLength: 40 | 64,
 ): Uint8Array {
   if (entry.raw === undefined) {
-    return TEXT_ENCODER.encode(serializeReflogRewriteLine(entry, hexLength));
+    return encodeEscaped(serializeReflogRewriteLine(entry, hexLength));
   }
   assertReflogLineFields(entry, hexLength);
   if (entry.raw.message.includes(0x0a)) {
@@ -227,7 +225,7 @@ function reflogLineByteRanges(
  * Parses one line's grammar from its latin1 projection — `parseReflogLine`
  * itself, unchanged, so there is exactly one grammar for both the string
  * and byte tiers, zero-timestamp refusal included — then rebuilds the entry
- * with display strings UTF-8-decoded from the line's own byte slices and
+ * with strings decoded from the line's own byte slices and
  * the verbatim on-disk `raw` slices attached. The identity/message byte
  * boundaries are recovered from the SAME latin1 projection the grammar
  * parse just validated, so they always agree with what it accepted. Name's
@@ -251,15 +249,16 @@ function parseReflogEntryFromBytes(
   const lastClose = identityRegion.lastIndexOf('>');
   const lastOpen = identityRegion.lastIndexOf('<', lastClose);
 
-  // Display decode for one field, in LINE-relative coordinates. All-ASCII
+  // Decode for one field, in LINE-relative coordinates. All-ASCII
   // fields (the overwhelmingly common shape) rebuild a FLAT string from the
   // field's own bytes — byte-identical to a UTF-8 decode for bytes < 0x80,
   // measurably cheaper per entry, and never a slice of the whole-file
   // projection (a V8 SlicedString would pin the entire projection alive
   // through one retained entry). Non-ASCII fields decode from the bytes
-  // with the BOM-preserving decoder: each field is an independent sub-slice,
-  // and a plain decode() would treat its start as a stream start and
-  // silently strip a leading U+FEFF that IS file content.
+  // with the escaping decoder, so a byte that is not UTF-8 can be written
+  // back. It also keeps a leading BOM: each field is an independent
+  // sub-slice, and a plain decode() would treat its start as a stream start
+  // and silently strip a leading U+FEFF that IS file content.
   const decodeField = (fieldStart: number, fieldEnd: number): string => {
     let ascii = true;
     for (let i = fieldStart; i < fieldEnd; i += 1) {
@@ -269,7 +268,7 @@ function parseReflogEntryFromBytes(
       }
     }
     if (ascii) return latin1Decode(bytes.subarray(lineStart + fieldStart, lineStart + fieldEnd));
-    return decodePreservingBom(bytes.subarray(lineStart + fieldStart, lineStart + fieldEnd));
+    return decodeEscapingInvalid(bytes.subarray(lineStart + fieldStart, lineStart + fieldEnd));
   };
 
   const nameStart = identityStart;
@@ -304,10 +303,9 @@ function parseReflogEntryFromBytes(
 /**
  * `parseReflog`'s byte-faithful counterpart: same strict, all-or-nothing
  * contract, but every returned entry carries its verbatim on-disk `raw`
- * slices so a subsequent rewrite can re-emit non-UTF-8 content byte for
- * byte. Display strings are UTF-8-decoded per-field from the file's own
- * bytes rather than from one whole-file decode, so an invalid byte degrades
- * to U+FFFD only where it occurs.
+ * slices so a subsequent rewrite keeps each identity's spacing. Strings are
+ * decoded per field from the file's own bytes; a byte that is not UTF-8
+ * stays in its string as the escape of that byte.
  */
 export function parseReflogBytes(
   bytes: Uint8Array,

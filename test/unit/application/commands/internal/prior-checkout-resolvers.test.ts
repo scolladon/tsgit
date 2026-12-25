@@ -6,6 +6,7 @@ import { checkout } from '../../../../../src/application/commands/checkout.js';
 import { commit } from '../../../../../src/application/commands/commit.js';
 import { init } from '../../../../../src/application/commands/init.js';
 import { resolveCommitIsh } from '../../../../../src/application/commands/internal/commit-ish.js';
+import { nthPriorCheckout } from '../../../../../src/application/commands/internal/prior-checkout.js';
 import { resolveSequencerRevisions } from '../../../../../src/application/commands/internal/sequencer-revisions.js';
 import { rebaseRun } from '../../../../../src/application/commands/rebase.js';
 import { errorDataCode } from '../../../../../src/domain/error-data-code.js';
@@ -141,6 +142,31 @@ describe('Given HEAD switched main → feature → main', () => {
       expect(result.kind).toBe('rebased');
       const tip = (await ctx.fs.readUtf8(`${ctx.layout.gitDir}/refs/heads/main`)).trim();
       expect(tip).not.toBe(feature);
+    });
+  });
+});
+
+describe('Given HEAD left a branch whose name is not UTF-8', () => {
+  describe('When @{-1} is read', () => {
+    it('Then the name carries U+FFFD in place of the byte, as the ref store spells it', async () => {
+      // Arrange
+      const { ctx, feature } = await switchedRepo();
+      const latin1Name = [0x63, 0x61, 0x66, 0xe9];
+      await ctx.fs.append(
+        `${ctx.layout.gitDir}/logs/HEAD`,
+        Uint8Array.from([
+          ...encode(`${feature} ${feature} Ada <a@x> 1700000100 +0000\tcheckout: moving from `),
+          ...latin1Name,
+          ...encode(' to main\n'),
+        ]),
+      );
+      const sut = nthPriorCheckout;
+
+      // Act
+      const result = await sut(ctx, '@{-1}');
+
+      // Assert
+      expect(result).toBe('caf\uFFFD');
     });
   });
 });

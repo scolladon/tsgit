@@ -13,6 +13,7 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync }
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
@@ -282,6 +283,23 @@ const REWRITERS: ReadonlyArray<Row> = [
   },
 ];
 
+/** `reflog show` by tsgit, spelt as `reflogOf` spells git's. */
+const shownBy = async (dir: string, ref: string): Promise<string> => {
+  const shown = await withRepository(dir, (repo) => repo.reflog({ ref }));
+  const lines = (shown.kind === 'show' ? shown.entries : []).map(({ entry }) =>
+    [entry.newId, entry.identity.name, entry.identity.email, entry.message].join('\0'),
+  );
+  return latin1(encodeEscaped(lines.map((line) => `${line}\n`).join('')));
+};
+
+const stashListOf = (dir: string): string =>
+  latin1(runGitBytes(['-C', dir, 'stash', 'list', '--format=%gs']));
+
+const stashesListedBy = async (dir: string): Promise<string> => {
+  const { entries } = await withRepository(dir, (repo) => repo.stash.list());
+  return latin1(encodeEscaped(entries.map(({ message }) => `${message}\n`).join('')));
+};
+
 describe.skipIf(!GIT_AVAILABLE)('integration — reflog text that is not UTF-8 against git', () => {
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
@@ -307,5 +325,35 @@ describe.skipIf(!GIT_AVAILABLE)('integration — reflog text that is not UTF-8 a
         );
       },
     );
+
+    describe('When tsgit shows a raw log git wrote', () => {
+      it('Then the ids, names, emails and messages give back the bytes git prints', async () => {
+        // Arrange
+        const dir = initRepo(backend);
+        seedLogs(dir);
+        const sut = shownBy;
+
+        // Act
+        const result = await sut(dir, 'HEAD');
+
+        // Assert
+        expect(result).toBe(reflogOf(dir, 'HEAD'));
+      });
+    });
+
+    describe('When tsgit lists a raw stash stack git wrote', () => {
+      it('Then the messages give back the bytes git prints', async () => {
+        // Arrange
+        const dir = initRepo(backend);
+        seedLogs(dir);
+        const sut = stashesListedBy;
+
+        // Act
+        const result = await sut(dir);
+
+        // Assert
+        expect(result).toBe(stashListOf(dir));
+      });
+    });
   });
 });

@@ -614,7 +614,7 @@ describe('parseReflog', () => {
 describe('parseReflogBytes', () => {
   describe('Given a line whose identity name and message each carry a non-UTF-8 byte', () => {
     describe('When parsing', () => {
-      it('Then the display strings carry U+FFFD and raw carries the exact on-disk bytes', () => {
+      it('Then the strings carry the escape of the byte and raw carries the exact on-disk bytes', () => {
         // Arrange — a latin1 0xE9 ("é" in ISO-8859-1) is not valid UTF-8 on
         // its own, in both the identity name and the message.
         const line = bytesFrom(
@@ -631,10 +631,30 @@ describe('parseReflogBytes', () => {
         // Assert
         expect(entries).toHaveLength(1);
         const sut = entries[0] as ReflogEntry;
-        expect(sut.identity.name).toBe('Ad� Lovelace');
-        expect(sut.message).toBe('commit: caf�');
+        expect(sut.identity.name).toBe('Ad\uDCE9 Lovelace');
+        expect(sut.message).toBe('commit: caf\uDCE9');
         expect(sut.raw?.identity).toEqual(bytesFrom('Ad', 0xe9, ' Lovelace <ada@example.com>'));
         expect(sut.raw?.message).toEqual(bytesFrom('commit: caf', 0xe9));
+      });
+    });
+  });
+
+  describe('Given a line whose identity email carries a non-UTF-8 byte', () => {
+    describe('When parsing', () => {
+      it('Then the email carries the escape of the byte', () => {
+        // Arrange
+        const line = bytesFrom(
+          `${OID_A} ${OID_B} Ada <ad`,
+          0xe9,
+          '@example.com> 1716240000 +0000\tx\n',
+        );
+        const sut = parseReflogBytes;
+
+        // Act
+        const result = sut(line, 40);
+
+        // Assert
+        expect(result[0]?.identity.email).toBe('ad\uDCE9@example.com');
       });
     });
   });
@@ -935,6 +955,27 @@ describe('parseReflogLenientBytes', () => {
     });
   });
 
+  describe('Given a message carrying a non-UTF-8 byte', () => {
+    describe('When parsing', () => {
+      it('Then the message carries the escape of the byte', () => {
+        // Arrange
+        const content = bytesFrom(
+          `${OID_A} ${OID_B} Ada <ada@example.com> 1716240000 +0000\t`,
+          'caf',
+          0xe9,
+          '\n',
+        );
+        const sut = parseReflogLenientBytes;
+
+        // Act
+        const result = sut(content, 40);
+
+        // Assert
+        expect(result[0]?.message).toBe('caf\uDCE9');
+      });
+    });
+  });
+
   describe('Given a parsed entry and the source buffer', () => {
     describe('When the raw slices are inspected', () => {
       it('Then they are copies that share no buffer with the file bytes', () => {
@@ -987,6 +1028,27 @@ describe('serializeReflogRewriteLineBytes', () => {
 
         // Assert
         expect(result).toEqual(new TextEncoder().encode(serializeReflogRewriteLine(entry, 40)));
+      });
+    });
+
+    describe('When serializing a message that holds an escape', () => {
+      it('Then the escaped byte is written back', () => {
+        // Arrange
+        const entry: ReflogEntry = { ...ENTRY, message: 'caf\uDCE9' };
+        const sut = serializeReflogRewriteLineBytes;
+
+        // Act
+        const result = sut(entry, 40);
+
+        // Assert
+        expect(result).toEqual(
+          bytesFrom(
+            `${OID_A} ${OID_B} Ada Lovelace <ada@example.com> 1716240000 +0000\t`,
+            'caf',
+            0xe9,
+            '\n',
+          ),
+        );
       });
     });
   });

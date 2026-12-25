@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { TsgitError } from '../../../../src/domain/error.js';
+import type { ReflogEntry } from '../../../../src/domain/reflog/reflog-entry.js';
 import {
   parseReflog,
   parseReflogBytes,
@@ -149,6 +150,25 @@ describe('Given an arbitrary well-formed multi-line reflog file built directly i
         );
       },
     );
+  });
+});
+
+describe('Given an arbitrary reflog line whose name, email and message hold any bytes', () => {
+  describe('When parsing it then re-serializing the entry without its raw slices', () => {
+    it('Then the strings alone give the line back byte-exactly', () => {
+      // Arrange + Act + Assert
+      fc.assert(
+        fc.property(arbReflogLineBytes(40), (line) => {
+          const [parsed] = parseReflogBytes(line, 40);
+          const { raw: _raw, ...entry } = parsed as ReflogEntry;
+
+          const result = serializeReflogRewriteLineBytes(entry, 40);
+
+          expect(result).toEqual(line);
+        }),
+        { numRuns: 200 },
+      );
+    });
   });
 });
 
