@@ -7,12 +7,12 @@ phases: [design, implementation]
 kind: gotcha
 trigger: a git behaviour that stops, truncates or reports "the first" entry of a directory walk
 evidence:
-  - src/adapters/node/node-file-system.ts:1415
+  - src/adapters/node/node-file-system.ts
   - test/integration/fsck-broken-ref-chain-interop.test.ts:1400
 source: { run: fsck-broken-ref-chain-unreadable, phase: planning, date: 2026-10-31 }
 status: active
 supersedes: []
-last-verified: 2026-11-08
+last-verified: 2026-12-25
 ---
 # 026 — Node's readdir is sorted; git reads the OS order
 
@@ -38,7 +38,7 @@ Run such rows several times on fresh fixtures (lesson 022, lesson 023).
 
 ## Evidence
 
-- `src/adapters/node/node-file-system.ts:1415` — the OS-order read.
+- `src/adapters/node/node-file-system.ts`, `readdirInOsOrder` — the OS-order read.
 - `test/integration/fsck-broken-ref-chain-interop.test.ts:1400` — the OS-order family, compared in
   git's sequence, three runs each.
 

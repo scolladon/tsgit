@@ -11,7 +11,7 @@ evidence:
 source: { run: gitlink-rmdir-keeps-occupant, phase: design, date: 2026-11-18 }
 status: active
 supersedes: []
-last-verified: 2026-11-18
+last-verified: 2026-12-25
 ---
 # 044 — An optional port member is forwarded by every wrapper
 

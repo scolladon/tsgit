@@ -13,7 +13,7 @@ evidence:
 source: { run: fsck-worktree-private-refs, phase: review, date: 2026-11-08 }
 status: active
 supersedes: []
-last-verified: 2026-11-08
+last-verified: 2026-12-25
 ---
 # 032 — A ported directory walk answers every errno the C iterator handles, not the ones the fixtures reach
 
