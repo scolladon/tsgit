@@ -700,9 +700,8 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit diffTrees(t1, t2):                add newPath U+FFFD, delete oldPath U+FFFD
   ```
 
-- **(reflog)** A reflog message keeps runs of whitespace and tabs, where git collapses each run to one space — pre-existing, pinned against git 2.56.1 for `commit`, `cherry-pick` and `rebase`. After leading blank lines, `cherry-pick` and `rebase` also write an empty subject. Locus: `sanitizeReflogMessage` in `src/domain/reflog/reflog-format.ts`, and `subjectLine` at the callers. Not folded: out of scope.
+- **(reflog)** After leading blank lines, `cherry-pick`, `rebase` and `stash push` write an empty subject, pinned against git 2.56.1. Locus: `subjectLine` at the callers. Not folded: out of scope.
   ```
-  subject "a  b<TAB>c"        git: "commit: a b c"         tsgit: "commit: a  b<TAB>c"
   message "\n\nlead\n"        git: "cherry-pick: lead"     tsgit: "cherry-pick: "
   ```
 

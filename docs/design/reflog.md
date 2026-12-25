@@ -206,24 +206,26 @@ A `ZERO_OID` constant (`ObjectId` of 40 zeros) is added to
 `'0'.repeat(40) as ObjectId` (`branch.ts`, `tag.ts`, `fetch.ts`); they migrate
 to the constant in passing.
 
-## 4. Port addition — `FileSystem.appendUtf8`
+## 4. Port addition — `FileSystem.append`
 
-The reflog is append-structured; the `FileSystem` port has no append. Adding
-one method is cleaner than read-modify-write under a lock (see
-[R-060](../RULINGS.md)).
+The reflog is append-structured, so the `FileSystem` port has an append member.
+One method is cleaner than read-modify-write under a lock (see
+[R-060](../RULINGS.md) and [R-1513](../RULINGS.md)).
 
 ```ts
-/** Append UTF-8 to a file, creating parent directories and the file as
- *  needed. Atomic per-call for line-sized writes (relies on O_APPEND). */
-readonly appendUtf8: (path: string, content: string) => Promise<void>;
+/** Append bytes to a file, creating parent directories and the file as
+ *  needed. Never reads or re-encodes what the file already holds. Refuses a
+ *  directory or a symbolic link at the leaf with PERMISSION_DENIED. Atomic
+ *  per call for line-sized writes (relies on `O_APPEND`). */
+readonly append: (path: string, data: Uint8Array) => Promise<void>;
 ```
 
 Adapter implementations:
 
 | Adapter | Implementation |
 |---------|----------------|
-| Node | `fs.appendFile(path, content, 'utf8')` after `mkdir -p`; `O_APPEND` gives per-write atomicity for line-sized content. |
-| Memory | `map.set(path, (map.get(path) ?? '') + content)` — single-threaded, trivially atomic. |
+| Node | `fs.appendFile(path, data)`, with `mkdir -p` when the parent is missing; `O_APPEND` gives per-write atomicity for line-sized content. |
+| Memory | Writes the stored bytes joined with `data` — single-threaded, trivially atomic. |
 | Browser (OPFS) | `createWritable({ keepExistingData: true })`, `write({ type:'write', position:<size>, data })`, `close()`. |
 
 This is the same atomicity model git relies on: the ref `.lock` protects the
@@ -232,6 +234,11 @@ exercised by the shared `file-system.contract.ts` suite, so all three adapters
 get coverage.
 
 ## 5. Application primitives — `src/application/primitives/`
+
+On both backends, `message`, `name` and `email` hold a byte that is not UTF-8 as
+its raw byte escape.
+[`log`'s commit text](../use/commands/log.md#commit-text) explains the escape and
+shows how to encode it. An entry read from a files log also carries `raw`.
 
 ### 5.1 `reflog-store.ts`
 
@@ -246,9 +253,9 @@ export function deleteReflog(ctx, ref: RefName): Promise<void>; // remove the fi
 export function listReflogs(ctx): Promise<ReadonlyArray<RefName>>; // every file under .git/logs/ — expire all
 ```
 
-`appendReflog` serialises one line and calls `ctx.fs.appendUtf8`. `writeReflog`
-serialises all entries and uses `ctx.fs.writeUtf8` (whole-file replace — only
-used by `expire`/`delete`, not on any hot path). `listReflogs` recursively
+`appendReflog` serialises one line, encodes it (a raw byte escape as its byte)
+and calls `ctx.fs.append`. `writeReflog` replaces the whole log through the ref
+store's `reflogReplace` update. `listReflogs` recursively
 walks `.git/logs/` via `ctx.fs.readdir`, returning each file's path relative to
 `logs/` as a `RefName`.
 
@@ -599,8 +606,8 @@ src/domain/objects/
   object-id.ts           + ZERO_OID constant
 src/domain/error.ts      + ReflogError in TsgitErrorData + extractDetail arms
 
-src/ports/file-system.ts + appendUtf8
-src/adapters/node|browser|memory/…    + appendUtf8 impl + contract test
+src/ports/file-system.ts + append
+src/adapters/node|browser|memory/…    + append impl + contract test
 
 src/application/primitives/
   reflog-store.ts        NEW — append/read/write/exists/delete/list
@@ -632,7 +639,7 @@ layering, so the move is the *correct* placement, not merely convenient.
 
 ### Implementation slices (parallelism for the plan)
 
-1. **Domain + port** — `reflog/*`, `ZERO_OID`, `appendUtf8` across 3 adapters.
+1. **Domain + port** — `reflog/*`, `ZERO_OID`, `append` across 3 adapters.
    Self-contained. *(Parallelizable with slice 2.)*
 2. **Config move + store/writer primitives** — `config-read` relocation,
    `reflog-store.ts`, `record-ref-update.ts`, `reflog-identity.ts`,
@@ -707,7 +714,7 @@ mutants, Given/When/Then titles, AAA bodies, `sut`.
 - **`updateRef`** — write logs; delete removes the reflog file; HEAD coupling
   fires only when HEAD's symref target equals the ref. Isolated guard tests for
   the symbolic-vs-target condition (mutation).
-- **port contract** — `appendUtf8` in `file-system.contract.ts` (node + memory
+- **port contract** — `append` in `file-system.contract.ts` (node + memory
   + browser): creates file, creates parent dirs, appends to existing,
   sequential-append accumulation.
 
@@ -739,7 +746,7 @@ Recorded under `docs/adr/` before implementation:
 |-----|----------|
 | 058 | Logging is **automatic** inside `updateRef` / `recordRefUpdate` (git-faithful); a write passes a required `reflogMessage`. `config-read` moves to the primitive tier to enable it. |
 | 059 | HEAD dual-logging — updating a branch HEAD points at also appends `.git/logs/HEAD`. |
-| 060 | `FileSystem.appendUtf8` port addition (vs. read-modify-write). |
+| 060 | `FileSystem.append` port addition (vs. read-modify-write). |
 | 061 | Reflog identity from `user.*`; portable `tsgit@localhost` fallback when unset (git's `username@hostname` is not portable); reflog never throws `AUTHOR_UNCONFIGURED`. |
 | 062 | approxidate **form subset**, but supported forms behave like git — ISO dates parsed in host-local tz; tests pin `TZ`. |
 | 063 | `core.logAllRefUpdates` honoured incl. `always`; default `!bare`; default-loggable prefix rule; existing log files always appended. |

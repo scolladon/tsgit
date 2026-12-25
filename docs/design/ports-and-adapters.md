@@ -559,7 +559,7 @@ function createMemoryContext(options?: MemoryAdapterOptions): Context;
 - **First-class, not afterthought:** The memory adapter is the primary test adapter. All domain and application tests use it.
 - **Path containment:** Normalizes paths (resolve `.`/`..`, strip trailing slashes). Checks paths don't escape root after normalization.
 - **`readSlice`:** Retrieves `Uint8Array` from map, returns `data.slice(offset, offset + length)` (defensive copy).
-- **`write`:** Overwrites a regular file; refuses a directory or a symbolic link at the leaf with `PERMISSION_DENIED`. `writeUtf8`, `writeStream` and `appendUtf8` delegate to it and inherit the refusal. A `FileHandle` write against a file removed after `open` lands nowhere — it never re-files the path, matching the POSIX unlinked-inode outcome.
+- **`write`:** Overwrites a regular file; refuses a directory or a symbolic link at the leaf with `PERMISSION_DENIED`. `writeUtf8`, `writeStream` and `append` delegate to it and inherit the refusal. A `FileHandle` write against a file removed after `open` lands nowhere — it never re-files the path, matching the POSIX unlinked-inode outcome.
 - **`writeExclusive`:** One occupancy predicate checks all three namespaces — `files`, `symlinks`, `directories` — and throws `FILE_EXISTS` if any occupies `path`, a directory occupant included, same as node and git. Single-threaded JS means no TOCTOU race.
 - **`FileStat`:** Synthetic values — `ctimeMs`/`mtimeMs` from write timestamp, `size` from data length, `mode` = `0o100644`, `dev`/`ino`/`uid`/`gid` = 0. `ctimeNs`/`mtimeNs` = undefined.
 - **`readdir`:** Derives entries from Map key prefixes matching `${dirPath}/` (one level deep).

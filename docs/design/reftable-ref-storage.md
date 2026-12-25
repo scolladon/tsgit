@@ -509,7 +509,7 @@ Gerrit, and a reader that assumes git's writer choices is wrong on their output.
 | variation | measured in every fixture | what the spec permits | parser obligation |
 |---|---|---|---|
 | `block_size` | always `4096` | **`0` means unaligned** — no padding; blocks are consecutive; a ref index is then *mandatory* if there is more than one ref block | must not derive the next block position from `block_size` when it is 0; walk by `block_len` |
-| log-only files | none seen; all tables were `.ref` | files with **`.log` extension** carry only header + log blocks + footer, and the first log block starts at byte 24/28 with no ref block | `tables.list` entries must be dispatched on content (`footer.logPosition`, absent ref section), never on the filename extension |
+| log-only files | git 2.56.1 writes them as `.ref` tables: the first block is a log block, `log_position` is 0, and the block's length counts the file header | files with **`.log` extension** carry only header + log blocks + footer, and the first log block starts at byte 24/28 with no ref block | look at the type of the first block when `log_position` is 0; never dispatch on the filename extension |
 | ref/obj index depth | single-level (one `'i'` block) | **multi-level** — a first-level index block may point at further index blocks before the leaf | must read the block type at each `block_position` and recurse while it is `'i'`, rather than assuming the target is a leaf |
 
 The `tables.list` dispatch row matters most: naming is a *convention* the spec only "suggests"

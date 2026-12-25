@@ -156,6 +156,10 @@ hop of the symbolic walk read the file the write lands on.
   records the **null id**; the reftable backend resolves the old value directly and records the
   **real one**. A `noDeref` update, or one whose terminal is what `HEAD` names, logs the
   resolved value on both.
+- **The message is folded as git folds it.** A run of space, tab, CR and LF in `reflogMessage`
+  becomes one space, and none is left at either end. Other white space is kept. A
+  [raw byte escape](../commands/log.md#commit-text) is written as its byte. On the reftable
+  backend the message is cut at 2,048 bytes, which may split a character.
 
 ### Deletes
 
