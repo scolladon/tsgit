@@ -449,7 +449,7 @@ Matches canonical git wording so third-party reflog readers stay happy:
 | `fetch` | `refs/remotes/<r>/<b>` | `fetch <remote>: storing head` |
 | `push` | `refs/remotes/<r>/<b>` | `update by push` |
 | `clone` | branch, HEAD | `clone: from <url>` |
-| `tag` | `refs/tags/*` | `tag: <name>` — passed, but the gate skips `refs/tags/*` unless `always` / an existing tag log |
+| `tag` | `refs/tags/*` | `tag: <name>`, where git writes `tag: tagging <abbrev> (<what>)` ([known divergence](../known-divergences.md)) — passed, but the gate skips `refs/tags/*` unless `always` / an existing tag log |
 
 `<subject>` is the commit message's first line, sanitised. `branch` *delete*
 removes the reflog file (the `updateRef` delete path). Two distinct `merge`
