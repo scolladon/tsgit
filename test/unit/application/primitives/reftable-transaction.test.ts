@@ -690,6 +690,57 @@ describe('reftable-transaction', () => {
     });
   });
 
+  describe('Given entries whose messages hold white space tsgit would not write', () => {
+    const name = ref('refs/heads/topic');
+    const entryWith = (message: string): ReflogEntry => ({
+      oldId: oid(0),
+      newId: oid(1),
+      identity: {
+        name: 'Ada',
+        email: 'ada@example.com',
+        timestamp: 1_700_000_000,
+        timezoneOffset: '+0000',
+      },
+      message,
+    });
+
+    describe('When reflogReplace copies them', () => {
+      it('Then each message is read back unchanged', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const messages = ['n\u00A0', '\uFEFFb', 'a  b\tc'];
+        const sut = applyReftableUpdates;
+
+        // Act
+        await sut(ctx, [{ kind: 'reflogReplace', name, entries: messages.map(entryWith) }]);
+
+        // Assert
+        const entries = await createReftableRefStore(ctx).readReflog(name);
+        expect(entries.map((entry) => entry.message)).toEqual(messages);
+      });
+    });
+
+    describe('When reflogReplace is given a message holding a line feed', () => {
+      it('Then it refuses the embedded newline instead of folding it', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const sut = applyReftableUpdates;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(ctx, [{ kind: 'reflogReplace', name, entries: [entryWith('a\nb')] }]),
+        );
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_REFTABLE',
+          check: 'record-overrun',
+          reason: 'log message contains an embedded newline: "a\\nb"',
+        });
+      });
+    });
+  });
+
   describe('Given a ref with one live reflog entry', () => {
     describe('When reflogReplace rewrites its history to zero entries', () => {
       it('Then the reflog reads as empty and the ref itself stays live', async () => {

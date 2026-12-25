@@ -15,6 +15,25 @@ export const arbMessage = (): fc.Arbitrary<string> =>
 
 const TZ_OFFSETS = ['+0000', '-0500', '+0900', '+0530'] as const;
 
+/** A message dense in white space, in the characters that only look like it, and in one escape. */
+export const arbSpacedMessage = (): fc.Arbitrary<string> =>
+  fc.string({
+    unit: fc.constantFrom(
+      ' ',
+      '\t',
+      '\r',
+      '\n',
+      '\u000B',
+      '\u000C',
+      '\u00A0',
+      '\u3000',
+      '\uFEFF',
+      'a',
+      '\uDCE9',
+    ),
+    maxLength: 30,
+  });
+
 /** A non-zero timestamp — shared by every arbitrary that must never trip the zero-timestamp refusal. */
 export const arbNonZeroTimestamp = (): fc.Arbitrary<number> =>
   fc.integer({ min: 1, max: 4_000_000_000 });

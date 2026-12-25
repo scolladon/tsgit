@@ -16,6 +16,8 @@ import type { ReflogEntry } from './reflog-entry.js';
 const FIELD_SEPARATOR = ' ';
 const CONTROL_CHARS = /[\n\r]/;
 const LINE_FEED = /\n/;
+const REFLOG_WHITESPACE_RUN = /[ \t\r\n]+/g;
+const EDGE_SPACE = /^ | $/g;
 const TIMEZONE_SHAPE = /^[+-]\d{4}$/;
 const TEXT_ENCODER = new TextEncoder();
 
@@ -359,9 +361,9 @@ export function parseReflogLenientBytes(
   return entries;
 }
 
-/** Collapse CR/LF to spaces and trim — defends the reflog's one-line invariant. */
+/** git's one-line rule: a run of space, tab, CR and LF becomes one space, and none is left at either end. */
 export function sanitizeReflogMessage(message: string): string {
-  return message.replace(/[\r\n]+/g, ' ').trim();
+  return message.replace(REFLOG_WHITESPACE_RUN, ' ').replace(EDGE_SPACE, '');
 }
 
 // `ObjectId.from` and `parseIdentity` only ever throw `TsgitError`; the catch

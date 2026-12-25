@@ -284,6 +284,36 @@ const REWRITERS: ReadonlyArray<Row> = [
   },
 ];
 
+const FOLDED: ReadonlyArray<Row> = [
+  updateRefRow('a message with a run of spaces and a tab', 'a  b\\tc', 'a  b\tc'),
+  updateRefRow('a message between a vertical tab and a form feed', '\\013a\\014', '\u000Ba\u000C'),
+  updateRefRow('a message ending in U+00A0', 'n\\302\\240', 'n\u00A0'),
+  updateRefRow('a message ending in U+3000', 'i\\343\\200\\200', 'i\u3000'),
+  updateRefRow('a message starting with U+FEFF', '\\357\\273\\277b', '\uFEFFb'),
+  updateRefRow(
+    'a message with spaces and line breaks',
+    '  lead\\r\\n\\ntrail \\t ',
+    '  lead\r\n\ntrail \t ',
+  ),
+  commitRow('a commit whose subject holds a run of spaces and a tab', 'a  b\tc', 'a  b\tc'),
+];
+
+const copiedRow = (label: string, octal: string): Row => ({
+  label,
+  shell: true,
+  seed: (dir) => {
+    seedHistory(dir);
+    shell(dir, `git update-ref -m "$(printf '${octal}')" refs/heads/side main`);
+    git(dir, 'update-ref', '-m', 'last', 'refs/heads/side', 'main~1');
+  },
+  ...DELETE_IN_SIDE,
+});
+
+const COPIED: ReadonlyArray<Row> = [
+  copiedRow('a reflog delete beside an entry ending in U+00A0', 'n\\302\\240'),
+  copiedRow('a reflog delete beside an entry starting with U+FEFF', '\\357\\273\\277b'),
+];
+
 const FILE_HEADER_LENGTH = 24;
 const FOOTER_LENGTH = 68;
 const LOG_POSITION_AT = FILE_HEADER_LENGTH + 24;
@@ -442,7 +472,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration — reflog text that is not UTF-8 a
   });
 
   describe.each(BACKENDS)('Given a repository on the %s backend', (backend) => {
-    describe.each(runnable([...WRITERS, ...REWRITERS]))(
+    describe.each(runnable([...WRITERS, ...REWRITERS, ...FOLDED, ...COPIED]))(
       'When git and tsgit each run $label',
       (row) => {
         it(

@@ -1231,6 +1231,18 @@ describe('sanitizeReflogMessage', () => {
           expected: 'before after',
           label: 'a CRLF sequence collapses to a single space',
         },
+        {
+          message: ' \t\r\n',
+          expected: '',
+          label: 'a message of white space only becomes empty',
+        },
+        { message: 'a  b', expected: 'a b', label: 'a run of spaces becomes one space' },
+        { message: 'a\tb', expected: 'a b', label: 'a tab becomes a space' },
+        { message: '\u000Ba', expected: '\u000Ba', label: 'a leading vertical tab is kept' },
+        { message: 'a\u000C', expected: 'a\u000C', label: 'a trailing form feed is kept' },
+        { message: 'n\u00A0', expected: 'n\u00A0', label: 'a trailing U+00A0 is kept' },
+        { message: 'i\u3000', expected: 'i\u3000', label: 'a trailing U+3000 is kept' },
+        { message: '\uFEFFb', expected: '\uFEFFb', label: 'a leading U+FEFF is kept' },
       ])('Then $label', ({ message, expected }) => {
         // Arrange & Act
         const result = sanitizeReflogMessage(message);

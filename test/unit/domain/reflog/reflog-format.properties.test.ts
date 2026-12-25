@@ -7,6 +7,7 @@ import {
   parseReflogBytes,
   parseReflogLenientBytes,
   parseReflogLine,
+  sanitizeReflogMessage,
   serializeReflogLine,
   serializeReflogRewriteLine,
   serializeReflogRewriteLineBytes,
@@ -16,9 +17,45 @@ import {
   arbEntry,
   arbNonZeroTimestamp,
   arbReflogLineBytes,
+  arbSpacedMessage,
 } from './arbitraries.js';
 
 const TEXT_ENCODER = new TextEncoder();
+
+describe('Given an arbitrary message dense in white space', () => {
+  describe('When sanitizeReflogMessage folds it', () => {
+    it('Then only single inner spaces are left of space, tab, CR and LF', () => {
+      // Arrange
+      const sut = sanitizeReflogMessage;
+
+      // Act + Assert
+      fc.assert(
+        fc.property(arbSpacedMessage(), (message) => {
+          const result = sut(message);
+
+          expect(result).not.toMatch(/[\t\r\n]| {2}|^ | $/);
+          expect(result.replace(/ /g, '')).toBe(message.replace(/[ \t\r\n]/g, ''));
+        }),
+        { numRuns: 100 },
+      );
+    });
+
+    it('Then folding the result again changes nothing', () => {
+      // Arrange
+      const sut = sanitizeReflogMessage;
+
+      // Act + Assert
+      fc.assert(
+        fc.property(arbSpacedMessage(), (message) => {
+          const result = sut(message);
+
+          expect(sut(result)).toBe(result);
+        }),
+        { numRuns: 100 },
+      );
+    });
+  });
+});
 
 describe('Given arbitrary bytes of any value', () => {
   describe('When parseReflogLenientBytes parses them', () => {
