@@ -266,8 +266,8 @@ export function readVarint(
     // once the accumulator crosses 2**31 the `<<`/`|` form silently wraps to
     // a negative number instead of continuing the true arithmetic value.
     value = (value + 1) * 128 + (bytes[pos]! & 0x7f);
-    // git reads 64 bits, and a log holds any time git took; past this bound a
-    // number is no longer exact. It also ends a run of continuation bytes.
+    // Past this bound a number is no longer exact. git reads 64 bits, so it
+    // takes a later time. The bound also ends a run of continuation bytes.
     if (value > Number.MAX_SAFE_INTEGER) {
       throw invalidReftable(
         'varint-overflow',

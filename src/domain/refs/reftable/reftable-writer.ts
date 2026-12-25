@@ -906,6 +906,17 @@ function encodeLogKey(name: RefName, updateIndex: bigint): Uint8Array {
   return key;
 }
 
+/** Refuses a time the varint cannot hold: the encoder's loop would not end on Infinity. */
+function encodeLogTime(timestamp: number): Uint8Array {
+  if (!Number.isSafeInteger(timestamp) || timestamp < 0) {
+    throw invalidReftable(
+      'varint-overflow',
+      `log time ${timestamp} is not a whole number from 0 to 2^53 - 1`,
+    );
+  }
+  return encodeOfsDistance(timestamp);
+}
+
 function encodeLogData(entry: Extract<ReftableLogRecord['entry'], { kind: 'entry' }>): Uint8Array {
   const message = canonicaliseLogMessage(entry.message);
   const nameBytes = encodeEscaped(entry.identity.name);
@@ -920,7 +931,7 @@ function encodeLogData(entry: Extract<ReftableLogRecord['entry'], { kind: 'entry
     nameBytes,
     encodeOfsDistance(emailBytes.length),
     emailBytes,
-    encodeOfsDistance(entry.identity.timestamp),
+    encodeLogTime(entry.identity.timestamp),
     tzBytes,
     encodeOfsDistance(messageBytes.length),
     messageBytes,

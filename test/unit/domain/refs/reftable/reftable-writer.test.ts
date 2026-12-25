@@ -683,6 +683,42 @@ describe('Given a log message with an embedded newline', () => {
   });
 });
 
+describe('Given a log entry whose time is not a whole number from 0 to 2^53 - 1', () => {
+  describe('When serializing the table', () => {
+    it.each([Number.POSITIVE_INFINITY, Number.NaN, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+      'Then the time %s is refused',
+      async (timestamp) => {
+        // Arrange
+        const sut = serializeReftable;
+        const log: ReftableLogRecord = {
+          name: RefName.from('refs/heads/main'),
+          updateIndex: 1n,
+          entry: {
+            kind: 'entry',
+            oldId: ObjectId.fromRaw(oid(1)),
+            newId: ObjectId.fromRaw(oid(2)),
+            identity: { name: 'A', email: 'a@b.c', timestamp, timezoneOffset: '+0000' },
+            message: 'm',
+          },
+        };
+
+        // Act
+        const result = await sut([], [log], baseOptions(), identityDeflate).then(
+          () => undefined,
+          (error: unknown) => (error as TsgitError).data,
+        );
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_REFTABLE',
+          check: 'varint-overflow',
+          reason: `log time ${timestamp} is not a whole number from 0 to 2^53 - 1`,
+        });
+      },
+    );
+  });
+});
+
 describe('Given a log message of 200,000 line feeds and one more byte', () => {
   describe('When canonicalising it', () => {
     it('Then it is refused in seconds at most: the time is linear in the length', () => {

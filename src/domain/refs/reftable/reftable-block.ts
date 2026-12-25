@@ -222,8 +222,8 @@ export function readPrefixedName(
 
   const { value: packed, nextOffset: afterPacked } = readVarint(bytes, afterPrefix);
   // `Math.floor(packed / 2 ** SUFFIX_SHIFT)` rather than `packed >>
-  // SUFFIX_SHIFT`: `packed` is a `readVarint` value, which (at the format's
-  // own 5-byte varint cap) can exceed 2**31 — `>>` would coerce it through
+  // SUFFIX_SHIFT`: `packed` is a `readVarint` value, which (up to 2**53 - 1)
+  // can exceed 2**31 — `>>` would coerce it through
   // ToInt32 first and silently wrap to a negative suffix_length, which
   // `subarray`'s own silent index-clamping then launders into a corrupt
   // (but not obviously invalid) `nextOffset` instead of a refusal.
