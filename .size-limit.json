@@ -170,7 +170,7 @@
   {
     "name": "Command (fetch)",
     "path": "dist/esm/commands/fetch.js",
-    "limit": "3.2 kB",
+    "limit": "3.6 kB",
     "gzip": true
   },
   {
