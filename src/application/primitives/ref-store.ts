@@ -56,6 +56,7 @@ import {
   refNamePrefixes,
   type TransactionNames,
 } from '../../domain/refs/ref-name-conflict.js';
+import { compareRefNames } from '../../domain/refs/ref-name-order.js';
 import {
   isBranchReferent,
   isOutsideRefsNamespace,
@@ -513,7 +514,7 @@ const PLAIN_READER_CODES: ReadonlySet<string> = new Set([
 
 /** The byte-smaller of two optional names. */
 const smallerName = (a: RefName | undefined, b: RefName | undefined): RefName | undefined =>
-  a === undefined || (b !== undefined && b < a) ? b : a;
+  a === undefined || (b !== undefined && compareRefNames(b, a) < 0) ? b : a;
 
 /** One packable ref's surviving loose file, and what kind of leaf it is. */
 interface LooseDuplicate {
@@ -524,12 +525,9 @@ interface LooseDuplicate {
   readonly kind: 'file' | 'link';
 }
 
-/** git's pruning order — descending full ref name, across every namespace.
- *  Names are distinct, so no equal case can arise and `<` and `<=` agree; the
- *  proof cannot be a `next-line` directive, because the comparison shares its
- *  line with the `>=` flip, which existing tests do detect. */
+/** git's pruning order — descending full ref name, across every namespace. */
 const byDescendingName = (a: LooseDuplicate, b: LooseDuplicate): number =>
-  a.name < b.name ? 1 : -1;
+  compareRefNames(b.name, a.name);
 
 /** One delete's loose-file footprint, resolved before any lock is taken. */
 interface DeleteTarget {
@@ -605,7 +603,8 @@ function smallestDuplicateName(updates: readonly DeleteUpdate[]): RefName | unde
   const seen = new Set<RefName>();
   let smallest: RefName | undefined;
   for (const { name } of updates) {
-    if (seen.has(name) && (smallest === undefined || name < smallest)) smallest = name;
+    if (seen.has(name) && (smallest === undefined || compareRefNames(name, smallest) < 0))
+      smallest = name;
     seen.add(name);
   }
   return smallest;
@@ -683,15 +682,6 @@ const fromFollowedContent = (
   content: string,
   hexLength: 40 | 64,
 ): ResolveDirectResult => fromNamedContent(name, content, hexLength, unparseableFollowedContent);
-
-/** Byte-wise total order over ref names, matching git's own ref ordering (never `localeCompare`). */
-const compareRefNames = (a: RefName, b: RefName): number => {
-  // Stryker disable next-line EqualityOperator: equivalent — every array this sorts is pre-deduplicated (a Set), so a === b never occurs and <= behaves exactly like < on the only reachable inputs.
-  if (a < b) return -1;
-  // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent — reachable only when a > b (uniqueness above rules out a === b); Array.prototype.sort orders purely off the < 0 sign from the branch above, so true/false/>=/<= here all yield the identical sorted result (verified empirically across 2000 randomized unique-key trials, sizes 3-32).
-  if (a > b) return 1;
-  return 0;
-};
 
 const byName = (a: RefEntry, b: RefEntry): number => compareRefNames(a.name, b.name);
 
@@ -780,7 +770,7 @@ function packedNameIndex(entries: readonly PackedRefEntry[]): PackedNameIndex {
       const mid = (low + high) >> 1;
       const entry = entries[mid] as PackedRefEntry;
       if (entry.name === name) return entry;
-      if (entry.name < name) low = mid + 1;
+      if (compareRefNames(entry.name, name) < 0) low = mid + 1;
       else high = mid;
     }
     return undefined;
@@ -811,7 +801,7 @@ function buildSmallestUnderIndex(entries: readonly PackedRefEntry[]): ReadonlyMa
   for (const { name } of entries) {
     for (const prefix of refNamePrefixes(name)) {
       const known = index.get(prefix);
-      if (known === undefined || name < known) index.set(prefix, name);
+      if (known === undefined || compareRefNames(name, known) < 0) index.set(prefix, name);
     }
   }
   return index;

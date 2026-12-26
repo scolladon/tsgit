@@ -3710,6 +3710,167 @@ describe('ref-store', () => {
     });
   });
 
+  describe('Given two branch names whose byte order and `<` order differ', () => {
+    const WIDE_A = 'refs/heads/\uFF21' as RefName;
+    const EMOJI = 'refs/heads/\u{1F600}' as RefName;
+    const MAIN = 'refs/heads/main' as RefName;
+    const Q = 'refs/heads/q' as RefName;
+    const ID = 'a'.repeat(40) as ObjectId;
+    const PACKED = '/repo/.git/packed-refs';
+    const SORTED_HEADER = '# pack-refs with: peeled fully-peeled sorted ';
+    const UNDER_WIDE_A = `${Q}/\uFF21`;
+    const UNDER_EMOJI = `${Q}/\u{1F600}`;
+
+    const seed = async (layout: {
+      readonly loose?: ReadonlyArray<string>;
+      readonly packed?: ReadonlyArray<string>;
+      readonly header?: string;
+    }): Promise<Context> => {
+      const ctx = await buildSeededContext({
+        refs: (layout.loose ?? []).map((name) => ({ name: name as RefName, id: ID })),
+      });
+      const lines = (layout.packed ?? []).map((name) => `${ID} ${name}`);
+      const header = layout.header === undefined ? [] : [layout.header];
+      await ctx.fs.writeUtf8(PACKED, `${[...header, ...lines].join('\n')}\n`);
+      return ctx;
+    };
+
+    describe('When resolveDirect searches a packed-refs file sorted by byte', () => {
+      it('Then it finds each of the three names', async () => {
+        // Arrange
+        const ctx = await seed({ packed: [MAIN, WIDE_A, EMOJI], header: SORTED_HEADER });
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = [
+          await sut.resolveDirect(MAIN),
+          await sut.resolveDirect(WIDE_A),
+          await sut.resolveDirect(EMOJI),
+        ];
+
+        // Assert
+        const found = { kind: 'direct', id: ID };
+        expect(result).toEqual([found, found, found]);
+      });
+    });
+
+    describe('When listRefNames runs on the files store', () => {
+      it('Then the names come in byte order', async () => {
+        // Arrange
+        const ctx = await seed({ loose: [EMOJI, WIDE_A] });
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await sut.listRefNames();
+
+        // Assert
+        expect(result).toEqual([WIDE_A, EMOJI]);
+      });
+    });
+
+    describe('When one call deletes both from a packed-refs file with no sorted header', () => {
+      it('Then neither line is left in packed-refs', async () => {
+        // Arrange
+        const ctx = await seed({ packed: [EMOJI, WIDE_A] });
+        const sut = createRefStore(ctx);
+
+        // Act
+        await sut.applyRefUpdates([
+          { kind: 'delete', name: EMOJI },
+          { kind: 'delete', name: WIDE_A },
+        ]);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(PACKED)).toBe(`${SORTED_HEADER}\n`);
+      });
+    });
+
+    describe('When one applyRefUpdates call deletes each name twice', () => {
+      it('Then it refuses the byte-smallest duplicate', async () => {
+        // Arrange
+        const ctx = await seed({ loose: [EMOJI, WIDE_A] });
+        const sut = createRefStore(ctx);
+        const updates = [EMOJI, EMOJI, WIDE_A, WIDE_A].map(
+          (name): RefUpdate => ({ kind: 'delete', name }),
+        );
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.applyRefUpdates(updates);
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'REF_CYCLE_DETECTED',
+          chain: [WIDE_A, WIDE_A],
+        });
+      });
+    });
+
+    describe('When applyRefUpdates creates a ref that both sit under', () => {
+      it.each([
+        {
+          label: 'the byte-smaller one loose beside a packed one',
+          layout: { loose: [UNDER_WIDE_A], packed: [UNDER_EMOJI] },
+        },
+        {
+          label: 'the byte-smaller one packed beside a loose one',
+          layout: { loose: [UNDER_EMOJI], packed: [UNDER_WIDE_A] },
+        },
+        {
+          label: 'both packed',
+          layout: { packed: [UNDER_WIDE_A, UNDER_EMOJI] },
+        },
+      ])('Then $label refuses FILE_EXISTS naming the byte-smaller', async ({ layout }) => {
+        // Arrange
+        const ctx = await seed(layout);
+        const sut = createRefStore(ctx);
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.applyRefUpdates([{ kind: 'set', name: Q, id: ID }]);
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'FILE_EXISTS',
+          path: `/repo/.git/${UNDER_WIDE_A}`,
+        });
+      });
+    });
+
+    describe('When packRefs prunes the loose ref and a link to it', () => {
+      it('Then the byte-larger link is pruned first, while it still reads', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const blob = await writeObject(ctx, {
+          type: 'blob',
+          id: '' as ObjectId,
+          content: encode('packed'),
+        });
+        await ctx.fs.writeUtf8(`/repo/.git/${WIDE_A}`, `${blob}\n`);
+        await ctx.fs.symlink('\uFF21', `/repo/.git/${EMOJI}`);
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await sut.packRefs();
+
+        // Assert
+        expect(result).toEqual({
+          packedRefCount: 2,
+          prunedLooseRefCount: 2,
+          removedOrphanCount: 0,
+        });
+      });
+    });
+  });
+
   describe('Given two getRefStore calls on the same Context', () => {
     describe('When invoked', () => {
       it('Then returns the same store instance (per-Context cache)', async () => {

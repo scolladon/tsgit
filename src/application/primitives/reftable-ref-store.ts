@@ -15,6 +15,7 @@ import {
   type ReftableStack,
 } from '../../domain/refs/index.js';
 import { parseWorktreeRef } from '../../domain/refs/per-worktree-ref.js';
+import { compareRefNames } from '../../domain/refs/ref-name-order.js';
 import type { Context } from '../../ports/context.js';
 import { isDegradableReftableFault } from './internal/reftable-source.js';
 import {
@@ -131,18 +132,6 @@ async function verifyStackTables(
   }
   return findings;
 }
-
-/** Byte-wise total order over ref names, matching git's own ref ordering —
- *  the same comparator `ref-store.ts` defines for the files backend, kept
- *  local here rather than shared across a cross-backend import for one
- *  four-line function. */
-const compareRefNames = (a: RefName, b: RefName): number => {
-  // Stryker disable next-line EqualityOperator: equivalent — every array this sorts is pre-deduplicated (per-dir ownership-filtered names / a Set), so a === b never occurs and <= behaves exactly like < on the only reachable inputs.
-  if (a < b) return -1;
-  // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent — reachable only when a > b (uniqueness above rules out a === b); Array.prototype.sort orders purely off the < 0 sign from the branch above, so true/false/>=/<= here all yield the identical sorted result (verified empirically across 2000 randomized unique-key trials, sizes 3-32; re-proved for this file's own call sites, not carried over from ref-store.ts's separate copy).
-  if (a > b) return 1;
-  return 0;
-};
 
 const byName = (a: RefEntry, b: RefEntry): number => compareRefNames(a.name, b.name);
 

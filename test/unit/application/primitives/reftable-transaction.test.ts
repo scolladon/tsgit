@@ -3569,6 +3569,51 @@ describe('reftable-transaction', () => {
     });
   });
 
+  describe('Given two branch names whose byte order and `<` order differ', () => {
+    const wideA = ref('refs/heads/\uFF21');
+    const emoji = ref('refs/heads/\u{1F600}');
+    const setBoth = async (ctx: Context): Promise<void> => {
+      await applyReftableUpdates(ctx, [
+        { kind: 'set', name: emoji, id: oid(0x02) },
+        { kind: 'set', name: wideA, id: oid(0x01) },
+      ]);
+    };
+
+    describe('When one transaction sets both', () => {
+      it('Then the table it writes iterates them in byte order and answers each', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const sut = setBoth;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const stack = await loadReftableStack(ctx, commonReftableDir(ctx));
+        const names = [...iterateReftableRefs(stack.tables[0]!)].map((record) => record.name);
+        const store = createReftableRefStore(ctx);
+        expect(names).toEqual([wideA, emoji]);
+        expect(await store.resolveDirect(wideA)).toEqual({ kind: 'direct', id: oid(0x01) });
+        expect(await store.resolveDirect(emoji)).toEqual({ kind: 'direct', id: oid(0x02) });
+      });
+    });
+
+    describe('When listRefNames runs on the reftable store', () => {
+      it('Then the names come in byte order', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        await setBoth(ctx);
+        const sut = createReftableRefStore(ctx);
+
+        // Act
+        const result = await sut.listRefNames();
+
+        // Assert
+        expect(result).toEqual([wideA, emoji]);
+      });
+    });
+  });
+
   describe('Given an empty update list', () => {
     describe('When applyReftableUpdates is called', () => {
       it('Then it returns immediately without resolving reflog identity or touching the filesystem', async () => {

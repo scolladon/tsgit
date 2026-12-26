@@ -20,6 +20,8 @@ import { commitAll, DATED_ENV, git, write } from './rebase-patch-fixtures.js';
 
 type Backend = 'files' | 'reftable';
 
+const BACKENDS: ReadonlyArray<Backend> = ['files', 'reftable'];
+
 const ROW_TIMEOUT = 60_000;
 const WIDE_A = '\uFF21';
 const EMOJI = '\u{1F600}';
@@ -73,6 +75,16 @@ const branchNamesListedBy = async (dir: string): Promise<string> => {
   return latin1(encodeEscaped(branches.map(({ name }) => `${name}\n`).join('')));
 };
 
+const idOf = (dir: string, rev: string): string => git(dir, 'rev-parse', '--verify', rev).trim();
+
+/** One commit on main, and a branch on it under each of the two names. */
+const seedWideBranches = (dir: string): void => {
+  write(dir, 'c', 'x\n');
+  commitAll(dir, 'base');
+  git(dir, 'branch', WIDE_A);
+  git(dir, 'branch', EMOJI);
+};
+
 describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
@@ -99,4 +111,30 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
       );
     });
   });
+
+  describe.each(BACKENDS)(
+    'Given a %s repository with two branches git and `<` order apart',
+    (backend) => {
+      describe('When tsgit packs the refs', () => {
+        it(
+          'Then git finds each branch at its commit',
+          async () => {
+            // Arrange
+            const dir = initRepo(backend);
+            seedWideBranches(dir);
+            const base = idOf(dir, 'main');
+            const sut = withRepository;
+
+            // Act
+            await sut(dir, (repo) => repo.packRefs());
+
+            // Assert
+            expect(idOf(dir, `refs/heads/${WIDE_A}`)).toBe(base);
+            expect(idOf(dir, `refs/heads/${EMOJI}`)).toBe(base);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
 });
