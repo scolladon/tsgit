@@ -283,6 +283,24 @@ const importedNameOf = (advertised: string): RefName | undefined => {
   return advertised.startsWith('refs/tags/') ? (advertised as RefName) : undefined;
 };
 
+interface WrittenRef {
+  readonly name: RefName;
+  readonly id: ObjectId;
+}
+
+/** The advertised refs a clone keeps, under the names it gives them. */
+const importedRefs = (ctx: Context, advertisement: Advertisement): ReadonlyArray<WrittenRef> =>
+  advertisement.refs
+    .filter(({ name }) => name !== 'HEAD' && isSafeRefName(name))
+    .flatMap(({ name, id }) => {
+      const imported = importedNameOf(name);
+      if (imported !== undefined) return [{ name: imported, id }];
+      // Other namespaces (refs/notes/*, refs/pull/*, …) are skipped per the
+      // ref-layout policy in design
+      ctx.logger?.debug?.('clone: skipping unsupported ref namespace', { name });
+      return [];
+    });
+
 /**
  * Writes the branch `HEAD` is on, then every remote-tracking ref and tag as one
  * import, so that a name without a path goes to `packed-refs`, as git's clone does.
@@ -291,30 +309,28 @@ const writeFetchedRefs = async (
   ctx: Context,
   advertisement: Advertisement,
   reflogUrl: string,
-): Promise<ReadonlyArray<{ readonly name: RefName; readonly id: ObjectId }>> => {
-  const headBranch = headTrackedBranch(advertisement);
-  const headRef = headBranch === undefined ? undefined : `refs/heads/${headBranch}`;
-  const written: Array<{ name: RefName; id: ObjectId }> = [];
+): Promise<ReadonlyArray<WrittenRef>> => {
+  const kept = importedRefs(ctx, advertisement);
   const imports: RefUpdate[] = [];
-  for (const { name, id } of advertisement.refs) {
-    if (name === 'HEAD') continue;
-    if (!isSafeRefName(name)) continue;
-    const imported = importedNameOf(name);
-    if (imported === undefined) {
-      // Other namespaces (refs/notes/*, refs/pull/*, …) are skipped per the
-      // ref-layout policy in design
-      ctx.logger?.debug?.('clone: skipping unsupported ref namespace', { name });
-      continue;
-    }
-    imports.push(await importOf(ctx, imported, id, reflogUrl));
-    written.push({ name: imported, id });
-    if (name === headRef) {
-      await writeRef(ctx, name as RefName, id, reflogUrl);
-      written.push({ name: name as RefName, id });
-    }
-  }
+  for (const { name, id } of kept) imports.push(await importOf(ctx, name, id, reflogUrl));
+  const head = await writeHeadBranch(ctx, advertisement, reflogUrl);
   await getRefStore(ctx).applyRefUpdates(imports);
-  return written;
+  const tracking = head && importedNameOf(head.name);
+  return kept.flatMap((ref) => (head && ref.name === tracking ? [ref, head] : [ref]));
+};
+
+const writeHeadBranch = async (
+  ctx: Context,
+  advertisement: Advertisement,
+  reflogUrl: string,
+): Promise<WrittenRef | undefined> => {
+  const branch = headTrackedBranch(advertisement);
+  if (branch === undefined) return undefined;
+  const name = `refs/heads/${branch}` as RefName;
+  const tip = advertisement.refs.find((ref) => ref.name === name);
+  if (tip === undefined || !isSafeRefName(name)) return undefined;
+  await writeRef(ctx, name, tip.id, reflogUrl);
+  return { name, id: tip.id };
 };
 
 /** A fetched ref on its way into the new repository, its target verified. */
