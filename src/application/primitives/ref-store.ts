@@ -14,6 +14,7 @@ import {
   concatBytes,
   decodeEscapingInvalid,
   encodeEscaped,
+  hasEscapedBytes,
 } from '../../domain/objects/encoding.js';
 import { unexpectedObjectType } from '../../domain/objects/error.js';
 import type { ObjectId, RefName } from '../../domain/objects/index.js';
@@ -650,8 +651,8 @@ const holdsAnyName = (index: PackedNameIndex, names: ReadonlySet<RefName>): bool
 
 /** The nearest directory above `loose` whose path holds no escape. */
 const deepestPath = (loose: string): string => {
-  const dir = dirname(loose);
-  return hasLoosePath(dir as RefName) ? dir : deepestPath(dir);
+  const parts = loose.split('/');
+  return parts.slice(0, parts.findIndex(hasEscapedBytes)).join('/');
 };
 
 const packedCacheKey = (stat: FileStat): string => `${stat.mtimeMs}:${stat.size}`;
