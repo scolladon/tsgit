@@ -9,10 +9,11 @@
  */
 // cspell:words AUTOCOMPACTION
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import type { TsgitError } from '../../src/domain/error.js';
 import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
@@ -138,11 +139,23 @@ interface Row {
   readonly ours: (repo: Repository, dir: string) => Promise<unknown>;
 }
 
-const runRow = async (row: Row): Promise<{ readonly theirs: string; readonly ours: string }> => {
-  const theirs = initRepo('reftable');
-  row.seed(theirs);
+/** Two copies of one seeded repository: one for git to change, one for tsgit. */
+const twinsOf = (
+  seed: Row['seed'],
+  backend: Backend,
+): { readonly theirs: string; readonly ours: string } => {
+  const theirs = initRepo(backend);
+  seed(theirs);
   const ours = `${theirs}-ts`;
   cpSync(theirs, ours, { recursive: true });
+  return { theirs, ours };
+};
+
+const runRow = async (
+  row: Row,
+  backend: Backend = 'reftable',
+): Promise<{ readonly theirs: string; readonly ours: string }> => {
+  const { theirs, ours } = twinsOf(row.seed, backend);
   row.theirs(theirs);
   await withRepository(ours, (repo) => row.ours(repo, ours));
   return { theirs, ours };
@@ -270,6 +283,196 @@ const RAW_BRANCH_WRITES: ReadonlyArray<Row> = [
   },
 ];
 
+/** main at two commits on the files backend; `caf\xE8` at the first and `caf\xE9` and other at
+ *  the second, written straight into `packed-refs`: macOS cannot create their loose files. */
+const seedPackedRawBranches = (dir: string): void => {
+  write(dir, 'c', 'one\n');
+  commitAll(dir, 'one');
+  write(dir, 'c', 'two\n');
+  commitAll(dir, 'two');
+  const one = idOf(dir, 'HEAD~1');
+  const two = idOf(dir, 'HEAD');
+  const packed = `# pack-refs with: peeled fully-peeled sorted \n${one} refs/heads/caf\xe8\n${two} refs/heads/caf\xe9\n${two} refs/heads/other\n`;
+  writeFileSync(path.join(dir, '.git', 'packed-refs'), Buffer.from(packed, 'latin1'));
+};
+
+const packedSeededWith =
+  (script: string): Row['seed'] =>
+  (dir) => {
+    seedPackedRawBranches(dir);
+    shell(dir, script);
+  };
+
+const gitFileOf = (dir: string, file: string): string =>
+  latin1(readFileSync(path.join(dir, '.git', file)));
+
+/** The refs, plus the bytes of `packed-refs` and `HEAD`. */
+const filesStateOf = (dir: string): Readonly<Record<string, string>> => ({
+  ...refsOf(dir),
+  packedRefs: gitFileOf(dir, 'packed-refs'),
+  headFile: gitFileOf(dir, 'HEAD'),
+});
+
+/** What a refused command leaves behind: refs, index, work tree, `HEAD` and `ORIG_HEAD`. */
+const refusedStateOf = (dir: string): Readonly<Record<string, string | boolean>> => ({
+  ...filesStateOf(dir),
+  status: latin1(runGitBytes(['-C', dir, 'status', '--porcelain'])),
+  origHead: existsSync(path.join(dir, '.git', 'ORIG_HEAD')),
+});
+
+/** One commit on main, and HEAD on a loose `caf\xE9` git wrote beside it. */
+const seedRawHead = (dir: string): void => {
+  write(dir, 'c', 'one\n');
+  commitAll(dir, 'one');
+  shell(dir, `git checkout -q -b ${raw('caf\\351')}`);
+};
+
+const PACKED_WRITES: ReadonlyArray<Row> = [
+  {
+    label: 'a pack of the refs',
+    seed: seedPackedRawBranches,
+    theirs: (dir) => git(dir, 'pack-refs', '--all'),
+    ours: (repo) => repo.packRefs(),
+  },
+  {
+    label: 'a pack of the refs and the deletion of another packed branch',
+    seed: seedPackedRawBranches,
+    theirs: (dir) => shell(dir, 'git pack-refs --all && git branch -q -D other'),
+    ours: async (repo) => {
+      await repo.packRefs();
+      await repo.branch.delete({ name: 'other' });
+    },
+  },
+  {
+    label: 'another packed branch deleted',
+    seed: seedPackedRawBranches,
+    theirs: (dir) => git(dir, 'branch', '-q', '-D', 'other'),
+    ours: (repo) => repo.branch.delete({ name: 'other' }),
+  },
+  {
+    label: 'an entry of the log of main deleted',
+    seed: seedPackedRawBranches,
+    theirs: (dir) => git(dir, 'reflog', 'delete', 'main@{0}'),
+    ours: (repo) => repo.reflog({ action: 'delete', ref: 'main', index: 0 }),
+  },
+  {
+    label: 'a commit on main',
+    seed: seedPackedRawBranches,
+    theirs: (dir) => git(dir, 'commit', '-q', '--allow-empty', '-m', 'three'),
+    ours: (repo) => repo.commit({ message: 'three', allowEmpty: true }),
+  },
+  {
+    label: 'a checkout of a raw branch',
+    seed: seedPackedRawBranches,
+    theirs: (dir) => shell(dir, `git checkout -q ${raw('caf\\351')}`),
+    ours: (repo) => repo.checkout({ rev: RAW }),
+  },
+  {
+    label: 'a checkout of the previous, raw branch',
+    seed: packedSeededWith(`git checkout -q ${raw('caf\\351')} && git checkout -q main`),
+    theirs: (dir) => git(dir, 'checkout', '-q', '-'),
+    ours: (repo) => repo.checkout({ rev: '-' }),
+  },
+  {
+    label: 'a pack of the refs, a loose branch named U+FFFD beside a raw one',
+    seed: packedSeededWith(`git branch ${raw('caf\\357\\277\\275')} HEAD~1`),
+    theirs: (dir) => git(dir, 'pack-refs', '--all'),
+    ours: (repo) => repo.packRefs(),
+  },
+];
+
+/** The exit status of a git script that is meant to fail. */
+const exitOf = (dir: string, script: string): number => {
+  try {
+    execFileSync('sh', ['-c', script], { cwd: dir, env: DATED_ENV, stdio: 'pipe' });
+    return 0;
+  } catch (err) {
+    return (err as { readonly status: number }).status;
+  }
+};
+
+const refusalOf = async (dir: string, use: (repo: Repository) => Promise<unknown>) => {
+  try {
+    await withRepository(dir, use);
+  } catch (err) {
+    return (err as TsgitError).data;
+  }
+  return expect.unreachable();
+};
+
+const REFUSAL = {
+  code: 'UNSUPPORTED_OPERATION',
+  operation: 'write a loose ref',
+  reason: 'the ref name holds a byte that is not UTF-8',
+};
+
+interface RefusedRow {
+  readonly label: string;
+  readonly seed: Row['seed'];
+  readonly theirs: string;
+  readonly ours: (repo: Repository, dir: string) => Promise<unknown>;
+}
+
+const onRawBranch = (octal: string): Row['seed'] =>
+  packedSeededWith(`git checkout -q ${raw(octal)}`);
+
+const REFUSED_WRITES: ReadonlyArray<RefusedRow> = [
+  {
+    label: 'an update through a symref to a raw branch',
+    seed: packedSeededWith(`git symbolic-ref refs/heads/sym refs/heads/${raw('caf\\351')}`),
+    theirs: 'git update-ref refs/heads/sym HEAD~1',
+    ours: (repo, dir) =>
+      repo.primitives.updateRef('refs/heads/sym' as RefName, idOf(dir, 'HEAD~1') as ObjectId, {
+        reflogMessage: 'move',
+      }),
+  },
+  {
+    label: 'a commit on a raw branch',
+    seed: onRawBranch('caf\\351'),
+    theirs: 'git commit -q --allow-empty -m c',
+    ours: (repo) => repo.commit({ message: 'c', allowEmpty: true }),
+  },
+  {
+    label: 'an update of a raw branch',
+    seed: seedPackedRawBranches,
+    theirs: `git update-ref refs/heads/${raw('caf\\351')} HEAD~1`,
+    ours: (repo, dir) =>
+      repo.primitives.updateRef(`refs/heads/${RAW}` as RefName, idOf(dir, 'HEAD~1') as ObjectId, {
+        reflogMessage: 'move',
+      }),
+  },
+  {
+    label: 'a branch of a new raw name',
+    seed: seedPackedRawBranches,
+    theirs: `git branch ${raw('new\\351')}`,
+    ours: (repo) => repo.branch.create({ name: 'new\uDCE9' }),
+  },
+  {
+    label: 'a tag of a raw name',
+    seed: seedPackedRawBranches,
+    theirs: `git tag ${raw('v\\351')}`,
+    ours: (repo) => repo.tag.create({ name: 'v\uDCE9' }),
+  },
+  {
+    label: 'a deletion of a raw branch',
+    seed: seedPackedRawBranches,
+    theirs: `git branch -q -D ${raw('caf\\351')}`,
+    ours: (repo) => repo.branch.delete({ name: RAW }),
+  },
+  {
+    label: 'a fast-forward merge on a raw branch',
+    seed: onRawBranch('caf\\350'),
+    theirs: 'git merge -q main',
+    ours: (repo) => repo.merge.run({ rev: 'main' }),
+  },
+  {
+    label: 'a hard reset on a raw branch',
+    seed: onRawBranch('caf\\350'),
+    theirs: 'git reset -q --hard main',
+    ours: (repo) => repo.reset({ mode: 'hard', rev: 'main' }),
+  },
+];
+
 describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
@@ -383,4 +586,99 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
       );
     });
   });
+
+  describe.skipIf(!POSIX)('Given a files repository with raw branch names in packed-refs', () => {
+    describe.each(PACKED_WRITES)('When git and tsgit each run $label', (row) => {
+      it(
+        'Then tsgit leaves the refs, packed-refs and HEAD git leaves',
+        async () => {
+          // Arrange
+          const sut = runRow;
+
+          // Act
+          const { ours, theirs } = await sut(row, 'files');
+
+          // Assert
+          expect(filesStateOf(ours)).toEqual(filesStateOf(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  // Linux git creates the lock file of a raw name, so only macOS refuses these.
+  describe.skipIf(process.platform !== 'darwin')(
+    'Given a files repository on a file system that cannot name a raw ref',
+    () => {
+      describe.each(REFUSED_WRITES)('When git and tsgit each run $label', (row) => {
+        it(
+          'Then both refuse and leave the same state',
+          async () => {
+            // Arrange
+            const { theirs, ours } = twinsOf(row.seed, 'files');
+            const sut = refusalOf;
+
+            // Act
+            const status = exitOf(theirs, row.theirs);
+            const result = await sut(ours, (repo) => row.ours(repo, ours));
+
+            // Assert
+            expect(status).not.toBe(0);
+            expect(result).toEqual(REFUSAL);
+            expect(refusedStateOf(ours)).toEqual(refusedStateOf(theirs));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  // Linux only: APFS refuses the file name. The listing reads `readdir` as text, so such a
+  // file is not found under its own bytes.
+  describe.skipIf(process.platform !== 'linux')(
+    'Given a loose file whose name is not UTF-8 is not seen yet',
+    () => {
+      describe('When tsgit lists the branches', () => {
+        it(
+          'Then the raw branch is not among them',
+          async () => {
+            // Arrange
+            const dir = initRepo('files');
+            seedRawHead(dir);
+            const sut = branchNamesListedBy;
+
+            // Act
+            const result = await sut(dir);
+
+            // Assert
+            expect(result).toBe('refs/heads/main\n');
+          },
+          ROW_TIMEOUT,
+        );
+      });
+
+      describe('When tsgit commits with HEAD on it', () => {
+        it(
+          'Then it refuses and writes no ref',
+          async () => {
+            // Arrange
+            const dir = initRepo('files');
+            seedRawHead(dir);
+            const before = refsOf(dir);
+            const sut = refusalOf;
+
+            // Act
+            const result = await sut(dir, (repo) =>
+              repo.commit({ message: 'c', allowEmpty: true }),
+            );
+
+            // Assert
+            expect(result).toEqual(REFUSAL);
+            expect(refsOf(dir)).toEqual(before);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
 });

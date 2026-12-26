@@ -10,7 +10,11 @@ import {
   TsgitError,
 } from '../../domain/error.js';
 import { errorDataCode } from '../../domain/error-data-code.js';
-import { concatBytes } from '../../domain/objects/encoding.js';
+import {
+  concatBytes,
+  decodeEscapingInvalid,
+  encodeEscaped,
+} from '../../domain/objects/encoding.js';
 import { unexpectedObjectType } from '../../domain/objects/error.js';
 import type { ObjectId, RefName } from '../../domain/objects/index.js';
 import { invalidReflogEntry } from '../../domain/reflog/error.js';
@@ -71,7 +75,7 @@ import { atomicWriteFile, atomicWriteRef, withLockFile } from './atomic-write.js
 import type { RealpathOutcome } from './internal/alternate-chain.js';
 import { boundedMapFor } from './internal/concurrency.js';
 import { removeEmptyDirectory, removeEmptyDirectoryTree } from './internal/empty-directories.js';
-import { lstatIfPresent, lstatIfReachable } from './internal/fs-probes.js';
+import { lstatIfPresent, lstatIfReachable, readEscapedUtf8 } from './internal/fs-probes.js';
 import { invalidateHeadSlot, readHeadFile } from './internal/head-file.js';
 import { linkedWorktreeAdmins } from './internal/linked-worktrees.js';
 import { assertLoosePaths, hasLoosePath } from './internal/loose-ref-name.js';
@@ -102,9 +106,6 @@ import {
 } from './record-ref-update.js';
 import { createReftableRefStore } from './reftable-ref-store.js';
 import { MAX_REFLOG_BYTES } from './types.js';
-
-const TEXT_ENCODER = new TextEncoder();
-const TEXT_DECODER = new TextDecoder();
 
 export interface RefStore {
   /**
@@ -232,6 +233,8 @@ export interface RefStore {
    * `tables.list` no longer names.
    */
   packRefs(): Promise<PackRefsOutcome>;
+  /** Refuses the names this backend cannot store: on the files backend, those that have no path. */
+  readonly assertStorable: (names: ReadonlyArray<RefName>) => void;
 }
 
 /** Backend-neutral counts {@link RefStore.packRefs} reports. Never a table
@@ -872,7 +875,7 @@ function createFilesRefStore(ctx: Context): RefStore {
     if (packedCache !== undefined && packedCache.mtimeKey === key) {
       return packedCache.loaded;
     }
-    const content = await ctx.fs.readUtf8(path);
+    const content = await readEscapedUtf8(ctx.fs, path);
     const parsed = parsePackedRefs(content);
     // git's `create_snapshot`: a file that does not claim the `sorted` trait
     // is sorted here, once, before anything looks a name up in it; one that
@@ -885,7 +888,7 @@ function createFilesRefStore(ctx: Context): RefStore {
 
   async function readLooseContentAt(path: string): Promise<string | undefined> {
     try {
-      return await ctx.fs.readUtf8(path);
+      return await readEscapedUtf8(ctx.fs, path);
     } catch (err) {
       if (await readsAsNoLooseRef(path, err)) return undefined;
       throw err;
@@ -944,7 +947,8 @@ function createFilesRefStore(ctx: Context): RefStore {
   async function resolveFollowed(name: RefName, path: string): Promise<ResolveDirectResult> {
     try {
       if ((await ctx.fs.stat(path)).isDirectory) return MISSING;
-      return fromFollowedContent(name, await ctx.fs.readUtf8(path), ctx.hashConfig.hexLength);
+      const content = await readEscapedUtf8(ctx.fs, path);
+      return fromFollowedContent(name, content, ctx.hashConfig.hexLength);
     } catch (err) {
       if (isFileNotFound(err)) return MISSING;
       throw err;
@@ -960,7 +964,7 @@ function createFilesRefStore(ctx: Context): RefStore {
       if (stat.isDirectory) return NO_LEAF;
       const buffer = new Uint8Array(stat.size);
       const length = await handle.read(buffer, 0, stat.size, 0);
-      return { kind: 'content', content: TEXT_DECODER.decode(buffer.subarray(0, length)) };
+      return { kind: 'content', content: decodeEscapingInvalid(buffer.subarray(0, length)) };
     } finally {
       await handle.close();
     }
@@ -1086,6 +1090,8 @@ function createFilesRefStore(ctx: Context): RefStore {
 
   /** The log file every reflog route reads and writes, in the store `location` picks. */
   const reflogOf = (name: RefName): string => refReflogPath(ctx, name);
+
+  const assertStorable = assertLoosePaths;
 
   /** Whether `loose` is this worktree's `HEAD` file, whichever name reached it. */
   const isHeadFile = (loose: string): boolean => loose === `${ctx.layout.gitDir}/HEAD`;
@@ -1578,7 +1584,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    *  denied directory above it. */
   async function readLooseContentOrRefusal(name: RefName, path: string): Promise<LooseReadOutcome> {
     try {
-      return { kind: 'read', raw: await ctx.fs.readUtf8(path) };
+      return { kind: 'read', raw: await readEscapedUtf8(ctx.fs, path) };
     } catch (err) {
       const code = errorCodeOf(err);
       if (code === NOT_A_DIRECTORY_CODE) return statRefusalOf(path, code);
@@ -1970,7 +1976,7 @@ function createFilesRefStore(ctx: Context): RefStore {
 
   async function applySet(update: Extract<RefUpdate, { kind: 'set' }>): Promise<void> {
     await checkExpected(update.name, update.expected);
-    const content = TEXT_ENCODER.encode(serializeDirectRef(update.id));
+    const content = encodeEscaped(serializeDirectRef(update.id));
     await applyRefWrite(update.name, content, update.reflog);
   }
 
@@ -1978,7 +1984,7 @@ function createFilesRefStore(ctx: Context): RefStore {
     update: Extract<RefUpdate, { kind: 'setSymbolic' }>,
   ): Promise<void> {
     await checkExpected(update.name, update.expected);
-    const content = TEXT_ENCODER.encode(serializeSymbolicRef(update.target));
+    const content = encodeEscaped(serializeSymbolicRef(update.target));
     await applyRefWrite(update.name, content, update.reflog);
   }
 
@@ -2250,7 +2256,7 @@ function createFilesRefStore(ctx: Context): RefStore {
   ): Promise<void> {
     if (!holdsAnyName(packed.byName(), names)) return;
     const rewrite = packedRefsWithout(packed.entries, names);
-    await commitPacked(TEXT_ENCODER.encode(rewrite.content));
+    await commitPacked(encodeEscaped(rewrite.content));
     await reseedPackedCache(rewrite.entries);
   }
 
@@ -2508,7 +2514,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    *  transaction ({@link applyDeletes}), once every refusal git's own prepare
    *  would raise has been given its turn. */
   async function applyRefUpdates(updates: readonly RefUpdate[]): Promise<void> {
-    assertLoosePaths(updates.map(({ name }) => name));
+    assertStorable(updates.map(({ name }) => name));
     await assertTransactionPrepares(updates);
     for (const run of toUpdateRuns(updates)) {
       await (run.kind === 'deletes' ? applyDeletes(run.updates) : applyOne(run.update));
@@ -2650,7 +2656,7 @@ function createFilesRefStore(ctx: Context): RefStore {
     const duplicates = await looseDuplicates(packable);
     const entries = await boundedMapFor(ctx, 'ioBound', packable, buildPackedEntry);
     const content = serializePackedRefs({ entries, peeling: 'fully', sorted: true });
-    await ctx.fs.writeUtf8(packedRefsPath(commonGitDir(ctx)), content);
+    await ctx.fs.write(packedRefsPath(commonGitDir(ctx)), encodeEscaped(content));
     packedCache = undefined;
     const pruned = await prunePackedDuplicates(duplicates);
     await prunePackedLooseParents(pruned);
@@ -2674,5 +2680,6 @@ function createFilesRefStore(ctx: Context): RefStore {
     hasReflog,
     listReflogs,
     packRefs,
+    assertStorable,
   };
 }

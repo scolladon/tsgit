@@ -408,5 +408,6 @@ export function createReftableRefStore(ctx: Context): RefStore {
     hasReflog,
     listReflogs,
     packRefs,
+    assertStorable: () => undefined,
   };
 }

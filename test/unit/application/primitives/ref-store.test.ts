@@ -19,7 +19,7 @@ import {
   TsgitError,
   unsupportedOperation,
 } from '../../../../src/domain/error.js';
-import { encode } from '../../../../src/domain/objects/encoding.js';
+import { encode, encodeEscaped } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { ReflogEntry } from '../../../../src/domain/reflog/index.js';
 import type { Context } from '../../../../src/ports/context.js';
@@ -7409,12 +7409,8 @@ describe('ref-store — a name the files backend has no path for', () => {
     names: ReadonlyArray<string>,
     id: ObjectId = OLD,
   ): Promise<void> => {
-    const path = `${ctx.layout.gitDir}/packed-refs`;
-    await ctx.fs.writeUtf8(path, '');
-    const readUtf8 = ctx.fs.readUtf8.bind(ctx.fs);
-    vi.spyOn(ctx.fs, 'readUtf8').mockImplementation(async (p: string) =>
-      p === path ? names.map((name) => `${id} ${name}\n`).join('') : readUtf8(p),
-    );
+    const content = names.map((name) => `${id} ${name}\n`).join('');
+    await ctx.fs.write(`${ctx.layout.gitDir}/packed-refs`, encodeEscaped(content));
   };
 
   /** Node writes a lone surrogate in a path as U+FFFD: the path of another name. */
@@ -7722,6 +7718,236 @@ describe('ref-store — a name the files backend has no path for', () => {
 
         // Assert
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/${sym}`)).toBe(true);
+      });
+    });
+  });
+});
+
+describe('ref-store — the bytes of a name outside UTF-8', () => {
+  const E8 = 'refs/heads/caf\uDCE8' as RefName;
+  const E9 = 'refs/heads/caf\uDCE9' as RefName;
+  const OTHER = 'refs/heads/other' as RefName;
+  const SYM = 'refs/heads/sym' as RefName;
+  const HEADER = '# pack-refs with: peeled fully-peeled sorted \n';
+  const RAW_SYMREF = `ref: ${E9}\n`;
+
+  const packedPathOf = (ctx: Context): string => `${ctx.layout.gitDir}/packed-refs`;
+
+  const writeBytes = (ctx: Context, path: string, text: string): Promise<unknown> =>
+    ctx.fs.write(path, encodeEscaped(text));
+
+  /** Two names a lossy read makes one, and a third, each at its own blob. */
+  const seeded = async () => {
+    const ctx = await buildSeededContext();
+    const idFor = (text: string): Promise<ObjectId> =>
+      writeObject(ctx, { type: 'blob', id: '' as ObjectId, content: encode(text) });
+    const low = await idFor('low');
+    const high = await idFor('high');
+    const rawLines = `${low} ${E8}\n${high} ${E9}\n`;
+    const content = `${HEADER}${rawLines}${high} ${OTHER}\n`;
+    await writeBytes(ctx, packedPathOf(ctx), content);
+    return { ctx, low, high, rawLines, content };
+  };
+
+  describe('Given packed-refs naming two refs that differ only by a byte outside UTF-8', () => {
+    describe('When the refs are listed', () => {
+      it('Then each name keeps its byte and its own id', async () => {
+        // Arrange
+        const { ctx, low, high } = await seeded();
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await sut.listRefs();
+
+        // Assert
+        expect(result).toEqual([
+          { name: E8, value: { kind: 'direct', id: low } },
+          { name: E9, value: { kind: 'direct', id: high } },
+          { name: OTHER, value: { kind: 'direct', id: high } },
+        ]);
+      });
+    });
+
+    describe('When each is resolved', () => {
+      it('Then it answers its own id', async () => {
+        // Arrange
+        const { ctx, low, high } = await seeded();
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = [await sut.resolveDirect(E8), await sut.resolveDirect(E9)];
+
+        // Assert
+        expect(result).toEqual([
+          { kind: 'direct', id: low },
+          { kind: 'direct', id: high },
+        ]);
+      });
+    });
+
+    describe('When packRefs', () => {
+      it('Then packed-refs holds the same bytes', async () => {
+        // Arrange
+        const { ctx, content } = await seeded();
+        const sut = createRefStore(ctx);
+
+        // Act
+        await sut.packRefs();
+
+        // Assert
+        expect(await ctx.fs.read(packedPathOf(ctx))).toEqual(encodeEscaped(content));
+      });
+    });
+
+    describe('When another packed ref is deleted', () => {
+      it('Then its line goes and the two raw lines keep their bytes', async () => {
+        // Arrange
+        const { ctx, rawLines } = await seeded();
+        const sut = createRefStore(ctx);
+
+        // Act
+        await sut.applyRefUpdates([{ kind: 'delete', name: OTHER }]);
+
+        // Assert
+        expect(await ctx.fs.read(packedPathOf(ctx))).toEqual(encodeEscaped(`${HEADER}${rawLines}`));
+      });
+    });
+  });
+
+  describe('Given a symbolic ref to set on a raw target', () => {
+    describe('When applyRefUpdates sets it', () => {
+      it('Then the file holds the byte and resolves to the target', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = createRefStore(ctx);
+
+        // Act
+        await sut.applyRefUpdates([{ kind: 'setSymbolic', name: SYM, target: E9 }]);
+
+        // Assert
+        expect(await ctx.fs.read(`${ctx.layout.gitDir}/${SYM}`)).toEqual(encodeEscaped(RAW_SYMREF));
+        expect(await sut.resolveDirect(SYM)).toEqual({ kind: 'symbolic', target: E9 });
+      });
+    });
+  });
+
+  describe('Given a loose symbolic ref whose target holds a raw byte', () => {
+    describe('When it is read through the no-follow handle', () => {
+      it('Then the target keeps the byte', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeBytes(ctx, `${ctx.layout.gitDir}/${SYM}`, RAW_SYMREF);
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await sut.resolveDirect(SYM);
+
+        // Assert
+        expect(result).toEqual({ kind: 'symbolic', target: E9 });
+      });
+    });
+
+    describe('When the adapter has no no-follow open and it is read whole', () => {
+      it('Then the target keeps the byte', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await writeBytes(ctx, `${ctx.layout.gitDir}/${SYM}`, RAW_SYMREF);
+        vi.spyOn(ctx.fs, 'openWithNoFollow').mockRejectedValue(
+          unsupportedOperation('openWithNoFollow', 'no handle'),
+        );
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await sut.resolveDirect(SYM);
+
+        // Assert
+        expect(result).toEqual({ kind: 'symbolic', target: E9 });
+      });
+    });
+
+    describe('When it is read behind a symbolic link', () => {
+      it('Then the target keeps the byte', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const followed = `${ctx.layout.gitDir}/elsewhere`;
+        await writeBytes(ctx, followed, RAW_SYMREF);
+        await ctx.fs.symlink(followed, `${ctx.layout.gitDir}/${SYM}`);
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await sut.resolveDirect(SYM);
+
+        // Assert
+        expect(result).toEqual({ kind: 'symbolic', target: E9 });
+      });
+    });
+
+    describe('When the integrity walk reports its referent', () => {
+      it('Then the referent keeps the byte', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const referent = `${E9}..x`;
+        await writeBytes(ctx, `${ctx.layout.gitDir}/${SYM}`, `ref: ${referent}\n`);
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await sut.verifyIntegrity();
+
+        // Assert
+        expect(result).toEqual([{ ref: SYM, msgId: 'badReferentName', referent }]);
+      });
+    });
+  });
+
+  describe('Given the files backend', () => {
+    describe('When assertStorable is given a name that has no path', () => {
+      it('Then it refuses', async () => {
+        // Arrange
+        const sut = createRefStore(await buildSeededContext());
+
+        // Act
+        let result: unknown;
+        try {
+          sut.assertStorable([OTHER, E9]);
+          expect.unreachable();
+        } catch (err) {
+          result = (err as TsgitError).data;
+        }
+
+        // Assert
+        expect(result).toEqual({
+          code: 'UNSUPPORTED_OPERATION',
+          operation: 'write a loose ref',
+          reason: 'the ref name holds a byte that is not UTF-8',
+        });
+      });
+    });
+
+    describe('When assertStorable is given names that have a path', () => {
+      it('Then it answers nothing', async () => {
+        // Arrange
+        const sut = createRefStore(await buildSeededContext());
+
+        // Act
+        const result = sut.assertStorable([OTHER, SYM]);
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given the reftable backend', () => {
+    describe('When assertStorable is given a raw name', () => {
+      it('Then it answers nothing', async () => {
+        // Arrange
+        const sut = createRefStore(withReftableStorage(await buildSeededContext()));
+
+        // Act
+        const result = sut.assertStorable([E9]);
+
+        // Assert
+        expect(result).toBeUndefined();
       });
     });
   });
