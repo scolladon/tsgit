@@ -1210,6 +1210,21 @@ describe('formatCommit describe placeholders', () => {
     });
   });
 
+  describe('Given a description holding a byte that is not UTF-8, When describing', () => {
+    it('Then it is written with that byte', () => {
+      // Arrange
+      const sut = formatCommit;
+      const tokens = scanPlaceholders(encode('%(describe)'), AVAILABLE);
+      const env = { ...ENV, describe: 'caf\uDCE9-2-g38096f7' };
+
+      // Act
+      const result = sut(tokens, parseCommitView(rawCommit()), env, AVAILABLE) as FormatOutput;
+
+      // Assert
+      expect(Buffer.from(result.bytes).toString('latin1')).toBe('caf\xe9-2-g38096f7');
+    });
+  });
+
   describe('Given an environment without a description, When describing', () => {
     it('Then it expands to nothing', () => {
       // Arrange

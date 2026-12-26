@@ -37,6 +37,28 @@ describe('formatDecorations', () => {
     });
   });
 
+  describe('Given a branch and a tag whose names hold a byte that is not UTF-8', () => {
+    describe('When rendering with the defaults', () => {
+      it('Then each name is written with that byte', () => {
+        // Arrange
+        const head: Decoration = {
+          kind: 'head',
+          name: 'HEAD',
+          attachedTo: 'refs/heads/caf\uDCE9',
+        };
+        const tag: Decoration = { kind: 'tag', name: 'refs/tags/caf\uDCE9' };
+        const branch: Decoration = { kind: 'branch', name: 'refs/heads/caf\uDCE9' };
+        const sut = formatDecorations;
+
+        // Act
+        const result = sut([head, tag, branch], {});
+
+        // Assert
+        expect(decode(result)).toBe(' (HEAD -> caf\xe9, tag: caf\xe9)');
+      });
+    });
+  });
+
   describe('Given a detached HEAD', () => {
     describe('When rendering with the defaults', () => {
       it('Then HEAD stands alone and every branch keeps its place', () => {
