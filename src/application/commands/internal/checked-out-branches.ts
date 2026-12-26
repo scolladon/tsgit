@@ -11,6 +11,7 @@ import type { RefName } from '../../../domain/objects/index.js';
 import type { FilePath } from '../../../domain/objects/object-id.js';
 import { HEADS_PREFIX } from '../../../domain/refs/ref-prefixes.js';
 import type { Context } from '../../../ports/context.js';
+import { readEscapedUtf8 } from '../../primitives/internal/fs-probes.js';
 import { listWorktrees, type WorktreeEntry } from '../../primitives/list-worktrees.js';
 import { commonGitDir } from '../../primitives/path-layout.js';
 
@@ -27,7 +28,7 @@ const DETACHED_HEAD_TEXT = 'detached HEAD';
 
 const readOptionalText = async (ctx: Context, path: string): Promise<string | undefined> => {
   try {
-    return await ctx.fs.readUtf8(path);
+    return await readEscapedUtf8(ctx.fs, path);
   } catch (err) {
     if (errorDataCode(err) === 'FILE_NOT_FOUND') return undefined;
     throw err;

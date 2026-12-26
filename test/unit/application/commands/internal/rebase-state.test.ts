@@ -1386,6 +1386,27 @@ describe('rebase-state text that is not UTF-8', () => {
   const bytesOnDisk = (ctx: Context, name: string): Promise<Uint8Array> =>
     ctx.fs.read(`${ctx.layout.gitDir}/rebase-merge/${name}`);
 
+  describe('Given a head-name file holding a byte outside UTF-8', () => {
+    describe('When readRebaseProgress reads it', () => {
+      it('Then the branch name keeps the byte as its escape', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeRebaseBegun(ctx, RAW_BEGUN);
+        await ctx.fs.write(
+          `${ctx.layout.gitDir}/rebase-merge/head-name`,
+          bytesOf('refs/heads/caf\uDCE9\n'),
+        );
+        const sut = readRebaseProgress;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result?.headName).toBe('refs/heads/caf\uDCE9');
+      });
+    });
+  });
+
   describe('Given a stop whose text holds a byte outside UTF-8', () => {
     describe('When writeRebaseStop persists it', () => {
       it.each([

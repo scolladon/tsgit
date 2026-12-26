@@ -214,6 +214,30 @@ describe('gitlinkHeadOf', () => {
     });
   });
 
+  describe('Given a HEAD naming a packed branch whose name holds a byte outside UTF-8', () => {
+    describe('When the gitlink head is asked', () => {
+      it('Then it is the commit of that branch', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const gitDir = `${ctx.layout.workDir}/sub/.git`;
+        const rawCommit = 'e'.repeat(40);
+        await layOutRepository(ctx, gitDir, HEAD_COMMIT);
+        await ctx.fs.write(`${gitDir}/HEAD`, Buffer.from('ref: refs/heads/caf\xe9\n', 'latin1'));
+        await ctx.fs.write(
+          `${gitDir}/packed-refs`,
+          Buffer.from(`${rawCommit} refs/heads/caf\xe9\n`, 'latin1'),
+        );
+        const sut = gitlinkHeadOf;
+
+        // Act
+        const result = await sut(ctx, SUB);
+
+        // Assert
+        expect(result).toBe(rawCommit);
+      });
+    });
+  });
+
   describe('Given the probe of .git ending in a refusal that is not a missing file', () => {
     describe('When the gitlink head is asked', () => {
       it('Then the refusal surfaces', async () => {
