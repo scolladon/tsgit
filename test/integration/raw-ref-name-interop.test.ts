@@ -772,6 +772,171 @@ const FILES_FETCHES: ReadonlyArray<RefusedTrackingRow> = [
   },
 ];
 
+/** A component longer than any POSIX file system names. */
+const LONG_NAME = 'x'.repeat(300);
+
+const LONG_REFUSAL = expect.objectContaining({ code: 'PATH_TOO_LONG' });
+
+/** The tracking refs of a clone git packed, in no loose directory once its remote HEAD is gone. */
+const UNLOOSE_TRACKING =
+  'rm .git/refs/remotes/origin/HEAD && rmdir .git/refs/remotes/origin && git config branch.main.remote origin';
+
+const LONG_PRUNES: ReadonlyArray<RefusedTrackingRow> = [
+  {
+    label: 'a pruning fetch of a stale name too long for a path and two others, all packed',
+    cloned: [LONG_NAME, 'a', 'z'].map(peerBranch).join(' && '),
+    changed: [...[LONG_NAME, 'a', 'z'].map(peerDeletion), MOVE_MAIN].join(' && '),
+    prune: true,
+    inClone: UNLOOSE_TRACKING,
+    gitExit: 1,
+    outcome: LONG_REFUSAL,
+  },
+  {
+    label: 'a pruning fetch of a packed stale name too long for a path and a loose one',
+    cloned: [LONG_NAME, 'a'].map(peerBranch).join(' && '),
+    changed: [...[LONG_NAME, 'a'].map(peerDeletion), MOVE_MAIN].join(' && '),
+    prune: true,
+    inClone: `${UNLOOSE_TRACKING} && git update-ref refs/remotes/origin/b HEAD`,
+    gitExit: 1,
+    outcome: LONG_REFUSAL,
+  },
+  {
+    label: 'a pruning fetch of two packed stale names in no directory',
+    cloned: ['a', 'z/deep'].map(peerBranch).join(' && '),
+    changed: [...['a', 'z/deep'].map(peerDeletion), MOVE_MAIN].join(' && '),
+    prune: true,
+    inClone: UNLOOSE_TRACKING,
+    gitExit: 0,
+    outcome: 'done',
+  },
+];
+
+/** `origin` with three packed tracking refs in no directory, one too long for a path. */
+const seedLongTracking = (dir: string): void => {
+  seedTrackingMain(dir);
+  const tip = idOf(dir, 'HEAD');
+  shell(dir, 'rm .git/refs/remotes/origin/main && rmdir .git/refs/remotes/origin');
+  const packed = ['a', LONG_NAME, 'z'].map((name) => `${tip} refs/remotes/origin/${name}\n`);
+  write(
+    path.join(dir, '.git'),
+    'packed-refs',
+    `# pack-refs with: peeled fully-peeled sorted \n${packed.sort().join('')}`,
+  );
+};
+
+interface LongPushRow {
+  readonly label: string;
+  /** Run in the pushing repository once the peer holds its branches. */
+  readonly changed: string;
+  readonly refspecs: ReadonlyArray<string>;
+  readonly isLeased?: true;
+  readonly gitExit: number;
+}
+
+const COMMIT_ON_MAIN = 'git commit -q --allow-empty -m two';
+
+/** Its tracking ref stays behind, in `packed-refs` as well. */
+const moveLongBranch = `printf '%s\\n' "$(git rev-parse HEAD) refs/heads/${LONG_NAME}" "$(git rev-parse HEAD~1) refs/remotes/origin/${LONG_NAME}" > .git/packed-refs`;
+
+const LONG_PUSHES: ReadonlyArray<LongPushRow> = [
+  {
+    label: 'every matching branch, a name too long for a path up to date',
+    changed: COMMIT_ON_MAIN,
+    refspecs: [':'],
+    gitExit: 0,
+  },
+  {
+    label: 'every matching branch, a name too long for a path moved',
+    changed: `${COMMIT_ON_MAIN} && ${moveLongBranch}`,
+    refspecs: [':'],
+    gitExit: 0,
+  },
+  {
+    label: 'every matching branch, a symbolic one left dangling',
+    changed: `${COMMIT_ON_MAIN} && git symbolic-ref refs/heads/sym refs/heads/gone`,
+    refspecs: [':'],
+    gitExit: 0,
+  },
+  {
+    label: 'a branch whose tracking ref is locked',
+    changed: `${COMMIT_ON_MAIN} && mkdir -p .git/refs/remotes/origin && touch .git/refs/remotes/origin/main.lock`,
+    refspecs: ['main'],
+    gitExit: 0,
+  },
+  {
+    label: 'every matching branch under a lease, a name too long for a path moved',
+    changed: `${COMMIT_ON_MAIN} && git update-ref refs/remotes/origin/main HEAD~1 && ${moveLongBranch}`,
+    refspecs: [':'],
+    isLeased: true,
+    gitExit: 1,
+  },
+];
+
+/** git and tsgit each push a repository that packs a name too long for a path. */
+const runLongPush = async (row: LongPushRow) => {
+  const theirs = initRepo('files');
+  write(theirs, 'c', 'x\n');
+  commitAll(theirs, 'base');
+  git(theirs, 'branch', 'sym');
+  git(theirs, 'remote', 'add', 'origin', PUSH_URL);
+  shell(
+    theirs,
+    `echo "$(git rev-parse HEAD) refs/heads/${LONG_NAME}" > .git/packed-refs && git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'`,
+  );
+  const ours = `${theirs}-ts`;
+  const theirPeer = seedPeer(theirs, `${theirs}-peers`);
+  cpSync(`${theirs}-peers`, `${ours}-peers`, { recursive: true });
+  shell(theirs, row.changed);
+  cpSync(theirs, ours, { recursive: true });
+  const gitExit = exitOf(
+    theirs,
+    `git -c "url.${theirPeer}.insteadOf=${PUSH_URL}" push -q ${row.isLeased ? '--force-with-lease' : ''} origin ${row.refspecs.join(' ')}`,
+  );
+  const outcome = await withRepository(ours, (repo) =>
+    push(
+      { ...repo.ctx, transport: backendTransport(`${ours}-peers`) },
+      {
+        remote: 'origin',
+        refspecs: row.refspecs,
+        ...(row.isLeased ? { forceWithLease: 'auto' as const } : {}),
+      },
+    ),
+  ).then(
+    () => 'done',
+    (err: unknown) => (err as TsgitError).data,
+  );
+  const stateOf = (dir: string, peer: string) => ({ ...refsOf(dir), peer: refsOf(peer).refs });
+  return {
+    gitExit,
+    outcome,
+    theirs: stateOf(theirs, theirPeer),
+    ours: stateOf(ours, path.join(`${ours}-peers`, 'peer.git')),
+  };
+};
+
+const UNREADABLE_TARGETS: ReadonlyArray<{ readonly label: string; readonly target: string }> = [
+  { label: 'a packed name too long for a path', target: `refs/remotes/origin/${LONG_NAME}` },
+  { label: 'a missing name too long for a path', target: `refs/remotes/origin/${LONG_NAME}y` },
+  { label: 'a missing name', target: 'refs/remotes/origin/gone' },
+  { label: 'a name under a loose ref', target: 'refs/heads/main/x' },
+  { label: 'itself', target: 'refs/remotes/origin/HEAD' },
+  { label: 'a name git refuses', target: 'refs/heads/a..b' },
+];
+
+/** `aside`, reachable from a packed tracking ref too long for a path, beside a remote HEAD. */
+const seedRemoteHead = (target: string): string => {
+  const dir = realpathSync(initRepo('files'));
+  write(dir, 'c', 'x\n');
+  commitAll(dir, 'base');
+  shell(
+    dir,
+    `echo "$(git commit-tree -p main -m aside 'main^{tree}') refs/remotes/origin/${LONG_NAME}" > .git/packed-refs`,
+  );
+  shell(dir, `mkdir -p .git/refs/remotes/origin`);
+  write(path.join(dir, '.git'), 'refs/remotes/origin/HEAD', `ref: ${target}\n`);
+  return dir;
+};
+
 const RAW_PRUNE: TrackingRow = {
   label: 'a pruning fetch',
   cloned: peerBranch(raw('caf\\350')),
@@ -1379,6 +1544,96 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
       });
     },
   );
+
+  describe.skipIf(!POSIX)('Given a files clone whose tracking refs are packed', () => {
+    describe.each(LONG_PRUNES)('When git and tsgit each run $label', (row) => {
+      it(
+        'Then tsgit ends as git does and leaves the refs, logs and FETCH_HEAD git leaves',
+        async () => {
+          // Arrange
+          const sut = runTrackingFetch;
+
+          // Act
+          const result = await sut(row, 'files');
+
+          // Assert
+          expect(result.gitExit).toBe(row.gitExit);
+          expect(result.outcome).toEqual(row.outcome);
+          expect(result.ours).toEqual(result.theirs);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.skipIf(!POSIX)('Given a remote with a packed tracking ref too long for a path', () => {
+    describe('When git and tsgit each remove the remote', () => {
+      it(
+        'Then both refuse, and every tracking ref and the remote stay',
+        async () => {
+          // Arrange
+          const { theirs, ours } = twinsOf(seedLongTracking, 'files');
+          const sut = refusalOf;
+
+          // Act
+          const status = exitOf(theirs, 'git remote remove origin');
+          const result = await sut(ours, (repo) => repo.remote.remove({ name: 'origin' }));
+
+          // Assert
+          expect(status).toBe(1);
+          expect(result).toEqual(LONG_REFUSAL);
+          expect(filesStateOf(ours)).toEqual(filesStateOf(theirs));
+          expect(lockFilesOf(ours)).toEqual([]);
+          expect(git(ours, 'config', '--get-regexp', '^remote')).toBe(
+            git(theirs, 'config', '--get-regexp', '^remote'),
+          );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.skipIf(!POSIX)('Given a branch too long for a path that the peer holds', () => {
+    describe.each(LONG_PUSHES)('When git and tsgit each push $label', (row) => {
+      it(
+        'Then tsgit completes and leaves the refs git leaves on both sides',
+        async () => {
+          // Arrange
+          const sut = runLongPush;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expect([result.gitExit, result.outcome]).toEqual([row.gitExit, 'done']);
+          expect(result.ours).toEqual(result.theirs);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.skipIf(!POSIX)('Given a remote HEAD whose target cannot be read', () => {
+    describe.each(UNREADABLE_TARGETS)('When it points at $label', ({ target }) => {
+      it(
+        'Then tsgit checks, walks, names and bundles the repository as git does',
+        async () => {
+          // Arrange
+          const sut = readAsBothTools;
+          const dir = seedRemoteHead(target);
+
+          // Act
+          const { theirs, ours } = await sut(dir);
+
+          // Assert
+          const { refs: _listed, ...expected } = theirs;
+          expect(expected.fsckExit).toBeGreaterThan(0);
+          expect(ours).toMatchObject(expected);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 
   describe.skipIf(!POSIX)('Given a reftable clone whose raw tracking ref is gone', () => {
     describe('When git and tsgit each fetch with prune', () => {

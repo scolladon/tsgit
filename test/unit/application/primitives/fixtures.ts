@@ -300,7 +300,30 @@ const NAME_MAX = 255;
 const isTooLong = (path: unknown): path is string =>
   typeof path === 'string' && path.split('/').some((part) => part.length > NAME_MAX);
 
-/** `base` on a file system that refuses a path with a component longer than {@link NAME_MAX}. */
+/** The port methods whose second argument is a path too; another one's is content or a mode. */
+const TWO_PATH_METHODS: ReadonlySet<PropertyKey> = new Set([
+  'rename',
+  'atomicRename',
+  'renameDirectory',
+  'symlink',
+]);
+
+/** The port methods that create the directories above their path. */
+const CREATING_METHODS: ReadonlySet<PropertyKey> = new Set([
+  'write',
+  'writeUtf8',
+  'writeExclusive',
+  'append',
+  'mkdir',
+]);
+
+const aboveLongComponent = (path: string): string => {
+  const parts = path.split('/');
+  return parts.slice(0, parts.findIndex(isTooLong)).join('/');
+};
+
+/** `base` on a file system that refuses a path with a component longer than {@link NAME_MAX}. As
+ *  on a real one, a path under a directory that is not there is absent before it is too long. */
 export const withNameLimit = (base: Context): Context => ({
   ...base,
   fs: new Proxy(base.fs, {
@@ -308,9 +331,14 @@ export const withNameLimit = (base: Context): Context => ({
       const member: unknown = Reflect.get(target, key);
       if (typeof member !== 'function') return member;
       return (...args: ReadonlyArray<unknown>) => {
-        const refused = args.find(isTooLong);
-        if (refused !== undefined) return Promise.reject(pathTooLong(refused));
-        return member.apply(target, args);
+        const paths = args.slice(0, TWO_PATH_METHODS.has(key) ? 2 : 1);
+        const refused = paths.find(isTooLong);
+        if (refused === undefined) return member.apply(target, args);
+        const refuse = (): Promise<never> => Promise.reject(pathTooLong(refused));
+        if (CREATING_METHODS.has(key)) return refuse();
+        return target
+          .exists(aboveLongComponent(refused))
+          .then((isThere) => (isThere ? refuse() : member.apply(target, args)));
       };
     },
   }),

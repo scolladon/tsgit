@@ -16,6 +16,7 @@ import { writeSymbolicRef } from '../../../../src/application/primitives/write-s
 import { TsgitError } from '../../../../src/domain/error.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { withNameLimit } from '../primitives/fixtures.js';
 import { withReftableStorage } from '../primitives/reftable-fixtures.js';
 
 const seed = async (ctx: Context, content?: string): Promise<void> => {
@@ -3240,6 +3241,29 @@ describe('Given a remote whose tracking names are all UTF-8', () => {
         operation: 'write a loose ref',
       });
       expect(after).toEqual(before);
+    });
+  });
+});
+
+describe('Given packed tracking refs in no directory, one of them too long for a path', () => {
+  describe('When the remote is removed', () => {
+    it('Then it refuses and keeps every ref and the config', async () => {
+      // Arrange
+      const base = createMemoryContext();
+      await seed(base, ORIGIN_TRACKING_CONFIG);
+      const { gitDir } = base.layout;
+      const packed = `${ORIGIN_ID} ${ORIGIN_MAIN}\n${STALE_ID} refs/remotes/origin/${'x'.repeat(300)}\n`;
+      await base.fs.writeUtf8(`${gitDir}/packed-refs`, packed);
+      const ctx = withNameLimit(base);
+      const sut = remoteRemove;
+
+      // Act
+      const result = await sut(ctx, { name: 'origin' }).catch((err: TsgitError) => err.data);
+
+      // Assert
+      expect(result).toMatchObject({ code: 'PATH_TOO_LONG' });
+      expect(await base.fs.readUtf8(`${gitDir}/packed-refs`)).toBe(packed);
+      expect(await base.fs.readUtf8(`${gitDir}/config`)).toBe(ORIGIN_TRACKING_CONFIG);
     });
   });
 });

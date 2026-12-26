@@ -644,6 +644,7 @@ const resolveTips = async (ctx: Context): Promise<ReadonlyArray<ObjectId>> => {
 const tryResolve = async (ctx: Context, ref: RefName): Promise<ObjectId | undefined> => {
   try {
     const id = await resolveListedRef(ctx, ref);
+    if (id === undefined) return undefined;
     const peeled = await peelRefToCommit(ctx, id);
     return peeled?.commit.id;
   } catch (err) {

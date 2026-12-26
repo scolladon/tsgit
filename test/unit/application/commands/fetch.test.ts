@@ -3552,11 +3552,14 @@ describe('fetch — FETCH_HEAD and command-line refspecs', () => {
     });
 
     describe('When fetch prunes a stale name too long for a path', () => {
-      it('Then it stores the branch, and refuses last', async () => {
+      it('Then it prunes neither stale name, stores the branch, and refuses last', async () => {
         // Arrange
         const { ctx, tip } = await arrange(ORIGIN_FETCH, ['refs/heads/main']);
         const stale = `refs/remotes/origin/${'x'.repeat(300)}` as RefName;
-        await writePackedRefs(ctx, [[tip, stale]]);
+        await writePackedRefs(ctx, [
+          [tip, STALE_PLAIN],
+          [tip, stale],
+        ]);
         const sut = fetch;
 
         // Act
@@ -3564,6 +3567,8 @@ describe('fetch — FETCH_HEAD and command-line refspecs', () => {
 
         // Assert
         expect(caught).toMatchObject({ code: 'PATH_TOO_LONG' });
+        const names = await getRefStore(ctx).listRefNames('refs/remotes/' as RefName);
+        expect(names).toEqual(['refs/remotes/origin/main', STALE_PLAIN, stale]);
         expect(await trackingRef(ctx, 'main')).toEqual({ kind: 'direct', id: tip });
       });
     });

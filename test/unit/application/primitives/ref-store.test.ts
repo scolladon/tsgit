@@ -803,21 +803,18 @@ describe('ref-store', () => {
 
   describe('Given a packed-only ref whose loose directory does not exist', () => {
     describe('When applyRefUpdates deletes it', () => {
-      it('Then no removal is attempted on the directory that was never there', async () => {
+      it('Then the directory its lock created is gone', async () => {
         // Arrange
-        const base = await buildSeededContext({
+        const ctx = await buildSeededContext({
           packedRefs: [{ name: 'refs/remotes/gone/z' as RefName, id: 'a'.repeat(40) as ObjectId }],
         });
-        const { ctx, calls } = instrumentedContext(base);
         const sut = createRefStore(ctx);
 
         // Act
         await sut.applyRefUpdates([{ kind: 'delete', name: 'refs/remotes/gone/z' as RefName }]);
 
         // Assert
-        expect(
-          calls().filter((c) => c.method === 'rmdir' && c.path.startsWith('/repo/.git/refs/')),
-        ).toEqual([]);
+        expect(await ctx.fs.exists('/repo/.git/refs/remotes/gone')).toBe(false);
         expect(await sut.resolveDirect('refs/remotes/gone/z' as RefName)).toEqual({
           kind: 'missing',
         });

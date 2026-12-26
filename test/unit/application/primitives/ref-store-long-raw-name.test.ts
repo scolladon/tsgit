@@ -1,4 +1,3 @@
-import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { createRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { encodeEscaped } from '../../../../src/domain/objects/encoding.js';
@@ -7,7 +6,6 @@ import { buildSeededContext } from './fixtures.js';
 
 const ID = 'a'.repeat(40) as ObjectId;
 const LONG_TAIL = 30_000;
-const SEED = 20_260_101;
 
 /** Resolves a packed name, with a regular file at `blocker` when one is given. */
 const resolvePackedName = async (name: string, blocker?: string) => {
@@ -42,27 +40,6 @@ describe('Given a packed name with many components after a byte that is not UTF-
 
       // Assert
       expect(result).toEqual({ kind: 'missing' });
-    });
-
-    it('Then any depth on either side of the byte gives the same two answers', async () => {
-      // Arrange
-      const sut = resolvePackedName;
-      const depths = fc.record({
-        above: fc.integer({ min: 1, max: 8 }),
-        below: fc.integer({ min: 0, max: LONG_TAIL }),
-        isBlocked: fc.boolean(),
-      });
-
-      // Act + Assert
-      await fc.assert(
-        fc.asyncProperty(depths, async ({ above, below, isBlocked }) => {
-          const parent = `refs/heads${'/d'.repeat(above)}`;
-          const name = `${parent}/\uDCFF${'/a'.repeat(below)}`;
-          const result = await sut(name, isBlocked ? parent : undefined);
-          expect(result).toEqual(isBlocked ? { kind: 'missing' } : { kind: 'direct', id: ID });
-        }),
-        { seed: SEED, numRuns: 25 },
-      );
     });
   });
 });

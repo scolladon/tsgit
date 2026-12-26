@@ -570,8 +570,7 @@ interface DeleteTarget {
   readonly dir: string;
   readonly loose: string;
   readonly reflog: string;
-  /** Whether the loose file's parent is a directory: the loose lock is
-   *  taken, and the refs tree pruned, only then. */
+  /** Whether the loose file's parent was a directory before its lock. */
   readonly looseDirExists: boolean;
 }
 
@@ -1156,11 +1155,21 @@ function createFilesRefStore(ctx: Context): RefStore {
     try {
       return await resolveDirect(name);
     } catch (err) {
+      if (await isSymrefToNoName(name, err)) return MISSING;
       if (!isPathTooLong(err) || (await isLooseFileListed(name))) throw err;
       const packed = await resolvePacked(name);
       if (packed.kind === 'missing') throw err;
       return packed;
     }
+  }
+
+  /** Whether `err` refused a loose symbolic ref for its target, which is no ref name. git keeps
+   *  that ref symbolic, so its iterators leave it out where a broken one stops them. */
+  async function isSymrefToNoName(name: RefName, err: unknown): Promise<boolean> {
+    if (errorDataCode(err) !== 'INVALID_REF') return false;
+    const leaf = await readLooseLeaf(location(name).loose);
+    if (leaf.kind !== 'content') return false;
+    return readLooseBody(leaf.content, ctx.hashConfig.hexLength).kind === 'symbolic';
   }
 
   /** Whether the directory of a loose file too long to read shows that file: its value is the
@@ -2247,25 +2256,23 @@ function createFilesRefStore(ctx: Context): RefStore {
     await refuseRefsUnder(name);
   }
 
-  /** Takes every lockable target's `<loose>.lock`, in order, for `body` —
-   *  a target is lockable only when its loose parent is a directory: a lock
-   *  file cannot exist without it, so contention there is unobservable, and
-   *  taking the lock would create a directory git leaves absent (a nested
-   *  absent delete must leave no `refs/heads/deep/` behind). A held lock
-   *  refuses `REF_LOCKED { name }` before the packed-refs lock is ever
-   *  attempted; every lock already taken is released on the way out. */
+  /** Takes every target's `<loose>.lock`, in order, for `body`, creating the
+   *  directory it lives in, as git does: a path the file system refuses is
+   *  then known before `packed-refs` changes. A held lock refuses
+   *  `REF_LOCKED { name }` before the packed-refs lock is ever attempted;
+   *  every lock already taken is released on the way out. */
   async function withLooseRefLocks(
-    lockable: readonly DeleteTarget[],
+    targets: readonly DeleteTarget[],
     index: number,
     body: () => Promise<void>,
   ): Promise<void> {
-    const target = lockable[index];
+    const target = targets[index];
     if (target === undefined) return body();
     await withLockFile(
       ctx,
       target.loose,
       () => refLocked(target.name),
-      () => withLooseRefLocks(lockable, index + 1, body),
+      () => withLooseRefLocks(targets, index + 1, body),
     );
   }
 
@@ -2365,18 +2372,21 @@ function createFilesRefStore(ctx: Context): RefStore {
     return { name: update.name, dir, loose, reflog: reflogOf(update.name), looseDirExists };
   }
 
-  /** Both trees' empty-parent pruning, each distinct parent once, for the
-   *  names nested under `refs/` — a bare pseudo-ref like `HEAD` has no such
-   *  directory. The refs tree is pruned only where the loose parent was a
-   *  directory; the logs tree whether or not a ref had a log, as git's own
-   *  unlink-then-prune treats an absent log. */
+  /** The refs tree's empty-parent pruning, each distinct parent once. */
+  async function pruneLooseParents(targets: readonly DeleteTarget[]): Promise<void> {
+    for (const [dir, root] of new Map(targets.map(refsTreeParent))) {
+      await pruneEmptyParents(dir, root);
+    }
+  }
+
+  /** Both trees' empty-parent pruning for the names nested under `refs/` — a
+   *  bare pseudo-ref like `HEAD` has no such directory. The logs tree is
+   *  pruned whether or not a ref had a log, as git's own unlink-then-prune
+   *  treats an absent log. */
   async function pruneDeletedParents(targets: readonly DeleteTarget[]): Promise<void> {
     // Stryker disable next-line StringLiteral: equivalent — a bare pseudo-ref admitted by an empty prefix sits directly in the git dir, whose parent is never below either prune root, so both climbs return before touching anything.
     const nested = targets.filter((target) => target.name.startsWith(`${REFS_DIR}/`));
-    const lockable = nested.filter((target) => target.looseDirExists);
-    for (const [dir, root] of new Map(lockable.map(refsTreeParent))) {
-      await pruneEmptyParents(dir, root);
-    }
+    await pruneLooseParents(nested);
     for (const [dir, root] of new Map(nested.map(logsTreeParent))) {
       await pruneEmptyParentsIfDirectory(dir, root);
     }
@@ -2384,10 +2394,10 @@ function createFilesRefStore(ctx: Context): RefStore {
 
   /**
    * Deletes a run of refs as ONE git files-backend transaction: every
-   * compare-and-swap is checked first, then each loose ref is locked (when
-   * its directory exists) and `packed-refs` is locked once, the names are
-   * dropped from `packed-refs` in one rewrite, and each loose file and log is
-   * removed. Every lock is taken even for an absent ref — the delete's no-op
+   * compare-and-swap is checked first, then each loose ref is locked and
+   * `packed-refs` is locked once, the names are dropped from `packed-refs` in
+   * one rewrite, and each loose file and log is removed. A refused lock leaves
+   * no directory it created. Every lock is taken even for an absent ref — the delete's no-op
    * is proven by nothing changing, not by a refusal. Empty-parent pruning
    * runs AFTER the locks are released — a lock file lives in the directory
    * being pruned — matching git's unlock-then-`try_remove_empty_parents`.
@@ -2395,12 +2405,16 @@ function createFilesRefStore(ctx: Context): RefStore {
   async function applyDeletes(updates: readonly DeleteUpdate[]): Promise<void> {
     for (const update of updates) await checkExpected(update.name, update.expected);
     const targets = await boundedMapFor(ctx, 'ioBound', updates, deleteTargetFor);
-    const lockable = targets.filter((target) => target.looseDirExists);
-    await withLooseRefLocks(lockable, 0, () =>
-      withLockFile(ctx, packedRefsPath(commonGitDir(ctx)), packedRefsLocked, (commit) =>
-        removeEverywhere(targets, commit),
-      ),
-    );
+    try {
+      await withLooseRefLocks(targets, 0, () =>
+        withLockFile(ctx, packedRefsPath(commonGitDir(ctx)), packedRefsLocked, (commit) =>
+          removeEverywhere(targets, commit),
+        ),
+      );
+    } catch (err) {
+      await pruneLooseParents(targets.filter((target) => !target.looseDirExists));
+      throw err;
+    }
     await pruneDeletedParents(targets);
   }
 

@@ -17,7 +17,6 @@ import { enumerateBundleObjects } from '../primitives/enumerate-bundle-objects.j
 import { enumerateRefs } from '../primitives/enumerate-refs.js';
 import type { ClosureTip } from '../primitives/internal/closure-engine.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
-import { isPathTooLong } from '../primitives/internal/fs-probes.js';
 import {
   createObjectTypeTable,
   type ObjectTypeTable,
@@ -110,23 +109,27 @@ const addRefToAccumulator = async (
   spelt: string,
   acc: Accumulator,
 ): Promise<void> => {
-  const { oid, isNamed } = await readListedTip(ctx, ref);
-  await requireReference(ctx, acc.objectTypes, spelt, oid);
-  if (isNamed) acc.refs.push({ name: ref, oid });
-  want(acc, oid);
+  const tip = await readListedTip(ctx, ref);
+  if (tip === undefined) return;
+  await requireReference(ctx, acc.objectTypes, spelt, tip.oid);
+  if (tip.isNamed) acc.refs.push({ name: ref, oid: tip.oid });
+  want(acc, tip.oid);
 };
 
-/** git walks every ref it lists, and names in the bundle those it can read again: a name whose
- *  loose path is too long is walked only. */
-const readListedTip = async (
-  ctx: Context,
-  ref: RefName,
-): Promise<{ readonly oid: ObjectId; readonly isNamed: boolean }> => {
+interface ListedTip {
+  readonly oid: ObjectId;
+  readonly isNamed: boolean;
+}
+
+/** git walks every ref it lists but a symbolic one its target leaves without a value, and names in
+ *  the bundle those it can read again: a name whose loose path is too long is walked only. */
+const readListedTip = async (ctx: Context, ref: RefName): Promise<ListedTip | undefined> => {
   try {
     return { oid: await resolveRef(ctx, ref), isNamed: true };
-  } catch (err) {
-    if (!isPathTooLong(err)) throw err;
-    return { oid: await resolveListedRef(ctx, ref), isNamed: false };
+  } catch {
+    // The read by its listed value answers, or throws the fault of the ref itself.
+    const oid = await resolveListedRef(ctx, ref);
+    return oid && { oid, isNamed: false };
   }
 };
 

@@ -12,7 +12,12 @@ import { revList } from '../../../../src/application/commands/rev-list.js';
 import { revParse } from '../../../../src/application/commands/rev-parse.js';
 import { loadRefDecorations } from '../../../../src/application/primitives/internal/ref-decorations.js';
 import { appendReflog, readReflog } from '../../../../src/application/primitives/reflog-store.js';
-import { readRefCandidate } from '../../../../src/application/primitives/resolve-ref.js';
+import {
+  readRefCandidate,
+  resolveListedRef,
+  resolveRefForReading,
+} from '../../../../src/application/primitives/resolve-ref.js';
+import { MAX_SYMBOLIC_REF_DEPTH } from '../../../../src/application/primitives/types.js';
 import { commitGraphRoots } from '../../../../src/application/primitives/write-commit-graph.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
@@ -294,6 +299,316 @@ describe('Given a ref whose loose file the permissions refuse', () => {
 
       // Assert
       expect(result).toEqual({ code: 'PERMISSION_DENIED', path: refused });
+    });
+  });
+});
+
+const ORIGIN_HEAD = 'refs/remotes/origin/HEAD' as RefName;
+const DENIED = 'refs/remotes/denied' as RefName;
+
+/** Every way the target of a symbolic ref names nothing git can read. */
+const UNREADABLE_TARGETS = [
+  { label: 'a packed name too long for a path', target: `refs/heads/${LONG}` },
+  { label: 'a missing name too long for a path', target: `refs/heads/${LONG}y` },
+  { label: 'a missing name', target: 'refs/heads/gone' },
+  { label: 'a name under a loose ref', target: 'refs/heads/main/x' },
+  { label: 'itself', target: ORIGIN_HEAD },
+  { label: 'a name git refuses', target: 'refs/heads/a..b' },
+  { label: 'a file the permissions refuse', target: DENIED },
+];
+
+/** `base` where every call on `path` fails with `failure`. */
+const failingAt = (base: Context, path: string, failure: Error): Context => ({
+  ...base,
+  fs: new Proxy(base.fs, {
+    get: (target, key) => {
+      const member: unknown = Reflect.get(target, key);
+      if (typeof member !== 'function') return member;
+      return (...args: ReadonlyArray<unknown>) =>
+        args[0] === path ? Promise.reject(failure) : member.apply(target, args);
+    },
+  }),
+});
+
+describe.each(UNREADABLE_TARGETS)('Given a remote HEAD that points at $label', ({ target }) => {
+  const LONG_NAME = `refs/heads/${LONG}` as RefName;
+  let seeded: Seeded;
+
+  beforeEach(async () => {
+    const { ctx, ...ids } = await seedLongName(LONG_NAME);
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/${ORIGIN_HEAD}`, `ref: ${target}\n`);
+    const denied = `${ctx.layout.gitDir}/${DENIED}`;
+    seeded = { ctx: failingAt(ctx, denied, permissionDenied(denied)), ...ids };
+  });
+
+  describe('When the repository is checked', () => {
+    it('Then the ref alone is reported as pointing at no object', async () => {
+      // Arrange
+      const sut = fsck;
+
+      // Act
+      const result = await sut(seeded.ctx);
+
+      // Assert
+      const pointers = result.findings.filter(
+        (finding) => finding.type === 'bad-ref' && finding.msgId === 'badRefOid',
+      );
+      expect(pointers).toMatchObject([{ ref: ORIGIN_HEAD, target: ZERO_ID }]);
+      expect(result.findings).toContainEqual({ type: 'root', id: seeded.main });
+    });
+  });
+
+  describe('When a bundle of every ref is created', () => {
+    it('Then it leaves the ref out', async () => {
+      // Arrange
+      const sut = bundleCreate;
+
+      // Act
+      const result = await sut(seeded.ctx, { all: true });
+
+      // Assert
+      expect(result.refs.map((ref) => ref.name)).toEqual(['refs/heads/main', 'HEAD']);
+      expect(result.objectCount).toBe(3);
+    });
+  });
+
+  describe('When every ref is listed as commits', () => {
+    it('Then the others are walked', async () => {
+      // Arrange
+      const sut = revList;
+
+      // Act
+      const result = await sut(seeded.ctx, { all: true });
+
+      // Assert
+      expect(new Set(result.entries.map((entry) => entry.id))).toEqual(
+        new Set([seeded.main, seeded.side]),
+      );
+    });
+  });
+
+  describe('When a commit is described by every ref', () => {
+    it('Then the name of another ref answers', async () => {
+      // Arrange
+      const sut = describeRevision;
+
+      // Act
+      const result = await sut(seeded.ctx, seeded.side, { all: true });
+
+      // Assert
+      expect(result.name).toBe(LONG_NAME.slice('refs/'.length));
+    });
+  });
+
+  describe('When a commit is named', () => {
+    it('Then the name of another ref answers', async () => {
+      // Arrange
+      const sut = nameRev;
+
+      // Act
+      const result = await sut(seeded.ctx, seeded.side);
+
+      // Assert
+      expect(result?.ref).toBe(LONG_NAME);
+    });
+  });
+
+  describe('When a commit message is searched from every ref', () => {
+    it('Then the commit of another ref is found', async () => {
+      // Arrange
+      const sut = revParse;
+
+      // Act
+      const result = await sut(seeded.ctx, ':/aside');
+
+      // Assert
+      expect(result).toMatchObject([{ id: seeded.side }]);
+    });
+  });
+
+  describe('When the ref decorations are loaded', () => {
+    it('Then no commit carries its name', async () => {
+      // Arrange
+      const sut = loadRefDecorations;
+
+      // Act
+      const result = await sut(seeded.ctx);
+
+      // Assert
+      expect([...result.values()].flat().map((decoration) => decoration.name)).not.toContain(
+        ORIGIN_HEAD,
+      );
+      expect(result.get(seeded.side)).toEqual([{ kind: 'branch', name: LONG_NAME }]);
+    });
+  });
+
+  describe('When the roots of the commit graph are read', () => {
+    it('Then they are the commits of the others', async () => {
+      // Arrange
+      const sut = commitGraphRoots;
+
+      // Act
+      const result = await sut(seeded.ctx);
+
+      // Assert
+      expect(new Set(result)).toEqual(new Set([seeded.main, seeded.side]));
+    });
+  });
+
+  describe('When the retention roots are collected', () => {
+    it('Then they are the commits of the others', async () => {
+      // Arrange
+      const sut = collectRetentionRoots;
+
+      // Act
+      const result = await sut(seeded.ctx);
+
+      // Assert
+      expect(result).toEqual(new Set([seeded.main, seeded.side]));
+    });
+  });
+
+  describe('When its remote is shown', () => {
+    it('Then it has no value', async () => {
+      // Arrange
+      const { ctx } = seeded;
+      await ctx.fs.writeUtf8(
+        `${ctx.layout.gitDir}/config`,
+        '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = u\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n',
+      );
+      const sut = remoteShow;
+
+      // Act
+      const result = await sut(ctx, { name: 'origin' });
+
+      // Assert
+      expect(result.remote.trackingRefs).toEqual(new Map());
+    });
+  });
+
+  describe('When it is resolved as a listed ref', () => {
+    it('Then it names no object', async () => {
+      // Arrange
+      const sut = resolveListedRef;
+
+      // Act
+      const result = await sut(seeded.ctx, ORIGIN_HEAD);
+
+      // Assert
+      expect(result).toBeUndefined();
+    });
+  });
+});
+
+describe('Given a chain of symbolic refs', () => {
+  /** `refs/heads/s1` through `hops` symbolic refs down to `refs/heads/main`. */
+  const seedChain = async (hops: number): Promise<Seeded> => {
+    const seeded = await seedLongName('refs/heads/side' as RefName);
+    const { fs, layout } = seeded.ctx;
+    for (let hop = 1; hop <= hops; hop += 1) {
+      const target = hop === hops ? 'main' : `s${hop + 1}`;
+      await fs.writeUtf8(`${layout.gitDir}/refs/heads/s${hop}`, `ref: refs/heads/${target}\n`);
+    }
+    return seeded;
+  };
+
+  describe('When its first ref is resolved as a listed ref', () => {
+    it.each([
+      { hops: MAX_SYMBOLIC_REF_DEPTH, isRead: true },
+      { hops: MAX_SYMBOLIC_REF_DEPTH + 1, isRead: false },
+    ])('Then $hops hops are read as any ref is read: $isRead', async ({ hops, isRead }) => {
+      // Arrange
+      const { ctx, main } = await seedChain(hops);
+      const sut = resolveListedRef;
+
+      // Act
+      const result = await sut(ctx, 'refs/heads/s1' as RefName);
+
+      // Assert
+      expect(result).toBe(isRead ? main : undefined);
+      expect(await resolveRefForReading(ctx, 'refs/heads/s1' as RefName)).toBe(result);
+    });
+  });
+});
+
+describe('Given a loose ref whose read fails for a reason git does not fold', () => {
+  const failure = new Error('device lost');
+
+  /** `refs/heads/main` failing, and the remote HEAD pointing at it. */
+  const seedFailing = async (): Promise<Context> => {
+    const { ctx } = await seedLongName('refs/heads/side' as RefName);
+    const { gitDir } = ctx.layout;
+    await ctx.fs.writeUtf8(`${gitDir}/${ORIGIN_HEAD}`, 'ref: refs/heads/main\n');
+    return failingAt(ctx, `${gitDir}/refs/heads/main`, failure);
+  };
+
+  describe('When a symbolic ref that points at it is resolved as a listed ref', () => {
+    it('Then the failure stays', async () => {
+      // Arrange
+      const ctx = await seedFailing();
+      const sut = resolveListedRef;
+
+      // Act
+      const result = await sut(ctx, ORIGIN_HEAD).catch((err: unknown) => err);
+
+      // Assert
+      expect(result).toBe(failure);
+    });
+  });
+
+  describe('When the roots of the commit graph are read', () => {
+    it('Then the failure stays', async () => {
+      // Arrange
+      const ctx = await seedFailing();
+      const sut = commitGraphRoots;
+
+      // Act
+      const result = await sut(ctx).catch((err: unknown) => err);
+
+      // Assert
+      expect(result).toBe(failure);
+    });
+  });
+});
+
+describe('Given a listed ref that is broken itself', () => {
+  const BAD = 'refs/heads/bad' as RefName;
+
+  const seedBroken = async (): Promise<Context> => {
+    const { ctx } = await seedLongName('refs/heads/side' as RefName);
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/${BAD}`, 'garbage\n');
+    return ctx;
+  };
+
+  describe('When every ref is listed as commits', () => {
+    it('Then the walk dies on it, as git does', async () => {
+      // Arrange
+      const ctx = await seedBroken();
+      const sut = revList;
+
+      // Act
+      const result = await sut(ctx, { all: true }).catch(
+        (err: { readonly data: unknown }) => err.data,
+      );
+
+      // Assert
+      expect(result).toMatchObject({ code: 'OBJECT_NOT_FOUND', id: BAD });
+    });
+  });
+
+  describe('When a bundle of every ref is created', () => {
+    it('Then the refusal names it', async () => {
+      // Arrange
+      const ctx = await seedBroken();
+      const sut = bundleCreate;
+
+      // Act
+      const result = await sut(ctx, { all: true }).catch(
+        (err: { readonly data: unknown }) => err.data,
+      );
+
+      // Assert
+      expect(result).toEqual({ code: 'INVALID_REF', reason: `${BAD} is broken` });
     });
   });
 });
