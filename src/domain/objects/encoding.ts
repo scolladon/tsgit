@@ -92,6 +92,12 @@ export function decodePreservingBom(bytes: Uint8Array): string {
   return bomPreservingDecoder.decode(bytes);
 }
 
+const BYTE_ORDER_MARK = '\uFEFF';
+
+/** How much of a file's text comes before its content: git skips one byte order mark, at the very start only. */
+export const markLength = (text: string): number =>
+  text.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK.length : 0;
+
 // `text` must come from `decodePreservingBom(raw)`: that decoder emits U+FFFD
 // only for an invalid sequence or a literal EF BF BD, and a valid decode
 // re-encodes to the same bytes, so a view without U+FFFD is lossless without

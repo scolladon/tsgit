@@ -7,6 +7,7 @@ import {
   tokenizeConfig,
 } from '../../../../src/application/primitives/config-read.js';
 import {
+  appendConfigEntry,
   parseNewSectionName,
   rawSectionName,
   removeConfigEntry,
@@ -17,6 +18,7 @@ import {
 import {
   arbConfigKey,
   arbHeaderIdentity,
+  chainedConfigText,
   configFileWithTarget,
   subsectionIdentity,
   subsectionName,
@@ -528,6 +530,57 @@ describe('parseNewSectionName partition property', () => {
           { numRuns: 100 },
         );
       });
+    });
+  });
+});
+
+describe('Given config text whose headers may share a line', () => {
+  const SEED = 20_260_102;
+  const ADDED = { key: 'k', value: 'new' };
+  const isTarget = ({ section, subsection }: IniSection): boolean =>
+    section.toLowerCase() === 'a' && subsection === undefined;
+
+  /** The sections of `text`, the added entry last under the last target header. */
+  const withEntryAdded = (text: string): ReadonlyArray<IniSection> => {
+    const sections = parseIniSections(text);
+    const last = sections.map(isTarget).lastIndexOf(true);
+    if (last === -1)
+      return [...sections, { section: 'a', subsection: undefined, entries: [ADDED] }];
+    return sections.map((section, at) =>
+      at === last ? { ...section, entries: [...section.entries, ADDED] } : section,
+    );
+  };
+
+  /** The sections of `text`, the first `k` under a target header replaced, or the entry added. */
+  const withEntrySet = (text: string): ReadonlyArray<IniSection> => {
+    const sections = parseIniSections(text);
+    const isKey = ({ key }: { readonly key: string }): boolean => key.toLowerCase() === 'k';
+    const at = sections.findIndex((section) => isTarget(section) && section.entries.some(isKey));
+    if (at === -1) return withEntryAdded(text);
+    return sections.map((section, sectionAt) => {
+      if (sectionAt !== at) return section;
+      const first = section.entries.findIndex(isKey);
+      const entries = section.entries.map((entry, entryAt) => (entryAt === first ? ADDED : entry));
+      return { ...section, entries };
+    });
+  };
+
+  describe('When one entry is written', () => {
+    it.each([
+      { label: 'append', write: appendConfigEntry, expected: withEntryAdded },
+      { label: 'set', write: setConfigEntryInText, expected: withEntrySet },
+    ])('Then $label changes that entry alone, under the header it names', (row) => {
+      // Arrange
+      const sut = row.write;
+
+      // Act + Assert
+      fc.assert(
+        fc.property(chainedConfigText(), (text) => {
+          const result = parseIniSections(sut(text, 'a', undefined, 'k', 'new'));
+          expect(result).toEqual(row.expected(text));
+        }),
+        { seed: SEED, numRuns: 300 },
+      );
     });
   });
 });

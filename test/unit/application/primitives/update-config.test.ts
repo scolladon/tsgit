@@ -2257,6 +2257,16 @@ describe('primitives/update-config', () => {
             text: '# c\r\n[a]\r\n\tkey = v\r\n[b]\r\n',
             expected: '# c\r\n[a]\r\n[b]\r\n',
           },
+          {
+            label: 'a CRLF blank line after the value keeps only its LF',
+            text: '[a]\r\n\tkey = v\r\n\r\n\ty = 1\r\n',
+            expected: '[a]\r\n\n\ty = 1\r\n',
+          },
+          {
+            label: 'a CR between the kept header and the value goes',
+            text: '[a]\rkey = v\n\ty = 1\n',
+            expected: '[a]\n\ty = 1\n',
+          },
         ])('Then $label', ({ text, expected }) => {
           // Arrange
           const sut = removeConfigEntry;
@@ -2268,6 +2278,176 @@ describe('primitives/update-config', () => {
           expect(result).toBe(expected);
         });
       });
+    });
+  });
+
+  describe('Given a text laid out as git tells apart', () => {
+    describe('When a.key is written', () => {
+      it.each([
+        {
+          label: 'a header after it on the same line starts a line of its own',
+          text: '[a][b]\n',
+          set: '[a]\n\tkey = w\n[b]\n',
+          appended: '[a]\n\tkey = w\n[b]\n',
+        },
+        {
+          label: 'a header before it on the same line stays there',
+          text: '[b][a]\n',
+          set: '[b][a]\n\tkey = w\n',
+          appended: '[b][a]\n\tkey = w\n',
+        },
+        {
+          label: 'a comment on the header line moves after the entry',
+          text: '[a] # c\n',
+          set: '[a]\n\tkey = w\n # c\n',
+          appended: '[a]\n\tkey = w\n # c\n',
+        },
+        {
+          label: 'the white space after the header moves after the entry',
+          text: '[a]  \n[b]\n',
+          set: '[a]\n\tkey = w\n  \n[b]\n',
+          appended: '[a]\n\tkey = w\n  \n[b]\n',
+        },
+        {
+          label: 'a header with no final newline is ended',
+          text: '[a]',
+          set: '[a]\n\tkey = w\n',
+          appended: '[a]\n\tkey = w\n',
+        },
+        {
+          label: 'an entry of another key with no final newline is ended',
+          text: '[a] x = 1',
+          set: '[a] x = 1\n\tkey = w\n',
+          appended: '[a] x = 1\n\tkey = w\n',
+        },
+        {
+          label: 'a CRLF header line keeps its line end',
+          text: '[a]\r\n\r\n[b]\r\n',
+          set: '[a]\r\n\tkey = w\n\r\n[b]\r\n',
+          appended: '[a]\r\n\tkey = w\n\r\n[b]\r\n',
+        },
+        {
+          label: 'a CRLF blank line after the last entry stays before the new one',
+          text: '[a]\r\n\tx = 1\r\n\r\n[b]\r\n',
+          set: '[a]\r\n\tx = 1\r\n\r\n\tkey = w\n[b]\r\n',
+          appended: '[a]\r\n\tx = 1\r\n\r\n\tkey = w\n[b]\r\n',
+        },
+        {
+          label: 'the last header of the section takes the entry',
+          text: '[a]\n\tx = 1\n[a][b]\n',
+          set: '[a]\n\tx = 1\n[a]\n\tkey = w\n[b]\n',
+          appended: '[a]\n\tx = 1\n[a]\n\tkey = w\n[b]\n',
+        },
+        {
+          label: 'a text without the section gets it at its end',
+          text: '[b] x = 1',
+          set: '[b] x = 1\n[a]\n\tkey = w\n',
+          appended: '[b] x = 1\n[a]\n\tkey = w\n',
+        },
+        {
+          label: 'a text that holds only a byte order mark gets the section before it',
+          text: '\uFEFF',
+          set: '[a]\n\tkey = w\n\uFEFF',
+          appended: '[a]\n\tkey = w\n\uFEFF',
+        },
+        {
+          label: 'a header that shares the line of the value keeps its spelling',
+          text: '  [A]\tkey = v\n[b]\n',
+          set: '  [A]\n\tkey = w\n[b]\n',
+          appended: '  [A]\tkey = v\n\tkey = w\n[b]\n',
+        },
+        {
+          label: 'two headers that share the line of the value stay',
+          text: '[b][a] key = v # c\n',
+          set: '[b][a]\n\tkey = w\n',
+          appended: '[b][a] key = v # c\n\tkey = w\n',
+        },
+        {
+          label: 'a CRLF blank line after the value keeps only its LF',
+          text: '[a]\r\n\tkey = v\r\n\r\n[b]\r\n',
+          set: '[a]\r\n\tkey = w\n\n[b]\r\n',
+          appended: '[a]\r\n\tkey = v\r\n\r\n\tkey = w\n[b]\r\n',
+        },
+      ])('Then $label', ({ text, set, appended }) => {
+        // Arrange
+        const sut = applyConfigOpInText;
+        const entry = { section: 'a', key: 'key', value: 'w' } as const;
+
+        // Act
+        const result = [
+          sut(text, { kind: 'set', ...entry }),
+          sut(text, { kind: 'appendEntry', ...entry }),
+        ];
+
+        // Assert
+        expect(result).toEqual([set, appended]);
+      });
+    });
+  });
+
+  describe('Given a text whose section is removed or renamed', () => {
+    describe('When its lines end as git tells apart', () => {
+      it.each([
+        {
+          label: 'a last header with no final newline',
+          text: '\tk\n[a]',
+          removed: '\tk\n',
+          renamed: '\tk\n[n "w"]\n',
+        },
+        {
+          label: 'a last entry with no final newline',
+          text: '[b]\n\ty = 1\r\n[a]\n\tk = v',
+          removed: '[b]\n\ty = 1\r\n',
+          renamed: '[b]\n\ty = 1\r\n[n "w"]\n\tk = v',
+        },
+        {
+          label: 'a last section, kept, with no final newline',
+          text: '[a]\n\tk = v\n[b]',
+          removed: '[b]',
+          renamed: '[n "w"]\n\tk = v\n[b]',
+        },
+        {
+          label: 'an entry on the header line with no final newline',
+          text: '\n[a] k = v',
+          removed: '\n',
+          renamed: '\n[n "w"]\n\tk = v',
+        },
+        {
+          label: 'a CR before the header',
+          text: '\r[a]\n\tk = v\n',
+          removed: '',
+          renamed: '[n "w"]\n\tk = v\n',
+        },
+      ])('Then each kept line keeps its end: $label', ({ text, removed, renamed }) => {
+        // Arrange
+        const sut = { removeConfigSectionInText, renameConfigSectionInText };
+
+        // Act
+        const result = [
+          sut.removeConfigSectionInText(text, 'a'),
+          sut.renameConfigSectionInText(text, 'a', { section: 'n', subsection: 'w' }),
+        ];
+
+        // Assert
+        expect(result).toEqual([removed, renamed]);
+      });
+    });
+  });
+
+  describe('Given a section whose headers and values repeat many times', () => {
+    describe('When removeConfigEntry removes the values', () => {
+      it('Then the work grows with the text, not with its square', () => {
+        // Arrange
+        const pairs = 60_000;
+        const text = `${'[a]\n\tkey = v\n'.repeat(pairs)}\turl = b\n`;
+        const sut = removeConfigEntry;
+
+        // Act
+        const result = sut(text, 'a', undefined, 'key');
+
+        // Assert
+        expect(result).toBe(`${'[a]\n'.repeat(pairs)}\turl = b\n`);
+      }, 5_000);
     });
   });
 
@@ -2288,11 +2468,6 @@ describe('primitives/update-config', () => {
           label: 'a value appended',
           write: () => appendConfigEntry('\uFEFF[a]\n\tkey = v\n', 'a', undefined, 'key', 'w'),
           expected: '\uFEFF[a]\n\tkey = v\n\tkey = w\n',
-        },
-        {
-          label: 'a first key in a file that holds nothing else',
-          write: () => setConfigEntryInText('\uFEFF', 'a', undefined, 'key', 'w'),
-          expected: '\uFEFF[a]\n\tkey = w\n',
         },
       ])('Then the mark stays first with $label', ({ write, expected }) => {
         // Arrange

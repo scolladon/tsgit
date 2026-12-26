@@ -16,16 +16,16 @@ import {
   configMultipleValues,
   configValueInvalid,
 } from '../../domain/commands/error.js';
-import { markLength } from '../../domain/config/config-ini.js';
+import type { EntrySelection } from '../../domain/config/config-events.js';
 import { removeEntriesInText } from '../../domain/config/remove-entry.js';
+import {
+  type EntryLines,
+  insertEntryInText,
+  setEntryInText,
+} from '../../domain/config/write-entry.js';
 import { TsgitError } from '../../domain/error.js';
 import type { Context } from '../../ports/context.js';
-import {
-  type ConfigToken,
-  invalidateConfigCache,
-  parseIniSections,
-  tokenizeConfigLines,
-} from './config-read.js';
+import { type ConfigToken, invalidateConfigCache, parseIniSections } from './config-read.js';
 import { invalidateScopedConfigCache, resolveConfigScopePath } from './config-scoped-read.js';
 import { collectValues } from './internal/config-key.js';
 import {
@@ -69,7 +69,6 @@ const makeTarget = (section: string, subsection: string | undefined): SectionTar
   subsection,
 });
 
-type EntryToken = Extract<ConfigToken, { kind: 'entry' }>;
 type HeaderToken = Extract<ConfigToken, { kind: 'header' }>;
 
 /**
@@ -83,125 +82,6 @@ const matchesTarget = (header: HeaderToken, target: SectionTarget): boolean => {
   return header.subsection === target.subsection;
 };
 
-/**
- * First entry token (in line order) whose key matches `key` case-insensitively,
- * inside any block that matches `target`. Returns `undefined` when absent.
- */
-const findEntry = (
-  tokens: ReadonlyArray<ConfigToken>,
-  target: SectionTarget,
-  key: string,
-): EntryToken | undefined => {
-  const keyLc = key.toLowerCase();
-  let inTarget = false;
-  for (const token of tokens) {
-    if (token.kind === 'header') {
-      inTarget = matchesTarget(token, target);
-    } else if (inTarget && token.kind === 'entry' && token.key.toLowerCase() === keyLc) {
-      return token;
-    }
-  }
-  return undefined;
-};
-
-/**
- * The header token a same-line entry shares its physical line with: the one
- * whose `line` equals the entry's `startLine`. git's set/unset re-emit this
- * header onto its own line whenever they rewrite the shared line, so the
- * `[section]` is never lost when the entry that followed it is replaced or
- * removed.
- */
-const sharedHeaderOf = (
-  tokens: ReadonlyArray<ConfigToken>,
-  entry: EntryToken,
-): HeaderToken | undefined => {
-  for (const token of tokens) {
-    if (token.kind === 'header' && token.line === entry.startLine) return token;
-  }
-  return undefined;
-};
-
-/**
- * Insertion line for a new key: the end of the LAST matching block — the
- * last entry token's `endLine`, or `headerLine + 1` when that block has no
- * entries. Returns `undefined` when no block matches `target`.
- */
-const insertionLine = (
-  tokens: ReadonlyArray<ConfigToken>,
-  target: SectionTarget,
-): number | undefined => {
-  let result: number | undefined;
-  let inTarget = false;
-  let blockInsert: number | undefined;
-  for (const token of tokens) {
-    if (token.kind === 'header') {
-      if (inTarget) {
-        result = blockInsert;
-      }
-      inTarget = matchesTarget(token, target);
-      blockInsert = inTarget ? token.line + 1 : undefined;
-    } else if (inTarget && token.kind === 'entry') {
-      blockInsert = token.endLine;
-    }
-  }
-  if (inTarget) {
-    result = blockInsert;
-  }
-  return result;
-};
-
-/**
- * Insert `entry` at line index `idx` in `lines`, clamping to the file's
- * writable boundary. When `idx === lines.length` (file has no trailing LF
- * and insertion is at EOF), appends a trailing `''` so the written entry
- * is LF-terminated.
- */
-const spliceEntryAt = (
-  lines: ReadonlyArray<string>,
-  at: number,
-  entry: string,
-  originalText: string,
-): ReadonlyArray<string> => {
-  const max = originalText.endsWith('\n') ? lines.length - 1 : lines.length;
-  const idx = Math.min(at, max);
-  const out = [...lines.slice(0, idx), entry, ...lines.slice(idx)];
-  if (idx === lines.length) out.push('');
-  return out;
-};
-
-/**
- * Replace the physical-line span of `existing` with a canonical `key = value`
- * line. A same-line entry (`[a] key = v`) re-emits its header on its own line
- * above the rewritten entry so the `[section]` survives the split — git's set
- * splits the shared line here. The rewritten entry is always LF-terminated,
- * even when the span reached EOF of a file lacking a final newline.
- */
-const replaceEntrySpan = (
-  lines: ReadonlyArray<string>,
-  tokens: ReadonlyArray<ConfigToken>,
-  existing: EntryToken,
-  entry: string,
-): string => {
-  const header = existing.sharesHeaderLine ? sharedHeaderOf(tokens, existing) : undefined;
-  const replacement =
-    header !== undefined
-      ? [renderSectionHeader(header.section, header.subsection), entry]
-      : [entry];
-  const out = [
-    ...lines.slice(0, existing.startLine),
-    ...replacement,
-    ...lines.slice(existing.endLine),
-  ];
-  const terminated = existing.endLine === lines.length ? [...out, ''] : out;
-  return terminated.join('\n');
-};
-
-/** `edit` applied behind the byte order mark `text` may start with: the mark stays first. */
-const behindMark = (text: string, edit: (content: string) => string): string => {
-  const start = markLength(text);
-  return `${text.slice(0, start)}${edit(text.slice(start))}`;
-};
-
 interface NewEntry {
   readonly section: string;
   readonly subsection: string | undefined;
@@ -209,28 +89,39 @@ interface NewEntry {
   readonly value: string;
 }
 
-/** The entry at the end of the last matching block, or in a new section at the end of the text. */
-const appendEntry = (
-  text: string,
-  lines: ReadonlyArray<string>,
-  tokens: ReadonlyArray<ConfigToken>,
-  { section, subsection, key, value }: NewEntry,
-): string => {
-  const at = insertionLine(tokens, makeTarget(section, subsection));
-  const entry = renderEntry(key, value);
-  if (at !== undefined) return spliceEntryAt(lines, at, entry, text).join('\n');
-  const prefix = text === '' || text.endsWith('\n') ? text : `${text}\n`;
-  return `${prefix}${renderSectionHeader(section, subsection)}\n${entry}\n`;
+/** The lines a write may add; each refusal of a part that cannot be written comes first. */
+const entryLines = ({ section, subsection, key, value }: NewEntry): EntryLines => {
+  rejectSection(section);
+  rejectEmptyPlainSection(section, subsection);
+  rejectControlChars('key', key);
+  rejectValueControlChars(value);
+  if (subsection !== undefined) rejectSubsection(subsection);
+  return { header: renderSectionHeader(section, subsection), entry: renderEntry(key, value) };
+};
+
+/** The entries of `key` in the section, whatever the case of the key. */
+const entriesOf = (
+  section: string,
+  subsection: string | undefined,
+  key: string,
+): EntrySelection => {
+  const target = makeTarget(section, subsection);
+  const keyLc = key.toLowerCase();
+  return {
+    inSection: (header) => matchesTarget(header, target),
+    hasKey: (candidate) => candidate.toLowerCase() === keyLc,
+  };
 };
 
 /**
  * Set `key` under `[section]` / `[section "subsection"]`, preserving every
  * other byte verbatim.
  *
- * - existing section with that key ⇒ full span of the first match is replaced
- *   by a single canonical `\t<key> = <value>` line;
- * - existing section without that key ⇒ a `\t<key> = <value>` line is
- *   inserted at the end of the last matching block;
+ * - existing section with that key ⇒ the first match is replaced by a single
+ *   canonical `\t<key> = <value>` line;
+ * - existing section without that key ⇒ a `\t<key> = <value>` line is inserted
+ *   right after the last entry of the last matching block, or after its header;
+ *   what follows the header on its line goes to a line after the entry;
  * - no such section ⇒ `[section]\n\t<key> = <value>\n` is appended.
  */
 export const setConfigEntryInText = (
@@ -240,19 +131,8 @@ export const setConfigEntryInText = (
   key: string,
   value: string,
 ): string => {
-  rejectSection(section);
-  rejectEmptyPlainSection(section, subsection);
-  rejectControlChars('key', key);
-  rejectValueControlChars(value);
-  if (subsection !== undefined) rejectSubsection(subsection);
-  return behindMark(text, (content) => {
-    const lines = content.split('\n');
-    const tokens = tokenizeConfigLines(lines, content.endsWith('\n'));
-    const existing = findEntry(tokens, makeTarget(section, subsection), key);
-    return existing === undefined
-      ? appendEntry(content, lines, tokens, { section, subsection, key, value })
-      : replaceEntrySpan(lines, tokens, existing, renderEntry(key, value));
-  });
+  const lines = entryLines({ section, subsection, key, value });
+  return setEntryInText(text, entriesOf(section, subsection, key), lines);
 };
 
 /** `setConfigEntryInText` bound to the `[core]` section — kept for legacy callers. */
@@ -281,12 +161,7 @@ export const removeConfigEntry = (
   if (subsection !== undefined) rejectSubsection(subsection);
   rejectControlChars('key', key);
 
-  const target = makeTarget(section, subsection);
-  const keyLc = key.toLowerCase();
-  return removeEntriesInText(text, {
-    inSection: (header) => matchesTarget(header, target),
-    hasKey: (candidate) => candidate.toLowerCase() === keyLc,
-  });
+  return removeEntriesInText(text, entriesOf(section, subsection, key));
 };
 
 /** One `key = value` write under `[section]` / `[section "subsection"]`. */
@@ -431,16 +306,8 @@ export const appendConfigEntry = (
   key: string,
   value: string,
 ): string => {
-  rejectSection(section);
-  rejectEmptyPlainSection(section, subsection);
-  rejectControlChars('key', key);
-  rejectValueControlChars(value);
-  if (subsection !== undefined) rejectSubsection(subsection);
-  return behindMark(text, (content) => {
-    const lines = content.split('\n');
-    const tokens = tokenizeConfigLines(lines, content.endsWith('\n'));
-    return appendEntry(content, lines, tokens, { section, subsection, key, value });
-  });
+  const lines = entryLines({ section, subsection, key, value });
+  return insertEntryInText(text, entriesOf(section, subsection, key).inSection, lines);
 };
 
 /**

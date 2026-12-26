@@ -41,12 +41,14 @@ import {
 } from '../../src/application/primitives/update-config.js';
 import { parseConfigKey } from '../../src/domain/commands/config-key.js';
 import { TsgitError } from '../../src/domain/error.js';
+import type { Context } from '../../src/ports/context.js';
 import {
   GIT_AVAILABLE,
   initBothRepos,
   makePeerPair,
   type PeerPair,
   runGit,
+  runGitBytes,
   tryRunGit,
   tryRunGitWithExit,
 } from './interop-helpers.js';
@@ -3169,6 +3171,14 @@ describe.skipIf(!GIT_AVAILABLE)('config interop', () => {
       label: 'CRLF line ends stay on every kept line',
       text: '# c\r\n[a]\r\n\tkey = v\r\n[b]\r\n',
     },
+    {
+      label: 'a CRLF blank line after the value keeps only its LF',
+      text: '[a]\r\n\tkey = v\r\n\r\n\ty = 1\r\n',
+    },
+    {
+      label: 'a CR between the kept header and the value goes',
+      text: '[a]\rkey = v\n\ty = 1\n',
+    },
   ];
 
   describe('Given twin configs whose section loses its last value', () => {
@@ -3184,6 +3194,157 @@ describe.skipIf(!GIT_AVAILABLE)('config interop', () => {
 
         // Act
         await sut(createNodeContext({ workDir: pair.ours }), { key: 'a.key' });
+
+        // Assert
+        const result = await readFile(oursConfigPath, 'utf8');
+        expect(result).toBe(await readFile(peerConfigPath, 'utf8'));
+      });
+    });
+  });
+
+  const WRITTEN_LAYOUTS: ReadonlyArray<{ readonly label: string; readonly text: string }> = [
+    { label: 'a header after it on the same line starts a line of its own', text: '[a][b]\n' },
+    { label: 'a header before it on the same line stays there', text: '[b][a]\n' },
+    { label: 'a comment on the header line moves after the entry', text: '[a] # c\n' },
+    { label: 'the white space after the header moves after the entry', text: '[a]  \n[b]\n' },
+    { label: 'a header with no final newline is ended', text: '[a]' },
+    { label: 'an entry of another key with no final newline is ended', text: '[a] x = 1' },
+    { label: 'a CRLF header line keeps its line end', text: '[a]\r\n\r\n[b]\r\n' },
+    {
+      label: 'a CRLF blank line after the last entry stays before the new one',
+      text: '[a]\r\n\tx = 1\r\n\r\n[b]\r\n',
+    },
+    { label: 'the last header of the section takes the entry', text: '[a]\n\tx = 1\n[a][b]\n' },
+    { label: 'a text without the section gets it at its end', text: '[b] x = 1' },
+    {
+      label: 'a text that holds only a byte order mark gets the section before it',
+      text: '\uFEFF',
+    },
+    {
+      label: 'a header that shares the line of the value keeps its spelling',
+      text: '  [A]\tkey = v\n[b]\n',
+    },
+    { label: 'two headers that share the line of the value stay', text: '[b][a] key = v # c\n' },
+    {
+      label: 'a CRLF blank line after the value keeps only its LF',
+      text: '[a]\r\n\tkey = v\r\n\r\n[b]\r\n',
+    },
+  ];
+
+  describe('Given twin configs laid out as git tells apart', () => {
+    describe.each([
+      {
+        verb: 'set',
+        flags: [],
+        write: (ctx: Context) => configSet(ctx, { key: 'a.key', value: 'w' }),
+      },
+      {
+        verb: 'append',
+        flags: ['--add'],
+        write: (ctx: Context) =>
+          updateConfigOperations(ctx, [
+            { kind: 'appendEntry', section: 'a', key: 'key', value: 'w' },
+          ]),
+      },
+    ])('When git and tsgit each $verb a.key', ({ flags, write: sut }) => {
+      it.each(WRITTEN_LAYOUTS)('Then the files are identical: $label', async ({ text }) => {
+        // Arrange
+        const peerConfigPath = path.join(pair.peer, '.git', 'config');
+        const oursConfigPath = path.join(pair.ours, '.git', 'config');
+        await writeFile(peerConfigPath, text, 'utf8');
+        await writeFile(oursConfigPath, text, 'utf8');
+        runGit(['config', '--file', peerConfigPath, ...flags, 'a.key', 'w']);
+
+        // Act
+        await sut(createNodeContext({ workDir: pair.ours }));
+
+        // Assert
+        const result = await readFile(oursConfigPath, 'utf8');
+        expect(result).toBe(await readFile(peerConfigPath, 'utf8'));
+      });
+    });
+  });
+
+  describe('Given a config text whose values end or go on in an unusual way', () => {
+    describe('When git and tsgit each list it', () => {
+      it.each([
+        { label: 'a backslash before CRLF', text: '[a]\n k = v \\\r\n w\n' },
+        { label: 'a space, a backslash and the end of the text', text: '[a]\n k = a \\' },
+        { label: 'a space, a backslash and an empty line', text: '[a]\n k = a \\\n\n' },
+        { label: 'a NUL', text: '[a]\n k = a\0b\n' },
+        { label: 'a NUL after a space', text: '[a]\n k = a \0b\n' },
+        { label: 'a NUL alone', text: '[a]\n k = \0\n' },
+        { label: 'no value before CRLF', text: '[a]\n k\r\n' },
+      ])('Then both read the same value: $label', async ({ text }) => {
+        // Arrange
+        const configPath = path.join(pair.ours, '.git', 'config');
+        await writeFile(configPath, text, 'utf8');
+        const listed = runGitBytes(['config', '--file', configPath, '--list', '-z']);
+        const [, value] = Buffer.from(listed).toString('utf8').replace(/\0$/, '').split('a.k');
+        const sut = configGetAll;
+
+        // Act
+        const result = await sut(createNodeContext({ workDir: pair.ours }), { key: 'a.k' });
+
+        // Assert
+        expect(
+          result.values.map((entry) => (entry.value === null ? '' : `\n${entry.value}`)),
+        ).toEqual([value]);
+      });
+
+      it.each([
+        { label: 'a CR after a key without a value', text: '[a]\n k\r' },
+        { label: 'a CR after a backslash', text: '[a]\n k = v\\\r' },
+        { label: 'a backslash in an open quote', text: '[a] k = "v\\' },
+      ])('Then both refuse a text that ends with $label', async ({ text }) => {
+        // Arrange
+        const configPath = path.join(pair.ours, '.git', 'config');
+        await writeFile(configPath, text, 'utf8');
+        const git = tryRunGitWithExit(['config', '--file', configPath, '--list']);
+        const sut = configGetAll;
+
+        // Act
+        try {
+          await sut(createNodeContext({ workDir: pair.ours }), { key: 'a.k' });
+          expect.unreachable('git refuses this text');
+        } catch (error) {
+          // Assert
+          expect(git.stderr).toBe(`fatal: bad config line 2 in file ${configPath}\n`);
+          expect((error as TsgitError).data).toMatchObject({ code: 'CONFIG_PARSE_ERROR', line: 2 });
+        }
+      });
+    });
+  });
+
+  describe('Given twin configs whose section is removed or renamed', () => {
+    describe.each([
+      {
+        verb: 'remove',
+        args: ['--remove-section', 'a'],
+        edit: (ctx: Context) => configRemoveSection(ctx, { name: 'a' }),
+      },
+      {
+        verb: 'rename',
+        args: ['--rename-section', 'a', 'n.w'],
+        edit: (ctx: Context) => configRenameSectionCmd(ctx, { oldName: 'a', newName: 'n.w' }),
+      },
+    ])('When git and tsgit each $verb it', ({ args, edit: sut }) => {
+      it.each([
+        { label: 'a last header with no final newline', text: '\tk\n[a]' },
+        { label: 'a last entry with no final newline', text: '[b]\n\ty = 1\r\n[a]\n\tk = v' },
+        { label: 'a last section, kept, with no final newline', text: '[a]\n\tk = v\n[b]' },
+        { label: 'an entry on the header line with no final newline', text: '\n[a] k = v' },
+        { label: 'a CR before the header', text: '\r[a]\n\tk = v\n' },
+      ])('Then the files are identical: $label', async ({ text }) => {
+        // Arrange
+        const peerConfigPath = path.join(pair.peer, '.git', 'config');
+        const oursConfigPath = path.join(pair.ours, '.git', 'config');
+        await writeFile(peerConfigPath, text, 'utf8');
+        await writeFile(oursConfigPath, text, 'utf8');
+        runGit(['config', '--file', peerConfigPath, ...args]);
+
+        // Act
+        await sut(createNodeContext({ workDir: pair.ours }));
 
         // Assert
         const result = await readFile(oursConfigPath, 'utf8');

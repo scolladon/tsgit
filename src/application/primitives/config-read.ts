@@ -50,7 +50,6 @@ export {
   parseIniSections,
   scanHeaderPrefix,
   skipGitSpace,
-  tokenizeConfigLines,
 } from '../../domain/config/config-ini.js';
 export { parseGitBoolean, parseGitInt, tokenizeConfig };
 

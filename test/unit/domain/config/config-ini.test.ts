@@ -114,6 +114,80 @@ describe('config-ini', () => {
       });
     });
 
+    describe('Given a value git ends or goes on with in an unusual way', () => {
+      describe('When tokenized', () => {
+        it.each([
+          {
+            label: 'goes on after a backslash before CRLF',
+            text: 'k = v \\\r\n w\n',
+            value: 'v  w',
+          },
+          {
+            label: 'keeps the space before a backslash that ends the text',
+            text: 'k = a \\',
+            value: 'a ',
+          },
+          {
+            label: 'keeps the space before a backslash and an empty line',
+            text: 'k = a \\\n\n',
+            value: 'a ',
+          },
+          { label: 'ends at a NUL', text: 'k = a\0b\n', value: 'a' },
+          { label: 'keeps the space before a NUL', text: 'k = a \0b\n', value: 'a ' },
+          { label: 'is empty when it starts with a NUL', text: 'k = \0b\n', value: '' },
+          { label: 'is missing before CRLF', text: 'k\r\n', value: null },
+        ])('Then it $label', ({ text, value }) => {
+          // Arrange
+          const sut = tokenizeConfig;
+
+          // Act
+          const result = sut(text)[0];
+
+          // Assert
+          expect(result).toMatchObject({ kind: 'entry', key: 'k', value });
+        });
+      });
+    });
+
+    describe('Given an open quote and a backslash that ends the text', () => {
+      describe('When tokenized', () => {
+        it('Then the line after it is a bad config line, as git counts', () => {
+          // Arrange
+          const sut = tokenizeConfig;
+
+          // Act
+          try {
+            sut('k = "a\\');
+            expect.unreachable('tokenizeConfig must refuse the open quote');
+          } catch (error) {
+            // Assert
+            expect((error as TsgitError).data).toEqual({ code: 'CONFIG_PARSE_ERROR', line: 2 });
+          }
+        });
+      });
+    });
+
+    describe('Given a text that ends with a CR and no LF', () => {
+      describe('When tokenized', () => {
+        it.each([
+          { after: 'a key without a value', text: '\nk\r' },
+          { after: 'a backslash', text: '\nk = v\\\r' },
+        ])('Then the CR after $after is a bad config line', ({ text }) => {
+          // Arrange
+          const sut = tokenizeConfig;
+
+          // Act
+          try {
+            sut(text);
+            expect.unreachable('tokenizeConfig must refuse the CR');
+          } catch (error) {
+            // Assert
+            expect((error as TsgitError).data).toEqual({ code: 'CONFIG_PARSE_ERROR', line: 2 });
+          }
+        });
+      });
+    });
+
     describe('Given a line that opens with carriage returns git reads as white space', () => {
       describe('When tokenized', () => {
         it.each([
