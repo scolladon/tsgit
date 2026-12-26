@@ -1,7 +1,7 @@
 import { decodeEscapingInvalid, encodeEscaped } from '../../../domain/objects/encoding.js';
 import type { Context } from '../../../ports/context.js';
 
-/** A state file holding commit text: a byte outside UTF-8 reads as its escape. */
+/** A file git reads as bytes: a byte outside UTF-8 reads as its escape, a byte order mark is kept. */
 export const readEscapedText = async (ctx: Context, path: string): Promise<string> =>
   decodeEscapingInvalid(await ctx.fs.read(path));
 

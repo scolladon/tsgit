@@ -23,7 +23,7 @@ describe('enableWorktreeConfig', () => {
         // Arrange
         const ctx = await buildSeededContext();
         await seedLocal(ctx, `[core]\n\tworktree = /w\n${EXTENSION}`);
-        const spy = vi.spyOn(ctx.fs, 'writeUtf8');
+        const spy = vi.spyOn(ctx.fs, 'write');
 
         // Act
         await sut(ctx);

@@ -826,6 +826,68 @@ const seedRawBundleSource = (): string => {
   return dir;
 };
 
+const configFileOf = (dir: string): string => path.join(dir, '.git', 'config');
+
+const configBytesOf = (dir: string): string => latin1(readFileSync(configFileOf(dir)));
+
+/** A raw byte in a value, in a subsection name and in a comment. */
+const RAW_CONFIG =
+  '[user]\n\tsigningkey = J\xe9\n[branch "caf\xe9"]\n\t# caf\xe9\n\tremote = origin\n';
+
+const BYTE_ORDER_MARK = '\xef\xbb\xbf';
+
+interface ConfigWrite {
+  readonly label: string;
+  readonly script: string;
+  readonly ours: (repo: Repository) => Promise<unknown>;
+}
+
+const CONFIG_WRITES: ReadonlyArray<ConfigWrite> = [
+  {
+    label: 'adds a key',
+    script: 'git config core.x 1',
+    ours: (repo) => repo.config.set({ key: 'core.x', value: '1' }),
+  },
+  {
+    label: 'replaces a value',
+    script: 'git config user.signingkey k',
+    ours: (repo) => repo.config.set({ key: 'user.signingkey', value: 'k' }),
+  },
+  {
+    label: 'unsets a key',
+    script: 'git config --unset user.signingkey',
+    ours: (repo) => repo.config.unset({ key: 'user.signingkey' }),
+  },
+  {
+    label: 'renames the raw section',
+    script: `git config --rename-section "branch.$(printf 'caf\\351')" branch.other`,
+    ours: (repo) =>
+      repo.config.renameSection({ oldName: `branch.${RAW}`, newName: 'branch.other' }),
+  },
+  {
+    label: 'removes the raw section',
+    script: `git config --remove-section "branch.$(printf 'caf\\351')"`,
+    ours: (repo) => repo.config.removeSection({ name: `branch.${RAW}` }),
+  },
+];
+
+const CONFIG_LAYOUTS: ReadonlyArray<{
+  readonly layout: string;
+  readonly of: (config: string) => string;
+}> = [
+  { layout: 'LF line ends', of: (config) => config },
+  { layout: 'CRLF line ends', of: (config) => config.replaceAll('\n', '\r\n') },
+  { layout: 'a byte order mark', of: (config) => `${BYTE_ORDER_MARK}# first\n${config}` },
+];
+
+/** git's own config, the raw lines after it, laid out as `of` says. */
+const seedRawConfig =
+  (of: (config: string) => string): Row['seed'] =>
+  (dir) => {
+    const config = `${configBytesOf(dir)}${RAW_CONFIG}`;
+    writeFileSync(configFileOf(dir), Buffer.from(of(config), 'latin1'));
+  };
+
 describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
@@ -1277,6 +1339,27 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
           const bundled = refs.map(({ oid, name }) => `${oid} ${name}\n`).join('');
           expect(result).toBe(latin1(encodeEscaped(bundled)));
           expect(result).toContain(' refs/heads/caf\xe9\n');
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(BACKENDS)('Given a %s repository whose config holds raw bytes', (backend) => {
+    describe.each(CONFIG_LAYOUTS)('When git and tsgit each write it, with $layout', ({ of }) => {
+      it.each(CONFIG_WRITES)(
+        'Then the file tsgit leaves after it $label is git’s, byte for byte',
+        async ({ script, ours }) => {
+          // Arrange
+          const seed = seedRawConfig(of);
+          const row: Row = { label: script, seed, theirs: (dir) => shell(dir, script), ours };
+          const sut = runRow;
+
+          // Act
+          const result = await sut(row, backend);
+
+          // Assert
+          expect(configBytesOf(result.ours)).toBe(configBytesOf(result.theirs));
         },
         ROW_TIMEOUT,
       );

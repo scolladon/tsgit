@@ -23,6 +23,7 @@ import {
   updateScopedConfigEntries,
 } from '../../../../src/application/primitives/update-config.js';
 import { TsgitError } from '../../../../src/domain/error.js';
+import { encodeEscaped } from '../../../../src/domain/objects/encoding.js';
 import type { Context } from '../../../../src/ports/context.js';
 
 const configPath = (ctx: Context): string => `${ctx.layout.gitDir}/config`;
@@ -518,13 +519,13 @@ describe('primitives/update-config', () => {
       });
     });
 
-    describe('Given fs.readUtf8 rejects with a non-FILE_NOT_FOUND TsgitError', () => {
+    describe('Given fs.read rejects with a non-FILE_NOT_FOUND TsgitError', () => {
       describe('When updateCoreConfig', () => {
         it('Then the error propagates', async () => {
           // Arrange — only FILE_NOT_FOUND is swallowed; other codes must propagate.
           const ctx = createMemoryContext();
           const denied = new TsgitError({ code: 'PERMISSION_DENIED', path: '/x/config' });
-          vi.spyOn(ctx.fs, 'readUtf8').mockRejectedValue(denied);
+          vi.spyOn(ctx.fs, 'read').mockRejectedValue(denied);
 
           // Act
           let caught: unknown;
@@ -544,13 +545,13 @@ describe('primitives/update-config', () => {
       });
     });
 
-    describe('Given fs.readUtf8 rejects with a non-TsgitError', () => {
+    describe('Given fs.read rejects with a non-TsgitError', () => {
       describe('When updateCoreConfig', () => {
         it('Then the error is rethrown', async () => {
           // Arrange
           const ctx = createMemoryContext();
           const boom = new Error('disk on fire');
-          vi.spyOn(ctx.fs, 'readUtf8').mockRejectedValue(boom);
+          vi.spyOn(ctx.fs, 'read').mockRejectedValue(boom);
 
           // Act
           let caught: unknown;
@@ -3758,7 +3759,7 @@ describe('setConfigEntry (I/O)', () => {
     it('Then no I/O happens and CONFIG_KEY_INVALID is thrown', async () => {
       // Arrange
       const ctx = createMemoryContext();
-      const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+      const writeSpy = vi.spyOn(ctx.fs, 'write');
       let caught: TsgitError | undefined;
 
       // Act
@@ -3778,7 +3779,7 @@ describe('setConfigEntry (I/O)', () => {
     it('Then no I/O happens and CONFIG_VALUE_INVALID is thrown with the NUL position', async () => {
       // Arrange
       const ctx = createMemoryContext();
-      const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+      const writeSpy = vi.spyOn(ctx.fs, 'write');
       let caught: TsgitError | undefined;
 
       // Act
@@ -3818,7 +3819,7 @@ describe('setConfigEntry (I/O)', () => {
     it('Then it throws CONFIG_SCOPE_NOT_AVAILABLE and no I/O happens', async () => {
       // Arrange
       const ctx = createMemoryContext();
-      const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+      const writeSpy = vi.spyOn(ctx.fs, 'write');
       let caught: TsgitError | undefined;
 
       // Act
@@ -3887,7 +3888,7 @@ describe('unsetConfigEntry (I/O)', () => {
     it('Then no I/O happens (idempotent)', async () => {
       // Arrange
       const ctx = createMemoryContext();
-      const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+      const writeSpy = vi.spyOn(ctx.fs, 'write');
 
       // Act
       await unsetConfigEntry({ ctx, key: 'user.name' });
@@ -3926,7 +3927,7 @@ describe('unsetConfigEntry (I/O)', () => {
     it('Then it throws CONFIG_KEY_INVALID and no I/O happens', async () => {
       // Arrange
       const ctx = createMemoryContext();
-      const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+      const writeSpy = vi.spyOn(ctx.fs, 'write');
       let caught: TsgitError | undefined;
 
       // Act
@@ -3966,7 +3967,7 @@ describe('unsetAllConfigEntries (I/O)', () => {
     it('Then no I/O happens', async () => {
       // Arrange
       const ctx = createMemoryContext();
-      const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+      const writeSpy = vi.spyOn(ctx.fs, 'write');
 
       // Act
       await unsetAllConfigEntries({ ctx, key: 'user.email' });
@@ -4411,7 +4412,7 @@ describe('renameConfigSection — extended porcelain I/O', () => {
         // Arrange
         const ctx = createMemoryContext();
         await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[s]\n\tk = a\n');
-        const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+        const writeSpy = vi.spyOn(ctx.fs, 'write');
         let caught: TsgitError | undefined;
 
         // Act
@@ -4644,7 +4645,7 @@ describe('write-path refusal on malformed config files', () => {
           const ctx = createMemoryContext();
           const path = `${ctx.layout.gitDir}/config`;
           await ctx.fs.writeUtf8(path, malformedHeaderText);
-          const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+          const writeSpy = vi.spyOn(ctx.fs, 'write');
           let caught: TsgitError | undefined;
 
           // Act
@@ -5136,6 +5137,132 @@ describe('updateConfigFileEntries', () => {
 
         // Assert
         expect(await ctx.fs.readUtf8(path)).toBe('[core]\n\tsparseCheckout = true\n');
+      });
+    });
+  });
+});
+
+/** A raw byte in a comment, in a value and in a subsection name. */
+const RAW_CONFIG =
+  '# caf\uDCE9\n[user]\n\tname = J\uDCE9\n[branch "caf\uDCE9"]\n\tremote = origin\n';
+
+const seedBytes = async (ctx: Context, text: string): Promise<void> => {
+  await ctx.fs.write(configPath(ctx), encodeEscaped(text));
+};
+
+describe('writes of a config that holds a byte outside UTF-8', () => {
+  beforeEach(() => {
+    __resetConfigCacheForTests();
+  });
+
+  describe('Given a value holding a raw byte', () => {
+    const value = 'J\uDCE9';
+    const entry = { section: 'user', key: 'name', value };
+
+    describe('When it is written', () => {
+      it.each([
+        {
+          writer: 'updateConfigFileEntries',
+          write: (ctx: Context) => updateConfigFileEntries(ctx, configPath(ctx), [entry]),
+        },
+        {
+          writer: 'updateScopedConfigEntries',
+          write: (ctx: Context) => updateScopedConfigEntries(ctx, 'local', [entry]),
+        },
+        {
+          writer: 'updateConfigEntries',
+          write: (ctx: Context) => updateConfigEntries(ctx, [entry]),
+        },
+        {
+          writer: 'updateCoreConfig',
+          write: (ctx: Context) => updateCoreConfig(ctx, { name: value }),
+        },
+        {
+          writer: 'updateConfigOperations',
+          write: (ctx: Context) => updateConfigOperations(ctx, [{ kind: 'appendEntry', ...entry }]),
+        },
+        {
+          writer: 'setConfigEntry',
+          write: (ctx: Context) => setConfigEntry({ ctx, key: 'user.name', value }),
+        },
+      ])('Then $writer stores the byte itself', async ({ write }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = write;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const result = await ctx.fs.read(configPath(ctx));
+        expect(Buffer.from(result).toString('latin1')).toContain('\tname = J\xe9\n');
+      });
+    });
+  });
+
+  describe('Given a file with raw bytes in a comment, a value and a subsection name', () => {
+    describe('When another key is written', () => {
+      it.each([
+        {
+          writer: 'setConfigEntry',
+          write: (ctx: Context) => setConfigEntry({ ctx, key: 'core.x', value: '1' }),
+          expected: `${RAW_CONFIG}[core]\n\tx = 1\n`,
+        },
+        {
+          writer: 'updateConfigEntries',
+          write: (ctx: Context) =>
+            updateConfigEntries(ctx, [{ section: 'core', key: 'x', value: '1' }]),
+          expected: `${RAW_CONFIG}[core]\n\tx = 1\n`,
+        },
+        {
+          writer: 'updateConfigOperations',
+          write: (ctx: Context) =>
+            updateConfigOperations(ctx, [{ kind: 'set', section: 'core', key: 'x', value: '1' }]),
+          expected: `${RAW_CONFIG}[core]\n\tx = 1\n`,
+        },
+        {
+          writer: 'unsetConfigEntry',
+          write: (ctx: Context) => unsetConfigEntry({ ctx, key: 'user.name' }),
+          expected: '# caf\uDCE9\n[branch "caf\uDCE9"]\n\tremote = origin\n',
+        },
+        {
+          writer: 'unsetAllConfigEntries',
+          write: (ctx: Context) => unsetAllConfigEntries({ ctx, key: 'user.name' }),
+          expected: '# caf\uDCE9\n[branch "caf\uDCE9"]\n\tremote = origin\n',
+        },
+      ])('Then $writer keeps every other byte', async ({ write, expected }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedBytes(ctx, RAW_CONFIG);
+        const sut = write;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const result = await ctx.fs.read(configPath(ctx));
+        expect(result).toEqual(encodeEscaped(expected));
+      });
+    });
+  });
+
+  describe.each([
+    { content: 'a leading byte order mark', text: '\uFEFF# first\n[user]\n\tname = Ada\n' },
+    { content: 'a real U+FFFD', text: '# \uFFFD\n[user]\n\tname = Ada\n' },
+  ])('Given a file with $content', ({ text }) => {
+    describe('When a key is written', () => {
+      it('Then every byte it held stays as it was', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedBytes(ctx, text);
+        const sut = setConfigEntry;
+
+        // Act
+        await sut({ ctx, key: 'core.x', value: '1' });
+
+        // Assert
+        const result = await ctx.fs.read(configPath(ctx));
+        expect(result).toEqual(encodeEscaped(`${text}[core]\n\tx = 1\n`));
       });
     });
   });

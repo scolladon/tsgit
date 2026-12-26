@@ -35,6 +35,7 @@ import {
   renderEntry,
   renderSectionHeader,
 } from './internal/config-write-shared.js';
+import { writeEscapedText } from './internal/escaped-text-file.js';
 import { commonGitDir } from './path-layout.js';
 
 import {
@@ -429,7 +430,7 @@ export const updateConfigFileEntries = async (
       setConfigEntryInText(text, entry.section, entry.subsection, entry.key, entry.value),
     original,
   );
-  await ctx.fs.writeUtf8(path, updated);
+  await writeEscapedText(ctx, path, updated);
   invalidateConfigCache(ctx);
   // Stryker disable next-line CallExpression: equivalent — invalidateConfigCache already delegates to invalidateScopedConfigCache; this explicit pairing documents the contract but changes no observable cache state.
   invalidateScopedConfigCache(ctx);
@@ -465,7 +466,7 @@ export const updateCoreConfig = async (
 
 /**
  * Mixed-operation batch entry. Folded over the on-disk text in order in
- * a single `writeUtf8`. Use this when `remote` CRUD needs a section-
+ * a single write. Use this when `remote` CRUD needs a section-
  * remove paired with branch-referrer key removals in one atomic write.
  */
 export type ConfigOperation =
@@ -565,7 +566,7 @@ export const appendConfigEntry = (
 /**
  * Apply a sequence of mixed ops to `${gitDir}/config` (missing → `''`),
  * write the result, and invalidate the `readConfig` cache. The whole
- * sequence lands in one `writeUtf8`.
+ * sequence lands in one write.
  */
 export const updateConfigOperations = async (
   ctx: Context,
@@ -575,7 +576,7 @@ export const updateConfigOperations = async (
   const original = await readConfigText(ctx, path);
   parseIniSectionsForWrite(original, path);
   const updated = ops.reduce(applyConfigOpInText, original);
-  await ctx.fs.writeUtf8(path, updated);
+  await writeEscapedText(ctx, path, updated);
   invalidateConfigCache(ctx);
   // Stryker disable next-line CallExpression: equivalent — invalidateConfigCache already delegates to invalidateScopedConfigCache; this explicit pairing documents the contract but changes no observable cache state.
   invalidateScopedConfigCache(ctx);
@@ -638,7 +639,7 @@ const readModifyWriteScopedConfig = async (
   const before = await readConfigText(ctx, path);
   parseIniSectionsForWrite(before, path);
   const after = transform(before);
-  await ctx.fs.writeUtf8(path, after);
+  await writeEscapedText(ctx, path, after);
   invalidateConfigCache(ctx);
   invalidateScopedConfigCache(ctx);
 };
@@ -705,7 +706,7 @@ export const unsetConfigEntry = async ({
     throw configMultipleValues(key, matches.length, 'remove', targetScope);
   }
   const after = removeConfigEntry(text, parsed.section, parsed.subsection, parsed.name);
-  await ctx.fs.writeUtf8(path, after);
+  await writeEscapedText(ctx, path, after);
   invalidateConfigCache(ctx);
   invalidateScopedConfigCache(ctx);
 };
@@ -735,7 +736,7 @@ export const unsetAllConfigEntries = async ({
   const matches = collectValues(sections, parsed);
   if (matches.length === 0) return;
   const after = removeConfigEntry(text, parsed.section, parsed.subsection, parsed.name);
-  await ctx.fs.writeUtf8(path, after);
+  await writeEscapedText(ctx, path, after);
   invalidateConfigCache(ctx);
   invalidateScopedConfigCache(ctx);
 };

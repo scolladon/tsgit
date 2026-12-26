@@ -20,6 +20,7 @@ import {
   rejectSubsection,
   renderSectionHeader,
 } from './internal/config-write-shared.js';
+import { readEscapedText, writeEscapedText } from './internal/escaped-text-file.js';
 
 /**
  * Join a section identity into the dotted name git's section ops match on:
@@ -220,7 +221,7 @@ export const parseNewSectionName = (name: string): NewSectionName => {
  */
 export const readConfigText = async (ctx: Context, path: string): Promise<string> => {
   try {
-    return await ctx.fs.readUtf8(path);
+    return await readEscapedText(ctx, path);
   } catch (err) {
     if (err instanceof TsgitError && err.data.code === 'FILE_NOT_FOUND') return '';
     throw err;
@@ -257,7 +258,7 @@ export const renameConfigSection = async ({
     throw configSectionNotFound(oldName, targetScope);
   }
   const after = renameConfigSectionInText(text, oldName, to);
-  await ctx.fs.writeUtf8(path, after);
+  await writeEscapedText(ctx, path, after);
   invalidateConfigCache(ctx);
   invalidateScopedConfigCache(ctx);
 };
@@ -288,7 +289,7 @@ export const removeConfigSection = async ({
     throw configSectionNotFound(sectionName, targetScope);
   }
   const after = removeConfigSectionInText(text, sectionName);
-  await ctx.fs.writeUtf8(path, after);
+  await writeEscapedText(ctx, path, after);
   invalidateConfigCache(ctx);
   invalidateScopedConfigCache(ctx);
 };
