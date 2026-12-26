@@ -9,6 +9,7 @@ import {
   findFirstInvalidAbbrev,
   findFirstInvalidAutoSetupMerge,
   findFirstInvalidBoolean,
+  findFirstInvalidBooleanAt,
   findFirstInvalidBooleanInSection,
   findFirstInvalidCompression,
   findFirstInvalidDiffBinary,
@@ -17,6 +18,7 @@ import {
   findFirstInvalidPushGpgSign,
   findFirstPromisorConfigRefusal,
   findFirstValuelessEntry,
+  findFirstValuelessEntryAt,
   findFirstValuelessInSection,
   findInvalidGcNumber,
   findInvalidPushDefault,
@@ -10559,6 +10561,85 @@ describe('Given only remotes whose names do not begin with /', () => {
 
       // Assert
       expect(warn).not.toHaveBeenCalled();
+    });
+  });
+});
+
+const seedBytes = async (ctx: Context, latin1: string): Promise<string> => {
+  const path = `${ctx.layout.gitDir}/config`;
+  await ctx.fs.write(path, Buffer.from(latin1, 'latin1'));
+  return path;
+};
+
+describe('Given a config holding a byte that is not UTF-8', () => {
+  beforeEach(() => {
+    __resetConfigCacheForTests();
+  });
+
+  describe('When readConfig', () => {
+    it('Then the branch entry is under the escaped name, with its escaped merge', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seedBytes(ctx, '[branch "caf\xe9"]\n\tmerge = refs/heads/caf\xe9\n');
+      const sut = readConfig;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect([...(result.branch ?? [])]).toEqual([
+        ['caf\uDCE9', { merge: 'refs/heads/caf\uDCE9', merges: ['refs/heads/caf\uDCE9'] }],
+      ]);
+    });
+  });
+
+  describe('When a valueless key is looked up in the file at a path', () => {
+    it('Then the entry under the escaped subsection is found on its line', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const path = await seedBytes(ctx, '[branch "caf\xe9"]\n\tmerge\n');
+      const sut = findFirstValuelessEntryAt;
+
+      // Act
+      const result = await sut(ctx, path, 'branch', 'caf\uDCE9', ['merge']);
+
+      // Assert
+      expect(result).toEqual({ key: 'branch.caf\uDCE9.merge', source: path, line: 2 });
+    });
+  });
+
+  describe('When a boolean is looked up in the file at a path', () => {
+    it('Then the refused value comes back with its escape', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const path = await seedBytes(ctx, '[core]\n\tfilemode = n\xe9\n');
+      const sut = findFirstInvalidBooleanAt;
+
+      // Act
+      const result = await sut(ctx, path, 'core', ['filemode']);
+
+      // Assert
+      expect(result).toEqual({
+        key: 'core.filemode',
+        source: path,
+        line: 2,
+        value: 'n\uDCE9',
+      });
+    });
+  });
+
+  describe('When the file starts with a byte order mark and the memory adapter reads it', () => {
+    it('Then the first section is read as before, its value with the escape', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seedBytes(ctx, '\xef\xbb\xbf[core]\n\texcludesfile = caf\xe9\n');
+      const sut = readConfig;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(result.core).toEqual({ excludesFile: 'caf\uDCE9' });
     });
   });
 });

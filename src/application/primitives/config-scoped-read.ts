@@ -16,7 +16,7 @@ import {
   resolveWorktreeScopePath,
   SCOPE_ORDER,
 } from './internal/config-scope.js';
-import { readUtf8IfPresent } from './internal/fs-probes.js';
+import { readEscapedUtf8IfPresent } from './internal/fs-probes.js';
 import { layoutFailsAcceptance } from './internal/layout-verdict.js';
 
 interface CachedScopeEntry {
@@ -130,7 +130,7 @@ const getSectionsCacheBucket = (ctx: Context): Map<ConfigScope, CachedScopeEntry
 
 const readScopeFile = async (ctx: Context, path: string): Promise<ReadonlyArray<IniSection>> => {
   try {
-    const text = await readUtf8IfPresent(ctx.fs, path);
+    const text = await readEscapedUtf8IfPresent(ctx.fs, path);
     // A missing scope file is normal — git treats it as empty config.
     if (text === undefined) return [];
     return parseIniSections(text, path);

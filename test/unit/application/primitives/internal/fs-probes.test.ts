@@ -7,6 +7,7 @@ import {
   lstatIfPresent,
   lstatIfReachable,
   readEscapedUtf8,
+  readEscapedUtf8IfPresent,
   readUtf8IfPresent,
   removeIfPresent,
 } from '../../../../../src/application/primitives/internal/fs-probes.js';
@@ -464,6 +465,76 @@ describe('isPermissionDenied', () => {
 
         // Assert
         expect(result).toBe(expected);
+      });
+    });
+  });
+});
+
+const MARKED_BYTES = Uint8Array.of(0xef, 0xbb, 0xbf, 0x61, 0xe9);
+
+describe('Given a marked file holding a byte that is not UTF-8', () => {
+  describe('When it is read from a file system whose text read drops the byte order mark', () => {
+    it('Then the mark is dropped', async () => {
+      // Arrange
+      const { fs } = createMemoryContext();
+      await fs.write('/repo/marked.txt', MARKED_BYTES);
+      const sut = readEscapedUtf8;
+
+      // Act
+      const result = await sut(fs, '/repo/marked.txt');
+
+      // Assert
+      expect(result).toBe('a\uDCE9');
+    });
+  });
+
+  describe('When it is read from a file system whose text read keeps the byte order mark', () => {
+    it('Then the mark is kept', async () => {
+      // Arrange
+      const base = createMemoryContext();
+      await base.fs.write('/repo/marked.txt', MARKED_BYTES);
+      const fs = withFsOverride(base.fs, { readUtf8: async () => '\uFEFFa\uFFFD' });
+      const sut = readEscapedUtf8;
+
+      // Act
+      const result = await sut(fs, '/repo/marked.txt');
+
+      // Assert
+      expect(result).toBe('\uFEFFa\uDCE9');
+    });
+  });
+});
+
+describe('readEscapedUtf8IfPresent', () => {
+  describe('Given a file holding a byte that is not UTF-8', () => {
+    describe('When it is read', () => {
+      it('Then the byte comes back as its escape', async () => {
+        // Arrange
+        const { fs } = createMemoryContext();
+        await fs.write('/repo/raw.txt', Uint8Array.of(0x61, 0xe9));
+        const sut = readEscapedUtf8IfPresent;
+
+        // Act
+        const result = await sut(fs, '/repo/raw.txt');
+
+        // Assert
+        expect(result).toBe('a\uDCE9');
+      });
+    });
+  });
+
+  describe('Given no file', () => {
+    describe('When it is read', () => {
+      it('Then it is absent', async () => {
+        // Arrange
+        const { fs } = createMemoryContext();
+        const sut = readEscapedUtf8IfPresent;
+
+        // Act
+        const result = await sut(fs, '/repo/none.txt');
+
+        // Assert
+        expect(result).toBeUndefined();
       });
     });
   });

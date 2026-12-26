@@ -10,6 +10,7 @@
 // cspell:words AUTOCOMPACTION
 import { execFileSync } from 'node:child_process';
 import {
+  appendFileSync,
   chmodSync,
   cpSync,
   existsSync,
@@ -26,7 +27,9 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
 import { clone } from '../../src/application/commands/clone.js';
 import { fetch } from '../../src/application/commands/fetch.js';
+import { pull } from '../../src/application/commands/pull.js';
 import { push } from '../../src/application/commands/push.js';
+import { readConfig } from '../../src/application/primitives/config-read.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../src/domain/objects/index.js';
@@ -888,6 +891,73 @@ const seedRawConfig =
     writeFileSync(configFileOf(dir), Buffer.from(of(config), 'latin1'));
   };
 
+/** `name = J\xE9` in the config, and no identity in the environment to win over it. */
+const seedRawUserName: Row['seed'] = (dir) => {
+  write(dir, 'c', 'x\n');
+  commitAll(dir, 'base');
+  appendFileSync(path.join(dir, '.git/config'), Buffer.from('[user]\n\tname = J\xe9\n', 'latin1'));
+};
+
+const { GIT_AUTHOR_NAME, GIT_COMMITTER_NAME, ...UNNAMED_ENV } = DATED_ENV;
+
+const RAW_NAME_COMMIT: Row = {
+  label: 'a commit under a raw user name',
+  seed: seedRawUserName,
+  theirs: (dir) => {
+    runGit(['-C', dir, 'commit', '-q', '--allow-empty', '-m', 'c'], { env: UNNAMED_ENV });
+  },
+  ours: (repo) => repo.commit({ message: 'c', allowEmpty: true }),
+};
+
+const commitBytesOf = (dir: string): string =>
+  latin1(runGitBytes(['-C', dir, 'cat-file', 'commit', 'HEAD']));
+
+/** HEAD on `caf\xE9`, its upstream configured by git, and a peer for git and one for tsgit. */
+const seedUpstreamTwins = () => {
+  const theirs = seedPushWork();
+  shell(
+    theirs,
+    `b=${raw('caf\\351')} && git checkout -q "$b" && git config "branch.$b.remote" origin && git config "branch.$b.merge" "refs/heads/$b"`,
+  );
+  const ours = `${theirs}-ts`;
+  cpSync(theirs, ours, { recursive: true });
+  const theirPeer = seedPeer(theirs, `${theirs}-peers`);
+  const ourPeers = `${ours}-peers`;
+  return { theirs, ours, theirPeer, ourPeers, ourPeer: seedPeer(ours, ourPeers) };
+};
+
+const runPlainPush = async () => {
+  const twins = seedUpstreamTwins();
+  const { theirs, ours, theirPeer, ourPeers } = twins;
+  for (const work of [theirs, ours]) shell(work, 'git commit -q --allow-empty -m next');
+  shell(theirs, `git -c "url.${theirPeer}.insteadOf=${PUSH_URL}" push -q`);
+  await withRepository(ours, (repo) =>
+    push({ ...repo.ctx, transport: backendTransport(ourPeers) }, {}),
+  );
+  return twins;
+};
+
+const ADVANCE_RAW_BRANCH = `b=${raw('caf\\351')} && git update-ref "refs/heads/$b" "$(git commit-tree -p "$b" -m next "$b^{tree}")"`;
+
+const runPlainPull = async () => {
+  const twins = seedUpstreamTwins();
+  const { theirs, ours, theirPeer, ourPeer, ourPeers } = twins;
+  for (const peer of [theirPeer, ourPeer]) shell(peer, ADVANCE_RAW_BRANCH);
+  shell(theirs, `git -c "url.${theirPeer}.insteadOf=${PUSH_URL}" pull -q --ff-only`);
+  await withRepository(ours, (repo) =>
+    pull({ ...repo.ctx, transport: backendTransport(ourPeers) }, {}),
+  );
+  return twins;
+};
+
+/** A config that starts with a byte order mark directly before `[core]`, and holds a raw byte. */
+const seedMarkedConfig = (): string => {
+  const dir = initRepo('files');
+  const marked = '\xef\xbb\xbf[core]\n\texcludesfile = caf\xe9\n';
+  writeFileSync(path.join(dir, '.git/config'), Buffer.from(marked, 'latin1'));
+  return dir;
+};
+
 describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
@@ -1360,6 +1430,82 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
 
           // Assert
           expect(configBytesOf(result.ours)).toBe(configBytesOf(result.theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(BACKENDS)('Given a %s repository with a user name that is not UTF-8', (backend) => {
+    describe('When git and tsgit each commit', () => {
+      it(
+        'Then tsgit writes the commit and the log git writes',
+        async () => {
+          // Arrange
+          const sut = runRow;
+
+          // Act
+          const { ours, theirs } = await sut(RAW_NAME_COMMIT, backend);
+
+          // Assert
+          expect(commitBytesOf(ours)).toBe(commitBytesOf(theirs));
+          expect(logsOf(ours)).toBe(logsOf(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.skipIf(!POSIX)('Given a raw branch checked out with its upstream', () => {
+    describe('When git and tsgit each push with no refspec', () => {
+      it(
+        'Then the peer of tsgit holds the refs the peer of git holds',
+        async () => {
+          // Arrange
+          const sut = runPlainPush;
+
+          // Act
+          const { ourPeer, theirPeer } = await sut();
+
+          // Assert
+          expect(refsOf(ourPeer)).toEqual(refsOf(theirPeer));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe('When git and tsgit each pull', () => {
+      it(
+        'Then tsgit leaves the refs git leaves',
+        async () => {
+          // Arrange
+          const sut = runPlainPull;
+
+          // Act
+          const { ours, theirs } = await sut();
+
+          // Assert
+          expect(refsOf(ours)).toEqual(refsOf(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a config that starts with a byte order mark before its first header', () => {
+    describe('When it is read through the Node adapter', () => {
+      it(
+        'Then it is refused at its first line',
+        async () => {
+          // Arrange
+          const ctx = createNodeContext({ workDir: seedMarkedConfig() });
+          const sut = readConfig;
+
+          // Act
+          const result = await sut(ctx).catch((error: unknown) => (error as TsgitError).data);
+
+          // Assert
+          expect(result).toMatchObject({ code: 'CONFIG_PARSE_ERROR', line: 1 });
         },
         ROW_TIMEOUT,
       );

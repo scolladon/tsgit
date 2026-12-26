@@ -481,6 +481,10 @@ const renameValueOperations = (
   ),
 ];
 
+/** A backend with no path for the old name's tracking namespace refuses before the config is written. */
+const assertRemoteStorable = (ctx: Context, name: string): void =>
+  getRefStore(ctx).assertStorable([`refs/remotes/${name}` as RefName]);
+
 /**
  * The configured remote a rename moves, once git's own checks pass in git's
  * order: the source is looked up, the target checked for an existing remote,
@@ -501,6 +505,7 @@ export const remoteRename = async (
   await assertAcceptedRepository(ctx);
   const config = await readRemoteConfig(ctx);
   const fromEntry = renameSource(config, input);
+  assertRemoteStorable(ctx, input.from);
   const referrers = listBranchReferrers(config, input.from);
   // git commits the section header before it prepares the ref move, so a
   // refused rename leaves the section renamed and its values untouched.

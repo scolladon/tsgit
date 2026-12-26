@@ -3169,3 +3169,38 @@ describe('Given a logged loose tracking ref and a packed one whose name has no p
     });
   });
 });
+
+describe('Given a configured remote whose name is not UTF-8', () => {
+  describe.each([
+    { label: 'tracked', namespace: 'caf\xe9' },
+    { label: 'fetched outside its tracking namespace', namespace: 'elsewhere' },
+  ])('When remoteRename runs on the files backend, the remote $label', ({ namespace }) => {
+    it('Then it is refused before any write', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await init(ctx);
+      const config = `[remote "caf\xe9"]\n\turl = u\n\tfetch = +refs/heads/*:refs/remotes/${namespace}/*\n`;
+      await ctx.fs.write(`${ctx.layout.gitDir}/config`, Buffer.from(config, 'latin1'));
+      __resetConfigCacheForTests();
+      const before = await gitFilesOf(ctx);
+      const sut = remoteRename;
+
+      // Act
+      let result: unknown;
+      try {
+        await sut(ctx, { from: 'caf\uDCE9', to: 'up' });
+        expect.unreachable();
+      } catch (err) {
+        result = (err as TsgitError).data;
+      }
+
+      // Assert
+      expect(result).toEqual({
+        code: 'UNSUPPORTED_OPERATION',
+        operation: 'write a loose ref',
+        reason: 'the ref name holds a byte that is not UTF-8',
+      });
+      expect(await gitFilesOf(ctx)).toEqual(before);
+    });
+  });
+});
