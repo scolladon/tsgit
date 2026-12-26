@@ -473,27 +473,11 @@ describe('isPermissionDenied', () => {
 const MARKED_BYTES = Uint8Array.of(0xef, 0xbb, 0xbf, 0x61, 0xe9);
 
 describe('Given a marked file holding a byte that is not UTF-8', () => {
-  describe('When it is read from a file system whose text read drops the byte order mark', () => {
-    it('Then the mark is dropped', async () => {
+  describe('When it is read', () => {
+    it('Then the mark is kept, whatever the text read does with it', async () => {
       // Arrange
       const { fs } = createMemoryContext();
       await fs.write('/repo/marked.txt', MARKED_BYTES);
-      const sut = readEscapedUtf8;
-
-      // Act
-      const result = await sut(fs, '/repo/marked.txt');
-
-      // Assert
-      expect(result).toBe('a\uDCE9');
-    });
-  });
-
-  describe('When it is read from a file system whose text read keeps the byte order mark', () => {
-    it('Then the mark is kept', async () => {
-      // Arrange
-      const base = createMemoryContext();
-      await base.fs.write('/repo/marked.txt', MARKED_BYTES);
-      const fs = withFsOverride(base.fs, { readUtf8: async () => '\uFEFFa\uFFFD' });
       const sut = readEscapedUtf8;
 
       // Act

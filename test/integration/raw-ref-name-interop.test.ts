@@ -30,13 +30,14 @@ import { fetch } from '../../src/application/commands/fetch.js';
 import { pull } from '../../src/application/commands/pull.js';
 import { push } from '../../src/application/commands/push.js';
 import { readConfig } from '../../src/application/primitives/config-read.js';
+import { renameConfigSection } from '../../src/application/primitives/update-config.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import { backendTransport, protocolV2BackendTransport } from './http-backend-transport.js';
-import { GIT_AVAILABLE, runGit, runGitBytes } from './interop-helpers.js';
+import { GIT_AVAILABLE, runGit, runGitBytes, tryRunGitWithExit } from './interop-helpers.js';
 import { commitAll, DATED_ENV, git, write } from './rebase-patch-fixtures.js';
 
 type Backend = 'files' | 'reftable';
@@ -881,6 +882,10 @@ const CONFIG_LAYOUTS: ReadonlyArray<{
   { layout: 'LF line ends', of: (config) => config },
   { layout: 'CRLF line ends', of: (config) => config.replaceAll('\n', '\r\n') },
   { layout: 'a byte order mark', of: (config) => `${BYTE_ORDER_MARK}# first\n${config}` },
+  {
+    layout: 'a byte order mark right before the first header',
+    of: (config) => `${BYTE_ORDER_MARK}${config}`,
+  },
 ];
 
 /** git's own config, the raw lines after it, laid out as `of` says. */
@@ -1495,17 +1500,51 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
   describe('Given a config that starts with a byte order mark before its first header', () => {
     describe('When it is read through the Node adapter', () => {
       it(
-        'Then it is refused at its first line',
+        'Then the first section is read, as git reads it',
         async () => {
           // Arrange
-          const ctx = createNodeContext({ workDir: seedMarkedConfig() });
+          const dir = seedMarkedConfig();
+          const theirs = latin1(runGitBytes(['-C', dir, 'config', 'core.excludesfile']));
           const sut = readConfig;
 
           // Act
-          const result = await sut(ctx).catch((error: unknown) => (error as TsgitError).data);
+          const result = await sut(createNodeContext({ workDir: dir }));
 
           // Assert
-          expect(result).toMatchObject({ code: 'CONFIG_PARSE_ERROR', line: 1 });
+          expect(latin1(encodeEscaped(`${result.core?.excludesFile}\n`))).toBe(theirs);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe('When its first section is renamed', () => {
+      it(
+        'Then no such section is found and the file is left alone, as git does',
+        async () => {
+          // Arrange
+          const dir = seedMarkedConfig();
+          const before = configBytesOf(dir);
+          const theirs = tryRunGitWithExit([
+            '-C',
+            dir,
+            'config',
+            '--rename-section',
+            'core',
+            'misc',
+          ]);
+          const sut = renameConfigSection;
+
+          // Act
+          const result = await sut({
+            ctx: createNodeContext({ workDir: dir }),
+            oldName: 'core',
+            newName: 'misc',
+          }).catch((error: unknown) => (error as TsgitError).data);
+
+          // Assert
+          expect(theirs).toMatchObject({ exitCode: 128 });
+          expect(result).toMatchObject({ code: 'CONFIG_SECTION_NOT_FOUND', name: 'core' });
+          expect(configBytesOf(dir)).toBe(before);
         },
         ROW_TIMEOUT,
       );

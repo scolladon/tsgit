@@ -74,17 +74,10 @@ export const readUtf8IfPresent = async (
   return fs.tryReadUtf8(path);
 };
 
-const BYTE_ORDER_MARK = '\uFEFF';
-
 /** `text` with each byte outside UTF-8 as its escape. The bytes are read again only for a text that
- *  holds U+FFFD, the one character a lossy read leaves behind. A leading byte order mark is kept or
- *  dropped as the adapter's own text read did: the parsers refuse or accept a file by it. */
-const withEscapes = async (fs: FileSystem, path: string, text: string): Promise<string> => {
-  if (!text.includes(REPLACEMENT_CHARACTER)) return text;
-  const escaped = decodeEscapingInvalid(await fs.read(path));
-  const dropped = escaped.startsWith(BYTE_ORDER_MARK) && !text.startsWith(BYTE_ORDER_MARK);
-  return dropped ? escaped.slice(BYTE_ORDER_MARK.length) : escaped;
-};
+ *  holds U+FFFD, the one character a lossy read leaves behind. */
+const withEscapes = async (fs: FileSystem, path: string, text: string): Promise<string> =>
+  text.includes(REPLACEMENT_CHARACTER) ? decodeEscapingInvalid(await fs.read(path)) : text;
 
 /** `readUtf8`, keeping a byte outside UTF-8 as its escape. */
 export const readEscapedUtf8 = async (fs: FileSystem, path: string): Promise<string> =>

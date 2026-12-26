@@ -66,6 +66,72 @@ describe('config-ini', () => {
         });
       });
     });
+
+    describe('Given a text that starts with a byte order mark', () => {
+      describe('When tokenized', () => {
+        it.each([
+          { before: 'a header', text: '[core]\n\tx = 1\n' },
+          { before: 'a header sharing its line', text: '[core] x = 1\n' },
+          { before: 'a comment', text: '# c\n[core]\n' },
+          { before: 'an entry', text: 'x = 1\n' },
+          { before: 'a blank line', text: '\n[core]\n' },
+          { before: 'nothing', text: '' },
+        ])('Then the mark before $before changes no token', ({ text }) => {
+          // Arrange
+          const sut = tokenizeConfig;
+
+          // Act
+          const result = sut(`\uFEFF${text}`);
+
+          // Assert
+          expect(result).toEqual(sut(text));
+        });
+      });
+    });
+
+    describe('Given a byte order mark git does not skip', () => {
+      describe('When tokenized', () => {
+        it.each([
+          { where: 'after another one', text: '\uFEFF\uFEFF[core]\n', line: 1 },
+          { where: 'after a space', text: ' \uFEFF[core]\n', line: 1 },
+          { where: 'at the start of line 2', text: '\n\uFEFF[core]\n', line: 2 },
+          { where: 'before a comment on line 2', text: '\n\uFEFF# c\n', line: 2 },
+          { where: 'alone on line 2', text: '\n\uFEFF\n', line: 2 },
+          { where: 'cut to its first two bytes', text: '\uDCEF\uDCBB[core]\n', line: 1 },
+        ])('Then the one $where is a bad config line', ({ text, line }) => {
+          // Arrange
+          const sut = tokenizeConfig;
+
+          // Act
+          try {
+            sut(text);
+            expect.unreachable('tokenizeConfig must refuse the mark');
+          } catch (error) {
+            // Assert
+            expect((error as TsgitError).data).toEqual({ code: 'CONFIG_PARSE_ERROR', line });
+          }
+        });
+      });
+    });
+
+    describe('Given a line that opens with carriage returns git reads as white space', () => {
+      describe('When tokenized', () => {
+        it.each([
+          { content: 'a header', text: '\r[core]\n', kind: 'header' },
+          { content: 'an entry', text: '\r\tx = 1\n', kind: 'entry' },
+          { content: 'a comment', text: '\r; c\n', kind: 'comment' },
+        ])('Then $content is read after them', ({ text, kind }) => {
+          // Arrange
+          const sut = tokenizeConfig;
+
+          // Act
+          const result = sut(text);
+
+          // Assert
+          expect(result.map((token) => token.kind)).toEqual([kind]);
+        });
+      });
+    });
   });
 
   describe('parseGitBoolean', () => {

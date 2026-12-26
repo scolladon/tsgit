@@ -42,4 +42,27 @@ describe('tokenizeConfig properties', () => {
       });
     });
   });
+
+  describe('Given arbitrary config text behind a byte order mark', () => {
+    describe('When tokenizeConfig runs', () => {
+      it('Then the outcome is that of the text alone', () => {
+        // Arrange
+        const sut = (text: string): unknown => {
+          try {
+            return tokenizeConfig(text);
+          } catch (error) {
+            return (error as TsgitError).data;
+          }
+        };
+
+        // Act & Assert
+        fc.assert(
+          fc.property(fc.string({ unit: arbConfigTextChar(), maxLength: 200 }), (text) => {
+            expect(sut(`\uFEFF${text}`)).toEqual(sut(text));
+          }),
+          { numRuns: TOTALITY_NUM_RUNS },
+        );
+      });
+    });
+  });
 });

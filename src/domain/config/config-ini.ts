@@ -145,13 +145,28 @@ export const tokenizeConfigLines = (
   source?: string,
 ): ReadonlyArray<ConfigToken> => {
   const tokens: ConfigToken[] = [];
+  const marked = markLength(lines[0] as string) !== 0;
+  const content = marked ? withoutMark(lines) : lines;
   const limit = endsWithNewline ? lines.length - 1 : lines.length;
   let lineIdx = 0;
   while (lineIdx < limit) {
-    lineIdx = tokenizeLine(tokens, lines, lineIdx, source);
+    lineIdx = tokenizeLine(tokens, content, lineIdx, source);
   }
   return tokens;
 };
+
+const BYTE_ORDER_MARK = '\uFEFF';
+
+/** How much of a config text comes before its content: git skips one byte order mark, at the very start only. */
+export const markLength = (text: string): number =>
+  text.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK.length : 0;
+
+const withoutMark = ([first, ...rest]: ReadonlyArray<string>): ReadonlyArray<string> => [
+  (first as string).slice(BYTE_ORDER_MARK.length),
+  ...rest,
+];
+
+const isCommentStart = (c: string | undefined): boolean => c === '#' || c === ';';
 
 /** Tokenize one physical line, pushing its token(s) and returning the next line index. */
 const tokenizeLine = (
@@ -161,14 +176,13 @@ const tokenizeLine = (
   source: string | undefined,
 ): number => {
   const line = lines[lineIdx] as string;
-  const trimmed = stripInlineComment(line).trim();
-  if (trimmed === '') {
-    tokens.push(
-      line.trim() === '' ? { kind: 'blank', line: lineIdx } : { kind: 'comment', line: lineIdx },
-    );
+  const start = skipGitSpace(line, 0);
+  const isBlank = start >= line.length;
+  if (isBlank || isCommentStart(line[start])) {
+    tokens.push({ kind: isBlank ? 'blank' : 'comment', line: lineIdx });
     return lineIdx + 1;
   }
-  const header = scanHeaderPrefix(line);
+  const header = scanHeaderPrefix(line, start);
   if (header.parse.kind === 'header') {
     return emitHeaderLine(tokens, lines, lineIdx, header, source);
   }
@@ -178,17 +192,17 @@ const tokenizeLine = (
   // Not a header and not a comment: scan it as a key line. A bracket-shaped line
   // that is not a valid header (`[ core ]`, `[a b]`, `[half`) has no key character
   // at its first column, so `scanKey` refuses it — exactly as git does.
-  return emitBodyEntry(tokens, lines, lineIdx, source);
+  return emitBodyEntry(tokens, lines, lineIdx, start, source);
 };
 
-/** Scan a whole-line entry from its first non-space column. */
+/** Scan a whole-line entry from its first non-space column, `start`. */
 const emitBodyEntry = (
   tokens: ConfigToken[],
   lines: ReadonlyArray<string>,
   lineIdx: number,
+  start: number,
   source: string | undefined,
 ): number => {
-  const start = firstNonGap(lines[lineIdx] as string, 0);
   const scanned = scanKey(lines, lineIdx, start, source);
   tokens.push({
     kind: 'entry',
@@ -220,20 +234,20 @@ const emitHeaderLine = (
 ): number => {
   const line = lines[lineIdx] as string;
   let current = header;
-  let contentStart = skipGitSpace(line, current.endOffset);
-  while (line[contentStart] === '[') {
+  let restStart = skipGitSpace(line, current.endOffset);
+  while (line[restStart] === '[') {
     pushHeaderToken(tokens, current, lineIdx, false);
-    current = scanHeaderPrefix(line, contentStart);
+    current = scanHeaderPrefix(line, restStart);
     if (current.parse.kind !== 'header') {
       throw configParseError(lineIdx + 1, source, malformedPartialName(current.parse));
     }
-    contentStart = skipGitSpace(line, current.endOffset);
+    restStart = skipGitSpace(line, current.endOffset);
   }
-  const next = line[contentStart];
-  const hasComment = next === '#' || next === ';';
+  const next = line[restStart];
+  const hasComment = isCommentStart(next);
   pushHeaderToken(tokens, current, lineIdx, hasComment);
-  if (contentStart >= line.length || hasComment) return lineIdx + 1;
-  const scanned = scanKey(lines, lineIdx, contentStart, source);
+  if (restStart >= line.length || hasComment) return lineIdx + 1;
+  const scanned = scanKey(lines, lineIdx, restStart, source);
   tokens.push({
     kind: 'entry',
     key: scanned.key,
@@ -241,7 +255,7 @@ const emitHeaderLine = (
     startLine: lineIdx,
     endLine: scanned.nextLineIdx,
     sharesHeaderLine: true,
-    startCol: contentStart,
+    startCol: restStart,
   });
   return scanned.nextLineIdx;
 };
@@ -401,7 +415,7 @@ const stepValueChar = (
     appendValueSpace(state, c);
     return;
   }
-  if (!state.inQuotes && (c === '#' || c === ';')) {
+  if (!state.inQuotes && isCommentStart(c)) {
     state.inComment = true;
     return;
   }
@@ -457,35 +471,6 @@ const finishValue = (state: ValueState, nextLineIdx: number): ParsedValue => ({
   value: state.trimLen === -1 ? state.out : state.out.slice(0, state.trimLen),
   nextLineIdx,
 });
-
-const stripInlineComment = (line: string): string => {
-  const hashAt = indexOfUnquoted(line, '#');
-  const semiAt = indexOfUnquoted(line, ';');
-  // Stryker disable next-line EqualityOperator: equivalent — a cut at index 0 means the whole line is a comment; whether it is truncated to '' (skipped) or kept (a '#'/';'-prefixed key that matches no consumed config key) the parsed result is identical.
-  const cuts = [hashAt, semiAt].filter((n): n is number => n >= 0);
-  // Stryker disable next-line ConditionalExpression: equivalent — with no cuts `Math.min(...[])` is `Infinity`, so `line.slice(0, Infinity)` returns the whole line, identical to the early `return line`.
-  if (cuts.length === 0) return line;
-  return line.slice(0, Math.min(...cuts));
-};
-
-const indexOfUnquoted = (line: string, ch: string): number => {
-  let inQuotes = false;
-  // Stryker disable next-line EqualityOperator: equivalent — at `i === line.length` `line[i]` is `undefined`, matching neither `'"'` nor `ch`, so the extra iteration is a no-op and the return value is unchanged.
-  for (let i = 0; i < line.length; i += 1) {
-    const c = line[i];
-    // Inside a quoted span, `\` escapes the next byte — skip it so a `\"`
-    // is not treated as the closing quote (matches canonical git's parser
-    // and lets a value like `"foo\"#bar"` survive `stripInlineComment`).
-    // Stryker disable next-line BlockStatement: equivalent — this skip fires only inside a quoted span, so an opening `"` (non-whitespace) always precedes any marker the escape would expose; the resulting cut never trims to '' (the sole observable via stripInlineComment), so emptying the block changes nothing.
-    if (inQuotes && c === '\\') {
-      i += 1;
-      continue;
-    }
-    if (c === '"') inQuotes = !inQuotes;
-    else if (!inQuotes && c === ch) return i;
-  }
-  return -1;
-};
 
 /**
  * Three-state result of parsing a trimmed `[…]`-shaped header line. Exported
