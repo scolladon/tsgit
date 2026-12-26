@@ -7,6 +7,7 @@ import type {
   BundleVersion,
 } from '../../../../src/domain/bundle/types.js';
 import { ObjectId, RefName } from '../../../../src/domain/objects/object-id.js';
+import { arbRawRefName } from '../refs/arbitraries.js';
 
 const HEX_CHARS = '0123456789abcdef'.split('');
 const REF_COMPONENT_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789-'.split('');
@@ -20,7 +21,7 @@ export const arbObjectId = (hexLength: 40 | 64 = 40): fc.Arbitrary<ObjectId> =>
 /** Arbitrary non-empty comment string (printable ASCII, no newlines) */
 const arbComment = (): fc.Arbitrary<string> => fc.stringMatching(/^[ -~]{0,40}$/);
 
-/** Arbitrary refname prefix + suffix */
+/** Arbitrary refname prefix + suffix, or one whose bytes need not be UTF-8 */
 const arbRefName = (): fc.Arbitrary<RefName> =>
   fc
     .oneof(
@@ -33,6 +34,7 @@ const arbRefName = (): fc.Arbitrary<RefName> =>
             .map((chars) => chars.join('')),
         )
         .map(([prefix, name]) => `${prefix}${name}`),
+      arbRawRefName(),
     )
     .map((name) => RefName.from(name));
 

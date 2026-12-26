@@ -2,6 +2,7 @@ import fc from 'fast-check';
 
 import type { ObjectId } from '../../../../../src/domain/objects/object-id.js';
 import type { SectionName } from '../../../../../src/domain/protocol/v2/sections.js';
+import { arbRawRefName } from '../../refs/arbitraries.js';
 import { oidArb } from '../arbitraries.js';
 
 const charRange = (start: string, end: string): string[] =>
@@ -45,9 +46,12 @@ export interface RefFixture {
 }
 
 const refNameArb = (): fc.Arbitrary<string> =>
-  fc
-    .tuple(fc.constantFrom('refs/heads/', 'refs/tags/'), tokenArb())
-    .map(([prefix, suffix]) => `${prefix}${suffix}`);
+  fc.oneof(
+    fc
+      .tuple(fc.constantFrom('refs/heads/', 'refs/tags/'), tokenArb())
+      .map(([prefix, suffix]) => `${prefix}${suffix}`),
+    arbRawRefName(),
+  );
 
 export const refFixtureArb = (): fc.Arbitrary<RefFixture> =>
   fc

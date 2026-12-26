@@ -348,11 +348,11 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
 
     describe('When status is asked with the ignore mode under the raw name', () => {
       it.each([
-        { name: 'caf\xe9', mode: 'none' },
-        { name: 'caf\xea', mode: 'none' },
+        { label: 'the name of the submodule', name: 'caf\xe9', expected: ' M libs/sub\n' },
+        { label: 'a name one byte apart', name: 'caf\xea', expected: '' },
       ])(
-        'Then a $mode mode under the name of the submodule alone counts',
-        async ({ name, mode }) => {
+        'Then the mode none under $label reports $expected, as git does',
+        async ({ name, expected }) => {
           // Arrange
           const dir = freshClone();
           git(dir, 'submodule', '-q', 'update', '--init');
@@ -361,7 +361,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
           writeFileSync(path.join(dir, 'libs', 'sub', 'a.txt'), 'changed\n');
           appendFileSync(
             path.join(dir, '.git', 'config'),
-            Buffer.from(`[submodule "${name}"]\n\tignore = ${mode}\n`, 'latin1'),
+            Buffer.from(`[submodule "${name}"]\n\tignore = none\n`, 'latin1'),
           );
           const theirs = git(dir, 'status', '--porcelain');
           const sut = status;
@@ -370,7 +370,8 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
           const result = await sut(createNodeContext({ workDir: dir }));
 
           // Assert
-          expect(result.changes.map((change) => ` M ${change.path}\n`).join('')).toBe(theirs);
+          expect(theirs).toBe(expected);
+          expect(result.changes.map((change) => ` M ${change.path}\n`).join('')).toBe(expected);
         },
       );
     });

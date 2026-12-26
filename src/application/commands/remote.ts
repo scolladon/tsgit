@@ -430,8 +430,9 @@ const renameTrackingRefs = async (
   const renamedNames = resolved.map((entry) => renamedName(entry.name, rename));
   await assertRenamedNamesFree(ctx, renamedNames);
   const oldNames = resolved.map((entry) => entry.name);
-  // Refused before any log moves, so no ref is left half renamed.
-  getRefStore(ctx).assertStorable([...oldNames, ...renamedNames]);
+  // Refused before any log moves, so no ref is left half renamed. A rename keeps what
+  // follows the remote's name, so the new names tell for the old ones.
+  getRefStore(ctx).assertStorable(renamedNames);
   await createDirectTrackingRefs(ctx, resolved.filter(isDirectEntry), rename);
   for (const renamed of symbolic) await carrySymbolicLog(ctx, renamed);
   await deleteRefs(ctx, oldNames, { noDeref: true });

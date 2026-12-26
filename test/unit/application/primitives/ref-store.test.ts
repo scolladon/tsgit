@@ -7609,9 +7609,9 @@ describe('ref-store — a name the files backend has no path for', () => {
     });
   });
 
-  describe('Given a packed entry for the name and a loose file at both spellings', () => {
+  describe('Given a packed entry for the name and a loose file at the escaped spelling', () => {
     describe('When packRefs', () => {
-      it('Then neither spelling is probed or removed', async () => {
+      it('Then the loose file is neither probed nor removed', async () => {
         // Arrange
         const base = await buildSeededContext();
         const id = await writeObject(base, {

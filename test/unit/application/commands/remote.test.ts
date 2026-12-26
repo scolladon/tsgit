@@ -3204,3 +3204,42 @@ describe('Given a configured remote whose name is not UTF-8', () => {
     });
   });
 });
+
+describe('Given a remote whose tracking names are all UTF-8', () => {
+  describe('When remoteRename gives it a name that is not UTF-8 on the files backend', () => {
+    it.each([
+      { label: 'a symbolic HEAD alone', kind: 'symbolic' },
+      { label: 'a direct ref alone', kind: 'direct' },
+    ])('Then it is refused and every ref is kept, with $label', async ({ kind }) => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seed(ctx, ORIGIN_TRACKING_CONFIG);
+      const name = 'refs/remotes/origin/HEAD' as RefName;
+      await getRefStore(ctx).applyRefUpdates([
+        kind === 'symbolic'
+          ? { kind: 'setSymbolic', name, target: ORIGIN_MAIN }
+          : { kind: 'set', name: ORIGIN_MAIN, id: ORIGIN_ID },
+      ]);
+      const config = `${ctx.layout.gitDir}/config`;
+      const { [config]: _before, ...before } = await gitFilesOf(ctx);
+      const sut = remoteRename;
+
+      // Act
+      let result: unknown;
+      try {
+        await sut(ctx, { from: 'origin', to: 'up\uDCE9' });
+        expect.unreachable();
+      } catch (err) {
+        result = (err as TsgitError).data;
+      }
+
+      // Assert
+      const { [config]: _after, ...after } = await gitFilesOf(ctx);
+      expect(result).toMatchObject({
+        code: 'UNSUPPORTED_OPERATION',
+        operation: 'write a loose ref',
+      });
+      expect(after).toEqual(before);
+    });
+  });
+});

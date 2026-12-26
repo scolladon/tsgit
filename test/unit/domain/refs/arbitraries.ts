@@ -47,11 +47,16 @@ export function arbRawRefName(): fc.Arbitrary<RefName> {
     });
 }
 
+/** A plain name, or one whose bytes need not be UTF-8. */
+export function arbAnyRefName(): fc.Arbitrary<RefName> {
+  return fc.oneof(arbRefName(), arbRawRefName());
+}
+
 /** One packed-refs entry, optionally peeled — a rewrite must drop a peeled
  *  value together with its entry, never leave it orphaned. */
 export function arbPackedRefEntry(): fc.Arbitrary<PackedRefEntry> {
   return fc
-    .tuple(arbRefName(), arbObjectId(), fc.option(arbObjectId(), { nil: undefined }))
+    .tuple(arbAnyRefName(), arbObjectId(), fc.option(arbObjectId(), { nil: undefined }))
     .map(([name, id, peeled]) => (peeled === undefined ? { name, id } : { name, id, peeled }));
 }
 

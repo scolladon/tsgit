@@ -9,8 +9,9 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { RefName } from '../../../../src/domain/objects/index.js';
 import { packedRefsWithout, parsePackedRefs } from '../../../../src/domain/refs/packed-refs.js';
+import { compareRefNames } from '../../../../src/domain/refs/ref-name-order.js';
 import type { PackedRefEntry } from '../../../../src/domain/refs/ref-types.js';
-import { arbPackedRefEntry, arbRefName } from './arbitraries.js';
+import { arbAnyRefName, arbPackedRefEntry } from './arbitraries.js';
 
 const ROUND_TRIP_NUM_RUNS = 200;
 const IDEMPOTENCE_NUM_RUNS = 100;
@@ -18,8 +19,7 @@ const IDEMPOTENCE_NUM_RUNS = 100;
  *  generated fresh — a fresh name almost never collides with an entry. */
 const PRESENT_NAME_WEIGHT = 4;
 
-const byName = (a: PackedRefEntry, b: PackedRefEntry): number =>
-  (a.name as string) < (b.name as string) ? -1 : (a.name as string) > (b.name as string) ? 1 : 0;
+const byName = (a: PackedRefEntry, b: PackedRefEntry): number => compareRefNames(a.name, b.name);
 
 const dedupeByName = (entries: readonly PackedRefEntry[]): readonly PackedRefEntry[] => {
   const seen = new Set<string>();
@@ -47,7 +47,7 @@ const arbEntriesAndNames = (): fc.Arbitrary<
       const present = fc.constantFrom(...entries.map((entry) => entry.name));
       const name = fc.oneof(
         { weight: PRESENT_NAME_WEIGHT, arbitrary: present },
-        { weight: 1, arbitrary: arbRefName() },
+        { weight: 1, arbitrary: arbAnyRefName() },
       );
       const names = fc.array(name, { minLength: 1, maxLength: 3 }).map((list) => new Set(list));
       return fc.tuple(fc.constant(entries), names);

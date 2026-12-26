@@ -671,6 +671,25 @@ describe('packedRefsWithout', () => {
     });
   });
 
+  describe('Given an absent name to remove that is before a present one by byte, not by UTF-16', () => {
+    describe('When packedRefsWithout runs', () => {
+      it('Then the present one goes', () => {
+        // Arrange
+        const entries: ReadonlyArray<PackedRefEntry> = [
+          { name: 'refs/heads/\u{1F600}' as RefName, id: SHA1 },
+        ];
+        const names = new Set(['refs/heads/\u{1F600}', 'refs/heads/\uFF21'] as RefName[]);
+        const sut = packedRefsWithout;
+
+        // Act
+        const result = sut(entries, names);
+
+        // Assert
+        expect(result.entries).toEqual([]);
+      });
+    });
+  });
+
   describe('Given a header-less packed-refs file', () => {
     describe('When an entry is removed', () => {
       it('Then the rewrite gains the canonical header', () => {

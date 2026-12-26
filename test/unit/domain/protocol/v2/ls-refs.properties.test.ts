@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
+import { encodeEscaped } from '../../../../../src/domain/objects/encoding.js';
 import { AGENT } from '../../../../../src/domain/protocol/capabilities.js';
 import {
   decodePktStream,
@@ -20,8 +21,7 @@ import {
 } from './arbitraries.js';
 
 const ROUND_TRIP_RUNS = 200;
-const ENCODER = new TextEncoder();
-const bytesOf = (s: string): Uint8Array => ENCODER.encode(s);
+const bytesOf = encodeEscaped;
 
 async function* asyncOf<T>(items: ReadonlyArray<T>): AsyncIterable<T> {
   for (const i of items) yield i;
