@@ -94,6 +94,7 @@ import {
 } from '../../domain/refs/reftable/reftable-writer.js';
 import type { Context } from '../../ports/context.js';
 import { readConfig } from './config-read.js';
+import { assertStorePaths } from './internal/loose-ref-name.js';
 import { isDegradableReftableFault } from './internal/reftable-source.js';
 import {
   isCheckedWhenAbsent,
@@ -1415,6 +1416,7 @@ export async function applyReftableUpdates(
   ctx: Context,
   updates: readonly ReftableInternalUpdate[],
 ): Promise<void> {
+  assertStorePaths(updates.map(({ name }) => name));
   const buckets = partitionByStack(ctx, updates);
   if (buckets.length === 0) return;
   await assertForeignStacksExist(ctx, buckets);

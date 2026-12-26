@@ -30,6 +30,7 @@ import { fetch } from '../../src/application/commands/fetch.js';
 import { pull } from '../../src/application/commands/pull.js';
 import { push } from '../../src/application/commands/push.js';
 import { readConfig } from '../../src/application/primitives/config-read.js';
+import { getRefStore } from '../../src/application/primitives/ref-store.js';
 import { renameConfigSection } from '../../src/application/primitives/update-config.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import { encodeEscaped } from '../../src/domain/objects/encoding.js';
@@ -675,6 +676,8 @@ interface TrackingRow {
   readonly cloned: string;
   readonly changed: string;
   readonly prune: boolean;
+  /** Run in both clones before their fetch. */
+  readonly inClone?: string;
 }
 
 interface RefusedTrackingRow extends TrackingRow {
@@ -715,6 +718,24 @@ const FILES_FETCHES: ReadonlyArray<RefusedTrackingRow> = [
     outcome: REFUSAL,
   },
   {
+    label: 'a refused pruning fetch into a clone without a remote HEAD',
+    cloned: peerBranch(raw('caf\\350')),
+    changed: `${peerDeletion(raw('caf\\350'))} && ${MOVE_MAIN}`,
+    prune: true,
+    inClone: 'git symbolic-ref -d refs/remotes/origin/HEAD',
+    gitExit: 1,
+    outcome: REFUSAL,
+  },
+  {
+    label: 'a pruning fetch with nothing stale into a clone without a remote HEAD',
+    cloned: 'true',
+    changed: MOVE_MAIN,
+    prune: true,
+    inClone: 'git symbolic-ref -d refs/remotes/origin/HEAD',
+    gitExit: 0,
+    outcome: 'done',
+  },
+  {
     label: 'a pruning fetch of a new raw name',
     cloned: peerBranch('old'),
     changed: `${peerDeletion('old')} && ${MOVE_MAIN} && ${peerBranch(raw('caf\\351'))}`,
@@ -744,6 +765,7 @@ const seedClonedTwins = (row: TrackingRow, backend: Backend) => {
   git(theirs, 'config', 'user.name', 'A');
   git(theirs, 'config', 'user.email', 'a@x');
   git(theirs, 'remote', 'set-url', 'origin', PUSH_URL);
+  if (row.inClone !== undefined) shell(theirs, row.inClone);
   const ours = `${theirs}-ts`;
   cpSync(theirs, ours, { recursive: true });
   shell(peer, row.changed);
@@ -1371,6 +1393,76 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
     },
   );
 
+  describe.skipIf(!POSIX)(
+    'Given a repository with a linked worktree whose directory is named U+FFFD',
+    () => {
+      const seedReplacedWorktree = (backend: (typeof BACKENDS)[number]): string => {
+        const dir = initRepo(backend);
+        write(dir, 'c', 'x\n');
+        commitAll(dir, 'base');
+        const linked = `${dir}-linked/\uFFFD`;
+        git(dir, 'worktree', 'add', '-q', '--detach', linked);
+        git(linked, 'update-ref', 'refs/bisect/good', 'HEAD');
+        return dir;
+      };
+      const BY_BYTE = 'worktrees/\uDCFF/refs/bisect';
+
+      describe.each(BACKENDS)('When tsgit reads a ref of the worktree FF on %s', (backend) => {
+        it(
+          'Then the ref is missing, though the ref of the worktree there reads',
+          async () => {
+            // Arrange
+            const dir = seedReplacedWorktree(backend);
+            const names = ['worktrees/\uFFFD/refs/bisect/good', `${BY_BYTE}/good`];
+
+            // Act
+            const result = await withRepository(dir, (repo) => {
+              const sut = getRefStore(repo.ctx);
+              return Promise.all(names.map((name) => sut.resolveDirect(name as RefName)));
+            });
+
+            // Assert
+            expect(result).toEqual([
+              { kind: 'direct', id: idOf(dir, 'HEAD') },
+              { kind: 'missing' },
+            ]);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+
+      // Linux git creates the directory of a raw worktree id, so only macOS refuses it on files.
+      const refusing = BACKENDS.filter(
+        (backend) => backend === 'reftable' || process.platform === 'darwin',
+      );
+      describe.each(refusing)('When tsgit writes a ref of the worktree FF on %s', (backend) => {
+        it(
+          'Then it refuses, as git does, and the worktree there keeps its refs',
+          async () => {
+            // Arrange
+            const dir = seedReplacedWorktree(backend);
+            const name = `${BY_BYTE}/bad` as RefName;
+            const id = idOf(dir, 'HEAD') as ObjectId;
+            const linked = `${dir}-linked/\uFFFD`;
+            const before = refsOf(linked);
+            const script = `git update-ref worktrees/${raw('\\377')}/refs/bisect/bad HEAD`;
+
+            // Act
+            const result = await refusalOf(dir, (repo) =>
+              getRefStore(repo.ctx).applyRefUpdates([{ kind: 'set', name, id }]),
+            );
+
+            // Assert
+            expect(result).toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
+            expect(refsOf(linked)).toEqual(before);
+            expect(exitOf(dir, script)).toBe(128);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
   describe.skipIf(!POSIX)('Given a bundle git made of a repository with raw names', () => {
     describe('When tsgit lists its heads', () => {
       it(
@@ -1401,19 +1493,17 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
           // Arrange
           const dir = seedRawBundleSource();
           const bundle = path.join(dir, '.git', 'ours.bundle');
-          const { bytes, refs } = await withRepository(dir, (repo) =>
-            repo.bundle.create({ all: true }),
-          );
-          writeFileSync(bundle, bytes);
-          const sut = headsReadByGit;
+          const sut = (repo: Repository) => repo.bundle.create({ all: true });
 
           // Act
-          const result = sut(dir, bundle);
+          const result = await withRepository(dir, sut);
 
           // Assert
-          const bundled = refs.map(({ oid, name }) => `${oid} ${name}\n`).join('');
-          expect(result).toBe(latin1(encodeEscaped(bundled)));
-          expect(result).toContain(' refs/heads/caf\xe9\n');
+          writeFileSync(bundle, result.bytes);
+          const theirs = headsReadByGit(dir, bundle);
+          const bundled = result.refs.map(({ oid, name }) => `${oid} ${name}\n`).join('');
+          expect(theirs).toBe(latin1(encodeEscaped(bundled)));
+          expect(theirs).toContain(' refs/heads/caf\xe9\n');
         },
         ROW_TIMEOUT,
       );

@@ -8,6 +8,7 @@ import { TsgitError } from '../../domain/error.js';
 import type { RefName } from '../../domain/objects/index.js';
 import type { ReflogEntry } from '../../domain/reflog/reflog-entry.js';
 import {
+  createReftableStack,
   iterateReftableLogs,
   loadReftable,
   type ReftableCheck,
@@ -17,6 +18,7 @@ import {
 import { parseWorktreeRef } from '../../domain/refs/per-worktree-ref.js';
 import { compareRefNames } from '../../domain/refs/ref-name-order.js';
 import type { Context } from '../../ports/context.js';
+import { assertStorePaths, hasStorePath } from './internal/loose-ref-name.js';
 import { isDegradableReftableFault } from './internal/reftable-source.js';
 import { asOrdinary } from './internal/transaction-names.js';
 import {
@@ -159,9 +161,11 @@ export function createReftableRefStore(ctx: Context): RefStore {
   }
 
   /** The stack `name` selects — git's `backend_for`, on the files backend's
-   *  classification — and the bare name its records are read by there. */
+   *  classification — and the bare name its records are read by there. A
+   *  worktree whose id has no path reads as one that does not exist. */
   async function stackFor(name: RefName): Promise<SelectedStack> {
     const target = parseWorktreeRef(name);
+    if (!hasStorePath(target)) return { stack: createReftableStack([]), bare: target.bare };
     return { stack: await stackAt(worktreeStoreDir(ctx, target)), bare: target.bare };
   }
 
@@ -409,6 +413,6 @@ export function createReftableRefStore(ctx: Context): RefStore {
     hasReflog,
     listReflogs,
     packRefs,
-    assertStorable: () => undefined,
+    assertStorable: assertStorePaths,
   };
 }

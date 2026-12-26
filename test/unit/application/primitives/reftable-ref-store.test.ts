@@ -5,6 +5,7 @@ import { createRefStore } from '../../../../src/application/primitives/ref-store
 import { createReftableRefStore } from '../../../../src/application/primitives/reftable-ref-store.js';
 import { updateRef } from '../../../../src/application/primitives/update-ref.js';
 import { fileNotFound, permissionDenied } from '../../../../src/domain/error.js';
+import { errorDataCode } from '../../../../src/domain/error-data-code.js';
 import type { AuthorIdentity } from '../../../../src/domain/objects/index.js';
 import { ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { ReflogEntry } from '../../../../src/domain/reflog/index.js';
@@ -1208,6 +1209,59 @@ describe('reftable-ref-store', () => {
 
         // Assert
         expect(result).toEqual({ kind: 'direct', id: hexOid(0x03) });
+      });
+    });
+
+    describe('When a ref of a worktree whose id has no path is read from the main Context', () => {
+      const NAME = ref('worktrees/\uDCFF/HEAD');
+      const admin = (ctx: Context): string => `${ctx.layout.gitDir}/worktrees/\uDCFF/reftable`;
+
+      it('Then its value is missing, whatever sits at the escaped spelling', async () => {
+        // Arrange
+        const base = withReftableStorage(createMemoryContext());
+        await writeSingleRefTable(base, admin(base), 'HEAD', ID_TAG);
+        const sut = createReftableRefStore(base);
+
+        // Act
+        const result = await sut.resolveDirect(NAME);
+
+        // Assert
+        expect(result).toEqual({ kind: 'missing' });
+      });
+
+      it('Then its log is absent, whatever sits at the escaped spelling', async () => {
+        // Arrange
+        const base = withReftableStorage(createMemoryContext());
+        await writeSingleLogTable(base, admin(base), 'HEAD', oid(0x03));
+        const sut = createReftableRefStore(base);
+
+        // Act
+        const result = [await sut.hasReflog(NAME), await sut.readReflog(NAME)];
+
+        // Assert
+        expect(result).toEqual([false, []]);
+      });
+    });
+
+    describe('When assertStorable is asked about a worktree whose id has no path', () => {
+      it.each([
+        { names: ['worktrees/\uDCFF/HEAD'], refused: true },
+        { names: ['refs/heads/a', 'worktrees/\uDCFF'], refused: true },
+        { names: ['worktrees/wt/refs/bisect/\uDCFF', 'refs/heads/\uDCFF', 'HEAD'], refused: false },
+      ])('Then $names is refused: $refused', ({ names, refused }) => {
+        // Arrange
+        const sut = createReftableRefStore(withReftableStorage(createMemoryContext()));
+
+        // Act
+        let result = false;
+        try {
+          sut.assertStorable(names.map((name) => name as RefName));
+        } catch (error) {
+          result = errorDataCode(error) === 'UNSUPPORTED_OPERATION';
+        }
+
+        // Assert
+        expect(result).toBe(refused);
       });
     });
 
