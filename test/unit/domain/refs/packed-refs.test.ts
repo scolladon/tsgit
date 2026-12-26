@@ -380,6 +380,31 @@ describe('serializePackedRefs', () => {
     });
   });
 
+  describe('Given names whose byte order is not their UTF-16 order', () => {
+    describe('When serializing', () => {
+      it('Then the lines follow the byte order', () => {
+        // Arrange
+        const refs: PackedRefs = {
+          entries: [
+            { name: 'refs/heads/\u{1F600}' as RefName, id: SHA1 },
+            { name: 'refs/heads/\uFF21' as RefName, id: SHA2 },
+          ],
+          peeling: 'none',
+          sorted: true,
+        };
+        const sut = serializePackedRefs;
+
+        // Act
+        const result = sut(refs);
+
+        // Assert
+        expect(result).toBe(
+          `# pack-refs with: sorted \n${SHA2} refs/heads/\uFF21\n${SHA1} refs/heads/\u{1F600}\n`,
+        );
+      });
+    });
+  });
+
   describe('Given entries with peeled', () => {
     describe('When serializing', () => {
       it('Then header includes peeled trait', () => {
@@ -621,6 +646,27 @@ describe('packedRefsWithout', () => {
         expect(result.content).toBe(
           `# pack-refs with: peeled fully-peeled sorted \n${SHA2} refs/heads/b\n`,
         );
+      });
+    });
+  });
+
+  describe('Given two names to remove whose byte order is not their UTF-16 order', () => {
+    describe('When packedRefsWithout runs on a snapshot in byte order', () => {
+      it('Then neither is left', () => {
+        // Arrange
+        const entries: ReadonlyArray<PackedRefEntry> = [
+          { name: 'refs/heads/z' as RefName, id: SHA1 },
+          { name: 'refs/heads/\uFF21' as RefName, id: SHA2 },
+          { name: 'refs/heads/\u{1F600}' as RefName, id: SHA3 },
+        ];
+        const names = new Set(['refs/heads/\u{1F600}', 'refs/heads/\uFF21'] as RefName[]);
+        const sut = packedRefsWithout;
+
+        // Act
+        const result = sut(entries, names);
+
+        // Assert
+        expect(result.entries).toEqual([{ name: 'refs/heads/z', id: SHA1 }]);
       });
     });
   });
