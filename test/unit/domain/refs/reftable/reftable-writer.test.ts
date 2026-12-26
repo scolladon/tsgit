@@ -1014,6 +1014,94 @@ describe('Given a deletion ref and value kinds beyond direct', () => {
   });
 });
 
+// --- Ref names that are not UTF-8 ------------------------------------------
+
+describe('Given two ref names that differ by one byte no UTF-8 sequence takes', () => {
+  const refs: ReftableRefRecord[] = [
+    {
+      name: RefName.from('HEAD'),
+      updateIndex: 0n,
+      value: { kind: 'symbolic', target: RefName.from('refs/heads/caf\uDCE9') },
+    },
+    directRef('refs/heads/caf\uDCE8', 0n, 1),
+    directRef('refs/heads/caf\uDCE9', 0n, 2),
+  ];
+
+  describe('When serializing the table and looking each name up', () => {
+    it('Then each record is found with its name and value', async () => {
+      // Arrange
+      const sut = serializeReftable;
+
+      // Act
+      const bytes = await sut(refs, [], baseOptions(), identityDeflate);
+      const table = parseReftable(bytes);
+      const result = refs.map((ref) => lookupReftableRef(table, ref.name));
+
+      // Assert
+      expect(result).toEqual(refs);
+    });
+  });
+
+  describe('When serializing the table', () => {
+    it('Then the file holds each raw byte and no replacement character', async () => {
+      // Arrange
+      const sut = serializeReftable;
+
+      // Act
+      const result = Buffer.from(await sut(refs, [], baseOptions(), identityDeflate));
+
+      // Assert
+      expect(result.includes(Buffer.from([0xe8]))).toBe(true);
+      expect(result.includes(Buffer.from('refs/heads/caf\xE9', 'latin1'))).toBe(true);
+      expect(result.includes(Buffer.from('\uFFFD'))).toBe(false);
+    });
+  });
+});
+
+describe('Given a log record under a name that is not UTF-8', () => {
+  describe('When serializing the table and reading its logs', () => {
+    it('Then the record comes back under that name', async () => {
+      // Arrange
+      const logs = makeLogs(1).map((log) => ({
+        ...log,
+        name: RefName.from('refs/heads/caf\uDCE9'),
+      }));
+      const sut = serializeReftable;
+
+      // Act
+      const bytes = await sut([], logs, baseOptions(), compressor.deflate);
+      const loaded = await loadReftable(bytes, compressor.streamInflate);
+      const result = [...iterateReftableLogs(loaded, RefName.from('refs/heads/caf\uDCE9'))];
+
+      // Assert
+      expect(result).toEqual(
+        logs.map((log) => ({ ...log, entry: { ...log.entry, message: 'm\n' } })),
+      );
+    });
+  });
+});
+
+describe('Given a ref name that holds a raw byte and a space', () => {
+  describe('When reading the table', () => {
+    it('Then it is refused as a damaged table', async () => {
+      // Arrange
+      const bytes = await serializeReftable(
+        [directRef('refs/heads/caf\uDCE9 x', 0n, 1)],
+        [],
+        baseOptions(),
+        identityDeflate,
+      );
+      const sut = iterateReftableRefs;
+
+      // Act
+      const result = () => [...sut(parseReftable(bytes))];
+
+      // Assert
+      expectInvalidReftable(result, 'record-overrun', 'ref name is dangerous');
+    });
+  });
+});
+
 // --- writeUint24 width genericity -----------------------------------------
 
 describe('Given a block_size whose top byte is nonzero', () => {

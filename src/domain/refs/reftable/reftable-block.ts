@@ -10,7 +10,12 @@
  * obj `cnt_3` field. `readPrefixedName` decodes the shared prefix, leaving
  * each block kind's decoder to interpret `tag` and whatever varints follow.
  */
-import { bytesEqual, compareBytes, decode, encode } from '../../objects/encoding.js';
+import {
+  bytesEqual,
+  compareBytes,
+  decodeEscapingInvalid,
+  encodeEscaped,
+} from '../../objects/encoding.js';
 import { ObjectId, RefName } from '../../objects/index.js';
 import { invalidReftable } from '../error.js';
 import { isSafeRefName } from '../ref-validation.js';
@@ -270,7 +275,7 @@ function readPeeledValue(bytes: Uint8Array, offset: number, digestLength: number
 }
 
 /**
- * Decodes `bytes` as UTF-8 and gates it through {@link isSafeRefName} — the
+ * Decodes `bytes`, each byte no UTF-8 sequence takes as its escape, and gates it through {@link isSafeRefName} — the
  * reftable parse boundary's own counterpart to `parsePackedRefs`'s
  * `isSafeRefName` guard on its own entries (`packed-refs.ts`). `RefName.from`
  * alone rejects only the empty string; a name or symbolic target decoded
@@ -281,7 +286,7 @@ function readPeeledValue(bytes: Uint8Array, offset: number, digestLength: number
  * counterpart of this same parse-boundary gate.
  */
 export function decodeSafeRefName(bytes: Uint8Array, subject: string): RefName {
-  const decoded = decode(bytes);
+  const decoded = decodeEscapingInvalid(bytes);
   if (!isSafeRefName(decoded)) {
     throw invalidReftable('record-overrun', `${subject} is dangerous: ${decoded.slice(0, 80)}`);
   }
@@ -730,7 +735,7 @@ function resolveRefBlockPosition(reftable: Reftable, target: Uint8Array): number
  * layer reports the record, it does not interpret deletion semantics.
  */
 export function lookupReftableRef(table: Reftable, name: RefName): ReftableRefRecord | undefined {
-  const target = encode(name);
+  const target = encodeEscaped(name);
   const blockStart = resolveRefBlockPosition(table, target);
   if (blockStart === undefined) {
     return undefined;
@@ -771,7 +776,7 @@ export function* iterateReftableRefsFrom(
   table: Reftable,
   from: RefName,
 ): Iterable<ReftableRefRecord> {
-  const target = encode(from);
+  const target = encodeEscaped(from);
   const decodeRecord = refRecordDecoder(table.header);
   const startBlock = resolveRefBlockPosition(table, target);
   if (startBlock === undefined) return;

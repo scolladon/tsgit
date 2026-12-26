@@ -464,7 +464,7 @@ function encodeRefValue(value: ReftableRefValue): Uint8Array {
   if (value.kind === 'peeled') {
     return concatParts([hexToBytes(value.id), hexToBytes(value.peeled)]);
   }
-  const targetBytes = encode(value.target);
+  const targetBytes = encodeEscaped(value.target);
   return concatParts([encodeOfsDistance(targetBytes.length), targetBytes]);
 }
 
@@ -493,7 +493,7 @@ function assembleRefBlocks(
 ): PackedSection {
   return packBlocks(refs, {
     type: 'r',
-    keyBytesOf: (r) => encode(r.name),
+    keyBytesOf: (r) => encodeEscaped(r.name),
     encodeItem: (r, nameBytes, prefixLength) =>
       encodeRefRecord(r, options.minUpdateIndex, nameBytes, prefixLength),
     blockSize: options.blockSize,
@@ -896,7 +896,7 @@ export function cutLogMessage(message: string): string {
 }
 
 function encodeLogKey(name: RefName, updateIndex: bigint): Uint8Array {
-  const nameBytes = encode(name);
+  const nameBytes = encodeEscaped(name);
   const key = new Uint8Array(nameBytes.length + 1 + 8);
   key.set(nameBytes, 0);
   new DataView(key.buffer, nameBytes.length + 1, 8).setBigUint64(

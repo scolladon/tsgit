@@ -625,9 +625,9 @@ describe.skipIf(!GIT_AVAILABLE)('integration — reflog text that is not UTF-8 a
   describe.skipIf(!POSIX)('Given git left a branch whose name is not UTF-8', () => {
     describe('When tsgit is asked for the previous checkout', () => {
       it.each([
-        { label: 'ending in a lone byte', octal: 'caf\\351' },
-        { label: 'cut inside a character', octal: 'caf\\342\\202' },
-      ])('Then a name $label is the one the branch list shows', async ({ octal }) => {
+        { label: 'ending in a lone byte', octal: 'caf\\351', name: 'caf\uDCE9' },
+        { label: 'cut inside a character', octal: 'caf\\342\\202', name: 'caf\uDCE2\uDC82' },
+      ])('Then a name $label is the one the branch list shows', async ({ octal, name: listed }) => {
         // Arrange
         const dir = initRepo('reftable');
         seedHistory(dir);
@@ -645,7 +645,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration — reflog text that is not UTF-8 a
         }));
 
         // Assert
-        expect(result.listed).toContain('refs/heads/caf\uFFFD');
+        expect(result.listed).toContain(`refs/heads/${listed}`);
         expect(result.refusal).toEqual({ code: 'BRANCH_NOT_FOUND', name: 'refs/heads/caf\uFFFD' });
       });
     });

@@ -8,11 +8,13 @@
  *   interopSurface: branch, looseRef, reftable
  */
 // cspell:words AUTOCOMPACTION
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { encodeEscaped } from '../../src/domain/objects/encoding.js';
+import type { ObjectId, RefName } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import { GIT_AVAILABLE, runGit, runGitBytes } from './interop-helpers.js';
@@ -21,6 +23,9 @@ import { commitAll, DATED_ENV, git, write } from './rebase-patch-fixtures.js';
 type Backend = 'files' | 'reftable';
 
 const BACKENDS: ReadonlyArray<Backend> = ['files', 'reftable'];
+
+const POSIX = process.platform !== 'win32';
+const EPOCH_MILLIS = 1_700_000_000_000;
 
 const ROW_TIMEOUT = 60_000;
 const WIDE_A = '\uFF21';
@@ -40,17 +45,32 @@ const initRepo = (backend: Backend): string => {
 
 const latin1 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('latin1');
 
+/** Under the clock git's fixtures use, so both tools write the same commits. */
 const withRepository = async <T>(
   dir: string,
   use: (repo: Repository) => Promise<T>,
 ): Promise<T> => {
-  const repo = await openRepository({ cwd: dir });
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(EPOCH_MILLIS);
   try {
-    return await use(repo);
+    const repo = await openRepository({ cwd: dir });
+    try {
+      return await use(repo);
+    } finally {
+      await repo.dispose();
+    }
   } finally {
-    await repo.dispose();
+    vi.useRealTimers();
   }
 };
+
+/** Node cannot pass a raw byte in `argv`; `$(printf '\351')` in a shell can. */
+const shell = (dir: string, script: string): void => {
+  execFileSync('sh', ['-c', script], { cwd: dir, env: DATED_ENV });
+};
+
+/** A shell word for the bytes `printf` reads from `octal`. */
+const raw = (octal: string): string => `"$(printf '${octal}')"`;
 
 const tablesOf = (dir: string): ReadonlyArray<string> =>
   readFileSync(path.join(dir, '.git/reftable/tables.list'), 'utf8').trim().split('\n');
@@ -84,6 +104,156 @@ const seedWideBranches = (dir: string): void => {
   git(dir, 'branch', WIDE_A);
   git(dir, 'branch', EMOJI);
 };
+
+/** Every ref with its id and target, HEAD, and the refs that have a log: one character per byte. */
+const refsOf = (dir: string): Readonly<Record<string, string>> => {
+  const read = (...args: ReadonlyArray<string>): string =>
+    latin1(runGitBytes(['-C', dir, ...args]));
+  return {
+    refs: read('for-each-ref', '--format=%(refname) %(objectname) %(symref)'),
+    head: read('rev-parse', '--symbolic-full-name', 'HEAD') + read('rev-parse', 'HEAD'),
+    logged: read('reflog', 'list'),
+  };
+};
+
+interface Row {
+  readonly label: string;
+  readonly seed: (dir: string) => void;
+  readonly theirs: (dir: string) => void;
+  readonly ours: (repo: Repository, dir: string) => Promise<unknown>;
+}
+
+const runRow = async (row: Row): Promise<{ readonly theirs: string; readonly ours: string }> => {
+  const theirs = initRepo('reftable');
+  row.seed(theirs);
+  const ours = `${theirs}-ts`;
+  cpSync(theirs, ours, { recursive: true });
+  row.theirs(theirs);
+  await withRepository(ours, (repo) => row.ours(repo, ours));
+  return { theirs, ours };
+};
+
+/** main at two commits; `caf\xE8` at the first, `caf\xE9` and other at the second. */
+const seedRawBranches = (dir: string): void => {
+  write(dir, 'c', 'one\n');
+  commitAll(dir, 'one');
+  write(dir, 'c', 'two\n');
+  commitAll(dir, 'two');
+  shell(
+    dir,
+    `git branch ${raw('caf\\350')} HEAD~1 && git branch ${raw('caf\\351')} && git branch other`,
+  );
+};
+
+const seededWith =
+  (script: string): Row['seed'] =>
+  (dir) => {
+    seedRawBranches(dir);
+    shell(dir, script);
+  };
+
+const RAW = 'caf\uDCE9';
+/** A branch named by the three bytes of U+FFFD itself. */
+const REPLACED = 'caf\uFFFD';
+const seedReplacedBeside = seededWith(`git branch ${raw('caf\\357\\277\\275')}`);
+
+const OTHER_WRITES: ReadonlyArray<Row> = [
+  {
+    label: 'a pack of the refs',
+    seed: seedRawBranches,
+    theirs: (dir) => git(dir, 'pack-refs', '--all'),
+    ours: (repo) => repo.packRefs(),
+  },
+  {
+    label: 'a branch created',
+    seed: seedRawBranches,
+    theirs: (dir) => git(dir, 'branch', 'topic'),
+    ours: (repo) => repo.branch.create({ name: 'topic' }),
+  },
+  {
+    label: 'a commit on main',
+    seed: seedRawBranches,
+    theirs: (dir) => git(dir, 'commit', '-q', '--allow-empty', '-m', 'three'),
+    ours: (repo) => repo.commit({ message: 'three', allowEmpty: true }),
+  },
+  {
+    label: 'another branch deleted',
+    seed: seedRawBranches,
+    theirs: (dir) => git(dir, 'branch', '-q', '-D', 'other'),
+    ours: (repo) => repo.branch.delete({ name: 'other' }),
+  },
+  {
+    label: 'an entry of the log of main deleted',
+    seed: seedRawBranches,
+    theirs: (dir) => git(dir, 'reflog', 'delete', 'main@{0}'),
+    ours: (repo) => repo.reflog({ action: 'delete', ref: 'main', index: 0 }),
+  },
+];
+
+const RAW_BRANCH_WRITES: ReadonlyArray<Row> = [
+  {
+    label: 'a checkout of it and a commit',
+    seed: seedRawBranches,
+    theirs: (dir) =>
+      shell(dir, `git checkout -q ${raw('caf\\351')} && git commit -q --allow-empty -m c`),
+    ours: async (repo) => {
+      await repo.checkout({ rev: RAW });
+      await repo.commit({ message: 'c', allowEmpty: true });
+    },
+  },
+  {
+    label: 'a deletion of it',
+    seed: seedRawBranches,
+    theirs: (dir) => shell(dir, `git branch -q -D ${raw('caf\\351')}`),
+    ours: (repo) => repo.branch.delete({ name: RAW }),
+  },
+  {
+    label: 'a rename of it',
+    seed: seedRawBranches,
+    theirs: (dir) => shell(dir, `git branch -m ${raw('caf\\351')} renamed`),
+    ours: (repo) => repo.branch.rename({ from: RAW, to: 'renamed' }),
+  },
+  {
+    label: 'a rename to a raw name',
+    seed: seedRawBranches,
+    theirs: (dir) => shell(dir, `git branch -m other ${raw('oth\\351')}`),
+    ours: (repo) => repo.branch.rename({ from: 'other', to: 'oth\uDCE9' }),
+  },
+  {
+    label: 'an update through a symref to it',
+    seed: seededWith(`git symbolic-ref refs/heads/link refs/heads/${raw('caf\\351')}`),
+    theirs: (dir) => git(dir, 'update-ref', 'refs/heads/link', 'HEAD~1'),
+    ours: (repo, dir) =>
+      repo.primitives.updateRef('refs/heads/link' as RefName, idOf(dir, 'HEAD~1') as ObjectId, {
+        reflogMessage: 'move',
+      }),
+  },
+  {
+    label: 'a tag of a raw name',
+    seed: seedRawBranches,
+    theirs: (dir) => shell(dir, `git tag ${raw('v\\351')}`),
+    ours: (repo) => repo.tag.create({ name: 'v\uDCE9' }),
+  },
+  {
+    label: 'a pack of the refs and its deletion, a branch named U+FFFD beside it',
+    seed: seedReplacedBeside,
+    theirs: (dir) => shell(dir, `git pack-refs --all && git branch -q -D ${raw('caf\\351')}`),
+    ours: async (repo) => {
+      await repo.packRefs();
+      await repo.branch.delete({ name: RAW });
+    },
+  },
+  {
+    label: 'a pack of the refs and the deletion of the branch named U+FFFD beside it',
+    seed: seedReplacedBeside,
+    theirs: (dir) =>
+      shell(dir, `git pack-refs --all && git branch -q -D ${raw('caf\\357\\277\\275')}`),
+    ours: async (repo) => {
+      await repo.packRefs();
+      await repo.branch.delete({ name: REPLACED });
+    },
+  },
+];
 
 describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
   afterAll(() => {
@@ -137,4 +307,40 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
       });
     },
   );
+
+  describe.skipIf(!POSIX)('Given a reftable repository git left raw branch names in', () => {
+    describe.each(OTHER_WRITES)('When git and tsgit each run $label', (row) => {
+      it(
+        'Then tsgit leaves the refs git leaves',
+        async () => {
+          // Arrange
+          const sut = runRow;
+
+          // Act
+          const { ours, theirs } = await sut(row);
+
+          // Assert
+          expect(refsOf(ours)).toEqual(refsOf(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe.each(RAW_BRANCH_WRITES)('When git and tsgit each run $label', (row) => {
+      it(
+        'Then tsgit leaves the refs git leaves',
+        async () => {
+          // Arrange
+          const sut = runRow;
+
+          // Act
+          const { ours, theirs } = await sut(row);
+
+          // Assert
+          expect(refsOf(ours)).toEqual(refsOf(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 });
