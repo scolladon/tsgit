@@ -20,6 +20,7 @@ import {
   indexOf,
   latin1Repaired,
   latin1Text,
+  lossyView,
   parseHeaderLine,
   splitHeaderAndMessage,
   wellFormed,
@@ -352,6 +353,33 @@ describe('encoding', () => {
 
           // Assert
           expect(result).toBe(decode(bytes));
+        });
+      });
+    });
+  });
+
+  describe('lossyView', () => {
+    describe('Given an escaped text', () => {
+      describe('When viewed', () => {
+        it.each([
+          { holding: 'no escape', text: 'caf\u00e9', expected: 'caf\u00e9' },
+          { holding: 'one escaped byte', text: 'caf\uDCE9', expected: 'caf\uFFFD' },
+          { holding: 'the bytes of one cut sequence', text: '\uDCE2\uDC82', expected: '\uFFFD' },
+          {
+            holding: 'two bytes no sequence starts with',
+            text: '\uDCFF\uDCFE',
+            expected: '\uFFFD\uFFFD',
+          },
+          { holding: 'a byte order mark first', text: '\uFEFFa\uDCE9', expected: '\uFEFFa\uFFFD' },
+        ])('Then a text holding $holding reads as its bytes decode', ({ text, expected }) => {
+          // Arrange
+          const sut = lossyView;
+
+          // Act
+          const result = sut(text);
+
+          // Assert
+          expect(result).toBe(expected);
         });
       });
     });

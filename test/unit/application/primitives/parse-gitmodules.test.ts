@@ -153,4 +153,19 @@ describe('Given .gitmodules text', () => {
       }
     });
   });
+
+  describe('When it holds escaped bytes', () => {
+    it('Then only the path is shown as the index shows it, one U+FFFD per broken sequence', () => {
+      // Arrange
+      const text =
+        '[submodule "n\uDCE9"]\n\tpath = p\uDCE2\uDC82\n\turl = u\uDCE9\n\tbranch = b\uDCE9\n';
+      const sut = parseGitmodules;
+      // Act
+      const result = sut(text);
+      // Assert
+      expect(result).toEqual([
+        { name: 'n\uDCE9', path: 'p\uFFFD', url: 'u\uDCE9', branch: 'b\uDCE9' },
+      ]);
+    });
+  });
 });

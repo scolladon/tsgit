@@ -3,14 +3,17 @@
  * `config-read` INI tokenizer (the `.gitmodules` grammar is git-config INI,
  * R-086) and the domain name-safety guard; unsafe-named sections are dropped.
  * Consumed by both the read-side walk (indexing rows by `path`) and the write
- * verbs (`init`/`sync`/`deinit`, iterating rows by `path`/`name`).
+ * verbs (`init`/`sync`/`deinit`, iterating rows by `path`/`name`). The text
+ * holds an escape for each byte that is not UTF-8, as config text does.
  */
+import { lossyView } from '../../domain/objects/encoding.js';
 import { isUnsafeSubmoduleName } from '../../domain/submodule/name.js';
 import { type IniSection, parseIniSections } from './config-read.js';
 
 /** A `[submodule "<name>"]` section reduced to the keys the write/read paths consume. */
 export interface GitmodulesRow {
   readonly name: string;
+  /** Spelled as the index and the trees spell a path: U+FFFD where its bytes are not UTF-8. */
   readonly path?: string;
   readonly url?: string;
   readonly update?: string;
@@ -33,7 +36,7 @@ const mergeKey = (
   // String-typed fields skip null (valueless key treated as absent).
   if (kv.value === null) return acc;
   const k = kv.key.toLowerCase();
-  if (k === 'path') return { ...acc, path: kv.value };
+  if (k === 'path') return { ...acc, path: lossyView(kv.value) };
   if (k === 'url') return { ...acc, url: kv.value };
   if (k === 'update') return { ...acc, update: kv.value };
   if (k === 'branch') return { ...acc, branch: kv.value };

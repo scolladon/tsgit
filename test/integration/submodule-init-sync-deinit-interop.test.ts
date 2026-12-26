@@ -13,22 +13,37 @@
  *   interopSurface: submodule
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { rm } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
+import { rm as rmPaths } from '../../src/application/commands/rm.js';
+import { status } from '../../src/application/commands/status.js';
 import {
+  submoduleAdd,
   submoduleDeinit,
   submoduleInit,
   submoduleSync,
 } from '../../src/application/commands/submodule.js';
 import { TsgitError } from '../../src/domain/error.js';
+import type { Context } from '../../src/ports/context.js';
+import { backendTransport } from './http-backend-transport.js';
 import { GIT_AVAILABLE, runGitEnv } from './interop-helpers.js';
 
 const ENV: NodeJS.ProcessEnv = {
   ...runGitEnv(),
+  // git finds the keys of a submodule by a regular expression, which macOS refuses to
+  // compile from a raw byte in a UTF-8 locale.
+  LC_ALL: 'C',
   GIT_AUTHOR_NAME: 'A U Thor',
   GIT_AUTHOR_EMAIL: 'author@example.com',
   GIT_AUTHOR_DATE: '1700000000 +0000',
@@ -54,6 +69,67 @@ const submoduleSections = (repoDir: string): string => {
   }
   return out.join('\n');
 };
+
+/** A state without the `core` and `remote` sections, which name the clone. */
+const sectionsOf = <T extends { readonly config: string }>(state: T): T => ({
+  ...state,
+  config: state.config.slice(Math.max(state.config.indexOf('[submodule '), 0)),
+});
+
+/** One character per byte, so a byte outside UTF-8 compares as itself. */
+const latin1Of = (file: string): string => readFileSync(file, 'latin1');
+
+const RAW_GITMODULES =
+  '# caf\xe9\n[submodule "caf\xe9"]\n\tpath = libs/sub\n\turl = /u\xe9\n\tignore = all\n' +
+  '[submodule "caf\xea"]\n\tpath = two\n\turl = /two\n';
+
+const PEER_URL = 'http://peer.example/sub/.git';
+
+interface RawNameRow {
+  readonly label: string;
+  /** Raw config lines both clones start from. */
+  readonly config?: string;
+  readonly theirs: (dir: string) => void;
+  readonly ours: (ctx: Context) => Promise<unknown>;
+}
+
+const RAW_REGISTRATIONS =
+  '[submodule "caf\xe9"]\n\turl = /u\n[submodule "caf\xea"]\n\turl = /two\n';
+
+const RAW_NAME_ROWS: ReadonlyArray<RawNameRow> = [
+  {
+    label: 'init',
+    theirs: (dir) => git(dir, 'submodule', '-q', 'init', 'libs/sub'),
+    ours: (ctx) => submoduleInit(ctx, { paths: ['libs/sub'] }),
+  },
+  {
+    label: 'deinit',
+    config: RAW_REGISTRATIONS,
+    theirs: (dir) => git(dir, 'submodule', '-q', 'deinit', 'libs/sub'),
+    ours: (ctx) => submoduleDeinit(ctx, { paths: ['libs/sub'] }),
+  },
+  {
+    label: 'rm',
+    theirs: (dir) => git(dir, 'rm', '-q', 'libs/sub'),
+    ours: (ctx) => rmPaths(ctx, ['libs/sub']),
+  },
+  {
+    label: 'add of another submodule',
+    theirs: (dir) =>
+      git(
+        dir,
+        '-c',
+        `url.${path.join(base, 'sub')}.insteadOf=${PEER_URL}`,
+        'submodule',
+        'add',
+        '-q',
+        PEER_URL,
+        'plain',
+      ),
+    ours: (ctx) =>
+      submoduleAdd({ ...ctx, transport: backendTransport(base) }, { url: PEER_URL, path: 'plain' }),
+  },
+];
 
 let base: string;
 let superDir: string;
@@ -232,6 +308,71 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
         expect(thrown).toBeInstanceOf(TsgitError);
         expect((thrown as TsgitError).data.code).toBe('SUBMODULE_HAS_MODIFICATIONS');
       });
+    });
+  });
+
+  describe('Given a .gitmodules that calls two submodules by raw names a byte apart', () => {
+    const rawClone = (config: string): string => {
+      const dir = freshClone();
+      writeFileSync(path.join(dir, '.gitmodules'), Buffer.from(RAW_GITMODULES, 'latin1'));
+      git(dir, 'commit', '-qam', 'raw names');
+      appendFileSync(path.join(dir, '.git', 'config'), Buffer.from(config, 'latin1'));
+      return dir;
+    };
+
+    const stateOf = (dir: string) => ({
+      config: latin1Of(path.join(dir, '.git', 'config')),
+      gitmodules: latin1Of(path.join(dir, '.gitmodules')),
+      index: git(dir, 'ls-files', '--stage'),
+    });
+
+    describe('When git and tsgit each run the same verb', () => {
+      it.each(RAW_NAME_ROWS)(
+        'Then $label leaves the same config, .gitmodules and index',
+        async ({ config = '', theirs, ours }) => {
+          // Arrange
+          const gitClone = rawClone(config);
+          const tsgitClone = rawClone(config);
+          theirs(gitClone);
+          const sut = ours;
+
+          // Act
+          await sut(createNodeContext({ workDir: tsgitClone }));
+
+          // Assert
+          const result = sectionsOf(stateOf(tsgitClone));
+          expect(result).toEqual(sectionsOf(stateOf(gitClone)));
+        },
+      );
+    });
+
+    describe('When status is asked with the ignore mode under the raw name', () => {
+      it.each([
+        { name: 'caf\xe9', mode: 'none' },
+        { name: 'caf\xea', mode: 'none' },
+      ])(
+        'Then a $mode mode under the name of the submodule alone counts',
+        async ({ name, mode }) => {
+          // Arrange
+          const dir = freshClone();
+          git(dir, 'submodule', '-q', 'update', '--init');
+          writeFileSync(path.join(dir, '.gitmodules'), Buffer.from(RAW_GITMODULES, 'latin1'));
+          git(dir, 'commit', '-qam', 'raw names');
+          writeFileSync(path.join(dir, 'libs', 'sub', 'a.txt'), 'changed\n');
+          appendFileSync(
+            path.join(dir, '.git', 'config'),
+            Buffer.from(`[submodule "${name}"]\n\tignore = ${mode}\n`, 'latin1'),
+          );
+          const theirs = git(dir, 'status', '--porcelain');
+          const sut = status;
+
+          // Act
+          const result = await sut(createNodeContext({ workDir: dir }));
+
+          // Assert
+          expect(result.changes.map((change) => ` M ${change.path}\n`).join('')).toBe(theirs);
+        },
+      );
     });
   });
 });

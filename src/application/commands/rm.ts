@@ -35,6 +35,7 @@ import {
 } from '../../domain/git-index/resolve-undo.js';
 import type { StatCheck } from '../../domain/git-index/stat-check.js';
 import { emptyPathspec } from '../../domain/index.js';
+import { encodeEscaped } from '../../domain/objects/encoding.js';
 import type { ExecutableBitTrust } from '../../domain/objects/file-mode.js';
 import { FILE_MODE } from '../../domain/objects/index.js';
 import type { FilePath, ObjectId } from '../../domain/objects/object-id.js';
@@ -46,6 +47,7 @@ import {
   compareWorkingTreeDelta,
   isWorkingTreeModified,
 } from '../primitives/compare-working-tree-entry.js';
+import { writeEscapedText } from '../primitives/internal/escaped-text-file.js';
 import { lstatIfPresent } from '../primitives/internal/fs-probes.js';
 import { indexEntryFromStat } from '../primitives/internal/index-entry-from-stat.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
@@ -300,11 +302,11 @@ const dropGitmodulesSections = async (
   if (text === undefined || sections.length === 0) return undefined;
   const file = joinPath(workDir, GITMODULES_FILE);
   const edited = sections.reduce(removeSection, text);
-  await ctx.fs.writeUtf8(file, edited);
+  await writeEscapedText(ctx, file, edited);
   const id = (await writeObject(ctx, {
     type: 'blob',
     id: '' as ObjectId,
-    content: new TextEncoder().encode(edited),
+    content: encodeEscaped(edited),
   })) as ObjectId;
   return indexEntryFromStat(await ctx.fs.lstat(file), FILE_MODE.REGULAR, id, GITMODULES_FILE);
 };

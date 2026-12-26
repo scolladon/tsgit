@@ -290,6 +290,14 @@ export function encodeEscaped(text: string): Uint8Array {
   return out.slice(0, size);
 }
 
+/**
+ * An escaped text as a lossy decode shows its bytes. It goes through the bytes: WHATWG maps a
+ * maximal subpart to ONE U+FFFD, which a per-escape replacement would not.
+ */
+export function lossyView(text: string): string {
+  return hasEscapedBytes(text) ? decodePreservingBom(encodeEscaped(text)) : text;
+}
+
 /** A non-character, or a byte no UTF-8 sequence took; with the `u` flag a paired surrogate is neither. */
 const REJECTED_BY_COMMIT_WRITER = /[\p{NChar}\uDC80-\uDCFF]/gu;
 

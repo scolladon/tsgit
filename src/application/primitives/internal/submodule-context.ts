@@ -1,4 +1,6 @@
+import { unsupportedOperation } from '../../../domain/error.js';
 import { NO_PARSER_OFFSET } from '../../../domain/git-index/path-validator.js';
+import { wellFormed } from '../../../domain/objects/encoding.js';
 import { FILE_MODE, type FilePath } from '../../../domain/objects/index.js';
 import type { Context, RepositoryLayout } from '../../../ports/context.js';
 import type { FileSystem } from '../../../ports/file-system.js';
@@ -7,6 +9,27 @@ import { indexPathRulesOf } from './index-path-rules.js';
 import { joinPath } from './join-working-tree-path.js';
 import { inheritedAcceptanceVerdicts } from './layout-verdict.js';
 import { requireWorkTree } from './repo-state.js';
+
+const hasModulePath = (name: string): boolean => wellFormed(name) === name;
+
+/**
+ * The absorbed git directory of the submodule called `name`. A port path is a string, and
+ * Node writes an escaped byte as U+FFFD: the directory of another submodule. Such a name is
+ * refused rather than lead there; the refusal does not echo it.
+ */
+export const moduleGitDir = (ctx: Context, name: string): string => {
+  if (!hasModulePath(name)) {
+    throw unsupportedOperation(
+      'reach the git directory of a submodule',
+      'the submodule name holds a byte that is not UTF-8',
+    );
+  }
+  return `${ctx.layout.gitDir}/modules/${name}`;
+};
+
+/** Whether something is checked out at a gitlink: its `.git`, a file or a directory. */
+const isCheckedOut = (ctx: Context, treeRelPath: FilePath): Promise<boolean> =>
+  ctx.fs.exists(`${joinPath(requireWorkTree(ctx, 'deriveSubmoduleContext'), treeRelPath)}/.git`);
 
 /**
  * Build a child `Context` whose object store is a submodule's absorbed gitdir
@@ -24,7 +47,7 @@ import { requireWorkTree } from './repo-state.js';
  * derivation above.
  */
 const buildChildContext = (ctx: Context, name: string, treeRelPath: FilePath): Context =>
-  deriveGitlinkContext(ctx, `${ctx.layout.gitDir}/modules/${name}`, treeRelPath);
+  deriveGitlinkContext(ctx, moduleGitDir(ctx, name), treeRelPath);
 
 /** What a gitlink's repository needs beyond the parent's own: the filesystem that reaches it. */
 interface GitlinkReach {
@@ -78,7 +101,8 @@ export const deriveGitlinkContext = (
  * when it is not locally available (no `name`, the gitdir's `HEAD` is absent —
  * uninitialised — or its gitdir is already `visited`, i.e. a recursion cycle).
  * Shared by the read-side recursive walk and the write-side `deinit`/`sync`
- * checks.
+ * checks. A checked-out submodule whose name has no path is refused: answering
+ * `undefined` would tell `deinit` there is nothing to lose.
  *
  * `name` is the `.gitmodules` subsection name, already rejected by
  * `parseGitmodules` if unsafe. That covers `name`, which builds the child's
@@ -101,7 +125,8 @@ export const deriveSubmoduleContext = async (
   // rather than where the context is built, so a hostile name is refused
   // whether or not the submodule happens to be initialised locally.
   indexPathRulesOf(ctx).validateIndexPath(treeRelPath, NO_PARSER_OFFSET, FILE_MODE.GITLINK);
-  const gitDir = `${ctx.layout.gitDir}/modules/${name}`;
+  if (!hasModulePath(name) && !(await isCheckedOut(ctx, treeRelPath))) return undefined;
+  const gitDir = moduleGitDir(ctx, name);
   // Defense-in-depth: under the absorbed layout + safe-name rules, the child
   // gitDir strictly extends an ancestor (`/modules/<name>` is appended at every
   // step), so it can never equal a visited entry — the guard is intentionally

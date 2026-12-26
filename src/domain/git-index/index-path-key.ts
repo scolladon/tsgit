@@ -5,6 +5,7 @@ import {
   encode,
   encodeEscaped,
   hasEscapedBytes,
+  lossyView,
 } from '../objects/encoding.js';
 import type { FilePath } from '../objects/index.js';
 
@@ -37,10 +38,7 @@ export const indexPathOfBytes = (bytes: Uint8Array): IndexPath => {
 export const indexPathOfEscaped = (path: FilePath): IndexPath =>
   hasEscapedBytes(path) ? indexPathOfBytes(encodeEscaped(path)) : { path };
 
-// Round-trips through bytes: WHATWG maps a maximal subpart to ONE U+FFFD, which a per-escape
-// replacement would not.
-export const viewOfEscaped = (path: FilePath): FilePath =>
-  hasEscapedBytes(path) ? (decodePreservingBom(encodeEscaped(path)) as FilePath) : path;
+export const viewOfEscaped = (path: FilePath): FilePath => lossyView(path) as FilePath;
 
 export const splitAtSlash = (bytes: Uint8Array): Uint8Array[] => {
   const parts: Uint8Array[] = [];
