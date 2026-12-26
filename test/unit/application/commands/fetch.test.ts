@@ -26,6 +26,7 @@ import { readShallow } from '../../../../src/application/primitives/shallow-file
 import { updateRef as seedRef } from '../../../../src/application/primitives/update-ref.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { TsgitError } from '../../../../src/domain/index.js';
+import { encodeEscaped } from '../../../../src/domain/objects/encoding.js';
 import { emptyTreeOid, type ObjectId, type RefName } from '../../../../src/domain/objects/index.js';
 import { encodePktStream } from '../../../../src/domain/protocol/pkt-line.js';
 import type {
@@ -73,9 +74,9 @@ const buildAdvertisementBytes = (
   const refLines: Uint8Array[] = [];
   refs.forEach((r, idx) => {
     if (idx === 0) {
-      refLines.push(ENCODER.encode(`${r.id} ${r.name}\0${caps.join(' ')}\n`));
+      refLines.push(encodeEscaped(`${r.id} ${r.name}\0${caps.join(' ')}\n`));
     } else {
-      refLines.push(ENCODER.encode(`${r.id} ${r.name}\n`));
+      refLines.push(encodeEscaped(`${r.id} ${r.name}\n`));
     }
   });
   const refsBody = encodePktStream(refLines);
@@ -3005,6 +3006,50 @@ describe('fetch — FETCH_HEAD and command-line refspecs', () => {
     ctx.fs.readUtf8(`${ctx.layout.gitDir}/FETCH_HEAD`);
   const ORIGIN_FETCH = '  fetch = +refs/heads/*:refs/remotes/origin/*\n';
   const MERGE_B2 = '[branch "main"]\n  remote = origin\n  merge = refs/heads/b2\n';
+  const RAW_BRANCH = 'refs/heads/caf\uDCE9';
+  const RAW_TRACKING = 'refs/remotes/origin/caf\uDCE9' as RefName;
+  const STALE_RAW = 'refs/remotes/origin/caf\uDCE8' as RefName;
+  const STALE_PLAIN = 'refs/remotes/origin/old' as RefName;
+  const NO_PATH = {
+    code: 'UNSUPPORTED_OPERATION',
+    operation: 'write a loose ref',
+    reason: 'the ref name holds a byte that is not UTF-8',
+  };
+  const fetchHeadBytes = async (ctx: ReturnType<typeof createMemoryContext>) =>
+    Buffer.from(await ctx.fs.read(`${ctx.layout.gitDir}/FETCH_HEAD`)).toString('latin1');
+  const trackingRef = (ctx: ReturnType<typeof createMemoryContext>, branch: string) =>
+    getRefStore(ctx).resolveDirect(`refs/remotes/origin/${branch}` as RefName);
+  const writePackedRefs = (
+    ctx: ReturnType<typeof createMemoryContext>,
+    refs: ReadonlyArray<readonly [ObjectId, RefName]>,
+  ) =>
+    ctx.fs.write(
+      `${ctx.layout.gitDir}/packed-refs`,
+      encodeEscaped(refs.map(([id, name]) => `${id} ${name}\n`).join('')),
+    );
+  const childOf = (ctx: ReturnType<typeof createMemoryContext>, ...parents: ObjectId[]) => {
+    const identity = { name: 'A', email: 'a@x', timestamp: 1, timezoneOffset: '+0000' };
+    return writeObject(ctx, {
+      type: 'commit',
+      id: '' as ObjectId,
+      data: {
+        tree: emptyTreeOid(ctx.hashConfig),
+        parents,
+        author: identity,
+        committer: identity,
+        message: 'child\n',
+        extraHeaders: [],
+      },
+    });
+  };
+  const refusalOf = async (act: () => Promise<unknown>) => {
+    try {
+      await act();
+    } catch (error) {
+      return (error as TsgitError).data;
+    }
+    return expect.unreachable();
+  };
 
   describe('Given a branch whose upstream is the fetched remote', () => {
     describe('When fetch runs', () => {
@@ -3332,6 +3377,178 @@ describe('fetch — FETCH_HEAD and command-line refspecs', () => {
           `${tip}\t\tbranch 'main' of https://example.com/r\n` +
             `${tip}\tnot-for-merge\tbranch 'b2' of https://example.com/r\n`,
         );
+      });
+    });
+  });
+
+  describe('Given a files repository and a new branch whose name is not UTF-8', () => {
+    describe('When fetch runs', () => {
+      it('Then it refuses, stores no ref and leaves FETCH_HEAD listing both', async () => {
+        // Arrange
+        const { ctx, tip } = await arrange(ORIGIN_FETCH, ['refs/heads/main', RAW_BRANCH]);
+        const sut = fetch;
+
+        // Act
+        const caught = await refusalOf(() => sut(ctx));
+
+        // Assert
+        expect(caught).toEqual(NO_PATH);
+        expect(await trackingRef(ctx, 'main')).toEqual({ kind: 'missing' });
+        expect(await fetchHeadBytes(ctx)).toBe(
+          `${tip}\tnot-for-merge\tbranch 'main' of https://example.com/r\n` +
+            `${tip}\tnot-for-merge\tbranch 'caf\xe9' of https://example.com/r\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given a tag among the mapped refs', () => {
+    describe('When fetch runs', () => {
+      it('Then the tag is listed once in FETCH_HEAD and once in the updates', async () => {
+        // Arrange
+        const { ctx, tip } = await arrange(ORIGIN_FETCH, ['refs/heads/main', 'refs/tags/v1']);
+        const sut = fetch;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(await fetchHead(ctx)).toBe(
+          `${tip}\tnot-for-merge\tbranch 'main' of https://example.com/r\n` +
+            `${tip}\tnot-for-merge\ttag 'v1' of https://example.com/r\n`,
+        );
+        expect(result.updatedRefs.map((update) => update.name)).toEqual([
+          'refs/remotes/origin/main',
+          'refs/tags/v1',
+        ]);
+      });
+    });
+  });
+
+  describe('Given a raw tracking ref already up to date', () => {
+    describe('When fetch runs', () => {
+      it('Then the other refs are stored', async () => {
+        // Arrange
+        const { ctx, tip } = await arrange(ORIGIN_FETCH, ['refs/heads/main', RAW_BRANCH]);
+        await writePackedRefs(ctx, [[tip, RAW_TRACKING]]);
+        const sut = fetch;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(await trackingRef(ctx, 'main')).toEqual({ kind: 'direct', id: tip });
+        expect(result.updatedRefs.map((update) => [update.name, update.status])).toEqual([
+          ['refs/remotes/origin/main', 'ok'],
+          [RAW_TRACKING, 'ok'],
+        ]);
+      });
+    });
+  });
+
+  describe('Given a raw tracking ref whose update is not a fast-forward and not forced', () => {
+    describe('When fetch runs', () => {
+      it('Then the ref is reported rejected and the others are stored', async () => {
+        // Arrange
+        const unforced = '  fetch = refs/heads/*:refs/remotes/origin/*\n';
+        const { ctx, tip } = await arrange(unforced, ['refs/heads/main', RAW_BRANCH]);
+        const ahead = await childOf(ctx, tip);
+        await writePackedRefs(ctx, [[ahead, RAW_TRACKING]]);
+        const sut = fetch;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(await trackingRef(ctx, 'main')).toEqual({ kind: 'direct', id: tip });
+        expect(result.updatedRefs[1]).toEqual({
+          name: RAW_TRACKING,
+          source: RAW_BRANCH,
+          oldId: ahead,
+          newId: tip,
+          status: 'rejected',
+          rejection: 'non-fast-forward',
+        });
+      });
+    });
+  });
+
+  describe('Given a raw tag on an object that only arrives with the pack', () => {
+    describe('When fetch runs', () => {
+      it('Then it refuses before storing the mapped branch', async () => {
+        // Arrange
+        const { ctx } = await arrange(ORIGIN_FETCH, []);
+        const built = await buildSyntheticPack(ctx, [
+          { kind: 'base', type: 'blob', content: ENCODER.encode('first\n') },
+          { kind: 'base', type: 'blob', content: ENCODER.encode('second\n') },
+        ]);
+        const { transport } = fakeRemote({
+          url: URL,
+          advertisedRefs: [
+            { name: 'refs/heads/main', id: built.ids[0] as ObjectId },
+            { name: 'refs/tags/v\uDCE9', id: built.ids[1] as ObjectId },
+          ],
+          packBytes: built.packBytes,
+        });
+        const sut = fetch;
+
+        // Act
+        const caught = await refusalOf(() => sut({ ...ctx, transport }));
+
+        // Assert
+        expect(caught).toEqual(NO_PATH);
+        expect(await trackingRef(ctx, 'main')).toEqual({ kind: 'missing' });
+        expect(await fetchHeadBytes(ctx)).toContain("tag 'v\xe9' of ");
+      });
+    });
+  });
+
+  describe('Given a packed stale raw tracking ref beside a loose stale one', () => {
+    const seedStale = async () => {
+      const { ctx, tip } = await arrange(ORIGIN_FETCH, ['refs/heads/main']);
+      await writePackedRefs(ctx, [[tip, STALE_RAW]]);
+      await seedRef(ctx, STALE_PLAIN, tip, { reflogMessage: 'seed' });
+      return { ctx, tip };
+    };
+
+    describe('When fetch prunes', () => {
+      it('Then it prunes neither, stores the branch and FETCH_HEAD, and refuses last', async () => {
+        // Arrange
+        const { ctx, tip } = await seedStale();
+        const sut = fetch;
+
+        // Act
+        const caught = await refusalOf(() => sut(ctx, { prune: true }));
+
+        // Assert
+        expect(caught).toEqual(NO_PATH);
+        const store = getRefStore(ctx);
+        expect(await store.resolveDirect(STALE_RAW)).toEqual({ kind: 'direct', id: tip });
+        expect(await store.resolveDirect(STALE_PLAIN)).toEqual({ kind: 'direct', id: tip });
+        expect(await trackingRef(ctx, 'main')).toEqual({ kind: 'direct', id: tip });
+        expect(await fetchHead(ctx)).toBe(
+          `${tip}\tnot-for-merge\tbranch 'main' of https://example.com/r\n`,
+        );
+      });
+    });
+
+    describe('When the delete fails on a held lock', () => {
+      it('Then fetch stops at once with the refusal of the lock', async () => {
+        // Arrange
+        const { ctx } = await arrange(ORIGIN_FETCH, ['refs/heads/main']);
+        await seedRef(ctx, STALE_PLAIN, (await childOf(ctx)) as ObjectId, {
+          reflogMessage: 'seed',
+        });
+        await ctx.fs.writeUtf8(`${commonGitDir(ctx)}/${STALE_PLAIN}.lock`, '');
+        const sut = fetch;
+
+        // Act
+        const caught = await refusalOf(() => sut(ctx, { prune: true }));
+
+        // Assert
+        expect(caught).toEqual({ code: 'REF_LOCKED', name: STALE_PLAIN });
+        expect(await trackingRef(ctx, 'main')).toEqual({ kind: 'missing' });
+        expect(await fetchHead(ctx)).toBe('');
       });
     });
   });

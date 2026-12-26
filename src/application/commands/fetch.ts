@@ -24,6 +24,7 @@ import {
 } from '../../domain/commands/error.js';
 import { errorDataCode } from '../../domain/error-data-code.js';
 import { remoteNotConfigured } from '../../domain/index.js';
+import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../domain/objects/index.js';
 import { refspecInvalid } from '../../domain/protocol/error.js';
 import type { AdvertisedRef, Advertisement } from '../../domain/protocol/index.js';
@@ -461,18 +462,33 @@ const applyRefsAndBuildResult = async (
   shallow: ReadonlyArray<ObjectId>,
   unshallow: ReadonlyArray<ObjectId>,
 ): Promise<FetchResult> => {
-  const { request } = remote;
-  const { refMap } = fetched;
-  const prunedRefs = opts.prune === true ? await pruneByRequest(ctx, request, refMap) : [];
+  const { pruned, backfill } = await recordFetchHead(ctx, opts, remote, url, fetched);
+  const { refMap, advertisement } = fetched;
+  // All or nothing, as git's one transaction: a name the store refuses stores no ref.
+  getRefStore(ctx).assertStorable(await rawNamesToWrite(ctx, remote, [...refMap, ...backfill]));
   const updated = await applyRemoteRefs(ctx, remote, refMap);
-  const backfill = fetched.followTags ? await backfillTags(ctx, fetched.advertisement) : [];
   // git's backfill is a second `store_updated_refs` round, made only when a tag needs it.
   const backfilled = backfill.length > 0 ? await applyRemoteRefs(ctx, remote, backfill) : [];
-  const fetchHeadText = await fetchHeadContent(ctx, [refMap, backfill], fetchHeadUrl(url));
-  await writeFetchHead(ctx, fetchHeadText);
-  if (followsRemoteHead(request)) await setRemoteHead(ctx, remote.name, fetched.advertisement);
+  if (followsRemoteHead(remote.request)) await setRemoteHead(ctx, remote.name, advertisement);
+  if (pruned.refusal !== undefined) throw pruned.refusal;
   const updatedRefs = [...updated, ...backfilled];
-  return { remote: remote.name, url, updatedRefs, prunedRefs, shallow, unshallow };
+  return { remote: remote.name, url, updatedRefs, prunedRefs: pruned.refs, shallow, unshallow };
+};
+
+/** What comes before any fetched ref is stored: the prune, the tags to backfill and `FETCH_HEAD`. */
+const recordFetchHead = async (
+  ctx: Context,
+  opts: FetchOptions,
+  remote: FetchRemote,
+  url: string,
+  fetched: FetchedMap,
+): Promise<{ readonly pruned: Pruned; readonly backfill: ReadonlyArray<MappedRef> }> => {
+  const { refMap } = fetched;
+  const pruned =
+    opts.prune === true ? await pruneByRequest(ctx, remote.request, refMap) : NOTHING_PRUNED;
+  const backfill = fetched.followTags ? await backfillTags(ctx, fetched) : [];
+  await writeFetchHead(ctx, await fetchHeadContent(ctx, [refMap, backfill], fetchHeadUrl(url)));
+  return { pruned, backfill };
 };
 
 /** `--prune` by the command line's refspecs, else by the configured ones. */
@@ -548,12 +564,14 @@ const presentTagObjects = async (
  */
 const backfillTags = async (
   ctx: Context,
-  advertisement: Advertisement,
+  { advertisement, refMap }: FetchedMap,
 ): Promise<ReadonlyArray<MappedRef>> => {
   // With no tag advertised, no tag can follow, and the local refs go unread.
   if (!advertisement.refs.some((ref) => ref.name.startsWith(TAGS_PREFIX))) return [];
   const local = await localState(ctx, advertisement.refs);
-  const arrived = findNonLocalTags(advertisement.refs, [], local).filter((entry) =>
+  // Computed before the map is stored, so its own targets count as held.
+  const refs = new Set([...local.refs, ...refMap.flatMap(({ target }) => target ?? [])]);
+  const arrived = findNonLocalTags(advertisement.refs, [], { ...local, refs }).filter((entry) =>
     local.objects.has(entry.source.id),
   );
   return storableRefMap(ctx, arrived);
@@ -704,29 +722,57 @@ const storeUpdate = async (
   return { ...update, status: 'ok' };
 };
 
+/** What a fetch does with one mapped ref: nothing more to write, or a store under `action`. */
+type RefPlan =
+  | { readonly kind: 'settled'; readonly update: FetchUpdate }
+  | {
+      readonly kind: 'store';
+      readonly move: RefMove & { readonly oldId: ObjectId | undefined };
+      readonly action: FetchReflogAction;
+    };
+
+const planRemoteRef = async (
+  ctx: Context,
+  remote: FetchRemote,
+  entry: MappedRef,
+  name: RefName,
+): Promise<RefPlan> => {
+  const newId = entry.source.id;
+  const source = entry.source.name as RefName;
+  const oldId = await readExistingRef(ctx, name);
+  const move = { name, source, oldId, newId };
+  if (oldId === undefined) return { kind: 'store', move, action: storingAction(source) };
+  if (oldId === newId) return { kind: 'settled', update: { ...move, oldId, status: 'ok' } };
+  const judgement = await judgeUpdate(ctx, entry, name, oldId, remote.forcedUpdates);
+  if (judgement.kind === 'update') return { kind: 'store', move, action: judgement.action };
+  const { rejection } = judgement;
+  return { kind: 'settled', update: { ...move, oldId, status: 'rejected', rejection } };
+};
+
 const applyRemoteRef = async (
   ctx: Context,
   remote: FetchRemote,
   entry: MappedRef,
   name: RefName,
 ): Promise<FetchUpdate> => {
-  const newId = entry.source.id;
-  const source = entry.source.name as RefName;
-  const oldId = await readExistingRef(ctx, name);
-  if (oldId === newId) return { name, source, oldId, newId, status: 'ok' };
-  if (oldId === undefined) {
-    return storeUpdate(
-      ctx,
-      remote.reflogAction,
-      { name, source, oldId, newId },
-      storingAction(source),
-    );
+  const plan = await planRemoteRef(ctx, remote, entry, name);
+  if (plan.kind === 'settled') return plan.update;
+  return storeUpdate(ctx, remote.reflogAction, plan.move, plan.action);
+};
+
+/** The names holding a raw byte that this fetch would write: the ones a store may refuse. */
+const rawNamesToWrite = async (
+  ctx: Context,
+  remote: FetchRemote,
+  refMap: ReadonlyArray<MappedRef>,
+): Promise<ReadonlyArray<RefName>> => {
+  const names: RefName[] = [];
+  for (const entry of refMap) {
+    if (entry.target === undefined || !hasEscapedBytes(entry.target)) continue;
+    const name = entry.target as RefName;
+    if ((await planRemoteRef(ctx, remote, entry, name)).kind === 'store') names.push(name);
   }
-  const judgement = await judgeUpdate(ctx, entry, name, oldId, remote.forcedUpdates);
-  if (judgement.kind === 'reject') {
-    return { name, source, oldId, newId, status: 'rejected', rejection: judgement.rejection };
-  }
-  return storeUpdate(ctx, remote.reflogAction, { name, source, oldId, newId }, judgement.action);
+  return names;
 };
 
 /** One git `store_updated_refs` round, ending on its warning that the forced-update check is off. */
@@ -775,6 +821,15 @@ const readExistingRef = async (ctx: Context, name: RefName): Promise<ObjectId | 
   return result.kind === 'direct' ? result.id : undefined;
 };
 
+/** What a prune deleted, and the refusal of a name the store cannot delete, held until the
+ *  fetched refs are stored: git reports it, stores them and exits 1. */
+interface Pruned {
+  readonly refs: ReadonlyArray<RefName>;
+  readonly refusal?: unknown;
+}
+
+const NOTHING_PRUNED: Pruned = { refs: [] };
+
 /**
  * git's `get_stale_heads`: a local ref is stale when the refspecs map it from
  * remote refs and none of them was fetched. A symref (`<remote>/HEAD`) is
@@ -785,7 +840,7 @@ const prune = async (
   ctx: Context,
   trackingSpecs: ReadonlyArray<string>,
   refMap: ReadonlyArray<MappedRef>,
-): Promise<ReadonlyArray<RefName>> => {
+): Promise<Pruned> => {
   const fetched = new Set(refMap.map((entry) => entry.source.name));
   const local = await getRefStore(ctx).listRefs(REFS_PREFIX as RefName);
   const stale = local
@@ -795,8 +850,13 @@ const prune = async (
   // One transaction, as git's prune queues every stale ref into one: a
   // packed-only tracking ref deletes like any other, and `packed-refs` is
   // rewritten once for the whole run.
-  await deleteRefs(ctx, stale, { reflogMessage: FETCH_PRUNE_REFLOG });
-  return stale;
+  try {
+    await deleteRefs(ctx, stale, { reflogMessage: FETCH_PRUNE_REFLOG });
+  } catch (refusal) {
+    if (errorDataCode(refusal) !== 'UNSUPPORTED_OPERATION') throw refusal;
+    return { refs: [], refusal };
+  }
+  return { refs: stale };
 };
 
 const isStale = (sources: ReadonlyArray<string>, fetched: ReadonlySet<string>): boolean =>

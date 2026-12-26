@@ -663,6 +663,124 @@ const runFetch = async ({ protocol, transportOf }: (typeof PROTOCOLS)[number]) =
   return { first, second: { theirs: gitFetch(), ours: await tsgitFetch() } };
 };
 
+interface TrackingRow {
+  readonly label: string;
+  /** Scripts run in the peer before the clone, and after it. */
+  readonly cloned: string;
+  readonly changed: string;
+  readonly prune: boolean;
+}
+
+interface RefusedTrackingRow extends TrackingRow {
+  readonly gitExit: number;
+  readonly outcome: unknown;
+}
+
+const MOVE_MAIN =
+  'git update-ref refs/heads/main "$(git commit-tree -p main -m two "main^{tree}")"';
+
+const peerBranch = (name: string): string => `git update-ref refs/heads/${name} main`;
+
+const peerDeletion = (name: string): string => `git update-ref -d refs/heads/${name}`;
+
+const FILES_FETCHES: ReadonlyArray<RefusedTrackingRow> = [
+  {
+    label: 'a fetch of new raw names',
+    cloned: 'true',
+    changed: `${MOVE_MAIN} && ${peerBranch(raw('caf\\351'))} && git tag v1 main`,
+    prune: false,
+    gitExit: 255,
+    outcome: REFUSAL,
+  },
+  {
+    label: 'a fetch whose raw names are up to date',
+    cloned: peerBranch(raw('caf\\351')),
+    changed: MOVE_MAIN,
+    prune: false,
+    gitExit: 0,
+    outcome: 'done',
+  },
+  {
+    label: 'a pruning fetch whose stale raw name has no path',
+    cloned: `${peerBranch(raw('caf\\350'))} && ${peerBranch('old')}`,
+    changed: `${peerDeletion(raw('caf\\350'))} && ${peerDeletion('old')} && ${MOVE_MAIN}`,
+    prune: true,
+    gitExit: 1,
+    outcome: REFUSAL,
+  },
+  {
+    label: 'a pruning fetch of a new raw name',
+    cloned: peerBranch('old'),
+    changed: `${peerDeletion('old')} && ${MOVE_MAIN} && ${peerBranch(raw('caf\\351'))}`,
+    prune: true,
+    gitExit: 255,
+    outcome: REFUSAL,
+  },
+];
+
+const RAW_PRUNE: TrackingRow = {
+  label: 'a pruning fetch',
+  cloned: peerBranch(raw('caf\\350')),
+  changed: `${peerDeletion(raw('caf\\350'))} && ${MOVE_MAIN}`,
+  prune: true,
+};
+
+/** A clone git made of a peer, its tsgit twin, and the peer changed since. */
+const seedClonedTwins = (row: TrackingRow, backend: Backend) => {
+  const work = initRepo('reftable');
+  write(work, 'c', 'x\n');
+  commitAll(work, 'base');
+  const peers = `${work}-peers`;
+  const peer = seedPeer(work, peers);
+  shell(peer, row.cloned);
+  const theirs = `${work}-clone`;
+  runGit(['clone', '-q', `--ref-format=${backend}`, peer, theirs], { env: DATED_ENV });
+  git(theirs, 'config', 'user.name', 'A');
+  git(theirs, 'config', 'user.email', 'a@x');
+  git(theirs, 'remote', 'set-url', 'origin', PUSH_URL);
+  const ours = `${theirs}-ts`;
+  cpSync(theirs, ours, { recursive: true });
+  shell(peer, row.changed);
+  return { peers, peer, theirs, ours };
+};
+
+const trackingStateOf = (dir: string, fetchHead: string): Readonly<Record<string, unknown>> => ({
+  ...refsOf(dir),
+  logs: logsOf(dir),
+  fetchHead,
+  locks: lockFilesOf(dir),
+});
+
+/** git and tsgit each fetch the changed peer into their clone. */
+const runTrackingFetch = async (row: TrackingRow, backend: Backend) => {
+  const { peers, peer, theirs, ours } = seedClonedTwins(row, backend);
+  // As configuration: git's `--prune` flag would be spelled in the reflog action.
+  const gitExit = exitOf(
+    theirs,
+    `git -c fetch.prune=${row.prune} -c "url.${peer}.insteadOf=${PUSH_URL}" fetch origin`,
+  );
+  const outcome = await withRepository(ours, (repo) =>
+    fetch(
+      { ...repo.ctx, transport: backendTransport(peers) },
+      { remote: 'origin', prune: row.prune },
+    ),
+  ).then(
+    () => 'done',
+    (err: unknown) => (err as TsgitError).data,
+  );
+  // git records the url `insteadOf` gave it.
+  const theirFetchHead = gitFileOf(theirs, 'FETCH_HEAD').replaceAll(
+    peer.slice(0, -'.git'.length),
+    PUSH_URL.slice(0, -'.git'.length),
+  );
+  return {
+    gitExit,
+    outcome,
+    theirs: trackingStateOf(theirs, theirFetchHead),
+    ours: trackingStateOf(ours, gitFileOf(ours, 'FETCH_HEAD')),
+  };
+};
+
 const headsListedBy = async (dir: string, bundle: string): Promise<string> => {
   const { refs } = await withRepository(dir, (repo) => repo.bundle.listHeads({ path: bundle }));
   return latin1(encodeEscaped(refs.map(({ oid, name }) => `${oid} ${name}\n`).join('')));
@@ -983,6 +1101,51 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
           // Assert
           expect(first.ours).toEqual(first.theirs);
           expect(second.ours).toEqual(second.theirs);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.skipIf(process.platform !== 'darwin')(
+    'Given a files clone on a file system that cannot name a raw ref',
+    () => {
+      describe.each(FILES_FETCHES)('When git and tsgit each run $label', (row) => {
+        it(
+          'Then tsgit ends as git does and leaves the refs, logs and FETCH_HEAD git leaves',
+          async () => {
+            // Arrange
+            const sut = runTrackingFetch;
+
+            // Act
+            const result = await sut(row, 'files');
+
+            // Assert
+            expect(result.gitExit).toBe(row.gitExit);
+            expect(result.outcome).toEqual(row.outcome);
+            expect(result.ours).toEqual(result.theirs);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.skipIf(!POSIX)('Given a reftable clone whose raw tracking ref is gone', () => {
+    describe('When git and tsgit each fetch with prune', () => {
+      it(
+        'Then tsgit prunes it as git does',
+        async () => {
+          // Arrange
+          const sut = runTrackingFetch;
+
+          // Act
+          const result = await sut(RAW_PRUNE, 'reftable');
+
+          // Assert
+          expect(result.gitExit).toBe(0);
+          expect(result.outcome).toBe('done');
+          expect(result.ours).toEqual(result.theirs);
         },
         ROW_TIMEOUT,
       );
