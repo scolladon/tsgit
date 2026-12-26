@@ -115,6 +115,37 @@ describe('ref-name-conflict', () => {
     });
   });
 
+  describe('Given transaction names that `<` and the bytes order differently', () => {
+    describe('When transactionNamesOf collects them', () => {
+      it('Then they are in byte order', () => {
+        // Arrange
+        const sut = transactionNamesOf;
+
+        // Act
+        const result = sut([name('refs/heads/\u{1F600}'), name('refs/heads/\uFF21')]);
+
+        // Assert
+        expect(result.sorted).toEqual(['refs/heads/\uFF21', 'refs/heads/\u{1F600}']);
+      });
+    });
+  });
+
+  describe('Given byte-sorted names that `<` orders differently', () => {
+    describe('When smallestNameUnder searches under the last of their parents', () => {
+      it('Then it returns the name under it', () => {
+        // Arrange
+        const sut = smallestNameUnder;
+        const sorted = [name('refs/heads/\uFF21/x'), name('refs/heads/\u{1F600}/x')];
+
+        // Act
+        const result = sut(sorted, name('refs/heads/\u{1F600}'));
+
+        // Assert
+        expect(result).toBe('refs/heads/\u{1F600}/x');
+      });
+    });
+  });
+
   describe('Given a name a transaction creates', () => {
     describe('When firstRefNameConflict applies git order', () => {
       it.each([

@@ -77,9 +77,11 @@ function buildTableWithTombstone(): LoadedReftable {
   return { ...parseReftable(bytes), logBlocks: [] };
 }
 
-/** A table holding a live `refs/heads/x` at the given `id` fill and
- *  `minUpdateIndex`/`maxUpdateIndex` (both equal — a single-record table). */
-function buildTableWithLiveRef(name: string, idFill: number, updateIndex: bigint): LoadedReftable {
+/** A table of `records`, given in byte order of their names, all at one update index. */
+function buildTableOfRecords(
+  records: ReadonlyArray<RefRecordSpec>,
+  updateIndex: bigint,
+): LoadedReftable {
   const headerSpec = {
     version: 1 as const,
     minUpdateIndex: updateIndex,
@@ -87,13 +89,22 @@ function buildTableWithLiveRef(name: string, idFill: number, updateIndex: bigint
   };
   const header = buildReftableHeader(headerSpec);
   const block = buildRefBlock({
-    records: [{ name, updateIndexDelta: 0, value: { kind: 'direct', id: oid(idFill) } }],
+    records,
     restartIndices: [0],
     isFirstBlock: true,
     headerLength: header.length,
   });
   const bytes = buildReftable({ ...headerSpec, blocks: [block] });
   return { ...parseReftable(bytes), logBlocks: [] };
+}
+
+/** A table holding a live `refs/heads/x` at the given `id` fill and
+ *  `minUpdateIndex`/`maxUpdateIndex` (both equal — a single-record table). */
+function buildTableWithLiveRef(name: string, idFill: number, updateIndex: bigint): LoadedReftable {
+  return buildTableOfRecords(
+    [{ name, updateIndexDelta: 0, value: { kind: 'direct', id: oid(idFill) } }],
+    updateIndex,
+  );
 }
 
 const compressor = new MemoryCompressor();
@@ -400,6 +411,37 @@ describe('reftable-stack', () => {
 
         // Assert
         expect(result).toStrictEqual([]);
+      });
+    });
+  });
+
+  describe('Given a newer table deleting a name that `<` and the bytes order differently', () => {
+    const wideName = 'refs/heads/\uFF21';
+    const emoji = 'refs/heads/\u{1F600}';
+    const older = buildTableOfRecords(
+      [wideName, emoji].map((name) => ({
+        name,
+        updateIndexDelta: 0,
+        value: { kind: 'direct', id: oid(0x11) },
+      })),
+      1n,
+    );
+    const newer = buildTableOfRecords(
+      [{ name: emoji, updateIndexDelta: 0, value: { kind: 'deletion' } }],
+      2n,
+    );
+    const stack = createReftableStack([older, newer]);
+
+    describe('When listing every name in the merged view', () => {
+      it('Then the deleted name stays out of it', () => {
+        // Arrange
+        const sut = stack.names;
+
+        // Act
+        const result = Array.from(sut());
+
+        // Assert
+        expect(result).toStrictEqual([RefName.from(wideName)]);
       });
     });
   });
