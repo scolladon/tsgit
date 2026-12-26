@@ -12,6 +12,7 @@ import { appendReflog, readReflog } from '../../../../src/application/primitives
 import { MAX_REFLOG_BYTES } from '../../../../src/application/primitives/types.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import {
+  fileExists,
   fileNotFound,
   notADirectory,
   pathTooLong,
@@ -19,7 +20,7 @@ import {
   TsgitError,
   unsupportedOperation,
 } from '../../../../src/domain/error.js';
-import { encode, encodeEscaped } from '../../../../src/domain/objects/encoding.js';
+import { encode, encodeEscaped, hasEscapedBytes } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { ReflogEntry } from '../../../../src/domain/reflog/index.js';
 import type { Context } from '../../../../src/ports/context.js';
@@ -7948,6 +7949,201 @@ describe('ref-store — the bytes of a name outside UTF-8', () => {
 
         // Assert
         expect(result).toBeUndefined();
+      });
+    });
+  });
+});
+
+describe('ref-store — the refs of a new repository taken in one update', () => {
+  const MAIN = 'refs/remotes/origin/main' as RefName;
+  const RAW_BRANCH = 'refs/remotes/origin/caf\uDCE9' as RefName;
+  const RAW_TAG = 'refs/tags/v\uDCE9' as RefName;
+  const HEADER = '# pack-refs with: peeled fully-peeled sorted \n';
+  const ZERO = '0'.repeat(40) as ObjectId;
+
+  const packedPathOf = (ctx: Context): string => `${ctx.layout.gitDir}/packed-refs`;
+
+  const importOf = (name: RefName, id: ObjectId): RefUpdate => ({
+    kind: 'import',
+    name,
+    id,
+    reflog: { oldId: ZERO, newId: id, message: 'clone: from elsewhere' },
+  });
+
+  /** A blob, and an annotated tag naming it. */
+  const seeded = async () => {
+    const ctx = await buildSeededContext();
+    const blob = await writeObject(ctx, {
+      type: 'blob',
+      id: '' as ObjectId,
+      content: encode('x'),
+    });
+    const tag = await writeObject(ctx, {
+      type: 'tag',
+      id: '' as ObjectId,
+      data: {
+        object: blob,
+        objectType: 'blob',
+        tagName: 'v',
+        tagger: IDENTITY,
+        message: 'v\n',
+        extraHeaders: [],
+      },
+    });
+    return { ctx, blob, tag };
+  };
+
+  describe('Given imports of names with and without a loose path', () => {
+    const imported = async () => {
+      const { ctx, blob, tag } = await seeded();
+      const sut = createRefStore(ctx);
+      await sut.applyRefUpdates([
+        importOf(RAW_TAG, tag),
+        importOf(MAIN, blob),
+        importOf(RAW_BRANCH, blob),
+      ]);
+      return { ctx, sut, blob, tag };
+    };
+
+    describe('When applyRefUpdates is called', () => {
+      it('Then the name with a path is written loose with its log', async () => {
+        // Arrange + Act
+        const { ctx, blob } = await imported();
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/${MAIN}`)).toBe(`${blob}\n`);
+        expect((await readReflog(ctx, MAIN)).map(({ message }) => message)).toEqual([
+          'clone: from elsewhere',
+        ]);
+      });
+
+      it('Then packed-refs holds the two others, sorted by byte, the tag peeled', async () => {
+        // Arrange + Act
+        const { ctx, blob, tag } = await imported();
+
+        // Assert
+        expect(await ctx.fs.read(packedPathOf(ctx))).toEqual(
+          encodeEscaped(`${HEADER}${blob} ${RAW_BRANCH}\n${tag} ${RAW_TAG}\n^${blob}\n`),
+        );
+      });
+
+      it('Then neither of the two others has a log', async () => {
+        // Arrange + Act
+        const { ctx } = await imported();
+
+        // Assert
+        const logs = `${ctx.layout.gitDir}/logs`;
+        expect(await ctx.fs.exists(`${logs}/${RAW_BRANCH}`)).toBe(false);
+        expect(await ctx.fs.exists(`${logs}/${RAW_TAG}`)).toBe(false);
+      });
+
+      it('Then each name resolves', async () => {
+        // Arrange
+        const { sut, blob, tag } = await imported();
+
+        // Act
+        const result = await Promise.all([MAIN, RAW_BRANCH, RAW_TAG].map(sut.resolveDirect));
+
+        // Assert
+        expect(result).toEqual([
+          { kind: 'direct', id: blob },
+          { kind: 'direct', id: blob },
+          { kind: 'direct', id: tag },
+        ]);
+      });
+    });
+  });
+
+  describe('Given packed-refs holding a ref and the name to import', () => {
+    describe('When applyRefUpdates is called', () => {
+      it('Then the other ref is kept and the imported one is replaced', async () => {
+        // Arrange
+        const { ctx, blob, tag } = await seeded();
+        const kept = `${blob} refs/heads/a\n`;
+        await ctx.fs.write(
+          packedPathOf(ctx),
+          encodeEscaped(`${HEADER}${kept}${blob} ${RAW_TAG}\n`),
+        );
+        const sut = createRefStore(ctx);
+
+        // Act
+        await sut.applyRefUpdates([importOf(RAW_TAG, tag)]);
+
+        // Assert
+        expect(await ctx.fs.read(packedPathOf(ctx))).toEqual(
+          encodeEscaped(`${HEADER}${kept}${tag} ${RAW_TAG}\n^${blob}\n`),
+        );
+      });
+    });
+  });
+
+  describe('Given imports of a name and of a raw name under it', () => {
+    describe('When applyRefUpdates is called', () => {
+      it('Then it refuses the conflict and writes nothing', async () => {
+        // Arrange
+        const { ctx, blob } = await seeded();
+        const above = 'refs/heads/a' as RefName;
+        const under = 'refs/heads/a/\uDCE9' as RefName;
+        const sut = createRefStore(ctx);
+
+        // Act
+        let result: unknown;
+        try {
+          await sut.applyRefUpdates([importOf(above, blob), importOf(under, blob)]);
+          expect.unreachable();
+        } catch (err) {
+          result = (err as TsgitError).data;
+        }
+
+        // Assert
+        expect(result).toEqual(fileExists(`${ctx.layout.gitDir}/${under}`).data);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/${above}`)).toBe(false);
+        expect(await ctx.fs.exists(packedPathOf(ctx))).toBe(false);
+      });
+    });
+  });
+
+  describe('Given imports of two raw names, checked as one transaction', () => {
+    describe('When applyRefUpdates is called', () => {
+      it('Then no path is built from either name', async () => {
+        // Arrange
+        const { ctx: base, blob } = await seeded();
+        const { ctx, calls } = instrumentedContext(base);
+        const sut = createRefStore(ctx);
+
+        // Act
+        await sut.applyRefUpdates([
+          importOf(RAW_TAG, blob),
+          importOf('refs/tags/w\uDCE9/\uDCE8' as RefName, blob),
+        ]);
+
+        // Assert
+        expect(calls().filter(({ path }) => hasEscapedBytes(path))).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a packed-refs.lock already held', () => {
+    describe('When imports of names with and without a loose path are applied', () => {
+      it('Then it refuses RESOURCE_LOCKED and no loose ref is written', async () => {
+        // Arrange
+        const { ctx, blob } = await seeded();
+        const lock = `${packedPathOf(ctx)}.lock`;
+        await ctx.fs.write(lock, new Uint8Array(0));
+        const sut = createRefStore(ctx);
+
+        // Act
+        let result: unknown;
+        try {
+          await sut.applyRefUpdates([importOf(MAIN, blob), importOf(RAW_BRANCH, blob)]);
+          expect.unreachable();
+        } catch (err) {
+          result = (err as TsgitError).data;
+        }
+
+        // Assert
+        expect(result).toEqual({ code: 'RESOURCE_LOCKED', resource: 'ref', path: lock });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/${MAIN}`)).toBe(false);
       });
     });
   });

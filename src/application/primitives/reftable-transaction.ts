@@ -114,7 +114,7 @@ import {
   tablesListPath,
   worktreeStoreDir,
 } from './path-layout.js';
-import type { ReflogAppend, RefUpdate } from './ref-store.js';
+import type { OrdinaryUpdate, ReflogAppend, RefUpdate } from './ref-store.js';
 
 /**
  * `moveReflog`'s reftable decomposition (`renamedBranchLog:
@@ -143,9 +143,9 @@ export interface ReflogCopyUpdate {
   readonly from: RefName;
 }
 
-/** Every update `applyReftableUpdates` accepts: the public `RefUpdate`
- *  union plus reftable-only internal kinds no other backend ever sees. */
-export type ReftableInternalUpdate = RefUpdate | ReflogMergeUpdate | ReflogCopyUpdate;
+/** Every update `applyReftableUpdates` accepts: the ordinary `RefUpdate`
+ *  kinds plus reftable-only internal kinds no other backend ever sees. */
+export type ReftableInternalUpdate = OrdinaryUpdate | ReflogMergeUpdate | ReflogCopyUpdate;
 
 import { resolveReflogIdentity } from './reflog-identity.js';
 

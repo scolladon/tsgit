@@ -81,6 +81,7 @@ import { linkedWorktreeAdmins } from './internal/linked-worktrees.js';
 import { assertLoosePaths, hasLoosePath } from './internal/loose-ref-name.js';
 import { realPathOutcomeOf } from './internal/real-path.js';
 import {
+  asOrdinary,
   isCheckedWhenAbsent,
   isRefChanging,
   NO_TRANSACTION_NAMES,
@@ -331,7 +332,9 @@ export interface ReflogAppend {
  * is the files backend's only way to express dropping/filtering existing
  * entries (`reflog delete`/`expire`, stash drop); the reftable backend must
  * decompose it into one log tombstone per REMOVED entry, each carrying that
- * entry's own `update_index`, not the new one.
+ * entry's own `update_index`, not the new one. `import` is for the refs a new
+ * repository receives: the files backend keeps a name with no loose path in
+ * `packed-refs`, without a log.
  */
 export type RefUpdate =
   | {
@@ -354,6 +357,12 @@ export type RefUpdate =
       readonly expected?: ObjectId | 'absent';
     }
   | {
+      readonly kind: 'import';
+      readonly name: RefName;
+      readonly id: ObjectId;
+      readonly reflog?: ReflogAppend;
+    }
+  | {
       readonly kind: 'reflogOnly';
       readonly name: RefName;
       readonly reflog: ReflogAppend;
@@ -363,6 +372,15 @@ export type RefUpdate =
       readonly name: RefName;
       readonly entries: readonly ReflogEntry[];
     };
+
+/** Every update but an import, which only a new repository receives. */
+export type OrdinaryUpdate = Exclude<RefUpdate, { kind: 'import' }>;
+
+type ImportUpdate = Extract<RefUpdate, { kind: 'import' }>;
+
+/** An import that only `packed-refs` can hold. */
+const isPackedImport = (update: RefUpdate): update is ImportUpdate =>
+  update.kind === 'import' && !hasLoosePath(update.name);
 
 /**
  * Store cache, keyed on `Context` object identity — deliberately NOT on
@@ -544,7 +562,7 @@ interface DeleteTarget {
   readonly looseDirExists: boolean;
 }
 
-type DeleteUpdate = Extract<RefUpdate, { kind: 'delete' }>;
+type DeleteUpdate = Extract<OrdinaryUpdate, { kind: 'delete' }>;
 
 /** One absent name a transaction would create or delete, with what storage
  *  holds around it and whether git checks it while taking its lock. */
@@ -561,10 +579,10 @@ interface NameCheck {
  *  one transaction, or any other single update. */
 type UpdateRun =
   | { readonly kind: 'deletes'; readonly updates: readonly DeleteUpdate[] }
-  | { readonly kind: 'one'; readonly update: Exclude<RefUpdate, DeleteUpdate> };
+  | { readonly kind: 'one'; readonly update: Exclude<OrdinaryUpdate, DeleteUpdate> };
 
 /** Splits `updates` into {@link UpdateRun}s, preserving their order. */
-function toUpdateRuns(updates: readonly RefUpdate[]): readonly UpdateRun[] {
+function toUpdateRuns(updates: readonly OrdinaryUpdate[]): readonly UpdateRun[] {
   const runs: UpdateRun[] = [];
   let deletes: DeleteUpdate[] = [];
   for (const update of updates) {
@@ -596,7 +614,7 @@ function assertNoDuplicateNames(updates: readonly DeleteUpdate[]): void {
 /** git's `ref_update_reject_duplicates` runs at the head of the prepare, ahead
  *  of every lock and compare-and-swap — so each delete run is screened for a
  *  repeated name before any update contributes a refusal of its own. */
-function assertNoRunRepeatsAName(updates: readonly RefUpdate[]): void {
+function assertNoRunRepeatsAName(updates: readonly OrdinaryUpdate[]): void {
   for (const run of toUpdateRuns(updates)) {
     if (run.kind === 'deletes') assertNoDuplicateNames(run.updates);
   }
@@ -2347,7 +2365,7 @@ function createFilesRefStore(ctx: Context): RefStore {
     await pruneDeletedParents(targets);
   }
 
-  async function applyOne(update: Exclude<RefUpdate, DeleteUpdate>): Promise<void> {
+  async function applyOne(update: Exclude<OrdinaryUpdate, DeleteUpdate>): Promise<void> {
     switch (update.kind) {
       case 'set':
         return applySet(update);
@@ -2366,8 +2384,13 @@ function createFilesRefStore(ctx: Context): RefStore {
     return (await resolveDirect(name)).kind !== 'missing';
   }
 
+  /** What sits at `name`'s loose path — `absent` for a name that has none. */
+  async function loosePathKind(name: RefName): Promise<PathKind> {
+    return hasLoosePath(name) ? pathKind(location(name).loose) : 'absent';
+  }
+
   async function looseFileAt(name: RefName): Promise<boolean> {
-    return (await pathKind(location(name).loose)) === 'file';
+    return (await loosePathKind(name)) === 'file';
   }
 
   /**
@@ -2426,7 +2449,7 @@ function createFilesRefStore(ctx: Context): RefStore {
     const prefixes = refNamePrefixes(name);
     // One `pathKind` answers both questions the lock would ask at this path.
     const { loose } = location(name);
-    const looseDirectory = (await pathKind(loose)) === 'directory';
+    const looseDirectory = (await loosePathKind(name)) === 'directory';
     const looseUnder = looseDirectory ? await smallestLooseRefIn(loose, name) : undefined;
     const smallestExistingUnder = smallerName(await smallestPackedRefUnder(name), looseUnder);
     const checkedUnderLock =
@@ -2479,7 +2502,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    * required value — skipped entirely by a lone update, which has nothing to
    * be atomic with and raises the same refusals at its own turn.
    */
-  async function assertTransactionPrepares(updates: readonly RefUpdate[]): Promise<void> {
+  async function assertTransactionPrepares(updates: readonly OrdinaryUpdate[]): Promise<void> {
     if (updates.length < MIN_TRANSACTION_SIZE) return;
     assertNoRunRepeatsAName(updates);
     const transaction = prefixRelatedTransactionNames(updates) ?? NO_TRANSACTION_NAMES;
@@ -2510,13 +2533,32 @@ function createFilesRefStore(ctx: Context): RefStore {
     await clearDirectory(check.name, location(check.name).loose);
   }
 
+  /** Merges `imports` into `packed-refs` in one rewrite, with no log: a clone's refs whose name
+   *  has no path, as git's clone writes every ref it fetched. */
+  async function importPacked(imports: readonly ImportUpdate[]): Promise<void> {
+    if (imports.length === 0) return;
+    const added = await boundedMapFor(ctx, 'ioBound', imports, ({ name, id }) =>
+      buildPackedEntry({ name, value: { kind: 'direct', id } }),
+    );
+    const names = new Set(imports.map(({ name }) => name));
+    await withLockFile(ctx, packedRefsPath(commonGitDir(ctx)), packedRefsLocked, async (commit) => {
+      const kept = (await loadPackedRefs()).entries.filter(({ name }) => !names.has(name));
+      const entries = [...kept, ...added];
+      await commit(encodeEscaped(serializePackedRefs({ entries, peeling: 'fully', sorted: true })));
+    });
+    packedCache = undefined;
+  }
+
   /** Applies `updates` in order, each consecutive run of deletes as one
    *  transaction ({@link applyDeletes}), once every refusal git's own prepare
-   *  would raise has been given its turn. */
+   *  would raise has been given its turn. Imports that only `packed-refs` can
+   *  hold go first, so a held lock leaves no loose ref. */
   async function applyRefUpdates(updates: readonly RefUpdate[]): Promise<void> {
-    assertStorable(updates.map(({ name }) => name));
-    await assertTransactionPrepares(updates);
-    for (const run of toUpdateRuns(updates)) {
+    const others = updates.filter((update) => !isPackedImport(update)).map(asOrdinary);
+    assertStorable(others.map(({ name }) => name));
+    await assertTransactionPrepares(updates.map(asOrdinary));
+    await importPacked(updates.filter(isPackedImport));
+    for (const run of toUpdateRuns(others)) {
       await (run.kind === 'deletes' ? applyDeletes(run.updates) : applyOne(run.update));
     }
   }

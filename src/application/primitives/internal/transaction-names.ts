@@ -13,6 +13,7 @@ import {
 } from '../../../domain/refs/ref-name-conflict.js';
 import type { Context } from '../../../ports/context.js';
 import { refLocation } from '../path-layout.js';
+import type { OrdinaryUpdate, RefUpdate } from '../ref-store.js';
 
 interface NamedUpdate {
   readonly kind: string;
@@ -30,6 +31,10 @@ const TRANSACTION_NAME_KINDS: ReadonlySet<string> = new Set([...REF_CHANGING_KIN
 
 export const isRefChanging = (update: NamedUpdate): update is RefChangingUpdate =>
   REF_CHANGING_KINDS.has(update.kind);
+
+/** `update` for a backend that has a place for its name: an import is then an ordinary write. */
+export const asOrdinary = (update: RefUpdate): OrdinaryUpdate =>
+  update.kind === 'import' ? { ...update, kind: 'set' } : update;
 
 /** No transaction name of its own to check against — an availability check
  *  that only has the store's existing refs to go on. */

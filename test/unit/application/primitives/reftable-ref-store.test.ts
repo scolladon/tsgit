@@ -1033,6 +1033,29 @@ describe('reftable-ref-store', () => {
     });
   });
 
+  describe('Given an import of a name outside UTF-8', () => {
+    describe('When applyRefUpdates is called', () => {
+      it('Then the ref and its log are written, as a set writes them', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        await seedTwoTableStack(ctx, commonReftableDir(ctx));
+        const sut = createReftableRefStore(ctx);
+        const name = ref('refs/remotes/origin/caf\uDCE9');
+        const newId = ObjectId.fromRaw(oid(0x09));
+        const reflog = { oldId: ObjectId.fromRaw(oid(0x00)), newId, message: 'clone: from x' };
+
+        // Act
+        await sut.applyRefUpdates([{ kind: 'import', name, id: newId, reflog }]);
+
+        // Assert
+        expect(await sut.resolveDirect(name)).toEqual({ kind: 'direct', id: newId });
+        expect((await sut.readReflog(name)).map(({ message }) => message)).toEqual([
+          'clone: from x',
+        ]);
+      });
+    });
+  });
+
   describe('Given a linked-worktree child Context with distinct common and own stacks', () => {
     const adminDir = (ctx: Context): string => `${ctx.layout.gitDir}/worktrees/wt`;
     const asWorktreeChild = (ctx: Context): Context => ({

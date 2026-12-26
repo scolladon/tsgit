@@ -18,6 +18,7 @@ import { parseWorktreeRef } from '../../domain/refs/per-worktree-ref.js';
 import { compareRefNames } from '../../domain/refs/ref-name-order.js';
 import type { Context } from '../../ports/context.js';
 import { isDegradableReftableFault } from './internal/reftable-source.js';
+import { asOrdinary } from './internal/transaction-names.js';
 import {
   loadReftableStack,
   parseTablesList,
@@ -376,7 +377,7 @@ export function createReftableRefStore(ctx: Context): RefStore {
   }
 
   async function applyRefUpdates(updates: readonly RefUpdate[]): Promise<void> {
-    await applyReftableUpdates(ctx, updates);
+    await applyReftableUpdates(ctx, updates.map(asOrdinary));
   }
 
   /**
