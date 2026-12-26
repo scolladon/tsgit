@@ -10,6 +10,7 @@
 // cspell:words AUTOCOMPACTION
 import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdtempSync,
@@ -21,11 +22,13 @@ import {
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { push } from '../../src/application/commands/push.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
+import { backendTransport } from './http-backend-transport.js';
 import { GIT_AVAILABLE, runGit, runGitBytes } from './interop-helpers.js';
 import { commitAll, DATED_ENV, git, write } from './rebase-patch-fixtures.js';
 
@@ -544,6 +547,70 @@ const RAW_REMOTE_RENAME: Row = {
   ours: (repo) => repo.remote.rename({ from: 'origin', to: 'up' }),
 };
 
+const PUSH_URL = 'https://example.com/peer.git';
+
+/** A work repository with raw branch and tag names, whose `pre-push` hook keeps what it is fed. */
+const seedPushWork = (): string => {
+  const work = initRepo('reftable');
+  seedRawBranches(work);
+  shell(work, `git tag ${raw('v\\351')}`);
+  git(work, 'remote', 'add', 'origin', PUSH_URL);
+  const hook = path.join(work, '.git/hooks/pre-push');
+  writeFileSync(hook, '#!/bin/sh\ncat > "$(git rev-parse --git-dir)/fed"\n');
+  chmodSync(hook, 0o755);
+  return work;
+};
+
+/** A bare peer holding every branch and tag of `work`, served from the `peers` directory. */
+const seedPeer = (work: string, peers: string): string => {
+  const peer = path.join(peers, 'peer.git');
+  runGit(['init', '-q', '--bare', '-b', 'main', '--ref-format=reftable', peer], { env: DATED_ENV });
+  git(peer, 'config', 'http.receivepack', 'true');
+  git(work, 'push', '-q', '--no-verify', '--all', peer);
+  git(work, 'push', '-q', '--no-verify', '--tags', peer);
+  return peer;
+};
+
+interface PushRow {
+  readonly label: string;
+  readonly refspec: string;
+  /** The same refspec as shell words. */
+  readonly words: string;
+}
+
+const RAW_PUSHES: ReadonlyArray<PushRow> = [
+  {
+    label: 'a push to a raw name',
+    refspec: 'HEAD:refs/heads/n\uDCE9',
+    words: `HEAD:refs/heads/${raw('n\\351')}`,
+  },
+  {
+    label: 'a deletion of a raw name',
+    refspec: ':refs/heads/caf\uDCE8',
+    words: `:refs/heads/${raw('caf\\350')}`,
+  },
+];
+
+/** git pushes from one work repository to its peer, tsgit from a copy to a copy. */
+const runPush = async (row: PushRow) => {
+  const theirs = seedPushWork();
+  const ours = `${theirs}-ts`;
+  cpSync(theirs, ours, { recursive: true });
+  const theirPeer = seedPeer(theirs, `${theirs}-peers`);
+  const ourPeers = `${ours}-peers`;
+  const ourPeer = seedPeer(ours, ourPeers);
+  shell(theirs, `git push -q "${theirPeer}" ${row.words}`);
+  await withRepository(ours, (repo) =>
+    push(
+      { ...repo.ctx, transport: backendTransport(ourPeers) },
+      { remote: 'origin', refspecs: [row.refspec] },
+    ),
+  );
+  return { theirs, ours, theirPeer, ourPeer };
+};
+
+const fedToHook = (work: string): string => latin1(readFileSync(path.join(work, '.git/fed')));
+
 describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
@@ -745,6 +812,40 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
           expect(refsOf(ours)).toEqual(refsOf(theirs));
           expect(logsOf(ours)).toEqual(logsOf(theirs));
           expect(gitFileOf(ours, 'config')).toEqual(gitFileOf(theirs, 'config'));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.skipIf(!POSIX)('Given a peer holding raw branch and tag names', () => {
+    describe.each(RAW_PUSHES)('When git and tsgit each run $label', (row) => {
+      it(
+        'Then the peer of tsgit holds the refs the peer of git holds',
+        async () => {
+          // Arrange
+          const sut = runPush;
+
+          // Act
+          const { ourPeer, theirPeer } = await sut(row);
+
+          // Assert
+          expect(refsOf(ourPeer)).toEqual(refsOf(theirPeer));
+        },
+        ROW_TIMEOUT,
+      );
+
+      it(
+        'Then the pre-push hook is fed the bytes git feeds it',
+        async () => {
+          // Arrange
+          const sut = runPush;
+
+          // Act
+          const { ours, theirs } = await sut(row);
+
+          // Assert
+          expect(fedToHook(ours)).toBe(fedToHook(theirs));
         },
         ROW_TIMEOUT,
       );

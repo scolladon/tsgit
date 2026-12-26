@@ -7,6 +7,7 @@ import {
   NodeHookRunner,
 } from '../../../../src/adapters/node/node-hook-runner.js';
 import type { HookName } from '../../../../src/domain/hooks/index.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { HookRequest, HookResult } from '../../../../src/ports/hook-runner.js';
 
 /**
@@ -16,10 +17,10 @@ import type { HookRequest, HookResult } from '../../../../src/ports/hook-runner.
 class FakeChild extends EventEmitter {
   readonly stdout = new EventEmitter();
   readonly stderr = new EventEmitter();
-  stdinData: string | undefined;
+  stdinData: Uint8Array | undefined;
   killed = false;
   readonly stdin = Object.assign(new EventEmitter(), {
-    end: (data: string): void => {
+    end: (data: Uint8Array): void => {
       this.stdinData = data;
     },
   });
@@ -230,7 +231,33 @@ describe('adapters/node NodeHookRunner — spawn wiring', () => {
         expect(calls[0]?.cwd).toBe('/repo');
         expect(calls[0]?.env['GIT_DIR']).toBe('/repo/.git');
         expect(calls[0]?.env['GIT_INDEX_FILE']).toBe('/repo/.git/index');
-        expect(child.stdinData).toBe('payload');
+        expect(child.stdinData).toEqual(encode('payload'));
+      });
+    });
+  });
+
+  describe('Given a stdin naming a ref with a byte that is not UTF-8', () => {
+    describe('When run', () => {
+      it('Then the child is fed that byte', async () => {
+        // Arrange
+        const { runner: sut, child } = makeHarness();
+
+        // Act
+        await runWithChild(
+          sut,
+          child,
+          baseRequest('pre-push', { stdin: 'refs/heads/caf\uDCE9\n' }),
+          (c) => {
+            c.emit('close', 0);
+          },
+        );
+
+        // Assert
+        expect(Array.from(child.stdinData ?? [])).toEqual([
+          ...encode('refs/heads/caf'),
+          0xe9,
+          0x0a,
+        ]);
       });
     });
   });
