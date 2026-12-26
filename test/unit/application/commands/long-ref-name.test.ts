@@ -330,15 +330,21 @@ const failingAt = (base: Context, path: string, failure: Error): Context => ({
   }),
 });
 
+const LONG_NAME = `refs/heads/${LONG}` as RefName;
+
+/** A packed long branch beside a remote HEAD that points at `target`. */
+const seedRemoteHead = async (target: string): Promise<Seeded> => {
+  const { ctx, ...ids } = await seedLongName(LONG_NAME);
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/${ORIGIN_HEAD}`, `ref: ${target}\n`);
+  const denied = `${ctx.layout.gitDir}/${DENIED}`;
+  return { ctx: failingAt(ctx, denied, permissionDenied(denied)), ...ids };
+};
+
 describe.each(UNREADABLE_TARGETS)('Given a remote HEAD that points at $label', ({ target }) => {
-  const LONG_NAME = `refs/heads/${LONG}` as RefName;
   let seeded: Seeded;
 
   beforeEach(async () => {
-    const { ctx, ...ids } = await seedLongName(LONG_NAME);
-    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/${ORIGIN_HEAD}`, `ref: ${target}\n`);
-    const denied = `${ctx.layout.gitDir}/${DENIED}`;
-    seeded = { ctx: failingAt(ctx, denied, permissionDenied(denied)), ...ids };
+    seeded = await seedRemoteHead(target);
   });
 
   describe('When the repository is checked', () => {
@@ -455,19 +461,6 @@ describe.each(UNREADABLE_TARGETS)('Given a remote HEAD that points at $label', (
     });
   });
 
-  describe('When the retention roots are collected', () => {
-    it('Then they are the commits of the others', async () => {
-      // Arrange
-      const sut = collectRetentionRoots;
-
-      // Act
-      const result = await sut(seeded.ctx);
-
-      // Assert
-      expect(result).toEqual(new Set([seeded.main, seeded.side]));
-    });
-  });
-
   describe('When its remote is shown', () => {
     it('Then it has no value', async () => {
       // Arrange
@@ -496,6 +489,44 @@ describe.each(UNREADABLE_TARGETS)('Given a remote HEAD that points at $label', (
 
       // Assert
       expect(result).toBeUndefined();
+    });
+  });
+});
+
+describe.each(UNREADABLE_TARGETS.filter(({ target }) => target !== DENIED))(
+  'Given a remote HEAD that gc knows to have no value: it points at $label',
+  ({ target }) => {
+    describe('When the retention roots are collected', () => {
+      it('Then they are the commits of the others', async () => {
+        // Arrange
+        const { ctx, main, side } = await seedRemoteHead(target);
+        const sut = collectRetentionRoots;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual(new Set([main, side]));
+      });
+    });
+  },
+);
+
+describe('Given a remote HEAD that points at a file the permissions refuse', () => {
+  describe('When the retention roots are collected', () => {
+    it('Then the refusal stays', async () => {
+      // Arrange
+      const { ctx } = await seedRemoteHead(DENIED);
+      const sut = collectRetentionRoots;
+
+      // Act
+      const result = await sut(ctx).catch((err: { readonly data: unknown }) => err.data);
+
+      // Assert
+      expect(result).toEqual({
+        code: 'PERMISSION_DENIED',
+        path: `${ctx.layout.gitDir}/${DENIED}`,
+      });
     });
   });
 });

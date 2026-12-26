@@ -105,14 +105,12 @@ export async function resolveRef(
 const isUnreadableTarget = (err: unknown): boolean =>
   isUnreadableRef(err) || isPermissionDenied(err);
 
-/**
- * The object a ref its store listed names, as git's ref iterators hand it out: the listed value,
- * even where the loose path is too long to read. `undefined` for a symbolic ref whose chain ends
- * on nothing readable, which git leaves out of every walk; a fault of the listed ref itself throws.
- */
-export async function resolveListedRef(
+/** The value of a listed ref: `undefined` for a missing one, and for a symbolic one whose target
+ *  is missing or fails to read with a fault `isNoValue` holds. */
+async function readListedRef(
   ctx: Context,
   name: RefName | 'HEAD',
+  isNoValue: (err: unknown) => boolean,
 ): Promise<ObjectId | undefined> {
   if (name !== 'HEAD') validateRefName(name);
   const store = getRefStore(ctx);
@@ -123,9 +121,30 @@ export async function resolveListedRef(
     const outcome = await resolveDirectChain(store, listed.target, MAX_SYMBOLIC_REF_DEPTH - 1);
     return outcome.kind === 'found' ? outcome.id : undefined;
   } catch (err) {
-    if (isUnreadableTarget(err)) return undefined;
+    if (isNoValue(err)) return undefined;
     throw err;
   }
+}
+
+/**
+ * The object a ref its store listed names, as git's ref iterators hand it out: the listed value,
+ * even where the loose path is too long to read. `undefined` for a symbolic ref whose chain ends
+ * on nothing readable, which git leaves out of every walk; a fault of the listed ref itself throws.
+ */
+export function resolveListedRef(
+  ctx: Context,
+  name: RefName | 'HEAD',
+): Promise<ObjectId | undefined> {
+  return readListedRef(ctx, name, isUnreadableTarget);
+}
+
+/** {@link resolveListedRef} for a caller that deletes what no ref names: a target the permissions
+ *  refuse throws, since the object it names is unknown. */
+export function resolveListedRefForRetention(
+  ctx: Context,
+  name: RefName | 'HEAD',
+): Promise<ObjectId | undefined> {
+  return readListedRef(ctx, name, isUnreadableRef);
 }
 
 /** {@link resolveListedRef}, `undefined` too for a listed ref git reads as broken. */
