@@ -96,10 +96,7 @@ const nameRevOf = async (
   const target = await readTarget(ctx, rev, tags);
   if (target === undefined) return undefined;
   const filter = buildRefFilter(parseNameRevOptions(opts));
-  // Stryker disable next-line MethodExpression: equivalent — `listRefNames` already
-  // returns refs in name order, so this `.sort()` is a defensive no-op (the
-  // reverse-alphabetical tie test names the same ref with or without it).
-  const refs = [...(await enumerateRefs(ctx))].filter((ref) => filter.qualifies(ref)).sort();
+  const refs = (await enumerateRefs(ctx)).filter((ref) => filter.qualifies(ref));
   if (!target.isCommit) return exactRefMatch(ctx, refs, target.id, filter);
   return nameCommit(ctx, refs, target.id, filter);
 };

@@ -217,9 +217,9 @@ const buildNameMap = async (
   ctx: Context,
   plan: ResolvedDescribePlan,
 ): Promise<Map<ObjectId, DescribeName>> => {
-  const refs = [...(await enumerateRefs(ctx))]
-    .filter((ref) => ref !== 'HEAD' && (plan.all || ref.startsWith(TAGS_PREFIX)))
-    .sort();
+  const refs = (await enumerateRefs(ctx)).filter(
+    (ref) => ref !== 'HEAD' && (plan.all || ref.startsWith(TAGS_PREFIX)),
+  );
   const filter = buildNameFilter(plan.include, plan.exclude);
   const store = getRefStore(ctx);
   const map = new Map<ObjectId, DescribeName>();

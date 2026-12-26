@@ -116,7 +116,7 @@ const addRefToAccumulator = async (
 };
 
 const refsWithPrefix = (prefix: string, allRefs: ReadonlyArray<RefName>): RefName[] =>
-  allRefs.filter((r) => (r as string).startsWith(prefix)).sort() as RefName[];
+  allRefs.filter((r) => r.startsWith(prefix));
 
 /** git's `for_each_ref_in(prefix)`: each ref under `prefix`, spelt with the prefix `trimmed` off. */
 const addRefsUnder = async (

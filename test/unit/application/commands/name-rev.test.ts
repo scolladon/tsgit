@@ -311,6 +311,26 @@ describe('nameRev', () => {
     });
   });
 
+  describe('Given two fully-tied tags whose string order is not their byte order', () => {
+    describe('When name-rev runs with tags', () => {
+      it('Then the byte-first ref name wins the tie', async () => {
+        // Arrange
+        const ctx = await seed();
+        const c0 = await commitFile(ctx, 'c0');
+        const c1 = await commitFile(ctx, 'c1');
+        await lightweightTag(ctx, '\u{1F600}', c1);
+        await lightweightTag(ctx, '\uFF21', c1);
+
+        // Act
+        const result = await nameRev(ctx, 'HEAD~1', { tags: true });
+
+        // Assert
+        expect(result?.oid).toBe(c0);
+        expect(result?.ref).toBe(RefName.from('refs/tags/\uFF21'));
+      });
+    });
+  });
+
   describe('Given two equal-distance tags with different tagger dates', () => {
     describe('When name-rev runs', () => {
       it('Then the older-tagged name wins', async () => {
