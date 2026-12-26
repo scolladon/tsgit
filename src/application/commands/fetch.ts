@@ -824,10 +824,11 @@ const readExistingRef = async (ctx: Context, name: RefName): Promise<ObjectId | 
   // future refactor that loses the guard cannot reintroduce the
   // path-traversal vulnerability. validateRefName throws if invalid.
   validateRefName(name);
-  // `resolveDirect` checks loose AND packed storage — a remote-tracking ref
+  // `resolveListed` checks loose AND packed storage — a remote-tracking ref
   // that survived a `git gc` (packed, no loose file) is seen as existing, not
-  // rewritten as brand new.
-  const result = await getRefStore(ctx).resolveDirect(name);
+  // rewritten as brand new. git takes the old value from its ref iterator, so
+  // a packed name whose loose path is too long keeps it too.
+  const result = await getRefStore(ctx).resolveListed(name);
   return result.kind === 'direct' ? result.id : undefined;
 };
 
@@ -860,13 +861,19 @@ const prune = async (
   return deleteStale(ctx, stale);
 };
 
+/** What a store answers for a name it cannot delete: one with no path, or a path too long. */
+const UNDELETABLE_REF_CODES: ReadonlySet<string | undefined> = new Set([
+  'UNSUPPORTED_OPERATION',
+  'PATH_TOO_LONG',
+]);
+
 /** One transaction, as git's prune queues every stale ref into one: a packed-only tracking ref
  *  deletes like any other, and `packed-refs` is rewritten once for the whole run. */
 const deleteStale = async (ctx: Context, stale: ReadonlyArray<RefName>): Promise<Pruned> => {
   try {
     await deleteRefs(ctx, stale, { reflogMessage: FETCH_PRUNE_REFLOG });
   } catch (refusal) {
-    if (errorDataCode(refusal) !== 'UNSUPPORTED_OPERATION') throw refusal;
+    if (!UNDELETABLE_REF_CODES.has(errorDataCode(refusal))) throw refusal;
     return { refs: [], refusal };
   }
   return { refs: stale };

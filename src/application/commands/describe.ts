@@ -224,7 +224,7 @@ const buildNameMap = async (
   const store = getRefStore(ctx);
   const map = new Map<ObjectId, DescribeName>();
   for (const ref of refs) {
-    const resolved = await store.resolveDirect(ref);
+    const resolved = await store.resolveListed(ref);
     if (resolved.kind !== 'direct') continue;
     const peeled = await peelRefToCommit(ctx, resolved.id);
     if (peeled === undefined) continue;

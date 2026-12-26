@@ -132,7 +132,7 @@ const exactRefMatch = async (
 ): Promise<NameRevResult> => {
   const store = getRefStore(ctx);
   for (const ref of refs) {
-    const resolved = await store.resolveDirect(ref);
+    const resolved = await store.resolveListed(ref);
     if (resolved.kind === 'direct' && resolved.id === target) {
       return { oid: target, ref, tagDeref: false, steps: [], abbreviated: filter.abbreviates(ref) };
     }
@@ -222,7 +222,7 @@ const seedRef = async (
   revNames: Map<ObjectId, RevName>,
   cutoff: NameRevCutoff,
 ): Promise<NameRevNode | undefined> => {
-  const resolved = await getRefStore(ctx).resolveDirect(ref);
+  const resolved = await getRefStore(ctx).resolveListed(ref);
   if (resolved.kind !== 'direct') return undefined;
   const tip = await peelNameRevTip(ctx, resolved.id);
   if (tip.commit === undefined) return undefined;

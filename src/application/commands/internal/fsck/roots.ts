@@ -28,7 +28,7 @@ import { commonGitDir, indexPath } from '../../../primitives/path-layout.js';
 import { readIndex } from '../../../primitives/read-index.js';
 import { readObject } from '../../../primitives/read-object.js';
 import { listReflogs, readReflogLenient } from '../../../primitives/reflog-store.js';
-import { resolveRef } from '../../../primitives/resolve-ref.js';
+import { resolveListedRef, resolveRef } from '../../../primitives/resolve-ref.js';
 import { objectIsPresent } from './object-presence.js';
 import type { FsckOptions } from './types.js';
 import { hashesToItsId, type ParseCheck } from './verified-copies.js';
@@ -171,8 +171,7 @@ async function resolveTip(
   strict?: boolean,
 ): Promise<ObjectId | undefined> {
   try {
-    // Stryker disable next-line ObjectLiteral: equivalent — peel defaults to false in resolveRef; {} and { peel: false } produce identical behavior.
-    return await resolveRef(ctx, ref, { peel: false });
+    return await resolveListedRef(ctx, ref);
   } catch (err) {
     if (strict === true && !isTolerableRefFault(err)) throw err;
     // Unresolvable ref (unborn, dangling symref, malformed content) — tolerated

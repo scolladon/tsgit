@@ -11,6 +11,7 @@ import {
 } from '../../../../src/application/primitives/path-layout.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
+import { pathTooLong } from '../../../../src/domain/error.js';
 import type { GitIndex, IndexEntry } from '../../../../src/domain/git-index/index-entry.js';
 import { serializeIndex } from '../../../../src/domain/git-index/index-writer.js';
 import { bytesToHex } from '../../../../src/domain/objects/encoding.js';
@@ -292,6 +293,28 @@ export async function buildSeededContext(parts: BuildSeededContextParts = {}): P
 
   return ctx;
 }
+
+/** The longest component a POSIX file system names. */
+const NAME_MAX = 255;
+
+const isTooLong = (path: unknown): path is string =>
+  typeof path === 'string' && path.split('/').some((part) => part.length > NAME_MAX);
+
+/** `base` on a file system that refuses a path with a component longer than {@link NAME_MAX}. */
+export const withNameLimit = (base: Context): Context => ({
+  ...base,
+  fs: new Proxy(base.fs, {
+    get: (target, key) => {
+      const member: unknown = Reflect.get(target, key);
+      if (typeof member !== 'function') return member;
+      return (...args: ReadonlyArray<unknown>) => {
+        const refused = args.find(isTooLong);
+        if (refused !== undefined) return Promise.reject(pathTooLong(refused));
+        return member.apply(target, args);
+      };
+    },
+  }),
+});
 
 /**
  * Write hand-built object *content* bytes as a loose object, bypassing every

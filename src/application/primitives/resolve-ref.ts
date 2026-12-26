@@ -9,6 +9,19 @@ import { getRefStore, type RefStore } from './ref-store.js';
 import { MAX_SYMBOLIC_REF_DEPTH, type ResolveRefOptions } from './types.js';
 import { exceedsMaxSymbolicDepth } from './validators.js';
 
+/** What a chain walk needs of a store. */
+type RefReader = Pick<RefStore, 'resolveDirect'>;
+
+/** Reads `listed` with the value its store listed it with, as git's ref iterators do, and every
+ *  other name its chain meets as any ref is read. */
+export const listedRefReader = (ctx: Context, listed: RefName | 'HEAD'): RefReader => {
+  const store = getRefStore(ctx);
+  return {
+    resolveDirect: (name) =>
+      name === listed ? store.resolveListed(name) : store.resolveDirect(name),
+  };
+};
+
 /** {@link resolveDirectChain}'s result: the resolved id, or the ref name the
  *  chain ended on when no candidate exists — never a thrown `REF_NOT_FOUND`,
  *  so a caller sweeping several candidates (the rev-parse ladder)
@@ -64,9 +77,10 @@ export async function resolveTerminalName(
 export async function resolveRefForReading(
   ctx: Context,
   name: RefName | 'HEAD',
+  reader?: RefReader,
 ): Promise<ObjectId | undefined> {
   try {
-    return await resolveRefOrMissing(ctx, name);
+    return await resolveRefOrMissing(ctx, name, undefined, reader);
   } catch (err) {
     // Stryker disable next-line StringLiteral: equivalent — the `??` fallback is reached only when `errorDataCode` yields undefined, and no literal put there is a member of UNREADABLE_REF_CODES, so the probe answers false whatever the literal is.
     if (UNREADABLE_REF_CODES.has(errorDataCode(err) ?? '')) return undefined;
@@ -99,6 +113,14 @@ export async function resolveRef(
   return finalizeOutcome(ctx, outcome, options);
 }
 
+/** {@link resolveRef} for a name its store listed, see {@link listedRefReader}. */
+export async function resolveListedRef(ctx: Context, name: RefName): Promise<ObjectId> {
+  const reader = listedRefReader(ctx, name);
+  const outcome = await resolveDirectChain(reader, name, MAX_SYMBOLIC_REF_DEPTH);
+  if (outcome.kind === 'missing') throw refNotFound(outcome.name);
+  return outcome.id;
+}
+
 /**
  * Same resolution as {@link resolveRef}, except a missing chain resolves to
  * `undefined` instead of throwing `REF_NOT_FOUND` — the miss-signalling shape
@@ -109,8 +131,9 @@ export async function resolveRefOrMissing(
   ctx: Context,
   name: RefName | 'HEAD',
   options?: ResolveRefOptions,
+  reader?: RefReader,
 ): Promise<ObjectId | undefined> {
-  const outcome = await resolveChainOutcome(ctx, name, options);
+  const outcome = await resolveChainOutcome(ctx, name, options, reader);
   if (outcome.kind === 'missing') return undefined;
   return finalizeOutcome(ctx, outcome, options);
 }
@@ -160,10 +183,11 @@ export async function readRefCandidate(
   ctx: Context,
   name: RefName | 'HEAD',
   options?: ResolveRefOptions,
+  reader?: RefReader,
 ): Promise<RefCandidateOutcome> {
   let outcome: ChainOutcome;
   try {
-    outcome = await resolveChainOutcome(ctx, name, options);
+    outcome = await resolveChainOutcome(ctx, name, options, reader);
   } catch (err) {
     if (!isUnreadableRef(err)) throw err;
     return unreadableCandidate(ctx, name);
@@ -177,9 +201,10 @@ const resolveChainOutcome = (
   ctx: Context,
   name: RefName | 'HEAD',
   options?: ResolveRefOptions,
+  reader: RefReader = getRefStore(ctx),
 ): Promise<ChainOutcome> => {
   const maxSymbolicDepth = options?.maxSymbolicDepth ?? MAX_SYMBOLIC_REF_DEPTH;
-  return resolveDirectChain(getRefStore(ctx), name, maxSymbolicDepth);
+  return resolveDirectChain(reader, name, maxSymbolicDepth);
 };
 
 const finalizeOutcome = (
@@ -203,7 +228,7 @@ const finalizeOutcome = (
  * second `getRefStore` lookup.
  */
 export async function resolveDirectChain(
-  refStore: Pick<RefStore, 'resolveDirect'>,
+  refStore: RefReader,
   initial: RefName | 'HEAD',
   maxDepth: number,
 ): Promise<ChainOutcome> {

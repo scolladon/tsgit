@@ -34,6 +34,7 @@ import type {
   HttpResponse,
   HttpTransport,
 } from '../../../../src/ports/http-transport.js';
+import { withNameLimit } from '../primitives/fixtures.js';
 import { buildSyntheticPack, writeSyntheticPack } from '../primitives/pack-fixture.js';
 import { recordingProgress, seedRepo, withProgress } from './fixtures.js';
 
@@ -3503,6 +3504,24 @@ describe('fetch — FETCH_HEAD and command-line refspecs', () => {
     });
   });
 
+  describe('Given a packed tracking ref whose name is too long for a path', () => {
+    describe('When fetch brings the value it holds', () => {
+      it('Then it is up to date', async () => {
+        // Arrange
+        const branch = 'x'.repeat(300);
+        const { ctx, tip } = await arrange(ORIGIN_FETCH, [`refs/heads/${branch}`]);
+        await writePackedRefs(ctx, [[tip, `refs/remotes/origin/${branch}` as RefName]]);
+        const sut = fetch;
+
+        // Act
+        const result = await sut(withNameLimit(ctx));
+
+        // Assert
+        expect(result.updatedRefs).toMatchObject([{ status: 'ok', oldId: tip, newId: tip }]);
+      });
+    });
+  });
+
   describe('Given a packed stale raw tracking ref beside a loose stale one', () => {
     const seedStale = async () => {
       const { ctx, tip } = await arrange(ORIGIN_FETCH, ['refs/heads/main']);
@@ -3529,6 +3548,23 @@ describe('fetch — FETCH_HEAD and command-line refspecs', () => {
         expect(await fetchHead(ctx)).toBe(
           `${tip}\tnot-for-merge\tbranch 'main' of https://example.com/r\n`,
         );
+      });
+    });
+
+    describe('When fetch prunes a stale name too long for a path', () => {
+      it('Then it stores the branch, and refuses last', async () => {
+        // Arrange
+        const { ctx, tip } = await arrange(ORIGIN_FETCH, ['refs/heads/main']);
+        const stale = `refs/remotes/origin/${'x'.repeat(300)}` as RefName;
+        await writePackedRefs(ctx, [[tip, stale]]);
+        const sut = fetch;
+
+        // Act
+        const caught = await refusalOf(() => sut(withNameLimit(ctx), { prune: true }));
+
+        // Assert
+        expect(caught).toMatchObject({ code: 'PATH_TOO_LONG' });
+        expect(await trackingRef(ctx, 'main')).toEqual({ kind: 'direct', id: tip });
       });
     });
 

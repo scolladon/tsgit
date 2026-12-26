@@ -76,7 +76,13 @@ import { atomicWriteFile, atomicWriteRef, withLockFile } from './atomic-write.js
 import type { RealpathOutcome } from './internal/alternate-chain.js';
 import { boundedMapFor } from './internal/concurrency.js';
 import { removeEmptyDirectory, removeEmptyDirectoryTree } from './internal/empty-directories.js';
-import { lstatIfPresent, lstatIfReachable, readEscapedUtf8 } from './internal/fs-probes.js';
+import {
+  isAbsent,
+  isPathTooLong,
+  lstatIfPresent,
+  lstatIfReachable,
+  readEscapedUtf8,
+} from './internal/fs-probes.js';
 import { invalidateHeadSlot, readHeadFile } from './internal/head-file.js';
 import { linkedWorktreeAdmins } from './internal/linked-worktrees.js';
 import { assertLoosePaths, hasLoosePath } from './internal/loose-ref-name.js';
@@ -118,6 +124,12 @@ export interface RefStore {
    * reads through it, so it sees the loose file the write will touch.
    */
   resolveDirect(name: RefName): Promise<ResolveDirectResult>;
+  /**
+   * {@link resolveDirect} for a name this backend listed. git's ref iterators hand out the
+   * value they listed, where a read of the same name ends at a loose path the file system
+   * refuses as too long: only a caller that walks every ref still gets the packed value.
+   */
+  resolveListed(name: RefName): Promise<ResolveDirectResult>;
   /**
    * Apply every update in `updates`, in order, as one call. Each `set` /
    * `setSymbolic` writes atomically through the ref lock; each `delete`
@@ -1138,6 +1150,32 @@ function createFilesRefStore(ctx: Context): RefStore {
     }
     if (leaf.kind === 'blocked') return MISSING;
     return resolvePacked(name);
+  }
+
+  async function resolveListed(name: RefName): Promise<ResolveDirectResult> {
+    try {
+      return await resolveDirect(name);
+    } catch (err) {
+      if (!isPathTooLong(err) || (await isLooseFileListed(name))) throw err;
+      const packed = await resolvePacked(name);
+      if (packed.kind === 'missing') throw err;
+      return packed;
+    }
+  }
+
+  /** Whether the directory of a loose file too long to read shows that file: its value is the
+   *  ref's, and the packed one is stale. */
+  async function isLooseFileListed(name: RefName): Promise<boolean> {
+    if (!hasLoosePath(name)) return false;
+    const { loose } = location(name);
+    const dir = dirname(loose);
+    try {
+      const leaf = loose.slice(dir.length + 1);
+      return (await ctx.fs.readdir(dir)).some((entry) => entry.name === leaf);
+    } catch (err) {
+      if (isAbsent(err) || isPathTooLong(err)) return false;
+      throw err;
+    }
   }
 
   /** git's loose iterator takes a symbolic link entry's followed type: a
@@ -2712,6 +2750,7 @@ function createFilesRefStore(ctx: Context): RefStore {
 
   return {
     resolveDirect,
+    resolveListed,
     applyRefUpdates,
     listRefs,
     listRefNames,

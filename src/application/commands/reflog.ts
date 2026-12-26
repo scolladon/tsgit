@@ -30,7 +30,7 @@ import { type CommitMeta, readCommitMeta } from '../primitives/internal/read-com
 import { assertRepoSettingsValid } from '../primitives/internal/repo-settings-gate.js';
 import { getRefStore, type RefUpdate } from '../primitives/ref-store.js';
 import { listReflogs, readReflogLenient } from '../primitives/reflog-store.js';
-import { resolveRef, resolveTerminalName } from '../primitives/resolve-ref.js';
+import { resolveListedRef, resolveTerminalName } from '../primitives/resolve-ref.js';
 import { resolveRevisionName } from './internal/revision-name.js';
 
 export type { ReflogEntry } from '../../domain/reflog/reflog-entry.js';
@@ -643,7 +643,7 @@ const resolveTips = async (ctx: Context): Promise<ReadonlyArray<ObjectId>> => {
 
 const tryResolve = async (ctx: Context, ref: RefName): Promise<ObjectId | undefined> => {
   try {
-    const id = await resolveRef(ctx, ref);
+    const id = await resolveListedRef(ctx, ref);
     const peeled = await peelRefToCommit(ctx, id);
     return peeled?.commit.id;
   } catch (err) {

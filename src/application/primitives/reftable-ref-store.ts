@@ -402,6 +402,8 @@ export function createReftableRefStore(ctx: Context): RefStore {
 
   return {
     resolveDirect,
+    // No ref has a path of its own here, so a listed name reads as any other.
+    resolveListed: resolveDirect,
     applyRefUpdates,
     listRefs,
     listRefNames,

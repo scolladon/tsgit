@@ -561,7 +561,7 @@ const directTrackingValues = async (
   const store = getRefStore(ctx);
   const values = new Map<RefName, ObjectId>();
   for (const name of names) {
-    const direct = await store.resolveDirect(name);
+    const direct = await store.resolveListed(name);
     if (direct.kind === 'direct') values.set(name, direct.id);
   }
   return values;

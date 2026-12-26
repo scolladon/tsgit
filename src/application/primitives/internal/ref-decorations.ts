@@ -4,7 +4,7 @@ import type { Context } from '../../../ports/context.js';
 import { enumerateRefs } from '../enumerate-refs.js';
 import { hasObject } from '../has-object.js';
 import { readObject } from '../read-object.js';
-import { resolveRefOrMissing } from '../resolve-ref.js';
+import { listedRefReader, resolveRefOrMissing } from '../resolve-ref.js';
 import { branchRefFromHead, readHeadRaw } from './repo-state.js';
 import { loadShallowSet } from './shallow-set.js';
 
@@ -59,7 +59,7 @@ const addReplaced = async (ctx: Context, collected: Collected, name: string): Pr
 const addRef = async (ctx: Context, collected: Collected, name: RefName): Promise<void> => {
   if (name === HEAD) return;
   if (name.startsWith(REPLACE_PREFIX)) return addReplaced(ctx, collected, name);
-  const id = await resolveRefOrMissing(ctx, name);
+  const id = await resolveRefOrMissing(ctx, name, undefined, listedRefReader(ctx, name));
   if (id === undefined) return;
   await addWithPeeledTargets(ctx, collected, id, { kind: kindOfRef(name), name });
 };

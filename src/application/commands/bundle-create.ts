@@ -17,13 +17,14 @@ import { enumerateBundleObjects } from '../primitives/enumerate-bundle-objects.j
 import { enumerateRefs } from '../primitives/enumerate-refs.js';
 import type { ClosureTip } from '../primitives/internal/closure-engine.js';
 import { boundedMapFor } from '../primitives/internal/concurrency.js';
+import { isPathTooLong } from '../primitives/internal/fs-probes.js';
 import {
   createObjectTypeTable,
   type ObjectTypeTable,
   parseTypedObjectOrAbsent,
 } from '../primitives/internal/object-type-table.js';
 import { readObject } from '../primitives/read-object.js';
-import { resolveRef, resolveRefForReading } from '../primitives/resolve-ref.js';
+import { resolveListedRef, resolveRef, resolveRefForReading } from '../primitives/resolve-ref.js';
 import { assertOperationalRepository } from './internal/repo-state.js';
 import { requireReference } from './internal/require-reference.js';
 import { symmetricBases } from './internal/symmetric-bases.js';
@@ -109,10 +110,24 @@ const addRefToAccumulator = async (
   spelt: string,
   acc: Accumulator,
 ): Promise<void> => {
-  const oid = await resolveRef(ctx, ref);
+  const { oid, isNamed } = await readListedTip(ctx, ref);
   await requireReference(ctx, acc.objectTypes, spelt, oid);
-  acc.refs.push({ name: ref, oid });
+  if (isNamed) acc.refs.push({ name: ref, oid });
   want(acc, oid);
+};
+
+/** git walks every ref it lists, and names in the bundle those it can read again: a name whose
+ *  loose path is too long is walked only. */
+const readListedTip = async (
+  ctx: Context,
+  ref: RefName,
+): Promise<{ readonly oid: ObjectId; readonly isNamed: boolean }> => {
+  try {
+    return { oid: await resolveRef(ctx, ref), isNamed: true };
+  } catch (err) {
+    if (!isPathTooLong(err)) throw err;
+    return { oid: await resolveListedRef(ctx, ref), isNamed: false };
+  }
 };
 
 const refsWithPrefix = (prefix: string, allRefs: ReadonlyArray<RefName>): RefName[] =>

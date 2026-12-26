@@ -692,6 +692,9 @@ const peerBranch = (name: string): string => `git update-ref refs/heads/${name} 
 
 const peerDeletion = (name: string): string => `git update-ref -d refs/heads/${name}`;
 
+/** A raw byte below a component longer than any POSIX file system names. */
+const LONG_RAW = `${'x'.repeat(300)}/${raw('\\377')}`;
+
 const FILES_FETCHES: ReadonlyArray<RefusedTrackingRow> = [
   {
     label: 'a fetch of new raw names',
@@ -708,6 +711,30 @@ const FILES_FETCHES: ReadonlyArray<RefusedTrackingRow> = [
     prune: false,
     gitExit: 0,
     outcome: 'done',
+  },
+  {
+    label: 'a fetch whose raw name below a long component is up to date',
+    cloned: peerBranch(LONG_RAW),
+    changed: MOVE_MAIN,
+    prune: false,
+    gitExit: 0,
+    outcome: 'done',
+  },
+  {
+    label: 'a fetch that moves a raw name below a long component',
+    cloned: peerBranch(LONG_RAW),
+    changed: `${MOVE_MAIN} && ${peerBranch(LONG_RAW)}`,
+    prune: false,
+    gitExit: 255,
+    outcome: REFUSAL,
+  },
+  {
+    label: 'a pruning fetch whose stale raw name is below a long component',
+    cloned: peerBranch(LONG_RAW),
+    changed: `${peerDeletion(LONG_RAW)} && ${MOVE_MAIN}`,
+    prune: true,
+    gitExit: 1,
+    outcome: expect.objectContaining({ code: 'PATH_TOO_LONG' }),
   },
   {
     label: 'a pruning fetch whose stale raw name has no path',
@@ -834,6 +861,40 @@ const clonedRefsOf = (dir: string): Readonly<Record<string, string>> => {
   const { refs = '', head = '' } = refsOf(dir);
   const lines = refs.split('\n').filter((line) => !line.startsWith('refs/remotes/origin/HEAD '));
   return { refs: lines.join('\n'), head };
+};
+
+/** What git and tsgit each read of the refs of one repository: one character per byte. */
+const readAsBothTools = async (dir: string) => {
+  const read = (...args: ReadonlyArray<string>): string =>
+    latin1(runGitBytes(['-C', dir, ...args]));
+  const side = read('rev-parse', ':/aside').trim();
+  const bundle = path.join(dir, 'all.bundle');
+  const theirs = {
+    fsckExit: tryRunGitWithExit(['-C', dir, 'fsck']).exitCode,
+    refs: read('for-each-ref', '--format=%(objectname) %(refname)'),
+    all: read('rev-list', '--all').trim().split('\n').sort(),
+    name: read('name-rev', '--name-only', side).trim(),
+    described: read('describe', '--all', side).trim(),
+    bundled: (read('bundle', 'create', '-q', bundle, '--all'), headsReadByGit(dir, bundle)),
+  };
+  const spelt = (text: string): string => latin1(encodeEscaped(text));
+  const ours = await withRepository(dir, async (repo) => ({
+    fsckExit: (await repo.fsck()).exitCode,
+    refs: spelt(
+      (await getRefStore(repo.ctx).listRefs('refs/' as RefName))
+        .map(({ name, value }) => `${value.kind === 'direct' ? value.id : ''} ${name}\n`)
+        .join(''),
+    ),
+    all: (await repo.revList({ all: true })).entries.map(({ id }) => id as string).sort(),
+    name: spelt((await repo.nameRev(side))?.ref?.slice('refs/'.length) ?? ''),
+    described: spelt((await repo.describe(side, { all: true })).name),
+    bundled: spelt(
+      (await repo.bundle.create({ all: true })).refs
+        .map(({ oid, name }) => `${oid} ${name}\n`)
+        .join(''),
+    ),
+  }));
+  return { theirs, ours };
 };
 
 const headsListedBy = async (dir: string, bundle: string): Promise<string> => {
@@ -1364,6 +1425,35 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
       );
     });
   });
+
+  describe.skipIf(!POSIX)(
+    'Given a peer with a raw name below a component too long for a path',
+    () => {
+      describe('When git and tsgit each clone it into files', () => {
+        it(
+          'Then tsgit lists, walks, names, bundles and checks the clone as git does',
+          async () => {
+            // Arrange
+            const sut = readAsBothTools;
+            const side = '$(git commit-tree -p main -m aside main^{tree})';
+            const { ours, gitExit, outcome } = await runClone(
+              'files',
+              `git update-ref refs/heads/${LONG_RAW} ${side}`,
+            );
+
+            // Act
+            const { theirs: expected, ours: result } = await sut(ours);
+
+            // Assert
+            expect([gitExit, outcome]).toEqual([0, 'done']);
+            expect(expected.refs).toContain('x'.repeat(300));
+            expect(result).toEqual(expected);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
 
   describe.skipIf(process.platform !== 'darwin')(
     'Given a peer whose HEAD is a raw name, on a file system that cannot name it',
