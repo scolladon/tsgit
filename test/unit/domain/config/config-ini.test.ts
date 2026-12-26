@@ -23,6 +23,24 @@ describe('config-ini', () => {
       });
     });
 
+    describe('Given a value whose continuation is the last line of the text', () => {
+      describe('When tokenized', () => {
+        it.each([
+          { label: 'without a final newline', text: '[s]\nk = a \\' },
+          { label: 'with its newline', text: '[s]\nk = a \\\n' },
+        ])('Then the entry $label ends at the last line', ({ text }) => {
+          // Arrange
+          const sut = tokenizeConfig;
+
+          // Act
+          const result = sut(text);
+
+          // Assert
+          expect(result[1]).toMatchObject({ kind: 'entry', endLine: text.split('\n').length });
+        });
+      });
+    });
+
     describe('Given a chained header whose second span is an unterminated quoted subsection', () => {
       describe('When tokenized', () => {
         it('Then it throws CONFIG_PARSE_ERROR carrying the partial name', () => {

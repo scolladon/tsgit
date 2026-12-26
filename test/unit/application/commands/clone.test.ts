@@ -1687,6 +1687,22 @@ describe('clone — partial clone', () => {
       });
     });
 
+    describe('When clone with HEAD on a name that climbs out of the repository', () => {
+      it('Then no file is written there', async () => {
+        // Arrange
+        const escaping = 'refs/heads/../../../outside';
+        const { ctx } = await cloneOf(`symref=HEAD:${escaping}`, ['refs/heads/main', escaping]);
+        const sut = clone;
+
+        // Act
+        const result = await sut(ctx, { url: REMOTE_URL });
+
+        // Assert
+        expect(result.fetchedRefs.map((ref) => ref.name)).toEqual(['refs/remotes/origin/main']);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/../outside`)).toBe(false);
+      });
+    });
+
     describe('When clone of a name and a raw name under it', () => {
       it('Then it refuses the conflict and leaves no repository', async () => {
         // Arrange

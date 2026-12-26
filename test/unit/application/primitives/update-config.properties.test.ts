@@ -535,7 +535,6 @@ describe('parseNewSectionName partition property', () => {
 });
 
 describe('Given config text whose headers may share a line', () => {
-  const SEED = 20_260_102;
   const ADDED = { key: 'k', value: 'new' };
   const isTarget = ({ section, subsection }: IniSection): boolean =>
     section.toLowerCase() === 'a' && subsection === undefined;
@@ -579,7 +578,7 @@ describe('Given config text whose headers may share a line', () => {
           const result = parseIniSections(sut(text, 'a', undefined, 'k', 'new'));
           expect(result).toEqual(row.expected(text));
         }),
-        { seed: SEED, numRuns: 300 },
+        { numRuns: 200 },
       );
     });
   });

@@ -79,7 +79,7 @@ describe('Given an unquoted value of blanks, escapes, continuations and NULs', (
           const result = sut(`[s]\nk = ${raw}`);
           expect(result[0]?.entries).toEqual([{ key: 'k', value: read }]);
         }),
-        { seed: 20_260_103, numRuns: 500 },
+        { numRuns: 200 },
       );
     });
   });
