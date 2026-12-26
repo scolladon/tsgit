@@ -146,14 +146,15 @@ const tsgitMembers = async (
 
 const paths = (members: ReadonlyArray<Member>): ReadonlyArray<string> => members.map((m) => m.path);
 
-type Layout = Readonly<Record<string, string | { readonly symlinkTo: string }>>;
+type Layout = Readonly<Record<string, string | Uint8Array | { readonly symlinkTo: string }>>;
 
 const writeLayout = (dir: string, layout: Layout): void => {
   for (const [relative, content] of Object.entries(layout)) {
     const target = path.join(dir, relative);
     mkdirSync(path.dirname(target), { recursive: true });
-    if (typeof content === 'string') writeFileSync(target, content);
-    else symlinkSync(content.symlinkTo, target);
+    if (typeof content === 'object' && 'symlinkTo' in content) {
+      symlinkSync(content.symlinkTo, target);
+    } else writeFileSync(target, content);
   }
 };
 
@@ -929,6 +930,34 @@ describe.skipIf(!GIT_AVAILABLE)('archive export-subst interop', () => {
       });
     });
   });
+
+  describe.skipIf(process.platform === 'win32')(
+    'Given a describe pattern holding a raw byte, and tags a byte apart',
+    () => {
+      describe('When the commit is archived', () => {
+        it.each([
+          { option: 'match=w\xe9', tag: 'w\xe9' },
+          { option: 'exclude=w\xe9', tag: 'w\xea' },
+        ])('Then $option picks the tag git picks', async ({ option, tag }) => {
+          // Arrange
+          const dir = await makeSubstRepo('describe-raw', {
+            d: Buffer.from(`[$Format:%(describe:tags,${option})$]`, 'latin1'),
+          });
+          git(dir, 'tag', '-d', 'v1');
+          git(dir, 'refs', 'migrate', '--ref-format=reftable');
+          for (const octal of ['351', '352']) {
+            execFileSync('sh', ['-c', `git tag "$(printf 'w\\${octal}')"`], {
+              cwd: dir,
+              env: substEnv(),
+            });
+          }
+
+          // Act / Assert
+          await expectSameExpansion(dir, 'HEAD', { d: `[${tag}]` });
+        });
+      });
+    },
+  );
 
   describe('Given %(count) or %(total) in an export-subst file', () => {
     describe.each([
