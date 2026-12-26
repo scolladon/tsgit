@@ -3115,3 +3115,57 @@ describe('Given fetch refspec shapes git refuses for a mismatched wildcard', () 
     });
   });
 });
+
+/** Every file under the git directory, one character per byte: refs, `HEAD`, logs, config and locks. */
+const gitFilesOf = async (
+  ctx: Context,
+  dir: string = ctx.layout.gitDir,
+): Promise<Readonly<Record<string, string>>> => {
+  const files: Record<string, string> = {};
+  for (const entry of await ctx.fs.readdir(dir)) {
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory) Object.assign(files, await gitFilesOf(ctx, path));
+    else files[path] = Buffer.from(await ctx.fs.read(path)).toString('latin1');
+  }
+  return files;
+};
+
+const BRANCH_ON_ORIGIN = '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n';
+
+describe('Given a logged loose tracking ref and a packed one whose name has no path', () => {
+  describe('When remoteRename runs on the files backend', () => {
+    it('Then it is refused with only the section header of the config renamed', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${BRANCH_ON_ORIGIN}`);
+      const reflog = { oldId: ZERO_ID, newId: ORIGIN_ID, message: 'fetch', unconditional: true };
+      await getRefStore(ctx).applyRefUpdates([
+        { kind: 'set', name: ORIGIN_MAIN, id: ORIGIN_ID, reflog },
+      ]);
+      const packed = `# pack-refs with: peeled fully-peeled sorted \n${ORIGIN_ID} refs/remotes/origin/caf\xe9\n`;
+      await ctx.fs.write(`${ctx.layout.gitDir}/packed-refs`, Buffer.from(packed, 'latin1'));
+      const config = `${ctx.layout.gitDir}/config`;
+      const { [config]: configBefore, ...before } = await gitFilesOf(ctx);
+      const sut = remoteRename;
+
+      // Act
+      let result: unknown;
+      try {
+        await sut(ctx, { from: 'origin', to: 'up' });
+        expect.unreachable();
+      } catch (err) {
+        result = (err as TsgitError).data;
+      }
+
+      // Assert
+      const { [config]: configAfter, ...after } = await gitFilesOf(ctx);
+      expect(result).toEqual({
+        code: 'UNSUPPORTED_OPERATION',
+        operation: 'write a loose ref',
+        reason: 'the ref name holds a byte that is not UTF-8',
+      });
+      expect(after).toEqual(before);
+      expect(configAfter).toBe(configBefore?.replace('[remote "origin"]', '[remote "up"]'));
+    });
+  });
+});

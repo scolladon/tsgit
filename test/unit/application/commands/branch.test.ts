@@ -2199,3 +2199,66 @@ describe('worktree holds on a branch', () => {
     });
   });
 });
+
+/** Every file under the git directory, one character per byte: refs, `HEAD`, logs, config and locks. */
+const gitFilesOf = async (
+  ctx: Context,
+  dir: string = ctx.layout.gitDir,
+): Promise<Readonly<Record<string, string>>> => {
+  const files: Record<string, string> = {};
+  for (const entry of await ctx.fs.readdir(dir)) {
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory) Object.assign(files, await gitFilesOf(ctx, path));
+    else files[path] = Buffer.from(await ctx.fs.read(path)).toString('latin1');
+  }
+  return files;
+};
+
+/** Lists `caf\xE9` in `packed-refs`: a name the files backend has no loose path for. */
+const packRawBranch = async (ctx: Context, id: ObjectId): Promise<void> => {
+  const packed = `# pack-refs with: peeled fully-peeled sorted \n${id} refs/heads/caf\xe9\n`;
+  await ctx.fs.write(`${ctx.layout.gitDir}/packed-refs`, Buffer.from(packed, 'latin1'));
+};
+
+const NO_PATH_REFUSAL = {
+  code: 'UNSUPPORTED_OPERATION',
+  operation: 'write a loose ref',
+  reason: 'the ref name holds a byte that is not UTF-8',
+};
+
+describe('branch rename — a name the files backend has no path for', () => {
+  describe.each([
+    { label: 'a packed raw source', from: 'caf\uDCE9', to: 'plain', planted: undefined },
+    { label: 'a raw destination', from: 'main', to: 'm\uDCE9', planted: undefined },
+    {
+      label: 'a raw destination nested under the source',
+      from: 'q',
+      to: 'q/caf\uDCE9',
+      planted: 'q',
+    },
+  ])('Given $label', ({ from, to, planted }) => {
+    describe('When branch rename runs', () => {
+      it('Then it is refused and the git directory is unchanged', async () => {
+        // Arrange
+        const { ctx, commitId } = await seedWithCommit();
+        await packRawBranch(ctx, commitId);
+        if (planted !== undefined) await plantBranch(ctx, planted, commitId);
+        const before = await gitFilesOf(ctx);
+        const sut = branchRename;
+
+        // Act
+        let result: unknown;
+        try {
+          await sut(ctx, { from, to });
+          expect.unreachable();
+        } catch (err) {
+          result = (err as TsgitError).data;
+        }
+
+        // Assert
+        expect(result).toEqual(NO_PATH_REFUSAL);
+        expect(await gitFilesOf(ctx)).toEqual(before);
+      });
+    });
+  });
+});

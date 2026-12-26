@@ -429,9 +429,11 @@ const renameTrackingRefs = async (
   // Every renamed name, in the ref order git queues the rename in.
   const renamedNames = resolved.map((entry) => renamedName(entry.name, rename));
   await assertRenamedNamesFree(ctx, renamedNames);
+  const oldNames = resolved.map((entry) => entry.name);
+  // Refused before any log moves, so no ref is left half renamed.
+  getRefStore(ctx).assertStorable([...oldNames, ...renamedNames]);
   await createDirectTrackingRefs(ctx, resolved.filter(isDirectEntry), rename);
   for (const renamed of symbolic) await carrySymbolicLog(ctx, renamed);
-  const oldNames = resolved.map((entry) => entry.name);
   await deleteRefs(ctx, oldNames, { noDeref: true });
   for (const renamed of symbolic) {
     await getRefStore(ctx).applyRefUpdates([symbolicCreate(ctx, renamed)]);

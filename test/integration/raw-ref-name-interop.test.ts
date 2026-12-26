@@ -9,7 +9,15 @@
  */
 // cspell:words AUTOCOMPACTION
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -473,6 +481,69 @@ const REFUSED_WRITES: ReadonlyArray<RefusedRow> = [
   },
 ];
 
+/** One commit on main tracking `origin`, whose `main` is loose and logged. */
+const seedTrackingMain = (dir: string): void => {
+  write(dir, 'c', 'x\n');
+  commitAll(dir, 'base');
+  git(dir, 'remote', 'add', 'origin', '../elsewhere');
+  git(dir, 'update-ref', '-m', 'seed', 'refs/remotes/origin/main', 'HEAD');
+  git(dir, 'config', 'branch.main.remote', 'origin');
+  git(dir, 'config', 'branch.main.merge', 'refs/heads/main');
+};
+
+/** Beside it, `origin/caf\xE9` in `packed-refs`: macOS cannot create its loose file. */
+const seedPackedRawTracking = (dir: string): void => {
+  seedTrackingMain(dir);
+  const packed = `# pack-refs with: peeled fully-peeled sorted \n${idOf(dir, 'HEAD')} refs/remotes/origin/caf\xe9\n`;
+  writeFileSync(path.join(dir, '.git', 'packed-refs'), Buffer.from(packed, 'latin1'));
+};
+
+const lockFilesOf = (dir: string): ReadonlyArray<string> =>
+  readdirSync(path.join(dir, '.git'), { recursive: true, encoding: 'utf8' })
+    .filter((file) => file.endsWith('.lock'))
+    .sort();
+
+/** What a refused rename leaves behind: refs, `HEAD`, every log entry, config and lock files. */
+const renameStateOf = (dir: string): Readonly<Record<string, unknown>> => ({
+  ...refsOf(dir),
+  logs: logsOf(dir),
+  config: gitFileOf(dir, 'config'),
+  headFile: gitFileOf(dir, 'HEAD'),
+  packedRefs: gitFileOf(dir, 'packed-refs'),
+  locks: lockFilesOf(dir),
+});
+
+const REFUSED_RENAMES: ReadonlyArray<RefusedRow> = [
+  {
+    label: 'a rename of a raw branch',
+    seed: seedPackedRawBranches,
+    theirs: `git branch -m ${raw('caf\\351')} plain`,
+    ours: (repo) => repo.branch.rename({ from: RAW, to: 'plain' }),
+  },
+  {
+    label: 'a rename of main to a raw name',
+    seed: seedPackedRawBranches,
+    theirs: `git branch -m main ${raw('m\\351')}`,
+    ours: (repo) => repo.branch.rename({ from: 'main', to: 'm\uDCE9' }),
+  },
+  {
+    label: 'a rename of a remote with a raw tracking ref',
+    seed: seedPackedRawTracking,
+    theirs: 'git remote rename origin up',
+    ours: (repo) => repo.remote.rename({ from: 'origin', to: 'up' }),
+  },
+];
+
+const RAW_REMOTE_RENAME: Row = {
+  label: 'a rename of its remote',
+  seed: (dir) => {
+    seedTrackingMain(dir);
+    shell(dir, `git update-ref -m seed refs/remotes/origin/${raw('caf\\351')} HEAD`);
+  },
+  theirs: (dir) => git(dir, 'remote', 'rename', 'origin', 'up'),
+  ours: (repo) => repo.remote.rename({ from: 'origin', to: 'up' }),
+};
+
 describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
@@ -632,6 +703,53 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
       });
     },
   );
+
+  describe.skipIf(process.platform !== 'darwin')(
+    'Given a rename the files backend cannot store whole',
+    () => {
+      describe.each(REFUSED_RENAMES)('When git and tsgit each run $label', (row) => {
+        it(
+          'Then both refuse and leave the same refs, logs, config and locks',
+          async () => {
+            // Arrange
+            const { theirs, ours } = twinsOf(row.seed, 'files');
+            const sut = refusalOf;
+
+            // Act
+            const status = exitOf(theirs, row.theirs);
+            const result = await sut(ours, (repo) => row.ours(repo, ours));
+
+            // Assert
+            expect(status).not.toBe(0);
+            expect(result).toEqual(REFUSAL);
+            expect(renameStateOf(ours)).toEqual(renameStateOf(theirs));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.skipIf(!POSIX)('Given a reftable repository with a raw tracking ref', () => {
+    describe('When git and tsgit each rename the remote', () => {
+      it(
+        'Then tsgit leaves the refs, logs and config git leaves',
+        async () => {
+          // Arrange
+          const sut = runRow;
+
+          // Act
+          const { ours, theirs } = await sut(RAW_REMOTE_RENAME);
+
+          // Assert
+          expect(refsOf(ours)).toEqual(refsOf(theirs));
+          expect(logsOf(ours)).toEqual(logsOf(theirs));
+          expect(gitFileOf(ours, 'config')).toEqual(gitFileOf(theirs, 'config'));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 
   // Linux only: APFS refuses the file name. The listing reads `readdir` as text, so such a
   // file is not found under its own bytes.

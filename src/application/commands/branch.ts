@@ -396,6 +396,8 @@ const areNested = (from: RefName, to: RefName): boolean =>
 const renameBranch = async (ctx: Context, request: RenameRequest, id: ObjectId): Promise<void> => {
   const { from, to, force } = request;
   const store = getRefStore(ctx);
+  // Refused before the first write: the steps below each change the disk on their own.
+  store.assertStorable([from, to]);
   if (areNested(from, to)) return renameNestedBranch(ctx, store, request, id);
   // Probed BEFORE the CAS set below makes `to` exist: git's forced rename
   // deletes the destination ref first, which drops its log; an orphan log
