@@ -3532,6 +3532,23 @@ describe('fetch — FETCH_HEAD and command-line refspecs', () => {
       });
     });
 
+    describe('When fetch prunes and the remote advertises its HEAD', () => {
+      it('Then the refused prune sets no remote HEAD', async () => {
+        // Arrange
+        const { ctx, tip } = await arrange(ORIGIN_FETCH, ['HEAD', 'refs/heads/main']);
+        await writePackedRefs(ctx, [[tip, STALE_RAW]]);
+        const sut = fetch;
+
+        // Act
+        const caught = await refusalOf(() => sut(ctx, { prune: true }));
+
+        // Assert
+        expect(caught).toEqual(NO_PATH);
+        const head = await getRefStore(ctx).resolveDirect('refs/remotes/origin/HEAD' as RefName);
+        expect(head).toEqual({ kind: 'missing' });
+      });
+    });
+
     describe('When the delete fails on a held lock', () => {
       it('Then fetch stops at once with the refusal of the lock', async () => {
         // Arrange

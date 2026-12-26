@@ -463,16 +463,26 @@ const applyRefsAndBuildResult = async (
   unshallow: ReadonlyArray<ObjectId>,
 ): Promise<FetchResult> => {
   const { pruned, backfill } = await recordFetchHead(ctx, opts, remote, url, fetched);
-  const { refMap, advertisement } = fetched;
+  const updatedRefs = await storeFetchedRefs(ctx, remote, fetched.refMap, backfill);
+  if (pruned.refusal !== undefined) throw pruned.refusal;
+  if (followsRemoteHead(remote.request)) {
+    await setRemoteHead(ctx, remote.name, fetched.advertisement);
+  }
+  return { remote: remote.name, url, updatedRefs, prunedRefs: pruned.refs, shallow, unshallow };
+};
+
+const storeFetchedRefs = async (
+  ctx: Context,
+  remote: FetchRemote,
+  refMap: ReadonlyArray<MappedRef>,
+  backfill: ReadonlyArray<MappedRef>,
+): Promise<FetchResult['updatedRefs']> => {
   // All or nothing, as git's one transaction: a name the store refuses stores no ref.
   getRefStore(ctx).assertStorable(await rawNamesToWrite(ctx, remote, [...refMap, ...backfill]));
   const updated = await applyRemoteRefs(ctx, remote, refMap);
   // git's backfill is a second `store_updated_refs` round, made only when a tag needs it.
   const backfilled = backfill.length > 0 ? await applyRemoteRefs(ctx, remote, backfill) : [];
-  if (followsRemoteHead(remote.request)) await setRemoteHead(ctx, remote.name, advertisement);
-  if (pruned.refusal !== undefined) throw pruned.refusal;
-  const updatedRefs = [...updated, ...backfilled];
-  return { remote: remote.name, url, updatedRefs, prunedRefs: pruned.refs, shallow, unshallow };
+  return [...updated, ...backfilled];
 };
 
 /** What comes before any fetched ref is stored: the prune, the tags to backfill and `FETCH_HEAD`. */
@@ -822,7 +832,7 @@ const readExistingRef = async (ctx: Context, name: RefName): Promise<ObjectId | 
 };
 
 /** What a prune deleted, and the refusal of a name the store cannot delete, held until the
- *  fetched refs are stored: git reports it, stores them and exits 1. */
+ *  fetched refs are stored: git reports it, stores them and exits 1, the remote HEAD not set. */
 interface Pruned {
   readonly refs: ReadonlyArray<RefName>;
   readonly refusal?: unknown;
@@ -847,9 +857,12 @@ const prune = async (
     .filter((entry) => entry.value.kind !== 'symbolic')
     .map((entry) => entry.name)
     .filter((name) => isStale(findTrackedSources(trackingSpecs, name), fetched));
-  // One transaction, as git's prune queues every stale ref into one: a
-  // packed-only tracking ref deletes like any other, and `packed-refs` is
-  // rewritten once for the whole run.
+  return deleteStale(ctx, stale);
+};
+
+/** One transaction, as git's prune queues every stale ref into one: a packed-only tracking ref
+ *  deletes like any other, and `packed-refs` is rewritten once for the whole run. */
+const deleteStale = async (ctx: Context, stale: ReadonlyArray<RefName>): Promise<Pruned> => {
   try {
     await deleteRefs(ctx, stale, { reflogMessage: FETCH_PRUNE_REFLOG });
   } catch (refusal) {
