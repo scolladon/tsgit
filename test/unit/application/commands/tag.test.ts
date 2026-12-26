@@ -600,6 +600,17 @@ describe('tag', () => {
           },
           expectedNames: ['refs/tags/v1.0', 'refs/tags/v2.0', 'refs/tags/v3.0'],
         },
+        {
+          label:
+            'two tags whose byte order is not their code unit order are returned in byte order',
+          build: async (): Promise<Context> => {
+            const { ctx } = await seedWithCommit();
+            await tagCreate(ctx, { name: '\u{1F600}' });
+            await tagCreate(ctx, { name: '\uFF21' });
+            return ctx;
+          },
+          expectedNames: ['refs/tags/\uFF21', 'refs/tags/\u{1F600}'],
+        },
       ])('Then $label', async ({ build, expectedNames }) => {
         // Arrange
         const ctx = await build();

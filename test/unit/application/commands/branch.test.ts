@@ -6,7 +6,6 @@ import {
   branchDelete,
   branchList,
   branchRename,
-  compareRefName,
 } from '../../../../src/application/commands/branch.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
@@ -1949,39 +1948,24 @@ describe('branch', () => {
     });
   });
 
-  describe('Given two ref names to compare', () => {
-    describe('When compareRefName runs', () => {
-      it.each([
-        {
-          label: 'left lexically before right',
-          left: 'refs/heads/alpha',
-          right: 'refs/heads/beta',
-          expected: -1,
-        },
-        {
-          label: 'left lexically after right',
-          left: 'refs/heads/zeta',
-          right: 'refs/heads/main',
-          expected: 1,
-        },
-        {
-          label: 'equal ref names (unreachable via listBranches, whose dir entries are unique)',
-          left: 'refs/heads/main',
-          right: 'refs/heads/main',
-          expected: 0,
-        },
-      ])('Then $label returns exactly $expected', ({ left, right, expected }) => {
-        // Arrange — kills the `<`/`>` relational-operator mutants (`< -> >=`,
-        // `> -> <=`, `<-><=`, `>->>=`) and the `if (lower)`/`if (higher)`
-        // ConditionalExpression boolean-literal mutants on each branch.
-        const l = left as RefName;
-        const r = right as RefName;
+  describe('Given two branch names whose byte order is not their code unit order', () => {
+    describe('When branch list runs', () => {
+      it('Then they are listed in byte order', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        await branchCreate(ctx, { name: '\u{1F600}' });
+        await branchCreate(ctx, { name: '\uFF21' });
+        const sut = branchList;
 
         // Act
-        const result = compareRefName(l, r);
+        const result = await sut(ctx);
 
         // Assert
-        expect(result).toBe(expected);
+        expect(result.branches.map((branch) => branch.name)).toEqual([
+          'refs/heads/main',
+          'refs/heads/\uFF21',
+          'refs/heads/\u{1F600}',
+        ]);
       });
     });
   });

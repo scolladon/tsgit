@@ -421,6 +421,20 @@ describe('getRefMap', () => {
       local: { refs: new Set<string>(), objects: new Set<ObjectId>(), symrefs: new Set<string>() },
       expected: ['refs/tags/a', 'refs/tags/b', 'refs/tags/c'],
     },
+    {
+      label: 'tags whose byte order is not their code unit order',
+      refs: [
+        { name: 'refs/heads/main', id: OID },
+        { name: 'refs/tags/\u{1F600}', id: OID },
+        { name: 'refs/tags/\uFF21', id: OID },
+      ],
+      local: {
+        refs: new Set<string>(),
+        objects: new Set<ObjectId>([OID]),
+        symrefs: new Set<string>(),
+      },
+      expected: ['refs/tags/\uFF21', 'refs/tags/\u{1F600}'],
+    },
   ] as ReadonlyArray<{
     label: string;
     refs: ReadonlyArray<AdvertisedRef>;
