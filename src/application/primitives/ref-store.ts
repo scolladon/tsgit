@@ -74,6 +74,7 @@ import { removeEmptyDirectory, removeEmptyDirectoryTree } from './internal/empty
 import { lstatIfPresent, lstatIfReachable } from './internal/fs-probes.js';
 import { invalidateHeadSlot, readHeadFile } from './internal/head-file.js';
 import { linkedWorktreeAdmins } from './internal/linked-worktrees.js';
+import { assertLoosePaths, hasLoosePath } from './internal/loose-ref-name.js';
 import { realPathOutcomeOf } from './internal/real-path.js';
 import {
   isCheckedWhenAbsent,
@@ -626,6 +627,12 @@ const logsTreeParent = (target: DeleteTarget): readonly [string, string] => [
 const holdsAnyName = (index: PackedNameIndex, names: ReadonlySet<RefName>): boolean =>
   [...names].some((name) => index.has(name));
 
+/** The nearest directory above `loose` whose path holds no escape. */
+const deepestPath = (loose: string): string => {
+  const dir = dirname(loose);
+  return hasLoosePath(dir as RefName) ? dir : deepestPath(dir);
+};
+
 const packedCacheKey = (stat: FileStat): string => `${stat.mtimeMs}:${stat.size}`;
 /** The smallest run whose updates can be left half-applied, and so the
  *  smallest one that pays for a prepare pass ahead of its writes. */
@@ -1058,6 +1065,18 @@ function createFilesRefStore(ctx: Context): RefStore {
     return { kind: 'direct', id: entry.id };
   }
 
+  /** `packed-refs`' answer for a name that has no loose path. A regular file above the name
+   *  still hides it, so the deepest directory that has a path is asked about. */
+  async function resolveWithoutPath(
+    name: RefName,
+    dir: string,
+    loose: string,
+  ): Promise<ResolveDirectResult> {
+    const packed = await resolvePacked(name);
+    if (packed.kind === 'missing') return MISSING;
+    return (await isBlockedAt(deepestPath(loose), dir)) ? MISSING : packed;
+  }
+
   /**
    * Where every read and write route looks: the loose file and its lock in the
    * store the name selects, while the packed fallback keeps the full name, as
@@ -1078,6 +1097,7 @@ function createFilesRefStore(ctx: Context): RefStore {
     name: RefName,
     { dir, loose }: RefLocation,
   ): Promise<ResolveDirectResult> {
+    if (!hasLoosePath(name)) return resolveWithoutPath(name, dir, loose);
     if (await isLooseMiss(loose)) return resolveAfterLooseMiss(name, dir, loose);
     const leaf = await readLooseLeaf(loose);
     if (leaf.kind === 'symlink') {
@@ -1149,8 +1169,8 @@ function createFilesRefStore(ctx: Context): RefStore {
    * before a `startsWith` filter is still needed — the directory whose
    * children are exactly `matchesPrefix`'s search space, one whole path
    * segment at a time. `undefined` when `prefix` diverges from `refs/`
-   * before consuming it (nothing under `refs/**` can ever match), skipping
-   * the walk entirely; never deeper than `refs/` itself, since `prefix` may
+   * before consuming it (nothing under `refs/**` can ever match) or names a
+   * directory that has no path, skipping the walk entirely; never deeper than `refs/` itself, since `prefix` may
    * end mid-segment (`refs/heads/fea`) or shorter than the tree
    * (`undefined`, or a prefix of `'refs'` itself) — both of which still need
    * every sibling `matchesPrefix` alone was already filtering.
@@ -1163,7 +1183,8 @@ function createFilesRefStore(ctx: Context): RefStore {
     const afterRefs = prefix.slice(REFS_DIR.length + 1);
     const lastSlash = afterRefs.lastIndexOf('/');
     const completeSegments = lastSlash === -1 ? '' : afterRefs.slice(0, lastSlash);
-    return { relative: completeSegments === '' ? REFS_DIR : `${REFS_DIR}/${completeSegments}` };
+    const relative = completeSegments === '' ? REFS_DIR : `${REFS_DIR}/${completeSegments}`;
+    return hasLoosePath(relative as RefName) ? { relative } : undefined;
   }
 
   /** `HEAD` itself, when it both matches `prefix` and actually exists — the
@@ -1796,6 +1817,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    *  enforced exactly once regardless of which parse strictness the caller
    *  wants. */
   async function readReflogBytes(name: RefName): Promise<Uint8Array | undefined> {
+    if (!hasLoosePath(name)) return undefined;
     const path = reflogOf(name);
     // One stat instead of an exists probe (itself a stat) + stat: absent is
     // the common miss, and a DIRECTORY at the path — the D/F shape a sibling
@@ -1851,6 +1873,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    * being renamed wholesale.
    */
   async function moveReflog(from: RefName, to: RefName): Promise<void> {
+    assertLoosePaths([from, to]);
     if (!(await hasReflog(from))) return;
     await ctx.fs.rename(reflogOf(from), reflogOf(to));
   }
@@ -1861,6 +1884,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    * does, minus the deletion. `from` having no reflog is a pure no-op.
    */
   async function copyReflog(from: RefName, to: RefName): Promise<void> {
+    assertLoosePaths([from, to]);
     if (!(await hasReflog(from))) return;
     const bytes = await ctx.fs.read(reflogOf(from));
     await ctx.fs.write(reflogOf(to), bytes);
@@ -1875,6 +1899,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    *  regular file (`S_ISREG`) and reports absent for that same directory
    *  shape. */
   async function hasReflog(name: RefName): Promise<boolean> {
+    if (!hasLoosePath(name)) return false;
     const path = reflogOf(name);
     try {
       return (await ctx.fs.stat(path)).isFile;
@@ -2483,6 +2508,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    *  transaction ({@link applyDeletes}), once every refusal git's own prepare
    *  would raise has been given its turn. */
   async function applyRefUpdates(updates: readonly RefUpdate[]): Promise<void> {
+    assertLoosePaths(updates.map(({ name }) => name));
     await assertTransactionPrepares(updates);
     for (const run of toUpdateRuns(updates)) {
       await (run.kind === 'deletes' ? applyDeletes(run.updates) : applyOne(run.update));
@@ -2559,7 +2585,9 @@ function createFilesRefStore(ctx: Context): RefStore {
     // Pooled through the same `ioBound` bucket `buildPackedEntry` uses — each
     // probe is an independent read, and `boundedMapFor`'s input-order result
     // keeps the duplicates in packable (ascending name) order.
-    const located = packable.map((entry) => ({ entry, loose: location(entry.name).loose }));
+    const located = packable
+      .filter((entry) => hasLoosePath(entry.name))
+      .map((entry) => ({ entry, loose: location(entry.name).loose }));
     const kinds = await boundedMapFor(ctx, 'ioBound', located, ({ loose }) => looseLeafKind(loose));
     return located.flatMap(({ entry, loose }, index) => {
       const kind = kinds[index];

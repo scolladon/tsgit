@@ -7367,3 +7367,362 @@ describe('ref-store — the walk meets a path that changed under it', () => {
     });
   });
 });
+
+describe('ref-store — a name the files backend has no path for', () => {
+  const RAW = 'refs/heads/caf\uDCE9' as RefName;
+  const OK = 'refs/heads/ok' as RefName;
+  const OLD = 'a'.repeat(40) as ObjectId;
+  const NEW = 'b'.repeat(40) as ObjectId;
+  const REFUSAL = {
+    code: 'UNSUPPORTED_OPERATION',
+    operation: 'write a loose ref',
+    reason: 'the ref name holds a byte that is not UTF-8',
+  };
+  const LOG = `${OLD} ${NEW} Ada <ada@example.com> 1716240000 +0000\tseed\n`;
+  const APPEND = { oldId: OLD, newId: NEW, message: 'seed' };
+
+  /** The escaped spelling, and the one Node would write it as. */
+  const spellings = (ctx: Context, tree: string): ReadonlyArray<string> =>
+    ['caf\uDCE9', 'caf\uFFFD'].map((leaf) => `${ctx.layout.gitDir}/${tree}/${leaf}`);
+
+  const seed = async (ctx: Context, paths: ReadonlyArray<string>, content: string) => {
+    for (const path of paths) await ctx.fs.writeUtf8(path, content);
+  };
+
+  const contentsOf = (ctx: Context, paths: ReadonlyArray<string>) =>
+    Promise.all(paths.map((path) => ctx.fs.readUtf8(path)));
+
+  const rawCalls = (calls: ReadonlyArray<{ readonly path: string }>) =>
+    calls.filter(({ path }) => path.includes('caf'));
+
+  const refusalOf = async (action: () => Promise<unknown>): Promise<unknown> => {
+    try {
+      await action();
+    } catch (err) {
+      return (err as TsgitError).data;
+    }
+    return expect.unreachable();
+  };
+
+  const seedPacked = async (
+    ctx: Context,
+    names: ReadonlyArray<string>,
+    id: ObjectId = OLD,
+  ): Promise<void> => {
+    const path = `${ctx.layout.gitDir}/packed-refs`;
+    await ctx.fs.writeUtf8(path, '');
+    const readUtf8 = ctx.fs.readUtf8.bind(ctx.fs);
+    vi.spyOn(ctx.fs, 'readUtf8').mockImplementation(async (p: string) =>
+      p === path ? names.map((name) => `${id} ${name}\n`).join('') : readUtf8(p),
+    );
+  };
+
+  /** Node writes a lone surrogate in a path as U+FFFD: the path of another name. */
+  const asNodeSpells = (path: string): string =>
+    new TextDecoder().decode(new TextEncoder().encode(path));
+
+  const spellingPathsAsNode = (base: Context): Context => ({
+    ...base,
+    fs: new Proxy(base.fs, {
+      get: (fs, key) => {
+        const member: unknown = Reflect.get(fs, key);
+        if (typeof member !== 'function') return member;
+        return (...args: ReadonlyArray<unknown>) =>
+          member.apply(
+            fs,
+            args.map((arg) => (typeof arg === 'string' ? asNodeSpells(arg) : arg)),
+          );
+      },
+    }),
+  });
+
+  describe('Given a checked-out branch whose name Node would spell the same way', () => {
+    const OTHER = 'refs/heads/caf\uFFFD' as RefName;
+
+    const seeded = async () => {
+      const base = await buildSeededContext();
+      const paths = [`${base.layout.gitDir}/${OTHER}`, `${base.layout.gitDir}/logs/${OTHER}`];
+      await seed(base, [paths[0] as string], `${OLD}\n`);
+      await seed(base, [paths[1] as string], LOG);
+      await base.fs.writeUtf8(`${base.layout.gitDir}/HEAD`, `ref: ${OTHER}\n`);
+      await base.fs.writeUtf8(`${base.layout.gitDir}/logs/${OK}`, LOG);
+      const sut = createRefStore(spellingPathsAsNode(base));
+      return { base, sut, paths };
+    };
+
+    const outcomeOf = async (action: () => Promise<unknown>): Promise<unknown> => {
+      try {
+        return await action();
+      } catch (err) {
+        return (err as TsgitError).data;
+      }
+    };
+
+    describe('When the name without a path is used', () => {
+      it.each<{
+        readonly label: string;
+        readonly action: (sut: ReturnType<typeof createRefStore>) => Promise<unknown>;
+        readonly expected: unknown;
+      }>([
+        {
+          label: 'resolving it finds nothing',
+          action: (sut) => sut.resolveDirect(RAW),
+          expected: { kind: 'missing' },
+        },
+        {
+          label: 'deleting it is refused',
+          action: (sut) => sut.applyRefUpdates([{ kind: 'delete', name: RAW }]),
+          expected: REFUSAL,
+        },
+        {
+          label: 'renaming its reflog away is refused',
+          action: (sut) => sut.moveReflog(RAW, OK),
+          expected: REFUSAL,
+        },
+        {
+          label: 'renaming a reflog onto it is refused',
+          action: (sut) => sut.moveReflog(OK, RAW),
+          expected: REFUSAL,
+        },
+        {
+          label: 'reading its reflog gives no entry',
+          action: (sut) => sut.readReflog(RAW),
+          expected: [],
+        },
+      ])('Then $label and the other branch is untouched', async ({ action, expected }) => {
+        // Arrange
+        const { base, sut, paths } = await seeded();
+
+        // Act
+        const result = await outcomeOf(() => action(sut));
+
+        // Assert
+        expect(result).toEqual(expected);
+        expect(await contentsOf(base, paths)).toEqual([`${OLD}\n`, LOG]);
+      });
+    });
+  });
+
+  describe('Given a loose file and a log at both spellings of the name', () => {
+    describe('When applyRefUpdates names it', () => {
+      it.each<{ readonly kind: string; readonly update: RefUpdate }>([
+        { kind: 'set', update: { kind: 'set', name: RAW, id: NEW } },
+        { kind: 'setSymbolic', update: { kind: 'setSymbolic', name: RAW, target: OK } },
+        { kind: 'delete', update: { kind: 'delete', name: RAW } },
+        { kind: 'reflogOnly', update: { kind: 'reflogOnly', name: RAW, reflog: APPEND } },
+        { kind: 'reflogReplace', update: { kind: 'reflogReplace', name: RAW, entries: [] } },
+      ])('Then $kind is refused and neither spelling is touched', async ({ update }) => {
+        // Arrange
+        const base = await buildSeededContext();
+        const refs = spellings(base, 'refs/heads');
+        const logs = spellings(base, 'logs/refs/heads');
+        await seed(base, refs, `${OLD}\n`);
+        await seed(base, logs, LOG);
+        const { ctx, calls } = instrumentedContext(base);
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await refusalOf(() => sut.applyRefUpdates([update]));
+
+        // Assert
+        expect(result).toEqual(REFUSAL);
+        expect(rawCalls(calls())).toEqual([]);
+        expect(await contentsOf(base, refs)).toEqual([`${OLD}\n`, `${OLD}\n`]);
+        expect(await contentsOf(base, logs)).toEqual([LOG, LOG]);
+      });
+    });
+  });
+
+  describe('Given a run that writes a ref with a path, then one without', () => {
+    describe('When applyRefUpdates', () => {
+      it('Then the run is refused and the first ref is not written', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await refusalOf(() =>
+          sut.applyRefUpdates([
+            { kind: 'set', name: OK, id: NEW },
+            { kind: 'set', name: RAW, id: NEW },
+          ]),
+        );
+
+        // Assert
+        expect(result).toEqual(REFUSAL);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/${OK}`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a loose file at the escaped path and no packed entry', () => {
+    describe('When resolveDirect', () => {
+      it('Then the ref is missing and nothing under refs/heads/ is read', async () => {
+        // Arrange
+        const base = await buildSeededContext();
+        await seed(base, spellings(base, 'refs/heads'), `${OLD}\n`);
+        const { ctx, calls } = instrumentedContext(base);
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await sut.resolveDirect(RAW);
+
+        // Assert
+        expect(result).toEqual({ kind: 'missing' });
+        expect(calls().filter(({ path }) => path.includes('refs/heads/'))).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given packed-refs holding the name', () => {
+    describe('When resolveDirect', () => {
+      it('Then the packed id answers and the loose path is not asked about', async () => {
+        // Arrange
+        const base = await buildSeededContext();
+        await seedPacked(base, [RAW]);
+        const { ctx, calls } = instrumentedContext(base);
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await sut.resolveDirect(RAW);
+
+        // Assert
+        expect(result).toEqual({ kind: 'direct', id: OLD });
+        expect(rawCalls(calls())).toEqual([]);
+      });
+
+      it.each([
+        { label: 'directly above the name', name: 'refs/heads/dir/caf\uDCE9' },
+        { label: 'above a directory with no path', name: 'refs/heads/dir/caf\uDCE9/x' },
+      ])('Then a regular file $label hides it', async ({ name }) => {
+        // Arrange
+        const base = await buildSeededContext();
+        await base.fs.writeUtf8(`${base.layout.gitDir}/refs/heads/dir`, `${NEW}\n`);
+        await seedPacked(base, [name]);
+        const { ctx, calls } = instrumentedContext(base);
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await sut.resolveDirect(name as RefName);
+
+        // Assert
+        expect(result).toEqual({ kind: 'missing' });
+        expect(rawCalls(calls())).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a packed entry for the name and a loose file at both spellings', () => {
+    describe('When packRefs', () => {
+      it('Then neither spelling is probed or removed', async () => {
+        // Arrange
+        const base = await buildSeededContext();
+        const id = await writeObject(base, {
+          type: 'blob',
+          id: '' as ObjectId,
+          content: encode('x'),
+        });
+        const refs = spellings(base, 'refs/heads');
+        await seed(base, [refs[0] as string], `${id}\n`);
+        await seedPacked(base, [RAW], id);
+        const { ctx, calls } = instrumentedContext(base);
+        const sut = createRefStore(ctx);
+
+        // Act
+        await sut.packRefs();
+
+        // Assert
+        expect(calls().filter(({ path }) => path.endsWith('caf\uDCE9'))).toEqual([]);
+        expect(await base.fs.exists(refs[0] as string)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a log file at the escaped path', () => {
+    describe('When the log is asked for', () => {
+      it.each([
+        { method: 'readReflog', expected: [] },
+        { method: 'readReflogLenient', expected: [] },
+        { method: 'hasReflog', expected: false },
+      ] as const)('Then $method finds none and reads no path', async ({ method, expected }) => {
+        // Arrange
+        const base = await buildSeededContext();
+        await seed(base, spellings(base, 'logs/refs/heads'), LOG);
+        const { ctx, calls } = instrumentedContext(base);
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await sut[method](RAW);
+
+        // Assert
+        expect(result).toEqual(expected);
+        expect(calls()).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a log at each end that exists', () => {
+    describe('When a log is moved or copied from or to the name', () => {
+      it.each([
+        { method: 'moveReflog', from: RAW, to: OK },
+        { method: 'moveReflog', from: OK, to: RAW },
+        { method: 'copyReflog', from: RAW, to: OK },
+        { method: 'copyReflog', from: OK, to: RAW },
+      ] as const)('Then $method from $from to $to is refused', async ({ method, from, to }) => {
+        // Arrange
+        const base = await buildSeededContext();
+        const logs = spellings(base, 'logs/refs/heads');
+        await seed(base, [...logs, `${base.layout.gitDir}/logs/${OK}`], LOG);
+        const { ctx, calls } = instrumentedContext(base);
+        const sut = createRefStore(ctx);
+
+        // Act
+        const result = await refusalOf(() => sut[method](from, to));
+
+        // Assert
+        expect(result).toEqual(REFUSAL);
+        expect(calls()).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a loose ref under a directory at the escaped path', () => {
+    describe('When listing under a prefix that names that directory', () => {
+      it.each([{ method: 'listRefs' }, { method: 'listRefNames' }] as const)(
+        'Then $method finds nothing and asks about no such path',
+        async ({ method }) => {
+          // Arrange
+          const base = await buildSeededContext();
+          const files = spellings(base, 'refs/heads').map((dir) => `${dir}/x`);
+          await seed(base, files, `${OLD}\n`);
+          const { ctx, calls } = instrumentedContext(base);
+          const sut = createRefStore(ctx);
+
+          // Act
+          const result = await sut[method](`${RAW}/` as RefName);
+
+          // Assert
+          expect(result).toEqual([]);
+          expect(rawCalls(calls())).toEqual([]);
+        },
+      );
+    });
+  });
+
+  describe('Given a symbolic ref whose target has no path', () => {
+    describe('When applyRefUpdates sets it', () => {
+      it('Then the target is written as content, not refused', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sym = 'refs/heads/sym' as RefName;
+        const sut = createRefStore(ctx);
+
+        // Act
+        await sut.applyRefUpdates([{ kind: 'setSymbolic', name: sym, target: RAW }]);
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/${sym}`)).toBe(true);
+      });
+    });
+  });
+});
