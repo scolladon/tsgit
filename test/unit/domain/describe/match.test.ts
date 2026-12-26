@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { refNameFilter, tagNameMatches } from '../../../../src/domain/describe/match.js';
+import { refNameFilter } from '../../../../src/domain/describe/match.js';
 
-describe('tagNameMatches', () => {
-  describe('Given a name and include/exclude patterns', () => {
+describe('refNameFilter', () => {
+  describe('Given a tag and include/exclude patterns', () => {
     describe('When matching', () => {
       it.each([
         {
@@ -111,17 +111,18 @@ describe('tagNameMatches', () => {
           label: 'a trailing backslash matches nothing',
         },
       ])('Then $label', ({ name, include, exclude, expected }) => {
-        // Arrange + Act
-        const result = tagNameMatches(name, include, exclude);
+        // Arrange
+        const sut = refNameFilter;
+
+        // Act
+        const result = sut(include, exclude)(`refs/tags/${name}`);
 
         // Assert
         expect(result).toBe(expected);
       });
     });
   });
-});
 
-describe('refNameFilter', () => {
   describe('Given patterns', () => {
     describe('When a ref is matched', () => {
       it.each([

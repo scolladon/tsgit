@@ -7,11 +7,11 @@
  */
 import { compileRefGlob } from '../refs/ref-glob.js';
 
-export interface NameFilter {
+interface NameFilter {
   matches(name: string): boolean;
 }
 
-export const buildNameFilter = (
+const buildNameFilter = (
   include: ReadonlyArray<string>,
   exclude: ReadonlyArray<string>,
 ): NameFilter => {
@@ -25,12 +25,6 @@ export const buildNameFilter = (
     },
   };
 };
-
-export const tagNameMatches = (
-  name: string,
-  include: ReadonlyArray<string>,
-  exclude: ReadonlyArray<string>,
-): boolean => buildNameFilter(include, exclude).matches(name);
 
 /** The namespaces a pattern reaches; it is matched against the name below them. */
 const MATCHED_NAMESPACES: ReadonlyArray<string> = ['refs/tags/', 'refs/heads/', 'refs/remotes/'];
