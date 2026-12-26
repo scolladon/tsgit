@@ -1,4 +1,5 @@
 import { errorDataCode } from '../../../domain/error-data-code.js';
+import { decodeEscapingInvalid, REPLACEMENT_CHARACTER } from '../../../domain/objects/encoding.js';
 import type { FileStat, FileSystem } from '../../../ports/file-system.js';
 
 async function lstatFallback(fs: FileSystem, path: string): Promise<FileStat | undefined> {
@@ -72,6 +73,15 @@ export const readUtf8IfPresent = async (
   if (fs.tryReadUtf8 === undefined) return readUtf8Fallback(fs, path);
   return fs.tryReadUtf8(path);
 };
+
+/** `text` with each byte outside UTF-8 as its escape. The bytes are read again only for a text that
+ *  holds U+FFFD, the one character a lossy read leaves behind. */
+const withEscapes = async (fs: FileSystem, path: string, text: string): Promise<string> =>
+  text.includes(REPLACEMENT_CHARACTER) ? decodeEscapingInvalid(await fs.read(path)) : text;
+
+/** `readUtf8`, keeping a byte outside UTF-8 as its escape. */
+export const readEscapedUtf8 = async (fs: FileSystem, path: string): Promise<string> =>
+  withEscapes(fs, path, await fs.readUtf8(path));
 
 /** A missing file, or a missing directory on its path: nothing there to remove, list or stat. */
 export const isAbsent = (error: unknown): boolean => {
