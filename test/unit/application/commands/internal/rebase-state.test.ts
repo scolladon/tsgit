@@ -704,6 +704,19 @@ describe('rebase-state', () => {
         expect(await read(ctx, 'refs-to-delete')).toBe('refs/rewritten/onto\nrefs/rewritten/m\n');
       });
 
+      it('Then refs-to-delete holds the byte of a label that is not UTF-8', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeRescheduledLine;
+
+        // Act
+        await sut(ctx, { ...RESCHEDULED, done: [{ action: 'label', label: 'caf\uDCE9' }, RESET] });
+
+        // Assert
+        const result = await ctx.fs.read(`${ctx.layout.gitDir}/rebase-merge/refs-to-delete`);
+        expect(Buffer.from(result).toString('latin1')).toBe('refs/rewritten/caf\xe9\n');
+      });
+
       it('Then no refs-to-delete file is written when no label was executed', async () => {
         // Arrange
         const ctx = createMemoryContext();

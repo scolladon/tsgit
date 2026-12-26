@@ -229,7 +229,8 @@ const writeRefsToDelete = async (
 ): Promise<void> => {
   const labels = done.filter((line) => line.action === 'label');
   if (labels.length === 0) return;
-  await ctx.fs.writeUtf8(
+  await writeEscapedText(
+    ctx,
     file(ctx, 'refs-to-delete'),
     labels.map((l) => `refs/rewritten/${l.label}\n`).join(''),
   );

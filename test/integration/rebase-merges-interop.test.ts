@@ -37,6 +37,7 @@ import {
   rebaseSkip,
 } from '../../src/application/commands/rebase.js';
 import type { TsgitError } from '../../src/domain/error.js';
+import { openRepository } from '../../src/index.node.js';
 import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
 import { withMergeFileLabelsNamed } from './merge-file-labels.js';
 import { MARKING_DRIVER, twinState } from './merge-twin-fixtures.js';
@@ -3136,6 +3137,56 @@ describe.skipIf(!GIT_AVAILABLE)(
           expect(workFile(dirs.ours)).toEqual(workFile(dirs.theirs));
           expect(state(dirs.ours)).toEqual(state(dirs.theirs));
         });
+      });
+    });
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
+  'Given a rebase git stopped after a label that is not UTF-8',
+  () => {
+    const RAW_LABEL = `"$(printf 'caf\\351')"`;
+
+    /** Two topic commits that each conflict with main, stopped by git on the first. */
+    const stopped = (dir: string): void => {
+      dated(dir, 'refs', 'migrate', '--ref-format=reftable');
+      commitFile(dir, 'f', 'base\n');
+      dated(dir, 'checkout', '-q', '-b', 'topic');
+      commitFile(dir, 'f', 'one\n');
+      commitFile(dir, 'f', 'two\n');
+      dated(dir, 'checkout', '-q', 'main');
+      commitFile(dir, 'f', 'main\n');
+      dated(dir, 'checkout', '-q', 'topic');
+      const editor = path.join(dir, '.git', 'editor.sh');
+      const label = `printf 'label %s\\n' ${RAW_LABEL}`;
+      writeFileSync(editor, `todo=$(cat "$1")\n{ ${label}; printf '%s\\n' "$todo"; } > "$1"\n`);
+      tryRunGitWithExit(['-C', dir, 'rebase', '-i', 'main'], {
+        env: { ...DATED_ENV, GIT_SEQUENCE_EDITOR: `sh "${editor}"` },
+      });
+      writeFileSync(path.join(dir, 'f'), 'resolved\n');
+      dated(dir, 'add', 'f');
+    };
+
+    const bytesOf = (dir: string, name: string): string =>
+      readFileSync(path.join(dir, '.git/rebase-merge', name), 'latin1');
+
+    describe('When git and tsgit each continue to the next stop', () => {
+      it('Then refs-to-delete and done hold the bytes git writes', async () => {
+        // Arrange
+        const dirs = setUp('raw-label', stopped);
+        const repo = await openRepository({ cwd: dirs.ours });
+        const sut = rebaseContinue;
+
+        // Act
+        tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '--continue'], { env: DATED_ENV });
+        const result = await sut(repo.ctx);
+        await repo.dispose();
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(bytesOf(dirs.theirs, 'refs-to-delete')).toBe('refs/rewritten/caf\xe9\n');
+        expect(bytesOf(dirs.ours, 'refs-to-delete')).toBe(bytesOf(dirs.theirs, 'refs-to-delete'));
+        expect(bytesOf(dirs.ours, 'done')).toBe(bytesOf(dirs.theirs, 'done'));
       });
     });
   },
