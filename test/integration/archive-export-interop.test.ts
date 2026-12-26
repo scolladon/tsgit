@@ -228,6 +228,18 @@ describe.skipIf(!GIT_AVAILABLE)('archive export-ignore interop', () => {
         await expectParity(dir, 'HEAD', ['.gitattributes', 't2', 't3', 't4']);
       });
 
+      it('Then a rule behind a byte order mark is not the rule of the file', async () => {
+        // Arrange
+        const dir = await makeRepo('mark', {
+          '.gitattributes': '\uFEFFt1 export-ignore\nt2 export-ignore\n',
+          t1: '1',
+          t2: '2',
+        });
+
+        // Act / Assert
+        await expectParity(dir, 'HEAD', ['.gitattributes', 't1']);
+      });
+
       it('Then a macro expanding to export-ignore omits the file', async () => {
         // Arrange
         const dir = await makeRepo('e3', {
@@ -434,6 +446,15 @@ describe.skipIf(!GIT_AVAILABLE)('archive export-ignore interop', () => {
 
         // Act / Assert
         await expectParity(dir, 'HEAD', ['g/', 'k']);
+      });
+
+      it('Then a byte order mark before its first rule is skipped', async () => {
+        // Arrange
+        const dir = await makeRepo('info-mark', { g: '1', k: '2' });
+        writeFileSync(path.join(dir, '.git', 'info', 'attributes'), '\uFEFFg export-ignore\n');
+
+        // Act / Assert
+        await expectParity(dir, 'HEAD', ['k']);
       });
     });
 

@@ -9,7 +9,7 @@ import {
 import { gitattributesFileTooLarge } from '../../../domain/commands/error.js';
 import { TsgitError } from '../../../domain/error.js';
 import type { IndexEntry } from '../../../domain/git-index/index-entry.js';
-import { decodeEscapingInvalid } from '../../../domain/objects/encoding.js';
+import { decodeEscapingInvalid, markLength } from '../../../domain/objects/encoding.js';
 import { FILE_MODE, isDirectory, isRegularFileMode } from '../../../domain/objects/file-mode.js';
 import type { FilePath, ObjectId } from '../../../domain/objects/object-id.js';
 import type { Context } from '../../../ports/context.js';
@@ -26,7 +26,8 @@ import { lazily } from './lazily.js';
 import { expandUserPath, loadCappedEscapedUtf8 } from './read-capped-file.js';
 import { findTreeEntry } from './resolve-tree-path.js';
 
-/** Load + parse one attributes file; `undefined` when absent, symlink, or a directory. */
+/** Load + parse one attributes file; `undefined` when absent, symlink, or a directory. git skips a
+ *  leading byte order mark in a file, not in a blob. */
 const loadAndParse = async (
   ctx: Context,
   path: string,
@@ -38,7 +39,7 @@ const loadAndParse = async (
     MAX_GITATTRIBUTES_BYTES,
     gitattributesFileTooLarge,
   );
-  return text === undefined ? undefined : parseGitattributes(text, options);
+  return text === undefined ? undefined : parseGitattributes(text.slice(markLength(text)), options);
 };
 
 /**

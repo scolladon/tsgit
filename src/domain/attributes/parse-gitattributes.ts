@@ -31,6 +31,10 @@ export interface ParsedAttributes {
 
 const MACRO_PREFIX = '[attr]';
 
+/** git's `blank`: no other character, a byte order mark included, is white space. */
+const BLANK = /[ \t\r\n]/;
+const NOT_BLANK = /[^ \t\r\n]|$/;
+
 const unescapeQuotedChar = (ch: string): string => {
   if (ch === 't') return '\t';
   if (ch === 'n') return '\n';
@@ -61,20 +65,21 @@ const parseQuoted = (line: string): { readonly value: string; readonly end: numb
   return { value, end: i };
 };
 
+const withoutLeadingBlank = (line: string): string => line.slice(line.search(NOT_BLANK));
+
 /** Split the pattern (possibly `"…"`-quoted) off the front, returning it + the remainder. */
 const readPattern = (line: string): { readonly pattern: string; readonly rest: string } => {
   if (line.startsWith('"')) {
     const { value, end } = parseQuoted(line);
     return { pattern: value, rest: line.slice(end) };
   }
-  const ws = line.search(/\s/);
+  const ws = line.search(BLANK);
   if (ws === -1) return { pattern: line, rest: '' };
   return { pattern: line.slice(0, ws), rest: line.slice(ws) };
 };
 
 const splitWhitespace = (s: string): ReadonlyArray<string> =>
-  // Stryker disable next-line Regex: equivalent — `/\s/` instead of `/\s+/` only injects empty strings between consecutive whitespace chars, which the `!== ''` filter removes, so the token list is identical.
-  s.split(/\s+/).filter((t) => t !== '');
+  s.split(BLANK).filter((t) => t !== '');
 
 const parseAttributeToken = (
   token: string,
@@ -149,7 +154,8 @@ const buildMacro = (rest: string): MacroDef | undefined => {
 
 /**
  * Parse `.gitattributes` text into pattern rules + macro definitions. A value keeps the escape
- * of a byte that is not UTF-8, so a driver name matches its config section.
+ * of a byte that is not UTF-8, so a driver name matches its config section. A byte order mark is
+ * text here: git skips it only in a file, which its reader does.
  */
 export const parseGitattributes = (
   text: string,
@@ -159,7 +165,7 @@ export const parseGitattributes = (
   const macros: MacroDef[] = [];
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i += 1) {
-    const line = (lines[i] as string).trim();
+    const line = withoutLeadingBlank(lines[i] as string);
     if (line === '' || line.startsWith('#')) continue;
     if (line.startsWith(MACRO_PREFIX)) {
       const macro = buildMacro(line.slice(MACRO_PREFIX.length));

@@ -471,6 +471,29 @@ describe('parseGitattributes', () => {
     });
   });
 
+  describe('Given characters git does not count as white space', () => {
+    describe('When parsed', () => {
+      it.each([
+        { label: 'a byte order mark', text: '\uFEFFf foo\n', pattern: '\uFEFFf', names: ['foo'] },
+        { label: 'a vertical tab', text: '\vf foo\n', pattern: '\vf', names: ['foo'] },
+        { label: 'a no-break space', text: 'f foo\u00A0x\n', pattern: 'f', names: ['foo\u00A0x'] },
+        { label: 'a CR and a tab', text: '\tf\tfoo\r\n', pattern: 'f', names: ['foo'] },
+      ])('Then they are part of the text, unlike the others: $label', (row) => {
+        // Arrange
+        const sut = parseGitattributes;
+
+        // Act
+        const result = sut(row.text).rules.map(({ pattern, attributes }) => ({
+          pattern,
+          names: [...attributes.keys()],
+        }));
+
+        // Assert
+        expect(result).toEqual([{ pattern: row.pattern, names: row.names }]);
+      });
+    });
+  });
+
   describe('Given escaped bytes in a pattern and in a value', () => {
     describe('When parsed', () => {
       it.each([
