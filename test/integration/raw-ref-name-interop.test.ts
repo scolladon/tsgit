@@ -116,6 +116,21 @@ const refsOf = (dir: string): Readonly<Record<string, string>> => {
   };
 };
 
+/** Every entry of every log, ids, times, identities and messages: one character per byte. */
+const logsOf = (dir: string): string =>
+  latin1(
+    runGitBytes([
+      '-C',
+      dir,
+      'log',
+      '-g',
+      '--date=raw',
+      '--format=%gD%x00%H%x00%gn%x00%ge%x00%gs',
+      'HEAD',
+      '--all',
+    ]),
+  );
+
 interface Row {
   readonly label: string;
   readonly seed: (dir: string) => void;
@@ -338,6 +353,31 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
 
           // Assert
           expect(refsOf(ours)).toEqual(refsOf(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.skipIf(!POSIX)('Given git left a raw branch name as the previous checkout', () => {
+    describe('When git and tsgit each check out `-`', () => {
+      it(
+        'Then tsgit leaves the HEAD, refs and logs git leaves',
+        async () => {
+          // Arrange
+          const sut = runRow;
+
+          // Act
+          const { ours, theirs } = await sut({
+            label: 'a checkout of the previous branch',
+            seed: seededWith(`git checkout -q ${raw('caf\\351')} && git checkout -q main`),
+            theirs: (dir) => git(dir, 'checkout', '-q', '-'),
+            ours: (repo) => repo.checkout({ rev: '-' }),
+          });
+
+          // Assert
+          expect(refsOf(ours)).toEqual(refsOf(theirs));
+          expect(logsOf(ours)).toEqual(logsOf(theirs));
         },
         ROW_TIMEOUT,
       );

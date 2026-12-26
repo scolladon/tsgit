@@ -627,27 +627,30 @@ describe.skipIf(!GIT_AVAILABLE)('integration — reflog text that is not UTF-8 a
       it.each([
         { label: 'ending in a lone byte', octal: 'caf\\351', name: 'caf\uDCE9' },
         { label: 'cut inside a character', octal: 'caf\\342\\202', name: 'caf\uDCE2\uDC82' },
-      ])('Then a name $label is the one the branch list shows', async ({ octal, name: listed }) => {
-        // Arrange
-        const dir = initRepo('reftable');
-        seedHistory(dir);
-        const name = `"$(printf '${octal}')"`;
-        shell(dir, `git checkout -q -b ${name} && git checkout -q main`);
-        const sut = withRepository;
+      ])(
+        'Then a name $label resolves to the branch and deletes it',
+        async ({ octal, name: listed }) => {
+          // Arrange
+          const dir = initRepo('reftable');
+          seedHistory(dir);
+          const name = `"$(printf '${octal}')"`;
+          shell(dir, `git checkout -q -b ${name} && git checkout -q main`);
+          const sut = withRepository;
 
-        // Act
-        const result = await sut(dir, async (repo) => ({
-          listed: (await repo.branch.list()).branches.map((branch) => branch.name),
-          refusal: await repo.branch.delete({ name: '@{-1}' }).then(
-            () => undefined,
-            (err: unknown) => (err as { readonly data: unknown }).data,
-          ),
-        }));
+          // Act
+          const result = await sut(dir, async (repo) => ({
+            listed: (await repo.branch.list()).branches.map((branch) => branch.name),
+            deleted: await repo.branch.delete({ name: '@{-1}' }),
+          }));
 
-        // Assert
-        expect(result.listed).toContain(`refs/heads/${listed}`);
-        expect(result.refusal).toEqual({ code: 'BRANCH_NOT_FOUND', name: 'refs/heads/caf\uFFFD' });
-      });
+          // Assert
+          expect(result.listed).toContain(`refs/heads/${listed}`);
+          expect(result.deleted.name).toBe(`refs/heads/${listed}`);
+          expect(latin1(runGitBytes(['-C', dir, 'for-each-ref', 'refs/heads/']))).not.toContain(
+            'refs/heads/caf',
+          );
+        },
+      );
     });
   });
 

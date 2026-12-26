@@ -149,10 +149,10 @@ describe('Given HEAD switched main → feature → main', () => {
 describe('Given HEAD left a branch whose name is not UTF-8', () => {
   describe('When @{-1} is read', () => {
     it.each([
-      { label: 'a lone byte', bytes: [0xe9], expected: '\uFFFD' },
-      { label: 'a character cut after two bytes', bytes: [0xe2, 0x82], expected: '\uFFFD' },
-      { label: 'two lone bytes', bytes: [0xe9, 0xe9], expected: '\uFFFD\uFFFD' },
-    ])('Then the ref store spelling replaces $label', async ({ bytes, expected }) => {
+      { label: 'a lone byte', bytes: [0xe9], expected: '\uDCE9' },
+      { label: 'a character cut after two bytes', bytes: [0xe2, 0x82], expected: '\uDCE2\uDC82' },
+      { label: 'two lone bytes', bytes: [0xe9, 0xe9], expected: '\uDCE9\uDCE9' },
+    ])('Then the name keeps $label', async ({ bytes, expected }) => {
       // Arrange
       const { ctx, feature } = await switchedRepo();
       await ctx.fs.append(

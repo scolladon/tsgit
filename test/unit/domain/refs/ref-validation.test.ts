@@ -281,6 +281,50 @@ describe('validateRefName', () => {
       });
     });
   });
+
+  describe('Given a ref name that is not what its bytes decode to', () => {
+    describe('When validating', () => {
+      it.each([
+        { label: 'two escapes that spell one character', name: 'caf\uDCC3\uDCA9' },
+        { label: 'three escapes that spell an override', name: 'a\uDCE2\uDC80\uDCAE' },
+        { label: 'a lone high surrogate', name: 'a\uD800' },
+        { label: 'a lone low surrogate that escapes no byte', name: 'a\uDC41' },
+      ])('Then $label is refused as not the spelling of its bytes', ({ name }) => {
+        // Arrange
+        const sut = validateRefName;
+
+        // Act
+        try {
+          sut(name);
+          expect.unreachable();
+        } catch (error) {
+          // Assert
+          expect((error as TsgitError).data).toEqual({
+            code: 'INVALID_REF',
+            reason: 'ref name must be the spelling of its bytes',
+          });
+        }
+      });
+    });
+  });
+
+  describe('Given a ref name that holds surrogates and is what its bytes decode to', () => {
+    describe('When validating', () => {
+      it.each([
+        { label: 'an escaped byte', name: 'a\uDCE9' },
+        { label: 'a surrogate pair', name: 'a\u{1F600}' },
+      ])('Then a name with $label passes', ({ name }) => {
+        // Arrange
+        const sut = validateRefName;
+
+        // Act
+        const result = sut(name);
+
+        // Assert
+        expect(result).toBe(name);
+      });
+    });
+  });
 });
 
 describe('isSafeRefName', () => {
