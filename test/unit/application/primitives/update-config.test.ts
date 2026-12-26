@@ -2148,6 +2148,163 @@ describe('primitives/update-config', () => {
         });
       });
     });
+
+    describe('Given a section whose key is removed, laid out as git tells apart', () => {
+      describe('When removeConfigEntry removes it', () => {
+        it.each([
+          {
+            label: 'a comment line right before the header keeps it',
+            text: '# c\n[a]\n\tkey = v\n[b]\n',
+            expected: '# c\n[a]\n[b]\n',
+          },
+          {
+            label: 'a `;` comment before the header keeps it, a blank line between them or not',
+            text: '; c\n\n[a]\n\tkey = v\n[b]\n',
+            expected: '; c\n\n[a]\n[b]\n',
+          },
+          {
+            label: 'a comment that ends the section before keeps the header',
+            text: '[b]\n\ty = 1\n# c\n[a]\n\tkey = v\n',
+            expected: '[b]\n\ty = 1\n# c\n[a]\n',
+          },
+          {
+            label: 'a comment before the last entry of the section before does not',
+            text: '[b]\n# c\n\ty = 1\n[a]\n\tkey = v\n',
+            expected: '[b]\n# c\n\ty = 1\n',
+          },
+          {
+            label: 'a comment on the header line of the section before keeps the header',
+            text: '[b] # c\n[a]\n\tkey = v\n',
+            expected: '[b] # c\n[a]\n',
+          },
+          {
+            label: 'a comment before the header of an empty section before does not',
+            text: '# c\n[b]\n[a]\n\tkey = v\n',
+            expected: '# c\n[b]\n',
+          },
+          {
+            label: 'a comment on the line of the value does not',
+            text: '[a]\n\tkey = v # c\n[b]\n',
+            expected: '[b]\n',
+          },
+          {
+            label: 'a comment after the next header does not',
+            text: '[a]\n\tkey = v\n[b] # c\n',
+            expected: '[b] # c\n',
+          },
+          {
+            label: 'a comment after the key at the end of the file keeps the header',
+            text: '[a]\n\tkey = v\n; c',
+            expected: '[a]\n; c',
+          },
+          {
+            label: 'the blank lines between the entry before and the header go with it',
+            text: '[b]\n\ty = 1\n\n[a]\n\tkey = v\n[c]\n',
+            expected: '[b]\n\ty = 1\n[c]\n',
+          },
+          {
+            label: 'the blank lines before the first header of the file go with it',
+            text: '\n[a]\n\tkey = v\n',
+            expected: '',
+          },
+          {
+            label: 'the empty headers of the same section next to it go with it',
+            text: '[a]\n[a]\n\tkey = v\n[a]\n[b]\n',
+            expected: '[b]\n',
+          },
+          {
+            label: 'a key under a repeated header keeps every header',
+            text: '[a]\n\tkey = v\n[a]\n\ty = 1\n',
+            expected: '[a]\n[a]\n\ty = 1\n',
+          },
+          {
+            label: 'a header before it on the same line stays',
+            text: '[b][a]\n\tkey = v\n[c]\n',
+            expected: '[b]\n[c]\n',
+          },
+          {
+            label: 'a header after it on the same line stays',
+            text: '[a]\n\tkey = v\n[a][c]\n',
+            expected: '[c]\n',
+          },
+          {
+            label: 'the header kept from a shared line keeps its spelling',
+            text: '  [A]   key = v\n\ty = 1\n',
+            expected: '  [A]\n\ty = 1\n',
+          },
+          {
+            label: 'every value goes, and the header with them, but for a comment near one of them',
+            text: '# c\n[a]\n\tkey = 1\n\tkey = 2\n[b]\n[a]\n\tkey = 3\n',
+            expected: '# c\n[a]\n[b]\n',
+          },
+          {
+            label: 'a comment between two values keeps the header',
+            text: '[a]\n\tkey = 1\n# c\n\tkey = 2\n',
+            expected: '[a]\n# c\n',
+          },
+          {
+            label: 'a byte order mark stays, on a line of its own',
+            text: '\uFEFF[a]\n\tkey = v\n[b]\n',
+            expected: '\uFEFF\n[b]\n',
+          },
+          {
+            label: 'a byte order mark stays before a kept header',
+            text: '\uFEFF[a] key = v\n\ty = 1\n',
+            expected: '\uFEFF[a]\n\ty = 1\n',
+          },
+          {
+            label: 'CRLF line ends stay on every kept line',
+            text: '# c\r\n[a]\r\n\tkey = v\r\n[b]\r\n',
+            expected: '# c\r\n[a]\r\n[b]\r\n',
+          },
+        ])('Then $label', ({ text, expected }) => {
+          // Arrange
+          const sut = removeConfigEntry;
+
+          // Act
+          const result = sut(text, 'a', undefined, 'key');
+
+          // Assert
+          expect(result).toBe(expected);
+        });
+      });
+    });
+  });
+
+  describe('Given a file whose first header follows a byte order mark', () => {
+    describe('When its text is written', () => {
+      it.each([
+        {
+          label: 'a value replaced on the header line',
+          write: () => setConfigEntryInText('\uFEFF[a] key = v\n', 'a', undefined, 'key', 'w'),
+          expected: '\uFEFF[a]\n\tkey = w\n',
+        },
+        {
+          label: 'a key added',
+          write: () => setConfigEntryInText('\uFEFF[a]\n\tkey = v\n', 'a', undefined, 'x', 'w'),
+          expected: '\uFEFF[a]\n\tkey = v\n\tx = w\n',
+        },
+        {
+          label: 'a value appended',
+          write: () => appendConfigEntry('\uFEFF[a]\n\tkey = v\n', 'a', undefined, 'key', 'w'),
+          expected: '\uFEFF[a]\n\tkey = v\n\tkey = w\n',
+        },
+        {
+          label: 'a first key in a file that holds nothing else',
+          write: () => setConfigEntryInText('\uFEFF', 'a', undefined, 'key', 'w'),
+          expected: '\uFEFF[a]\n\tkey = w\n',
+        },
+      ])('Then the mark stays first with $label', ({ write, expected }) => {
+        // Arrange
+        const sut = write;
+
+        // Act
+        const result = sut();
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
   });
 
   // ---------------------------------------------------------------------------
@@ -5223,12 +5380,12 @@ describe('writes of a config that holds a byte outside UTF-8', () => {
         {
           writer: 'unsetConfigEntry',
           write: (ctx: Context) => unsetConfigEntry({ ctx, key: 'user.name' }),
-          expected: '# caf\uDCE9\n[branch "caf\uDCE9"]\n\tremote = origin\n',
+          expected: '# caf\uDCE9\n[user]\n[branch "caf\uDCE9"]\n\tremote = origin\n',
         },
         {
           writer: 'unsetAllConfigEntries',
           write: (ctx: Context) => unsetAllConfigEntries({ ctx, key: 'user.name' }),
-          expected: '# caf\uDCE9\n[branch "caf\uDCE9"]\n\tremote = origin\n',
+          expected: '# caf\uDCE9\n[user]\n[branch "caf\uDCE9"]\n\tremote = origin\n',
         },
       ])('Then $writer keeps every other byte', async ({ write, expected }) => {
         // Arrange

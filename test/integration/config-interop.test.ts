@@ -3083,4 +3083,112 @@ describe.skipIf(!GIT_AVAILABLE)('config interop', () => {
       });
     });
   });
+
+  const EMPTIED_SECTIONS: ReadonlyArray<{ readonly label: string; readonly text: string }> = [
+    {
+      label: 'a comment line right before the header keeps it',
+      text: '# c\n[a]\n\tkey = v\n[b]\n',
+    },
+    {
+      label: 'a `;` comment before the header keeps it, a blank line between them or not',
+      text: '; c\n\n[a]\n\tkey = v\n[b]\n',
+    },
+    {
+      label: 'a comment that ends the section before keeps the header',
+      text: '[b]\n\ty = 1\n# c\n[a]\n\tkey = v\n',
+    },
+    {
+      label: 'a comment before the last entry of the section before does not',
+      text: '[b]\n# c\n\ty = 1\n[a]\n\tkey = v\n',
+    },
+    {
+      label: 'a comment on the header line of the section before keeps the header',
+      text: '[b] # c\n[a]\n\tkey = v\n',
+    },
+    {
+      label: 'a comment before the header of an empty section before does not',
+      text: '# c\n[b]\n[a]\n\tkey = v\n',
+    },
+    {
+      label: 'a comment on the line of the value does not',
+      text: '[a]\n\tkey = v # c\n[b]\n',
+    },
+    {
+      label: 'a comment after the next header does not',
+      text: '[a]\n\tkey = v\n[b] # c\n',
+    },
+    {
+      label: 'a comment after the key at the end of the file keeps the header',
+      text: '[a]\n\tkey = v\n; c',
+    },
+    {
+      label: 'the blank lines between the entry before and the header go with it',
+      text: '[b]\n\ty = 1\n\n[a]\n\tkey = v\n[c]\n',
+    },
+    {
+      label: 'the blank lines before the first header of the file go with it',
+      text: '\n[a]\n\tkey = v\n',
+    },
+    {
+      label: 'the empty headers of the same section next to it go with it',
+      text: '[a]\n[a]\n\tkey = v\n[a]\n[b]\n',
+    },
+    {
+      label: 'a key under a repeated header keeps every header',
+      text: '[a]\n\tkey = v\n[a]\n\ty = 1\n',
+    },
+    {
+      label: 'a header before it on the same line stays',
+      text: '[b][a]\n\tkey = v\n[c]\n',
+    },
+    {
+      label: 'a header after it on the same line stays',
+      text: '[a]\n\tkey = v\n[a][c]\n',
+    },
+    {
+      label: 'the header kept from a shared line keeps its spelling',
+      text: '  [A]   key = v\n\ty = 1\n',
+    },
+    {
+      label: 'every value goes, and the header with them, but for a comment near one of them',
+      text: '# c\n[a]\n\tkey = 1\n\tkey = 2\n[b]\n[a]\n\tkey = 3\n',
+    },
+    {
+      label: 'a comment between two values keeps the header',
+      text: '[a]\n\tkey = 1\n# c\n\tkey = 2\n',
+    },
+    {
+      label: 'a byte order mark stays, on a line of its own',
+      text: '\uFEFF[a]\n\tkey = v\n[b]\n',
+    },
+    {
+      label: 'a byte order mark stays before a kept header',
+      text: '\uFEFF[a] key = v\n\ty = 1\n',
+    },
+    {
+      label: 'CRLF line ends stay on every kept line',
+      text: '# c\r\n[a]\r\n\tkey = v\r\n[b]\r\n',
+    },
+  ];
+
+  describe('Given twin configs whose section loses its last value', () => {
+    describe('When git and tsgit each unset every a.key', () => {
+      it.each(EMPTIED_SECTIONS)('Then the files are identical: $label', async ({ text }) => {
+        // Arrange
+        const peerConfigPath = path.join(pair.peer, '.git', 'config');
+        const oursConfigPath = path.join(pair.ours, '.git', 'config');
+        await writeFile(peerConfigPath, text, 'utf8');
+        await writeFile(oursConfigPath, text, 'utf8');
+        runGit(['config', '--file', peerConfigPath, '--unset-all', 'a.key']);
+        const sut = configUnsetAll;
+
+        // Act
+        await sut(createNodeContext({ workDir: pair.ours }), { key: 'a.key' });
+
+        // Assert
+        const result = await readFile(oursConfigPath, 'utf8');
+        expect(result).toBe(await readFile(peerConfigPath, 'utf8'));
+      });
+    });
+  });
 });

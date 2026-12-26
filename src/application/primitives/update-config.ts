@@ -16,6 +16,8 @@ import {
   configMultipleValues,
   configValueInvalid,
 } from '../../domain/commands/error.js';
+import { markLength } from '../../domain/config/config-ini.js';
+import { removeEntriesInText } from '../../domain/config/remove-entry.js';
 import { TsgitError } from '../../domain/error.js';
 import type { Context } from '../../ports/context.js';
 import {
@@ -69,12 +71,6 @@ const makeTarget = (section: string, subsection: string | undefined): SectionTar
 
 type EntryToken = Extract<ConfigToken, { kind: 'entry' }>;
 type HeaderToken = Extract<ConfigToken, { kind: 'header' }>;
-
-/** Physical-line span `[startLine, endLine)` of one logical entry. */
-interface LineSpan {
-  readonly startLine: number;
-  readonly endLine: number;
-}
 
 /**
  * True when `header` token matches `target`: case-insensitive section
@@ -200,6 +196,33 @@ const replaceEntrySpan = (
   return terminated.join('\n');
 };
 
+/** `edit` applied behind the byte order mark `text` may start with: the mark stays first. */
+const behindMark = (text: string, edit: (content: string) => string): string => {
+  const start = markLength(text);
+  return `${text.slice(0, start)}${edit(text.slice(start))}`;
+};
+
+interface NewEntry {
+  readonly section: string;
+  readonly subsection: string | undefined;
+  readonly key: string;
+  readonly value: string;
+}
+
+/** The entry at the end of the last matching block, or in a new section at the end of the text. */
+const appendEntry = (
+  text: string,
+  lines: ReadonlyArray<string>,
+  tokens: ReadonlyArray<ConfigToken>,
+  { section, subsection, key, value }: NewEntry,
+): string => {
+  const at = insertionLine(tokens, makeTarget(section, subsection));
+  const entry = renderEntry(key, value);
+  if (at !== undefined) return spliceEntryAt(lines, at, entry, text).join('\n');
+  const prefix = text === '' || text.endsWith('\n') ? text : `${text}\n`;
+  return `${prefix}${renderSectionHeader(section, subsection)}\n${entry}\n`;
+};
+
 /**
  * Set `key` under `[section]` / `[section "subsection"]`, preserving every
  * other byte verbatim.
@@ -222,155 +245,19 @@ export const setConfigEntryInText = (
   rejectControlChars('key', key);
   rejectValueControlChars(value);
   if (subsection !== undefined) rejectSubsection(subsection);
-  const lines = text.split('\n');
-  const tokens = tokenizeConfigLines(lines, text.endsWith('\n'));
-  const target = makeTarget(section, subsection);
-  const existing = findEntry(tokens, target, key);
-  if (existing !== undefined) {
-    return replaceEntrySpan(lines, tokens, existing, renderEntry(key, value));
-  }
-  const at = insertionLine(tokens, target);
-  if (at === undefined) {
-    const prefix = text === '' ? '' : text.endsWith('\n') ? text : `${text}\n`;
-    return `${prefix}${renderSectionHeader(section, subsection)}\n${renderEntry(key, value)}\n`;
-  }
-  return spliceEntryAt(lines, at, renderEntry(key, value), text).join('\n');
+  return behindMark(text, (content) => {
+    const lines = content.split('\n');
+    const tokens = tokenizeConfigLines(lines, content.endsWith('\n'));
+    const existing = findEntry(tokens, makeTarget(section, subsection), key);
+    return existing === undefined
+      ? appendEntry(content, lines, tokens, { section, subsection, key, value })
+      : replaceEntrySpan(lines, tokens, existing, renderEntry(key, value));
+  });
 };
 
 /** `setConfigEntryInText` bound to the `[core]` section — kept for legacy callers. */
 export const setCoreConfigEntryInText = (text: string, key: string, value: string): string =>
   setConfigEntryInText(text, 'core', undefined, key, value);
-
-type TokenBlock = {
-  readonly header: HeaderToken;
-  readonly bodyTokens: ReadonlyArray<ConfigToken>;
-};
-
-/** Group tokens into blocks: one header + every following token until the next header. */
-const buildTokenBlocks = (tokens: ReadonlyArray<ConfigToken>): ReadonlyArray<TokenBlock> => {
-  const blocks: TokenBlock[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i] as ConfigToken;
-    if (token.kind !== 'header') continue;
-    const body: ConfigToken[] = [];
-    let j = i + 1;
-    while (j < tokens.length && (tokens[j] as ConfigToken).kind !== 'header') {
-      body.push(tokens[j] as ConfigToken);
-      j++;
-    }
-    blocks.push({ header: token, bodyTokens: body });
-    i = j - 1;
-  }
-  return blocks;
-};
-
-/** Collect the entry spans in `block` whose key matches `key` (case-insensitive). */
-const matchingEntrySpans = (block: TokenBlock, keyLc: string): ReadonlyArray<LineSpan> =>
-  block.bodyTokens.flatMap((t) =>
-    t.kind === 'entry' && t.key.toLowerCase() === keyLc
-      ? [{ startLine: t.startLine, endLine: t.endLine }]
-      : [],
-  );
-
-/**
- * True when the block retains content that prevents empty-block pruning:
- * a comment body token, a non-matched entry, or an inline comment on the header.
- */
-const blockHasProtectingContent = (block: TokenBlock, keyLc: string): boolean =>
-  block.header.hasComment ||
-  block.bodyTokens.some(
-    (t) => t.kind === 'comment' || (t.kind === 'entry' && t.key.toLowerCase() !== keyLc),
-  );
-
-/**
- * Mark every physical line of the block (header + all body) as excluded.
- * Only called when `blockHasProtectingContent` is false, so body tokens are
- * matched entries and blanks — comments cannot occur here.
- */
-const blockExclusions = (block: TokenBlock): ReadonlyArray<number> => [
-  block.header.line,
-  ...block.bodyTokens.flatMap((token) =>
-    token.kind === 'entry' ? spanExclusions([token]) : [token.line],
-  ),
-];
-
-/**
- * Mark every physical line of each span as excluded. Span bounds come from
- * the tokenizer, whose `endLine` never exceeds the tokenized line count.
- */
-const spanExclusions = (spans: ReadonlyArray<LineSpan>): ReadonlyArray<number> =>
-  spans.flatMap((span) =>
-    Array.from({ length: span.endLine - span.startLine }, (_, i) => span.startLine + i),
-  );
-
-/** A header-line rewrite kept while removing the same-line entry that followed it. */
-interface HeaderRewrite {
-  readonly line: number;
-  readonly text: string;
-}
-
-/** Per-block removal edit: lines to drop, plus an optional shared-header rewrite. */
-interface BlockEdit {
-  readonly excluded: ReadonlyArray<number>;
-  readonly headerRewrite?: HeaderRewrite;
-}
-
-/**
- * Compute the removal edit for one matching block. Three shapes, mirroring
- * git's event-driven unset:
- *  - nothing protects the block ⇒ prune the whole block (header included);
- *  - the removed entry shares the header's physical line and the block survives
- *    ⇒ re-emit `[section]` alone on that line and drop only the entry's trailing
- *    continuation lines (and any other matched spans);
- *  - the removed entry is a plain body entry ⇒ drop its span(s), header verbatim.
- */
-const blockEdit = (block: TokenBlock, keyLc: string): BlockEdit => {
-  const spans = matchingEntrySpans(block, keyLc);
-  if (spans.length === 0) return { excluded: [] };
-  if (!blockHasProtectingContent(block, keyLc)) return { excluded: blockExclusions(block) };
-  const sharesHeaderLine = spans.some((span) => span.startLine === block.header.line);
-  if (!sharesHeaderLine) return { excluded: spanExclusions(spans) };
-  // The header line stays (rewritten); only the entry's tail lines are dropped.
-  const excluded = spanExclusions(spans).filter((idx) => idx !== block.header.line);
-  return {
-    excluded,
-    headerRewrite: {
-      line: block.header.line,
-      text: renderSectionHeader(block.header.section, block.header.subsection),
-    },
-  };
-};
-
-/**
- * Apply the per-block removal `edits` to `lines`, returning the new text — or
- * `undefined` when no line is dropped and no header is re-emitted (a no-op).
- * A single pass over the lines drops the excluded indices and substitutes the
- * re-emitted header text for any kept line that carries a rewrite (exclusion
- * wins); the EOF terminator is preserved when the removed region reached EOF.
- */
-const applyRemovalEdits = (
-  lines: ReadonlyArray<string>,
-  edits: ReadonlyArray<BlockEdit>,
-): string | undefined => {
-  const excluded = new Set(edits.flatMap((edit) => edit.excluded));
-  const rewrites = new Map(
-    edits.flatMap((edit) =>
-      edit.headerRewrite ? [[edit.headerRewrite.line, edit.headerRewrite.text]] : [],
-    ),
-  );
-  // equivalent-mutant: with no exclusions or rewrites the loop copies every line verbatim and appends no terminator, so `kept.join('\n')` reconstructs `text` byte-for-byte — dropping this optimisation returns the same bytes the caller's `?? text` would.
-  if (excluded.size === 0 && rewrites.size === 0) return undefined;
-  const kept: Array<string> = [];
-  for (const [idx, value] of lines.entries()) {
-    if (excluded.has(idx)) continue;
-    kept.push(rewrites.get(idx) ?? value);
-  }
-  // When the removed region reached EOF, every kept line was followed by LF
-  // in the original, so the output keeps that terminator — like git, which
-  // copies the bytes before the removed region verbatim.
-  const out = excluded.has(lines.length - 1) ? [...kept, ''] : kept;
-  return out.join('\n');
-};
 
 /**
  * Remove every entry span for `key` from the section
@@ -379,11 +266,10 @@ const applyRemovalEdits = (
  * than once (e.g. multiple `fetch =` lines), every occurrence and its full
  * backslash-continuation span is removed.
  *
- * Empty-block pruning: after removing the matched spans, a block whose
- * remaining tokens contain no entries and no comments (including the header's
- * own inline comment) is removed entirely, blank lines included. A same-line
- * entry whose block survives instead re-emits `[section]` on its own line. The
- * rule is per block occurrence, not per logical section name.
+ * A header left without entries goes too, blank lines around it included, unless
+ * a comment that may be about the section stands near it: right before the
+ * header, on its line, or after the removed entry. The headers of one section
+ * that follow each other count as one.
  */
 export const removeConfigEntry = (
   text: string,
@@ -395,14 +281,12 @@ export const removeConfigEntry = (
   if (subsection !== undefined) rejectSubsection(subsection);
   rejectControlChars('key', key);
 
-  const lines = text.split('\n');
   const target = makeTarget(section, subsection);
-  const blocks = buildTokenBlocks(tokenizeConfigLines(lines, text.endsWith('\n')));
   const keyLc = key.toLowerCase();
-  const edits = blocks
-    .filter((block) => matchesTarget(block.header, target))
-    .map((block) => blockEdit(block, keyLc));
-  return applyRemovalEdits(lines, edits) ?? text;
+  return removeEntriesInText(text, {
+    inSection: (header) => matchesTarget(header, target),
+    hasKey: (candidate) => candidate.toLowerCase() === keyLc,
+  });
 };
 
 /** One `key = value` write under `[section]` / `[section "subsection"]`. */
@@ -492,8 +376,8 @@ export type ConfigOperation =
     }
   | {
       /**
-       * Remove every entry span for `key` from the section, pruning the block
-       * header if no entries or comments remain. Delegates to `removeConfigEntry`.
+       * Remove every entry span for `key` from the section, and the header git
+       * drops with them. Delegates to `removeConfigEntry`.
        */
       readonly kind: 'removeEntry';
       readonly section: string;
@@ -552,15 +436,11 @@ export const appendConfigEntry = (
   rejectControlChars('key', key);
   rejectValueControlChars(value);
   if (subsection !== undefined) rejectSubsection(subsection);
-  const lines = text.split('\n');
-  const tokens = tokenizeConfigLines(lines, text.endsWith('\n'));
-  const target = makeTarget(section, subsection);
-  const at = insertionLine(tokens, target);
-  if (at === undefined) {
-    const prefix = text === '' ? '' : text.endsWith('\n') ? text : `${text}\n`;
-    return `${prefix}${renderSectionHeader(section, subsection)}\n${renderEntry(key, value)}\n`;
-  }
-  return spliceEntryAt(lines, at, renderEntry(key, value), text).join('\n');
+  return behindMark(text, (content) => {
+    const lines = content.split('\n');
+    const tokens = tokenizeConfigLines(lines, content.endsWith('\n'));
+    return appendEntry(content, lines, tokens, { section, subsection, key, value });
+  });
 };
 
 /**
@@ -681,8 +561,8 @@ export const setConfigEntry = async ({
  * the key is absent the call is a no-op (no I/O). If the key appears more
  * than once in the targeted scope, throws `CONFIG_MULTIPLE_VALUES` with
  * `requested: 'remove'` (the caller should use `unsetAllConfigEntries` to
- * clear every occurrence). An emptied section block is pruned entirely
- * (header + blank lines removed) unless the block contains a comment.
+ * clear every occurrence). An emptied section loses its header unless a
+ * comment stands near it, see `removeConfigEntry`.
  */
 export const unsetConfigEntry = async ({
   ctx,
@@ -715,8 +595,8 @@ export const unsetConfigEntry = async ({
  * Remove every occurrence of `key` from the targeted scope. Idempotent — a
  * missing key produces no I/O. Unlike `unsetConfigEntry`, multi-valued keys
  * are explicitly supported: all matching spans are removed in a single
- * read-modify-write pass. An emptied section block is pruned entirely
- * (header + blank lines removed) unless the block contains a comment.
+ * read-modify-write pass. An emptied section loses its header unless a
+ * comment stands near it, see `removeConfigEntry`.
  */
 export const unsetAllConfigEntries = async ({
   ctx,
