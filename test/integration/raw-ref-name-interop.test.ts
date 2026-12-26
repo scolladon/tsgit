@@ -16,19 +16,21 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { fetch } from '../../src/application/commands/fetch.js';
 import { push } from '../../src/application/commands/push.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
-import { backendTransport } from './http-backend-transport.js';
+import { backendTransport, protocolV2BackendTransport } from './http-backend-transport.js';
 import { GIT_AVAILABLE, runGit, runGitBytes } from './interop-helpers.js';
 import { commitAll, DATED_ENV, git, write } from './rebase-patch-fixtures.js';
 
@@ -611,6 +613,72 @@ const runPush = async (row: PushRow) => {
 
 const fedToHook = (work: string): string => latin1(readFileSync(path.join(work, '.git/fed')));
 
+const PROTOCOLS = [
+  { protocol: 0, transportOf: backendTransport },
+  { protocol: 2, transportOf: protocolV2BackendTransport },
+];
+
+interface Fetched {
+  readonly refs: string;
+  readonly fetchHead: string;
+}
+
+const fetchedStateOf = (dir: string): Fetched => ({
+  refs: latin1(
+    runGitBytes(['-C', dir, 'for-each-ref', '--format=%(refname) %(objectname) %(symref)']),
+  ),
+  fetchHead: gitFileOf(dir, 'FETCH_HEAD'),
+});
+
+/** git and tsgit each fetch twice, into an empty reftable repository, from a peer of raw names. */
+const runFetch = async ({ protocol, transportOf }: (typeof PROTOCOLS)[number]) => {
+  const work = seedPushWork();
+  const peers = `${work}-peers`;
+  const peer = seedPeer(work, peers);
+  const [theirs, ours] = [initRepo('reftable'), initRepo('reftable')];
+  for (const dir of [theirs, ours]) git(dir, 'remote', 'add', 'origin', PUSH_URL);
+  const gitFetch = (): Fetched => {
+    git(
+      theirs,
+      '-c',
+      `protocol.version=${protocol}`,
+      '-c',
+      `url.${peer}.insteadOf=${PUSH_URL}`,
+      'fetch',
+      '-q',
+      'origin',
+    );
+    const state = fetchedStateOf(theirs);
+    // git records the url `insteadOf` gave it.
+    const peerUrl = peer.slice(0, -'.git'.length);
+    return { ...state, fetchHead: state.fetchHead.replaceAll(peerUrl, PUSH_URL.slice(0, -4)) };
+  };
+  const tsgitFetch = async (): Promise<Fetched> => {
+    await withRepository(ours, (repo) =>
+      fetch({ ...repo.ctx, transport: transportOf(peers) }, { remote: 'origin' }),
+    );
+    return fetchedStateOf(ours);
+  };
+  const first = { theirs: gitFetch(), ours: await tsgitFetch() };
+  return { first, second: { theirs: gitFetch(), ours: await tsgitFetch() } };
+};
+
+const headsListedBy = async (dir: string, bundle: string): Promise<string> => {
+  const { refs } = await withRepository(dir, (repo) => repo.bundle.listHeads({ path: bundle }));
+  return latin1(encodeEscaped(refs.map(({ oid, name }) => `${oid} ${name}\n`).join('')));
+};
+
+const headsReadByGit = (dir: string, bundle: string): string =>
+  latin1(runGitBytes(['-C', dir, 'bundle', 'list-heads', bundle]));
+
+/** Under its real path: tsgit reads a bundle only from inside the repository it opened. */
+const seedRawBundleSource = (): string => {
+  const dir = realpathSync(initRepo('reftable'));
+  seedRawBranches(dir);
+  shell(dir, `git tag ${raw('v\\351')}`);
+  return dir;
+};
+
 describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
@@ -900,4 +968,73 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
       });
     },
   );
+
+  describe.skipIf(!POSIX)('Given a peer of raw names and an empty reftable repository', () => {
+    describe.each(PROTOCOLS)('When git and tsgit each fetch it over protocol v$protocol', (row) => {
+      it(
+        'Then tsgit leaves the refs and FETCH_HEAD git leaves, and again on a second fetch',
+        async () => {
+          // Arrange
+          const sut = runFetch;
+
+          // Act
+          const { first, second } = await sut(row);
+
+          // Assert
+          expect(first.ours).toEqual(first.theirs);
+          expect(second.ours).toEqual(second.theirs);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.skipIf(!POSIX)('Given a bundle git made of a repository with raw names', () => {
+    describe('When tsgit lists its heads', () => {
+      it(
+        'Then it lists the heads git lists',
+        async () => {
+          // Arrange
+          const dir = seedRawBundleSource();
+          const bundle = path.join(dir, '.git', 'all.bundle');
+          git(dir, 'bundle', 'create', '-q', bundle, '--all');
+          const sut = headsListedBy;
+
+          // Act
+          const result = await sut(dir, bundle);
+
+          // Assert
+          expect(result).toBe(headsReadByGit(dir, bundle));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.skipIf(!POSIX)('Given a bundle tsgit made of a repository with raw names', () => {
+    describe('When git lists its heads', () => {
+      it(
+        'Then it lists the refs tsgit bundled, byte for byte',
+        async () => {
+          // Arrange
+          const dir = seedRawBundleSource();
+          const bundle = path.join(dir, '.git', 'ours.bundle');
+          const { bytes, refs } = await withRepository(dir, (repo) =>
+            repo.bundle.create({ all: true }),
+          );
+          writeFileSync(bundle, bytes);
+          const sut = headsReadByGit;
+
+          // Act
+          const result = sut(dir, bundle);
+
+          // Assert
+          const bundled = refs.map(({ oid, name }) => `${oid} ${name}\n`).join('');
+          expect(result).toBe(latin1(encodeEscaped(bundled)));
+          expect(result).toContain(' refs/heads/caf\xe9\n');
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 });

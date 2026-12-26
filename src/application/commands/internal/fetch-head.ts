@@ -5,10 +5,12 @@
  * merge lines back to know what to integrate.
  */
 import { errorDataCode } from '../../../domain/error-data-code.js';
+import { encodeEscaped } from '../../../domain/objects/encoding.js';
 import type { ObjectId } from '../../../domain/objects/index.js';
 import { ObjectId as ObjectIdFactory } from '../../../domain/objects/index.js';
 import { FETCH_HEAD } from '../../../domain/refs/state-files.js';
 import type { Context } from '../../../ports/context.js';
+import { readEscapedUtf8 } from '../../primitives/internal/fs-probes.js';
 import { peelRefToCommit } from '../../primitives/internal/peel-ref-to-commit.js';
 import type { FetchHeadStatus, MappedRef } from './fetch-ref-map.js';
 import { anonymizeRemoteUrl } from './remote-url.js';
@@ -94,7 +96,7 @@ export const fetchHeadEntries = async (
 };
 
 export const writeFetchHead = async (ctx: Context, content: string): Promise<void> => {
-  await ctx.fs.writeUtf8(fetchHeadPath(ctx), content);
+  await ctx.fs.write(fetchHeadPath(ctx), encodeEscaped(content));
 };
 
 const parseLine = (text: string): FetchHeadLine => {
@@ -109,7 +111,7 @@ const parseLine = (text: string): FetchHeadLine => {
 export const readFetchHead = async (ctx: Context): Promise<ReadonlyArray<FetchHeadLine>> => {
   const path = fetchHeadPath(ctx);
   if (!(await ctx.fs.exists(path))) return [];
-  const content = await ctx.fs.readUtf8(path);
+  const content = await readEscapedUtf8(ctx.fs, path);
   return content
     .split('\n')
     .filter((text) => text !== '')

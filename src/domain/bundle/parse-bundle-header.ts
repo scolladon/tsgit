@@ -1,4 +1,5 @@
 import { bundleBadHeader } from '../commands/error.js';
+import { decodeEscapingInvalid, encodeEscaped } from '../objects/encoding.js';
 import { configFor, type HashConfig } from '../objects/hash-config.js';
 import { ObjectId, RefName } from '../objects/object-id.js';
 import { isOid } from '../objects/oid-pattern.js';
@@ -17,9 +18,7 @@ const MAGIC_V3 = '# v3 git bundle';
 const OBJECT_FORMAT_PREFIX = 'object-format=';
 const FILTER_PREFIX = 'filter=';
 
-const HEADER_ENCODER = new TextEncoder();
-
-const byteLength = (s: string): number => HEADER_ENCODER.encode(s).length;
+const byteLength = (s: string): number => encodeEscaped(s).length;
 
 const findBlankLineOffset = (bytes: Uint8Array): number => {
   // Stryker disable next-line EqualityOperator,ArithmeticOperator: equivalent — an out-of-bounds Uint8Array read is undefined, so the extra iterations never satisfy the LF+LF check and the same offset is returned
@@ -159,7 +158,7 @@ const decodeHeaderLines = (
   refs: ReadonlyArray<BundleRef>;
   filter: ObjectFilter | undefined;
 } => {
-  const headerText = new TextDecoder().decode(bytes.subarray(0, packOffset));
+  const headerText = decodeEscapingInvalid(bytes.subarray(0, packOffset));
   const lines = headerText.split('\n').filter((l) => l.length > 0);
 
   const [magicLine, ...contentLines] = lines;
@@ -202,7 +201,7 @@ const HEADER_DIAGNOSTIC_CAP = 64;
 
 const throwMissingBlankLine = (bytes: Uint8Array, path: string): never => {
   const prefix = bytes.subarray(0, Math.min(bytes.length, HEADER_DIAGNOSTIC_CAP));
-  const headerText = new TextDecoder().decode(prefix);
+  const headerText = decodeEscapingInvalid(prefix);
   if (!headerText.startsWith(MAGIC_V2) && !headerText.startsWith(MAGIC_V3)) {
     throw bundleBadHeader(path, { reason: 'not-a-bundle' });
   }
@@ -217,8 +216,8 @@ const throwMissingBlankLine = (bytes: Uint8Array, path: string): never => {
 /**
  * Parses a bundle header from raw bytes.
  *
- * Decodes the UTF-8 text header up to and including the blank terminating
- * line. Returns the structured header plus `packOffset` — the byte index
+ * Decodes the text header up to and including the blank terminating line,
+ * keeping a byte outside UTF-8 as its escape. Returns the structured header plus `packOffset` — the byte index
  * immediately after the blank line where the packfile begins.
  *
  * The bundle declares its own width: for v3, the `@object-format` capability
