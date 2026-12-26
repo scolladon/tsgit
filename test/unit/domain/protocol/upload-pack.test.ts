@@ -1880,3 +1880,110 @@ describe('upload-pack — the remote error packet', () => {
     });
   });
 });
+
+describe('advertisement text that holds a byte that is not UTF-8', () => {
+  const latin1 = (text: string): Uint8Array => Uint8Array.from(text, (c) => c.charCodeAt(0));
+  const dataPktOf = (text: string): PktLine => ({ kind: 'data', payload: latin1(text) });
+  const dataOf = async (action: () => Promise<unknown>): Promise<unknown> => {
+    try {
+      await action();
+    } catch (error) {
+      return (error as TsgitError).data;
+    }
+    expect.unreachable();
+  };
+
+  describe('Given two advertised branches one raw byte apart', () => {
+    describe('When parseAdvertisedRefs', () => {
+      it('Then each name keeps its own byte as an escape', async () => {
+        // Arrange
+        const source = asyncOf<PktLine>([
+          dataPktOf(`${OID1} refs/heads/caf\xe8\0ofs-delta\n`),
+          dataPktOf(`${OID2} refs/heads/caf\xe9\n`),
+          { kind: 'flush' },
+        ]);
+        const sut = parseAdvertisedRefs;
+
+        // Act
+        const result = await sut(source, 'git-upload-pack', { servicePrologue: false });
+
+        // Assert
+        expect(result.refs).toEqual([
+          { name: 'refs/heads/caf\uDCE8', id: OID1 },
+          { name: 'refs/heads/caf\uDCE9', id: OID2 },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a HEAD symref capability naming a raw branch', () => {
+    describe('When parseAdvertisedRefs', () => {
+      it('Then the capability keeps the byte of the branch', async () => {
+        // Arrange
+        const source = asyncOf<PktLine>([
+          dataPktOf(`${OID1} refs/heads/caf\xe9\0symref=HEAD:refs/heads/caf\xe9\n`),
+          { kind: 'flush' },
+        ]);
+        const sut = parseAdvertisedRefs;
+
+        // Act
+        const result = await sut(source, 'git-upload-pack', { servicePrologue: false });
+
+        // Assert
+        expect(result.capabilities).toEqual(['symref=HEAD:refs/heads/caf\uDCE9']);
+      });
+    });
+  });
+
+  describe('Given a service header that holds a raw byte', () => {
+    describe('When parseAdvertisedRefs', () => {
+      it('Then the refusal names the service with its escape', async () => {
+        // Arrange
+        const source = asyncOf<PktLine>([dataPktOf('# service=caf\xe9\n'), { kind: 'flush' }]);
+        const sut = parseAdvertisedRefs;
+
+        // Act
+        const result = await dataOf(() => sut(source, 'git-upload-pack'));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'MISSING_SERVICE_HEADER',
+          expected: 'git-upload-pack',
+          actual: 'caf\uDCE9',
+        });
+      });
+    });
+  });
+
+  describe('Given a shallow line that holds a raw byte', () => {
+    describe('When parseShallowResponse', () => {
+      it('Then the refused line keeps its byte as an escape', async () => {
+        // Arrange
+        const iter = asyncOf<PktLine>([dataPktOf('shallow caf\xe9\n')])[Symbol.asyncIterator]();
+        const sut = parseShallowResponse;
+
+        // Act
+        const result = await dataOf(() => sut(iter));
+
+        // Assert
+        expect(result).toEqual({ code: 'INVALID_REF_LINE', line: 'shallow caf\uDCE9' });
+      });
+    });
+  });
+
+  describe('Given an ACK line whose status holds a raw byte', () => {
+    describe('When parseUploadPackResponse', () => {
+      it('Then the refused status keeps its byte as an escape', async () => {
+        // Arrange
+        const source = asyncOf<PktLine>([dataPktOf(`ACK ${OID1} caf\xe9\n`)]);
+        const sut = parseUploadPackResponse;
+
+        // Act
+        const result = await dataOf(() => sut(source, { sideBand: false }));
+
+        // Assert
+        expect(result).toEqual({ code: 'UNKNOWN_ACK_STATUS', value: 'caf\uDCE9' });
+      });
+    });
+  });
+});

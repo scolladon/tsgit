@@ -311,3 +311,72 @@ describe('parseV2FetchResponse — section entry cap', () => {
     });
   });
 });
+
+describe('v2 fetch response text that holds a byte that is not UTF-8', () => {
+  const latin1 = (text: string): Uint8Array => Uint8Array.from(text, (c) => c.charCodeAt(0));
+  const sectionOf = (header: string, line: string): AsyncIterable<PktLine> =>
+    asyncPkts([
+      { kind: 'data', payload: latin1(header) },
+      { kind: 'data', payload: latin1(line) },
+      { kind: 'flush' },
+    ]);
+  async function* asyncPkts(pkts: ReadonlyArray<PktLine>): AsyncIterable<PktLine> {
+    for (const pkt of pkts) yield pkt;
+  }
+  const dataOf = async (action: () => Promise<unknown>): Promise<unknown> => {
+    try {
+      await action();
+    } catch (error) {
+      return (error as TsgitError).data;
+    }
+    expect.unreachable();
+  };
+
+  describe('Given a wanted-refs line with a raw name', () => {
+    describe('When parseV2FetchResponse', () => {
+      it('Then the name keeps its byte as an escape', async () => {
+        // Arrange
+        const source = sectionOf('wanted-refs\n', `${OID1} refs/heads/caf\xe9\n`);
+        const sut = parseV2FetchResponse;
+
+        // Act
+        const result = await sut(source);
+
+        // Assert
+        expect(result.wantedRefs).toEqual([{ id: OID1, name: 'refs/heads/caf\uDCE9' }]);
+      });
+    });
+  });
+
+  describe('Given an acknowledgments line whose status holds a raw byte', () => {
+    describe('When parseV2FetchResponse', () => {
+      it('Then the refused status keeps its byte as an escape', async () => {
+        // Arrange
+        const source = sectionOf('acknowledgments\n', `ACK ${OID1} caf\xe9\n`);
+        const sut = parseV2FetchResponse;
+
+        // Act
+        const result = await dataOf(() => sut(source));
+
+        // Assert
+        expect(result).toEqual({ code: 'UNKNOWN_ACK_STATUS', value: 'caf\uDCE9' });
+      });
+    });
+  });
+
+  describe('Given a shallow-info line that holds a raw byte', () => {
+    describe('When parseV2FetchResponse', () => {
+      it('Then the refused line keeps its byte as an escape', async () => {
+        // Arrange
+        const source = sectionOf('shallow-info\n', 'shallow caf\xe9\n');
+        const sut = parseV2FetchResponse;
+
+        // Act
+        const result = await dataOf(() => sut(source));
+
+        // Assert
+        expect(result).toEqual({ code: 'INVALID_REF_LINE', line: 'shallow caf\uDCE9' });
+      });
+    });
+  });
+});

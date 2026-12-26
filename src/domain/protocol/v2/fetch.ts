@@ -1,3 +1,4 @@
+import { decodeEscapingInvalid } from '../../objects/encoding.js';
 import { ObjectId } from '../../objects/object-id.js';
 import { tooManySectionEntries } from '../error.js';
 import type { PktLine } from '../pkt-line.js';
@@ -16,7 +17,6 @@ import {
 } from './sections.js';
 
 const TEXT_ENCODER = new TextEncoder();
-const TEXT_DECODER = new TextDecoder();
 
 /**
  * Shared cap for the acknowledgments/shallow-info/wanted-refs sections of a
@@ -90,7 +90,7 @@ const parseAcknowledgments = async (
   let nak = false;
   let ready = false;
   for await (const pkt of lines) {
-    const text = TEXT_DECODER.decode(pkt.payload);
+    const text = decodeEscapingInvalid(pkt.payload);
     if (text.startsWith('ACK ')) {
       acks.push(parseAckLine(text));
       continue;
@@ -114,7 +114,7 @@ interface ShallowInfoResult {
 const parseShallowInfo = async (lines: AsyncIterable<DataPktLine>): Promise<ShallowInfoResult> => {
   const state = { shallow: [] as ObjectId[], unshallow: [] as ObjectId[] };
   for await (const pkt of lines) {
-    tryConsumeShallowLine(TEXT_DECODER.decode(pkt.payload), state);
+    tryConsumeShallowLine(decodeEscapingInvalid(pkt.payload), state);
   }
   return state;
 };
@@ -130,7 +130,7 @@ const parseWantedRefs = async (
 ): Promise<ReadonlyArray<WantedRef>> => {
   const wantedRefs: WantedRef[] = [];
   for await (const pkt of lines) {
-    wantedRefs.push(parseWantedRefLine(TEXT_DECODER.decode(pkt.payload)));
+    wantedRefs.push(parseWantedRefLine(decodeEscapingInvalid(pkt.payload)));
   }
   return wantedRefs;
 };

@@ -1,11 +1,9 @@
+import { decodeEscapingInvalid, encodeEscaped } from '../../objects/encoding.js';
 import { ObjectId } from '../../objects/object-id.js';
 import { invalidRefLine, tooManyAdvertisedRefs } from '../error.js';
 import { assertNotRemoteError, type PktLine } from '../pkt-line.js';
 import { type AdvertisedRef, type Advertisement, MAX_ADVERTISED_REFS } from '../upload-pack.js';
 import { encodeCommandRequest } from './sections.js';
-
-const TEXT_ENCODER = new TextEncoder();
-const TEXT_DECODER = new TextDecoder();
 
 const SHA_ANY_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
 const SYMREF_TARGET_PREFIX = 'symref-target:';
@@ -20,12 +18,12 @@ export interface LsRefsRequestOptions {
   readonly objectFormat: 'sha1' | 'sha256';
 }
 
-const refPrefixLine = (prefix: string): Uint8Array => TEXT_ENCODER.encode(`ref-prefix ${prefix}\n`);
+const refPrefixLine = (prefix: string): Uint8Array => encodeEscaped(`ref-prefix ${prefix}\n`);
 
 export const buildLsRefsRequest = (options: LsRefsRequestOptions): Uint8Array => {
   const payloads: Uint8Array[] = [];
-  if (options.symrefs === true) payloads.push(TEXT_ENCODER.encode('symrefs\n'));
-  if (options.peel === true) payloads.push(TEXT_ENCODER.encode('peel\n'));
+  if (options.symrefs === true) payloads.push(encodeEscaped('symrefs\n'));
+  if (options.peel === true) payloads.push(encodeEscaped('peel\n'));
   for (const prefix of options.refPrefixes ?? []) payloads.push(refPrefixLine(prefix));
   return encodeCommandRequest('ls-refs', [], payloads, options.objectFormat);
 };
@@ -106,7 +104,7 @@ export const parseLsRefsResponse = async (
     let pkt = await iter.next();
     while (!pkt.done) {
       if (pkt.value.kind !== 'data') break;
-      const line = stripTrailingNewline(TEXT_DECODER.decode(pkt.value.payload));
+      const line = stripTrailingNewline(decodeEscapingInvalid(pkt.value.payload));
       assertNotRemoteError(line);
       const parsed = parseRefLine(line);
 
