@@ -31,6 +31,8 @@ export interface ParsedRefspec {
   readonly dst: string;
   /** True iff src is empty (delete). */
   readonly isDelete: boolean;
+  /** Set when `src` comes from the ref listing, whose value it keeps, and not from the caller. */
+  readonly origin?: 'listed';
 }
 
 const expandShort = (name: string): string => {

@@ -553,7 +553,13 @@ describe('Given a matching refspec plan', () => {
 
       // Assert
       expect(result).toEqual([
-        { force: 'normal', src: 'refs/heads/main', dst: 'refs/heads/main', isDelete: false },
+        {
+          force: 'normal',
+          src: 'refs/heads/main',
+          dst: 'refs/heads/main',
+          isDelete: false,
+          origin: 'listed',
+        },
       ]);
     });
   });
@@ -574,12 +580,19 @@ describe('Given a matching refspec plan', () => {
 
       // Assert
       expect(result).toEqual([
-        { force: 'normal', src: 'refs/heads/main', dst: 'refs/heads/main', isDelete: false },
+        {
+          force: 'normal',
+          src: 'refs/heads/main',
+          dst: 'refs/heads/main',
+          isDelete: false,
+          origin: 'listed',
+        },
         {
           force: 'normal',
           src: 'refs/heads/feature',
           dst: 'refs/heads/feature',
           isDelete: false,
+          origin: 'listed',
         },
       ]);
     });
@@ -624,8 +637,20 @@ describe('Given a forced matching refspec plan', () => {
 
       // Assert
       expect(result).toEqual([
-        { force: 'force', src: 'refs/heads/main', dst: 'refs/heads/main', isDelete: false },
-        { force: 'force', src: 'refs/heads/feature', dst: 'refs/heads/feature', isDelete: false },
+        {
+          force: 'force',
+          src: 'refs/heads/main',
+          dst: 'refs/heads/main',
+          isDelete: false,
+          origin: 'listed',
+        },
+        {
+          force: 'force',
+          src: 'refs/heads/feature',
+          dst: 'refs/heads/feature',
+          isDelete: false,
+          origin: 'listed',
+        },
       ]);
     });
   });
@@ -657,7 +682,13 @@ describe('Given a matching refspec plan and explicit entries claiming destinatio
       // Assert
       expect(result).toEqual([
         ...explicit,
-        { force: 'normal', src: 'refs/heads/feature', dst: 'refs/heads/feature', isDelete: false },
+        {
+          force: 'normal',
+          src: 'refs/heads/feature',
+          dst: 'refs/heads/feature',
+          isDelete: false,
+          origin: 'listed',
+        },
       ]);
     });
   });
@@ -676,7 +707,13 @@ describe('Given a matching refspec plan and explicit entries claiming destinatio
       // Assert
       expect(result).toEqual([
         ...explicit,
-        { force: 'normal', src: 'refs/heads/feature', dst: 'refs/heads/feature', isDelete: false },
+        {
+          force: 'normal',
+          src: 'refs/heads/feature',
+          dst: 'refs/heads/feature',
+          isDelete: false,
+          origin: 'listed',
+        },
       ]);
     });
   });

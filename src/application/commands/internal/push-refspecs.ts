@@ -257,5 +257,5 @@ const expandMatching = (
   const advertisedHeads = new Set(adv.refs.filter(isHeadRef).map((ref) => ref.name));
   return localHeads
     .filter((branch) => advertisedHeads.has(branch) && !claimed.has(branch))
-    .map((branch) => ({ force, src: branch, dst: branch, isDelete: false }));
+    .map((branch) => ({ force, src: branch, dst: branch, isDelete: false, origin: 'listed' }));
 };

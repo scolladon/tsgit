@@ -30,6 +30,7 @@ import * as closureMod from '../../../../src/application/primitives/internal/clo
 import { appendReflog, readReflog } from '../../../../src/application/primitives/reflog-store.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
+import { operationAborted } from '../../../../src/domain/error.js';
 import { computeLooseObjectPath, TsgitError } from '../../../../src/domain/index.js';
 import type {
   Blob,
@@ -45,6 +46,7 @@ import type {
   HttpResponse,
   HttpTransport,
 } from '../../../../src/ports/http-transport.js';
+import { withNameLimit } from '../primitives/fixtures.js';
 import { gpgSignerStub, stubCommandRunner } from '../primitives/helpers/stub-command-runner.js';
 import { recordingProgress, seedRepo, withProgress } from './fixtures.js';
 
@@ -3538,6 +3540,164 @@ describe('push — matching mode', () => {
         expect(capturedIds).not.toEqual(expect.arrayContaining([mainParent.id, featParent.id]));
         expect(capturedIds).toHaveLength(6);
         buildPackSpy.mockRestore();
+      });
+    });
+  });
+});
+
+describe('push — a ref the file system has no path for', () => {
+  const LONG = `refs/heads/${'x'.repeat(300)}`;
+  const LONG_TRACKING = LONG.replace('refs/heads/', 'refs/remotes/origin/');
+  /** Makes the directory of the tracking refs be there. */
+  const TRACKING_SIBLING = 'refs/remotes/origin/other';
+  const NOT_UPDATED = 'update_ref failed for a remote-tracking ref';
+
+  /** `main` one commit ahead of the peer, and the packed long branch the peer holds too. */
+  const arrange = async (heads: Readonly<Record<string, string>> = {}) => {
+    const errors: unknown[] = [];
+    const base = {
+      ...createMemoryContext(),
+      logger: { error: (...line: ReadonlyArray<unknown>) => errors.push(line) },
+    };
+    const { gitDir } = base.layout;
+    const parent = await seedCommit(base, [], 'parent');
+    const tip = await seedCommit(base, [parent.id], 'tip');
+    await seedRepo(base, { refs: { 'refs/heads/main': tip.id } });
+    for (const [name, content] of Object.entries(heads)) {
+      await base.fs.writeUtf8(`${gitDir}/${name}`, content);
+    }
+    await base.fs.writeUtf8(`${gitDir}/packed-refs`, `${parent.id} ${LONG}\n`);
+    await writeOriginConfig(base);
+    __resetConfigCacheForTests();
+    const advertised = ['refs/heads/main', LONG, ...Object.keys(heads)];
+    const { transport } = fakeServer({
+      url: 'https://example.com/r.git',
+      advertisedRefs: advertised.map((name) => ({ name, id: parent.id })),
+      reportStatus: { unpack: 'ok', refs: [{ name: 'refs/heads/main', status: 'ok' }] },
+    });
+    return { ctx: { ...withNameLimit(base), transport }, errors, parent, tip };
+  };
+
+  describe('Given a packed branch too long for a path that the peer holds', () => {
+    describe('When every matching branch is pushed', () => {
+      it('Then the others are pushed and its tracking ref is reported', async () => {
+        // Arrange
+        const { ctx, errors, tip } = await arrange();
+        const sut = push;
+
+        // Act
+        const result = await sut(ctx, { refspecs: [':'] });
+
+        // Assert
+        expect(result.pushedRefs).toMatchObject([{ name: 'refs/heads/main', status: 'ok' }]);
+        const tracking = `${ctx.layout.gitDir}/refs/remotes/origin/main`;
+        expect(await ctx.fs.readUtf8(tracking)).toBe(`${tip.id}\n`);
+        expect(errors).toEqual([[NOT_UPDATED, { ref: LONG_TRACKING, code: 'PATH_TOO_LONG' }]]);
+      });
+    });
+
+    describe('When it is pushed by its name', () => {
+      it('Then the push refuses', async () => {
+        // Arrange
+        const { ctx } = await arrange();
+        const sut = push;
+
+        // Act
+        const result = await sut(ctx, { refspecs: [LONG] }).catch((err: TsgitError) => err.data);
+
+        // Assert
+        expect(result).toMatchObject({ code: 'PATH_TOO_LONG' });
+      });
+    });
+  });
+
+  describe('Given a tracking ref too long for a path', () => {
+    describe('When its branch is pushed under an automatic lease', () => {
+      it('Then the lease is stale and the others are pushed', async () => {
+        // Arrange
+        const { ctx, parent, tip } = await arrange({ [TRACKING_SIBLING]: `${'a'.repeat(40)}\n` });
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/packed-refs`,
+          `${tip.id} ${LONG}\n${parent.id} ${LONG_TRACKING}\n${parent.id} refs/remotes/origin/main\n`,
+        );
+        const sut = push;
+
+        // Act
+        const result = await sut(ctx, { refspecs: [':'], forceWithLease: 'auto' });
+
+        // Assert
+        expect(result.pushedRefs).toMatchObject([
+          { name: 'refs/heads/main', status: 'ok' },
+          { name: LONG, status: 'rejected', rejection: 'stale-info' },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a symbolic branch the peer holds whose target is not there', () => {
+    describe('When every matching branch is pushed', () => {
+      it('Then it is left out', async () => {
+        // Arrange
+        const { ctx } = await arrange({ 'refs/heads/sym': 'ref: refs/heads/gone\n' });
+        const sut = push;
+
+        // Act
+        const result = await sut(ctx, { refspecs: [':'] });
+
+        // Assert
+        expect(result.pushedRefs.map((ref) => ref.name)).toEqual(['refs/heads/main']);
+      });
+    });
+  });
+
+  describe('Given a held lock on the tracking ref', () => {
+    describe('When a branch is pushed', () => {
+      it('Then the push succeeds and the tracking ref is reported', async () => {
+        // Arrange
+        const { ctx, errors } = await arrange();
+        const lock = `${ctx.layout.gitDir}/refs/remotes/origin/main.lock`;
+        await ctx.fs.writeUtf8(lock, '');
+        const sut = push;
+
+        // Act
+        const result = await sut(ctx, { refspecs: ['main'] });
+
+        // Assert
+        expect(result.pushedRefs).toMatchObject([{ name: 'refs/heads/main', status: 'ok' }]);
+        expect(errors).toEqual([
+          [NOT_UPDATED, { ref: 'refs/remotes/origin/main', code: 'REF_LOCKED' }],
+        ]);
+      });
+    });
+  });
+
+  describe('Given a tracking ref whose write fails without a refusal of the store', () => {
+    describe('When a branch is pushed', () => {
+      it.each([
+        { label: 'an unknown failure', failure: new Error('device lost') },
+        { label: 'an abort', failure: operationAborted() },
+      ])('Then $label ends the push', async ({ failure }) => {
+        // Arrange
+        const { ctx } = await arrange();
+        const lock = `${ctx.layout.gitDir}/refs/remotes/origin/main.lock`;
+        const failing = {
+          ...ctx,
+          fs: new Proxy(ctx.fs, {
+            get: (target, key) => {
+              const member: unknown = Reflect.get(target, key);
+              if (typeof member !== 'function') return member;
+              return (...args: ReadonlyArray<unknown>) =>
+                args[0] === lock ? Promise.reject(failure) : member.apply(target, args);
+            },
+          }),
+        };
+        const sut = push;
+
+        // Act
+        const result = await sut(failing, { refspecs: ['main'] }).catch((err: unknown) => err);
+
+        // Assert
+        expect(result).toBe(failure);
       });
     });
   });

@@ -83,7 +83,13 @@ describe('finalizePushRefspecs properties', () => {
               const claimed = new Set(claims.map((claim) => claim.dst));
               const expected = heads
                 .filter((head) => advertised.has(head) && !claimed.has(head))
-                .map((head) => ({ force, src: head, dst: head, isDelete: false }));
+                .map((head) => ({
+                  force,
+                  src: head,
+                  dst: head,
+                  isDelete: false,
+                  origin: 'listed',
+                }));
               expect(sut(planOf(force), claims, adv, heads)).toEqual([...claims, ...expected]);
             },
           ),
