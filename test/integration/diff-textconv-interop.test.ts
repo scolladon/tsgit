@@ -20,7 +20,16 @@
  *   unique:         a textconv driver transforms both diff sides to git's own bytes while the structured change keeps its raw oids
  *   interopSurface: diff
  */
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -715,3 +724,56 @@ describe.skipIf(!GIT_AVAILABLE)('textconv driver that leaves a file beside its i
     });
   });
 });
+
+describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
+  'Given a textconv driver called by a raw name',
+  () => {
+    let scratch = '';
+
+    beforeAll(async () => {
+      scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-textconv-raw-')));
+      runGit(['init', '-q', '-b', 'main', scratch]);
+      await writeFile(
+        path.join(scratch, '.gitattributes'),
+        Buffer.from('*.e diff=caf\xe9\n*.f diff=caf\xea\n', 'latin1'),
+      );
+      for (const [body, epoch] of [
+        ['one\n', 1_700_070_000],
+        ['two\n', 1_700_070_001],
+      ] as const) {
+        await writeFile(path.join(scratch, 'a.e'), body);
+        await writeFile(path.join(scratch, 'a.f'), body);
+        runGit(['-C', scratch, 'add', '.']);
+        runGit(['-C', scratch, 'commit', '-q', '-m', body], { env: dateEnv(epoch) });
+      }
+      await appendFile(
+        path.join(scratch, '.git', 'config'),
+        Buffer.from('[diff "caf\xe9"]\n\ttextconv = LC_ALL=C tr a-z A-Z <\n', 'latin1'),
+      );
+    }, SETUP_TIMEOUT);
+
+    afterAll(async () => {
+      await rm(scratch, { recursive: true, force: true });
+    });
+
+    describe('When git and tsgit diff a file under it and one under a name one byte apart', () => {
+      it('Then only the first is converted, as git does', async () => {
+        // Arrange
+        const range = {
+          from: git(scratch, 'rev-parse', 'HEAD~1').trim(),
+          to: git(scratch, 'rev-parse', 'HEAD').trim(),
+        };
+        const peer = git(scratch, 'diff', '--textconv', '--no-color', range.from, range.to);
+        const sut = createNodeContext({ workDir: scratch });
+
+        // Act
+        const result = await reconstructPatch(sut, await diff(sut, range));
+
+        // Assert
+        expect(peer).toContain('-ONE\n+TWO\n');
+        expect(peer).toContain('-one\n+two\n');
+        expect(result).toBe(peer);
+      });
+    });
+  },
+);

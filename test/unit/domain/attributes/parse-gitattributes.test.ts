@@ -470,4 +470,29 @@ describe('parseGitattributes', () => {
       });
     });
   });
+
+  describe('Given escaped bytes in a pattern and in a value', () => {
+    describe('When parsed', () => {
+      it.each([
+        { form: 'bare', input: 'r\uDCE2\uDC82p filter=caf\uDCE9' },
+        { form: 'quoted', input: '"r\uDCE2\uDC82p" filter=caf\uDCE9' },
+      ])(
+        'Then a $form pattern reads as a path is shown and the value keeps its escape',
+        ({ input }) => {
+          // Arrange
+          const sut = parseGitattributes;
+
+          // Act
+          const result = sut(input);
+
+          // Assert
+          expect(result.rules[0]?.pattern).toBe('r\uFFFDp');
+          expect(result.rules[0]?.compiled.test('r\uFFFDp')).toBe(true);
+          expect(attrs(result.rules[0]?.attributes ?? new Map())).toEqual({
+            filter: { set: 'caf\uDCE9' },
+          });
+        },
+      );
+    });
+  });
 });

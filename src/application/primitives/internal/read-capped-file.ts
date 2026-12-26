@@ -1,7 +1,7 @@
 import type { TsgitError } from '../../../domain/error.js';
 import type { FilePath } from '../../../domain/objects/object-id.js';
 import type { Context } from '../../../ports/context.js';
-import { lstatIfReachable } from './fs-probes.js';
+import { lstatIfReachable, readEscapedUtf8 } from './fs-probes.js';
 
 /**
  * Expand a `~`/`~/…` config-driven path against `layout.homeDir`. Returns the
@@ -31,9 +31,27 @@ export const sanitizedErrorPath = (path: string): FilePath => {
   return (slash === -1 ? path : path.slice(slash + 1)) as FilePath;
 };
 
+type TooLarge = (path: FilePath, size: number, limit: number) => TsgitError;
+
+/** Whether `path` is a regular file to read; throws `tooLarge` when it exceeds `limit`. */
+const isReadableWithin = async (
+  ctx: Context,
+  path: string,
+  limit: number,
+  tooLarge: TooLarge,
+): Promise<boolean> => {
+  const stat = await lstatIfReachable(ctx.fs, path);
+  if (stat === undefined) return false;
+  if (!stat.isFile || stat.isSymbolicLink) return false;
+  if (stat.size > limit) {
+    throw tooLarge(sanitizedErrorPath(path), stat.size, limit);
+  }
+  return true;
+};
+
 /**
  * Bounded read of a per-directory / config-driven text file (`.gitignore`,
- * `.gitattributes`, their `info/` and global variants). Returns `undefined`
+ * `.mailmap`, their `info/` and global variants). Returns `undefined`
  * when the file is absent (or sits beneath a regular file, as git reads
  * it), a symlink, or not a regular file; throws the
  * caller's `tooLarge` error when it exceeds `limit`. The caller parses the
@@ -43,13 +61,15 @@ export const loadCappedUtf8 = async (
   ctx: Context,
   path: string,
   limit: number,
-  tooLarge: (path: FilePath, size: number, limit: number) => TsgitError,
-): Promise<string | undefined> => {
-  const stat = await lstatIfReachable(ctx.fs, path);
-  if (stat === undefined) return undefined;
-  if (!stat.isFile || stat.isSymbolicLink) return undefined;
-  if (stat.size > limit) {
-    throw tooLarge(sanitizedErrorPath(path), stat.size, limit);
-  }
-  return ctx.fs.readUtf8(path);
-};
+  tooLarge: TooLarge,
+): Promise<string | undefined> =>
+  (await isReadableWithin(ctx, path, limit, tooLarge)) ? ctx.fs.readUtf8(path) : undefined;
+
+/** {@link loadCappedUtf8}, keeping a byte outside UTF-8 as its escape, as config text does. */
+export const loadCappedEscapedUtf8 = async (
+  ctx: Context,
+  path: string,
+  limit: number,
+  tooLarge: TooLarge,
+): Promise<string | undefined> =>
+  (await isReadableWithin(ctx, path, limit, tooLarge)) ? readEscapedUtf8(ctx.fs, path) : undefined;

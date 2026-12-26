@@ -1,9 +1,10 @@
+import { lossyView } from '../objects/encoding.js';
 import { compileGlob, type GlobMatcher } from '../pathspec/index.js';
 import type { AttributeValue } from './attribute-value.js';
 
 /** A single `.gitattributes` pattern line and the attributes it assigns. */
 export interface AttributeRule {
-  /** Pattern as written (post-unquote, pre-anchor-strip) — the round-trip source form. */
+  /** Pattern as written (post-unquote, pre-anchor-strip), its bytes shown as a path shows them. */
   readonly pattern: string;
   /** True when the pattern is anchored to the file's directory (leading or interior `/`). */
   readonly anchored: boolean;
@@ -146,7 +147,10 @@ const buildMacro = (rest: string): MacroDef | undefined => {
   return { name, attributes: parseAttributeTokens(attrTokens) };
 };
 
-/** Parse `.gitattributes` text into pattern rules + macro definitions. */
+/**
+ * Parse `.gitattributes` text into pattern rules + macro definitions. A value keeps the escape
+ * of a byte that is not UTF-8, so a driver name matches its config section.
+ */
 export const parseGitattributes = (
   text: string,
   options: ParseGitattributesOptions = {},
@@ -162,7 +166,8 @@ export const parseGitattributes = (
       if (macro !== undefined) macros.push(macro);
       continue;
     }
-    const { pattern, rest } = readPattern(line);
+    const { pattern: written, rest } = readPattern(line);
+    const pattern = lossyView(written);
     // git ignores a negative pattern line (after unquoting); `\!` stays a literal bang.
     if (pattern.startsWith(NEGATIVE_PATTERN_PREFIX)) continue;
     rules.push(buildRule(pattern, rest, i + 1, options));

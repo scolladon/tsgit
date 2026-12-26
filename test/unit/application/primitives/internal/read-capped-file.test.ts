@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { loadCappedUtf8 } from '../../../../../src/application/primitives/internal/read-capped-file.js';
+import {
+  loadCappedEscapedUtf8,
+  loadCappedUtf8,
+} from '../../../../../src/application/primitives/internal/read-capped-file.js';
 import { gitignoreFileTooLarge } from '../../../../../src/domain/commands/error.js';
 import type { TsgitError } from '../../../../../src/domain/error.js';
+import type { FilePath } from '../../../../../src/domain/objects/object-id.js';
 import type { Context } from '../../../../../src/ports/context.js';
 import type { FileStat, FileSystem } from '../../../../../src/ports/file-system.js';
 import { buildSeededContext } from '../fixtures.js';
@@ -187,6 +191,47 @@ describe('loadCappedUtf8', () => {
         // Assert
         expect(results.every((result) => result === undefined)).toBe(true);
         expect(calls()).toBe(200);
+      });
+    });
+  });
+
+  describe('Given a file holding a byte that is not UTF-8', () => {
+    describe('When each reader runs', () => {
+      it.each([
+        { reader: loadCappedUtf8, shown: 'U+FFFD', expected: 'caf\uFFFD\n' },
+        { reader: loadCappedEscapedUtf8, shown: 'its escape', expected: 'caf\uDCE9\n' },
+      ])('Then $reader.name reads it as $shown', async ({ reader, expected }) => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.write('/repo/.gitignore', Uint8Array.of(0x63, 0x61, 0x66, 0xe9, 0x0a));
+        const sut = reader;
+
+        // Act
+        const result = await sut(ctx, '/repo/.gitignore', LIMIT, gitignoreFileTooLarge);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given a file over the size limit read with escapes', () => {
+    describe('When loadCappedEscapedUtf8 runs', () => {
+      it('Then it throws the caller-supplied tooLarge error', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.writeUtf8('/repo/.gitignore', 'x'.repeat(LIMIT + 1));
+        const sut = loadCappedEscapedUtf8;
+
+        // Act
+        const result = await sut(ctx, '/repo/.gitignore', LIMIT, gitignoreFileTooLarge).catch(
+          (error: unknown) => (error as TsgitError).data,
+        );
+
+        // Assert
+        expect(result).toEqual(
+          gitignoreFileTooLarge('.gitignore' as FilePath, LIMIT + 1, LIMIT).data,
+        );
       });
     });
   });

@@ -1664,3 +1664,50 @@ describe('buildAttributeProvider under core.ignorecase', () => {
     });
   });
 });
+
+describe('Given a .gitattributes naming a driver by a byte that is not UTF-8', () => {
+  const RAW_RULE = Uint8Array.from('*.e filter=caf\xe9\n', (char) => char.charCodeAt(0));
+  const PATH = 'a.e' as FilePath;
+
+  const filterOf = async (ctx: Context, direction?: AttributeDirection) => {
+    const provider = await buildAttributeProvider(ctx, direction);
+    const { sources, macros } = await provider.sourcesForPath(PATH);
+    return resolveAttribute(sources, PATH, 'filter', macros);
+  };
+
+  describe('When the attribute is resolved', () => {
+    it.each([
+      { store: 'the work tree', file: (ctx: Context) => `${ctx.layout.workDir}/.gitattributes` },
+      { store: 'info/attributes', file: (ctx: Context) => `${ctx.layout.gitDir}/info/attributes` },
+    ])('Then the value from $store holds the escape of the byte', async ({ file }) => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await ctx.fs.write(file(ctx), RAW_RULE);
+      const sut = filterOf;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(result).toEqual({ set: 'caf\uDCE9' });
+    });
+
+    it('Then the value from a tree holds the escape of the byte', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const blob = await writeObject(ctx, {
+        type: 'blob',
+        id: '' as ObjectId,
+        content: RAW_RULE,
+      });
+      const tree = await writeTree(ctx, [treeEntry(FILE_MODE.REGULAR, '.gitattributes', blob)]);
+      const sut = filterOf;
+
+      // Act
+      const result = await sut(ctx, { kind: 'tree', tree });
+
+      // Assert
+      expect(result).toEqual({ set: 'caf\uDCE9' });
+    });
+  });
+});
