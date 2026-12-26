@@ -81,31 +81,33 @@ const readPattern = (line: string): { readonly pattern: string; readonly rest: s
 const splitWhitespace = (s: string): ReadonlyArray<string> =>
   s.split(BLANK).filter((t) => t !== '');
 
+/** git's `attr_name_valid`. */
+const VALID_NAME = /^(?!-)[-\w.]+$/;
+/** The names git keeps for itself. */
+const RESERVED_NAME_PREFIX = 'builtin_';
+
+const isAssignableName = (name: string): boolean =>
+  VALID_NAME.test(name) && !name.startsWith(RESERVED_NAME_PREFIX);
+
+/** One assignment. Any token ends its name at the first `=`; a `-` or a `!` drops the value. */
 const parseAttributeToken = (
   token: string,
-): { readonly name: string; readonly value: AttributeValue } | undefined => {
-  if (token.startsWith('-')) {
-    const name = token.slice(1);
-    return name === '' ? undefined : { name, value: false };
-  }
-  if (token.startsWith('!')) {
-    const name = token.slice(1);
-    return name === '' ? undefined : { name, value: 'unspecified' };
-  }
+): { readonly name: string; readonly value: AttributeValue } => {
   const eq = token.indexOf('=');
-  if (eq !== -1) {
-    const name = token.slice(0, eq);
-    return name === '' ? undefined : { name, value: { set: token.slice(eq + 1) } };
-  }
-  return { name: token, value: true };
+  const assigned = eq === -1 ? token : token.slice(0, eq);
+  if (token.startsWith('-')) return { name: assigned.slice(1), value: false };
+  if (token.startsWith('!')) return { name: assigned.slice(1), value: 'unspecified' };
+  return { name: assigned, value: eq === -1 ? true : { set: token.slice(eq + 1) } };
 };
 
-const parseAttributeTokens = (tokens: ReadonlyArray<string>): Map<string, AttributeValue> => {
+/** The assignments of one line, or `undefined` when git drops the line for a name it refuses. */
+const parseAttributeTokens = (
+  tokens: ReadonlyArray<string>,
+): ReadonlyMap<string, AttributeValue> | undefined => {
   const attributes = new Map<string, AttributeValue>();
-  for (const token of tokens) {
-    const parsed = parseAttributeToken(token);
-    if (parsed === undefined) continue;
-    attributes.set(parsed.name, parsed.value); // last token wins
+  for (const { name, value } of tokens.map(parseAttributeToken)) {
+    if (!isAssignableName(name)) return undefined;
+    attributes.set(name, value); // last token wins
   }
   return attributes;
 };
@@ -130,7 +132,7 @@ const NEGATIVE_PATTERN_PREFIX = '!';
 
 const buildRule = (
   pattern: string,
-  rest: string,
+  attributes: ReadonlyMap<string, AttributeValue>,
   lineNumber: number,
   options: ParseGitattributesOptions,
 ): AttributeRule => {
@@ -141,15 +143,14 @@ const buildRule = (
     directoryOnly,
     lineNumber,
     compiled: compileGlob(body, { anchored, caseFold: options.caseFold === true }),
-    attributes: parseAttributeTokens(splitWhitespace(rest)),
+    attributes,
   };
 };
 
-const buildMacro = (rest: string): MacroDef | undefined => {
-  const tokens = splitWhitespace(rest);
-  const [name, ...attrTokens] = tokens;
-  if (name === undefined) return undefined;
-  return { name, attributes: parseAttributeTokens(attrTokens) };
+/** The name a `[attr]` line defines. The prefix alone, with a blank after it, is a pattern. */
+const macroNameOf = (written: string): string | undefined => {
+  if (written.length <= MACRO_PREFIX.length || !written.startsWith(MACRO_PREFIX)) return undefined;
+  return splitWhitespace(written.slice(MACRO_PREFIX.length))[0] ?? '';
 };
 
 /**
@@ -167,16 +168,18 @@ export const parseGitattributes = (
   for (let i = 0; i < lines.length; i += 1) {
     const line = withoutLeadingBlank(lines[i] as string);
     if (line === '' || line.startsWith('#')) continue;
-    if (line.startsWith(MACRO_PREFIX)) {
-      const macro = buildMacro(line.slice(MACRO_PREFIX.length));
-      if (macro !== undefined) macros.push(macro);
+    const { pattern: written, rest } = readPattern(line);
+    const attributes = parseAttributeTokens(splitWhitespace(rest));
+    if (attributes === undefined) continue;
+    const macroName = macroNameOf(written);
+    if (macroName !== undefined) {
+      if (isAssignableName(macroName)) macros.push({ name: macroName, attributes });
       continue;
     }
-    const { pattern: written, rest } = readPattern(line);
     const pattern = lossyView(written);
     // git ignores a negative pattern line (after unquoting); `\!` stays a literal bang.
     if (pattern.startsWith(NEGATIVE_PATTERN_PREFIX)) continue;
-    rules.push(buildRule(pattern, rest, i + 1, options));
+    rules.push(buildRule(pattern, attributes, i + 1, options));
   }
   return { rules, macros };
 };

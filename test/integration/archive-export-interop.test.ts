@@ -240,6 +240,49 @@ describe.skipIf(!GIT_AVAILABLE)('archive export-ignore interop', () => {
         await expectParity(dir, 'HEAD', ['.gitattributes', 't1']);
       });
 
+      it.each([
+        { label: 'an invalid name before it', rule: 't1 @x export-ignore', isKept: true },
+        { label: 'an invalid name after it', rule: 't1 export-ignore @x', isKept: true },
+        { label: 'an invalid name with a value', rule: 't1 @x=v export-ignore', isKept: true },
+        { label: 'an empty name with a value', rule: 't1 export-ignore =', isKept: true },
+        { label: 'a reserved name', rule: 't1 builtin_x export-ignore', isKept: true },
+        {
+          label: 'an invalid name in the macro it uses',
+          rule: '[attr]hid export-ignore @x\nt1 hid',
+          isKept: true,
+        },
+        {
+          label: 'a value after an unset name',
+          rule: 't1 export-ignore\nt1 -export-ignore=a',
+          isKept: true,
+        },
+        {
+          label: 'a value after an unspecified name',
+          rule: 't1 export-ignore\nt1 !export-ignore=a',
+          isKept: true,
+        },
+        {
+          label: 'a macro defined in quotes',
+          rule: '"[attr]hid" export-ignore\nt1 hid',
+          isKept: false,
+        },
+        {
+          label: 'a blank after the macro prefix',
+          rule: '[attr] hid export-ignore\nt1 hid',
+          isKept: true,
+        },
+      ])('Then $label keeps the file: $isKept', async ({ label, rule, isKept }) => {
+        // Arrange
+        const dir = await makeRepo(`names-${label.replaceAll(' ', '-')}`, {
+          '.gitattributes': `${rule}\n`,
+          t1: '1',
+          k: '2',
+        });
+
+        // Act / Assert
+        await expectParity(dir, 'HEAD', ['.gitattributes', 'k', ...(isKept ? ['t1'] : [])]);
+      });
+
       it('Then a macro expanding to export-ignore omits the file', async () => {
         // Arrange
         const dir = await makeRepo('e3', {
@@ -455,6 +498,28 @@ describe.skipIf(!GIT_AVAILABLE)('archive export-ignore interop', () => {
 
         // Act / Assert
         await expectParity(dir, 'HEAD', ['k']);
+      });
+
+      it('Then a rule holding an invalid name keeps the file', async () => {
+        // Arrange
+        const dir = await makeRepo('info-invalid', { g: '1', k: '2' });
+        writeFileSync(path.join(dir, '.git', 'info', 'attributes'), 'g export-ignore @x\n');
+
+        // Act / Assert
+        await expectParity(dir, 'HEAD', ['g', 'k']);
+      });
+    });
+
+    describe('When core.attributesFile names a file that holds an invalid name', () => {
+      it('Then its rule keeps the file and the next omits', async () => {
+        // Arrange
+        const dir = await makeRepo('global-invalid', { g: '1', h: '1', k: '2' });
+        const attributes = path.join(dir, '.git', 'global-attributes');
+        writeFileSync(attributes, 'g export-ignore @x\nh export-ignore\n');
+        runGit(['-C', dir, 'config', 'core.attributesFile', attributes], { env: runGitEnv() });
+
+        // Act / Assert
+        await expectParity(dir, 'HEAD', ['g', 'k']);
       });
     });
 

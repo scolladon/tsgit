@@ -35,6 +35,33 @@ export const arbAttributeToken = (): fc.Arbitrary<AttributeTokenSample> =>
       .map(([name, v]) => ({ token: `${name}=${v}`, name, value: { set: v } })),
   );
 
+/** A name git refuses however it is assigned: a character outside its set, or a reserved name. */
+const arbRefusedName = (): fc.Arbitrary<string> =>
+  fc.oneof(
+    arbAttributeName().map((name) => `builtin_${name}`),
+    fc
+      .tuple(
+        arbAttributeName(),
+        fc.constantFrom('@', '"', '!', '/', '\\', '\u00E9', '\uDCFF', '\v'),
+        arbAttributeName(),
+      )
+      .map((parts) => parts.join('')),
+  );
+
+/** An assignment git refuses, for its name or for a second dash or an empty name after its mark. */
+export const arbRefusedToken = (): fc.Arbitrary<string> =>
+  fc
+    .tuple(
+      fc.oneof(
+        arbRefusedName(),
+        fc
+          .tuple(fc.constantFrom('-', '!'), fc.oneof(arbRefusedName(), fc.constantFrom('', '-a')))
+          .map((parts) => parts.join('')),
+      ),
+      fc.constantFrom('', '=', '=v'),
+    )
+    .map((parts) => parts.join(''));
+
 /** A `.gitattributes` pattern: `/`-joined letter segments, optional trailing `/`. */
 export const arbAttributePattern = (): fc.Arbitrary<string> =>
   fc
