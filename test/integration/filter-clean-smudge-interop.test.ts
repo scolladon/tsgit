@@ -26,6 +26,7 @@
  *   unique:         clean and smudge drivers take content on stdin with no positional argv, and required decides whether a failure is fatal
  *   interopSurface: add, status, stash
  */
+import { execFileSync } from 'node:child_process';
 import { chmod, mkdtemp, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -41,6 +42,7 @@ import { readBlob } from '../../src/application/primitives/read-blob.js';
 import { readIndex } from '../../src/application/primitives/read-index.js';
 import { TsgitError } from '../../src/domain/index.js';
 import type { ObjectId } from '../../src/domain/objects/object-id.js';
+import { openRepository } from '../../src/index.node.js';
 import type { Context } from '../../src/ports/context.js';
 import { blobAt, enc, FILTER_FIXTURE } from './eol-interop-fixtures.js';
 import {
@@ -747,7 +749,7 @@ let buffered = Buffer.alloc(0); let pending = []; let step = 0; let command = ''
 const answers = [
   () => write(pkt('git-filter-server\\n'), pkt('version=2\\n'), flush),
   () => write(...caps.map((c) => pkt(\`capability=\${c}\\n\`)), flush),
-  (data) => { command = data.toString(); if (process.argv[4]) fs.appendFileSync(process.argv[4], JSON.stringify(command) + '\\n'); },
+  (data) => { command = data.toString('latin1'); if (process.argv[4]) fs.appendFileSync(process.argv[4], JSON.stringify(command) + '\\n'); },
   (data) => {
     const text = data.toString();
     if (text.includes('FAIL')) return write(pkt('status=error\\n'), flush);
@@ -1210,6 +1212,36 @@ describe.skipIf(!GIT_AVAILABLE)('Given a filter.<d>.process driver over two bran
       // Assert
       const gitSmudges = await gitTwin.smudges();
       expect(gitSmudges.join()).toContain('ref=refs/heads/other');
+      expect(await tsgitTwin.smudges()).toEqual(gitSmudges);
+    });
+  });
+
+  describe.skipIf(process.platform === 'win32')('When git and tsgit switch to a raw branch', () => {
+    it('Then both send the driver the bytes of its name', async () => {
+      // Arrange
+      const RAW_BRANCH = `"$(printf 'caf\\351')"`;
+      const inShell = (repo: string, script: string) =>
+        execFileSync('sh', ['-c', script], { cwd: repo, env: runGitEnv() });
+      const rawTwin = async (slug: string) => {
+        const made = await twin(slug);
+        // The files backend cannot hold a loose raw name on every file system.
+        inShell(made.repo, 'git refs migrate --ref-format=reftable');
+        inShell(made.repo, `git branch ${RAW_BRANCH} other`);
+        return made;
+      };
+      const gitTwin = await rawTwin('git-raw-branch');
+      const tsgitTwin = await rawTwin('tsgit-raw-branch');
+      const sut = checkout;
+
+      // Act
+      inShell(gitTwin.repo, `git checkout -q ${RAW_BRANCH}`);
+      const repo = await openRepository({ cwd: tsgitTwin.repo });
+      await sut(repo.ctx, { rev: 'caf\uDCE9' });
+      await repo.dispose();
+
+      // Assert
+      const gitSmudges = await gitTwin.smudges();
+      expect(gitSmudges.join()).toContain('ref=refs/heads/caf\xe9');
       expect(await tsgitTwin.smudges()).toEqual(gitSmudges);
     });
   });

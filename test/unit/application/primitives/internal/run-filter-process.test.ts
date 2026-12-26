@@ -156,6 +156,28 @@ describe('runFilterProcess', () => {
     });
   });
 
+  describe('Given a smudge for a ref whose name holds a byte that is not UTF-8', () => {
+    describe('When the request is sent', () => {
+      it('Then the ref line holds that byte', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const scripted = scriptedCommandRunner(concat(HANDSHAKE, success('a\n')));
+        const sut = runFilterProcess;
+
+        // Act
+        await sut(ctx, scripted.runner, 'proc', {
+          ...clean('a'),
+          capability: 'smudge',
+          ref: 'refs/heads/caf\uDCE9',
+        });
+
+        // Assert
+        const result = Buffer.from(scripted.requests[0]?.stdin ?? []).toString('latin1');
+        expect(result).toContain('0018ref=refs/heads/caf\xe9\n');
+      });
+    });
+  });
+
   describe('Given no pool scope', () => {
     describe('When two paths are cleaned', () => {
       it('Then each conversion starts and closes its own process', async () => {

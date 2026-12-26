@@ -1,5 +1,5 @@
 import { filterUnsupportedCapability } from '../../../domain/commands/error.js';
-import { concatBytes } from '../../../domain/objects/encoding.js';
+import { concatBytes, encodeEscaped } from '../../../domain/objects/encoding.js';
 import type { FilePath, ObjectId } from '../../../domain/objects/object-id.js';
 import {
   encodePktLine,
@@ -17,7 +17,6 @@ import {
   type RunningFilter,
 } from './filter-process-pool.js';
 
-const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
 
 /** git's `start_multi_file_filter_fn` handshake: the client greeting, then
@@ -45,7 +44,7 @@ const contentFrames = (bytes: Uint8Array): ReadonlyArray<Uint8Array> => {
 };
 
 const textStream = (lines: ReadonlyArray<string>): Uint8Array =>
-  encodePktStream(lines.map((line) => ENCODER.encode(line)));
+  encodePktStream(lines.map((line) => encodeEscaped(line)));
 
 /** One conversion asked of a process filter. */
 export interface FilterProcessRequest {
