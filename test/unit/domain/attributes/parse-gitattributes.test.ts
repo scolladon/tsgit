@@ -228,7 +228,7 @@ describe('parseGitattributes', () => {
         const sut = parseGitattributes;
 
         // Act
-        const result = sut('f a.b_C-9 _x .y builtin 0');
+        const result = sut('f a.b_C-9 _x .y builtin my_builtin_z 0');
 
         // Assert
         expect(attrs(result.rules[0]!.attributes)).toEqual({
@@ -236,6 +236,7 @@ describe('parseGitattributes', () => {
           _x: true,
           '.y': true,
           builtin: true,
+          my_builtin_z: true,
           '0': true,
         });
       });

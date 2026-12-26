@@ -3671,6 +3671,24 @@ describe('push — a ref the file system has no path for', () => {
     });
   });
 
+  describe('Given a held lock on the tracking ref and a context without a logger', () => {
+    describe('When a branch is pushed', () => {
+      it('Then the push succeeds', async () => {
+        // Arrange
+        const { ctx } = await arrange();
+        const { logger: _logger, ...silent } = ctx;
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/refs/remotes/origin/main.lock`, '');
+        const sut = push;
+
+        // Act
+        const result = await sut(silent, { refspecs: ['main'] });
+
+        // Assert
+        expect(result.pushedRefs).toMatchObject([{ name: 'refs/heads/main', status: 'ok' }]);
+      });
+    });
+  });
+
   describe('Given a tracking ref whose write fails without a refusal of the store', () => {
     describe('When a branch is pushed', () => {
       it.each([
@@ -6319,6 +6337,44 @@ describe('push force-if-includes', () => {
         // Assert
         expect(result.pushedRefs).toEqual([
           { name: 'refs/heads/main', oldId: ZERO_OID, newId: local, status: 'ok' },
+        ]);
+      });
+    });
+  });
+
+  describe('Given an auto lease and forceIfIncludes pushing a branch the remote lacks over a broken tracking ref', () => {
+    describe('When push runs', () => {
+      it('Then the ref is created and the tracking ref is reported', async () => {
+        // Arrange
+        const errors: unknown[] = [];
+        const ctx = createMemoryContext();
+        const local = (await seedCommit(ctx, [], 'mine')).id;
+        await seedRepo(ctx, { refs: { 'refs/heads/main': local } });
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/refs/remotes/origin/main`, 'garbage\n');
+        await writeOriginConfig(ctx);
+        const { transport } = fakeServer({
+          url: 'https://example.com/r.git',
+          advertisedRefs: [],
+          reportStatus: { unpack: 'ok', refs: [{ name: 'refs/heads/main', status: 'ok' }] },
+        });
+        const logger = { error: (...line: ReadonlyArray<unknown>) => errors.push(line) };
+        const sut = push;
+
+        // Act
+        const result = await sut(
+          { ...ctx, transport, logger },
+          { forceWithLease: 'auto', forceIfIncludes: true },
+        );
+
+        // Assert
+        expect(result.pushedRefs).toEqual([
+          { name: 'refs/heads/main', oldId: ZERO_OID, newId: local, status: 'ok' },
+        ]);
+        expect(errors).toEqual([
+          [
+            'update_ref failed for a remote-tracking ref',
+            { ref: 'refs/remotes/origin/main', code: 'INVALID_REF' },
+          ],
         ]);
       });
     });

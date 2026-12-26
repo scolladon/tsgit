@@ -562,6 +562,24 @@ describe('Given a chain of symbolic refs', () => {
   });
 });
 
+describe('Given an id stored outside the refs', () => {
+  describe('When a name that climbs to it is resolved as a listed ref', () => {
+    it('Then the name is refused', async () => {
+      // Arrange
+      const { ctx, main } = await seedLongName('refs/heads/side' as RefName);
+      const name = 'refs/heads/../../outside' as RefName;
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/outside`, `${main}\n`);
+      const sut = resolveListedRef;
+
+      // Act
+      const result = await sut(ctx, name).catch((err: { readonly data: unknown }) => err.data);
+
+      // Assert
+      expect(result).toEqual({ code: 'INVALID_REF', reason: 'ref name must not contain ..' });
+    });
+  });
+});
+
 describe('Given a loose ref whose read fails for a reason git does not fold', () => {
   const failure = new Error('device lost');
 
