@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tagNameMatches } from '../../../../src/domain/describe/match.js';
+import { refNameFilter, tagNameMatches } from '../../../../src/domain/describe/match.js';
 
 describe('tagNameMatches', () => {
   describe('Given a name and include/exclude patterns', () => {
@@ -116,6 +116,35 @@ describe('tagNameMatches', () => {
 
         // Assert
         expect(result).toBe(expected);
+      });
+    });
+  });
+});
+
+describe('refNameFilter', () => {
+  describe('Given patterns', () => {
+    describe('When a ref is matched', () => {
+      it.each([
+        { ref: 'refs/heads/b', include: ['b'], exclude: [], expected: true },
+        { ref: 'refs/heads/b', include: ['heads/b'], exclude: [], expected: false },
+        { ref: 'refs/tags/t', include: ['t'], exclude: [], expected: true },
+        { ref: 'refs/tags/t', include: ['tags/t'], exclude: [], expected: false },
+        { ref: 'refs/remotes/origin/r', include: ['origin/r'], exclude: [], expected: true },
+        { ref: 'refs/remotes/origin/r', include: ['r'], exclude: [], expected: false },
+        { ref: 'refs/heads/b', include: [], exclude: ['b'], expected: false },
+        { ref: 'refs/heads/b', include: [], exclude: ['heads/b'], expected: true },
+        { ref: 'refs/notes/n', include: ['*'], exclude: [], expected: false },
+        { ref: 'refs/notes/n', include: [], exclude: ['x'], expected: false },
+        { ref: 'refs/notes/n', include: [], exclude: [], expected: true },
+      ])('Then $ref with $include but not $exclude is $expected', (row) => {
+        // Arrange
+        const sut = refNameFilter;
+
+        // Act
+        const result = sut(row.include, row.exclude)(row.ref);
+
+        // Assert
+        expect(result).toBe(row.expected);
       });
     });
   });
