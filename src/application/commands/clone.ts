@@ -18,7 +18,7 @@ import type { Context } from '../../ports/context.js';
 import { deriveContext } from '../primitives/derive-context.js';
 import { fetchPack } from '../primitives/fetch-pack.js';
 import { assertRefTargetValid } from '../primitives/internal/ref-target.js';
-import { getRefStore } from '../primitives/ref-store.js';
+import { getRefStore, type ReflogAppend, type RefUpdate } from '../primitives/ref-store.js';
 import { updateShallow } from '../primitives/shallow-file.js';
 import { updateConfigEntries } from '../primitives/update-config.js';
 import { bootstrapRepository } from './internal/bootstrap.js';
@@ -275,41 +275,65 @@ const writeCloneConfig = async (
   ]);
 };
 
+/** Where a clone keeps an advertised ref; a namespace outside branches and tags has no place. */
+const importedNameOf = (advertised: string): RefName | undefined => {
+  if (advertised.startsWith('refs/heads/')) {
+    return `refs/remotes/origin/${advertised.slice('refs/heads/'.length)}` as RefName;
+  }
+  return advertised.startsWith('refs/tags/') ? (advertised as RefName) : undefined;
+};
+
+/**
+ * Writes the branch `HEAD` is on, then every remote-tracking ref and tag as one
+ * import, so that a name without a path goes to `packed-refs`, as git's clone does.
+ */
 const writeFetchedRefs = async (
   ctx: Context,
   advertisement: Advertisement,
   reflogUrl: string,
 ): Promise<ReadonlyArray<{ readonly name: RefName; readonly id: ObjectId }>> => {
   const headBranch = headTrackedBranch(advertisement);
+  const headRef = headBranch === undefined ? undefined : `refs/heads/${headBranch}`;
   const written: Array<{ name: RefName; id: ObjectId }> = [];
-  for (const ref of advertisement.refs) {
-    if (ref.name === 'HEAD') continue;
-    if (!isSafeRefName(ref.name)) continue;
-    if (ref.name.startsWith('refs/heads/')) {
-      const branch = ref.name.slice('refs/heads/'.length);
-      const remoteRef = `refs/remotes/origin/${branch}` as RefName;
-      await writeRef(ctx, remoteRef, ref.id, reflogUrl);
-      written.push({ name: remoteRef, id: ref.id });
-      // Stryker disable next-line ConditionalExpression: the left-operand mutant (`headBranch !== undefined` -> true) is equivalent — `branch` is `ref.name.slice(...)`, always a string, so `branch === headBranch` is `false` whenever `headBranch` is `undefined`, identical to the short-circuited original. The whole-condition mutants remain covered by the non-HEAD-branch tests.
-      if (headBranch !== undefined && branch === headBranch) {
-        const localRef = ref.name as RefName;
-        await writeRef(ctx, localRef, ref.id, reflogUrl);
-        written.push({ name: localRef, id: ref.id });
-      }
+  const imports: RefUpdate[] = [];
+  for (const { name, id } of advertisement.refs) {
+    if (name === 'HEAD') continue;
+    if (!isSafeRefName(name)) continue;
+    const imported = importedNameOf(name);
+    if (imported === undefined) {
+      // Other namespaces (refs/notes/*, refs/pull/*, …) are skipped per the
+      // ref-layout policy in design
+      ctx.logger?.debug?.('clone: skipping unsupported ref namespace', { name });
       continue;
     }
-    if (ref.name.startsWith('refs/tags/')) {
-      const tagRef = ref.name as RefName;
-      await writeRef(ctx, tagRef, ref.id, reflogUrl);
-      written.push({ name: tagRef, id: ref.id });
-      continue;
+    imports.push(await importOf(ctx, imported, id, reflogUrl));
+    written.push({ name: imported, id });
+    if (name === headRef) {
+      await writeRef(ctx, name as RefName, id, reflogUrl);
+      written.push({ name: name as RefName, id });
     }
-    // Other namespaces (refs/notes/*, refs/pull/*, …) are skipped per the
-    // ref-layout policy in design
-    ctx.logger?.debug?.('clone: skipping unsupported ref namespace', { name: ref.name });
   }
+  await getRefStore(ctx).applyRefUpdates(imports);
   return written;
 };
+
+/** A fetched ref on its way into the new repository, its target verified. */
+const importOf = async (
+  ctx: Context,
+  name: RefName,
+  id: ObjectId,
+  reflogUrl: string,
+): Promise<RefUpdate> => {
+  await assertRefTargetValid(ctx, name, id);
+  return { kind: 'import', name, id, reflog: clonedRefLog(ctx, id, reflogUrl) };
+};
+
+/** The initial log entry of a ref a clone creates. */
+const clonedRefLog = (ctx: Context, id: ObjectId, reflogUrl: string): ReflogAppend => ({
+  oldId: zeroOid(ctx.hashConfig),
+  newId: id,
+  message: cloneFrom(reflogUrl),
+});
 
 const HEAD = 'HEAD' as RefName;
 
@@ -327,12 +351,7 @@ const writeRef = async (
 ): Promise<void> => {
   await assertRefTargetValid(ctx, name, id);
   await getRefStore(ctx).applyRefUpdates([
-    {
-      kind: 'set',
-      name,
-      id,
-      reflog: { oldId: zeroOid(ctx.hashConfig), newId: id, message: cloneFrom(reflogUrl) },
-    },
+    { kind: 'set', name, id, reflog: clonedRefLog(ctx, id, reflogUrl) },
   ]);
 };
 
@@ -347,10 +366,8 @@ const clonedHeadReflog = (
   ctx: Context,
   headOid: ObjectId | undefined,
   reflogUrl: string,
-): { readonly oldId: ObjectId; readonly newId: ObjectId; readonly message: string } | undefined =>
-  headOid === undefined
-    ? undefined
-    : { oldId: zeroOid(ctx.hashConfig), newId: headOid, message: cloneFrom(reflogUrl) };
+): ReflogAppend | undefined =>
+  headOid === undefined ? undefined : clonedRefLog(ctx, headOid, reflogUrl);
 
 const applyRemoteHead = async (
   ctx: Context,

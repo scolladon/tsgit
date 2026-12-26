@@ -23,6 +23,8 @@ import {
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
+import { clone } from '../../src/application/commands/clone.js';
 import { fetch } from '../../src/application/commands/fetch.js';
 import { push } from '../../src/application/commands/push.js';
 import type { TsgitError } from '../../src/domain/error.js';
@@ -781,6 +783,33 @@ const runTrackingFetch = async (row: TrackingRow, backend: Backend) => {
   };
 };
 
+/** git and tsgit each clone, into a files repository, a peer of raw names. */
+const runClone = async (gitFormat: Backend, peerScript: string) => {
+  const work = seedPushWork();
+  shell(work, `git tag -a -m t ${raw('a\\351')}`);
+  const peers = `${work}-peers`;
+  const peer = seedPeer(work, peers);
+  shell(peer, peerScript);
+  const theirs = `${work}-clone`;
+  const ours = `${work}-clone-ts`;
+  const gitExit = exitOf(work, `git clone -q --ref-format=${gitFormat} "${peer}" "${theirs}"`);
+  const outcome = await clone(
+    { ...createNodeContext({ workDir: ours }), transport: backendTransport(peers) },
+    { url: PUSH_URL },
+  ).then(
+    () => 'done',
+    (err: unknown) => (err as TsgitError).data,
+  );
+  return { peers, peer, theirs, ours, gitExit, outcome };
+};
+
+/** git's clone also writes `refs/remotes/origin/HEAD`, whatever the names are. */
+const clonedRefsOf = (dir: string): Readonly<Record<string, string>> => {
+  const { refs = '', head = '' } = refsOf(dir);
+  const lines = refs.split('\n').filter((line) => !line.startsWith('refs/remotes/origin/HEAD '));
+  return { refs: lines.join('\n'), head };
+};
+
 const headsListedBy = async (dir: string, bundle: string): Promise<string> => {
   const { refs } = await withRepository(dir, (repo) => repo.bundle.listHeads({ path: bundle }));
   return latin1(encodeEscaped(refs.map(({ oid, name }) => `${oid} ${name}\n`).join('')));
@@ -1151,6 +1180,59 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
       );
     });
   });
+
+  describe.skipIf(!POSIX)('Given a peer of raw names and an empty directory', () => {
+    describe.each(BACKENDS)('When git clones it into $0 and tsgit into files', (gitFormat) => {
+      it(
+        'Then tsgit holds the refs git holds, and a fetch with nothing new succeeds',
+        async () => {
+          // Arrange
+          const sut = runClone;
+
+          // Act
+          const { peers, theirs, ours, gitExit, outcome } = await sut(gitFormat, 'true');
+
+          // Assert
+          expect(gitExit).toBe(0);
+          expect(outcome).toBe('done');
+          expect(clonedRefsOf(ours)).toEqual(clonedRefsOf(theirs));
+          await withRepository(ours, (repo) =>
+            fetch({ ...repo.ctx, transport: backendTransport(peers) }, { remote: 'origin' }),
+          );
+          expect(clonedRefsOf(ours)).toEqual(clonedRefsOf(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.skipIf(process.platform !== 'darwin')(
+    'Given a peer whose HEAD is a raw name, on a file system that cannot name it',
+    () => {
+      describe('When git and tsgit each clone it', () => {
+        it(
+          'Then both refuse and leave no repository',
+          async () => {
+            // Arrange
+            const sut = runClone;
+
+            // Act
+            const { theirs, ours, gitExit, outcome } = await sut(
+              'files',
+              `git symbolic-ref HEAD refs/heads/${raw('caf\\351')}`,
+            );
+
+            // Assert
+            expect(gitExit).toBe(128);
+            expect(outcome).toEqual(REFUSAL);
+            expect(existsSync(theirs)).toBe(false);
+            expect(existsSync(path.join(ours, '.git'))).toBe(false);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
 
   describe.skipIf(!POSIX)('Given a bundle git made of a repository with raw names', () => {
     describe('When tsgit lists its heads', () => {

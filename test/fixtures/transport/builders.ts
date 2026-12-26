@@ -1,6 +1,6 @@
+import { encodeEscaped } from '../../../src/domain/objects/encoding.js';
 import { encodePktLine, encodePktStream } from '../../../src/domain/protocol/pkt-line.js';
 
-const ENC = new TextEncoder();
 const NUL = '\0';
 
 const concat = (...parts: ReadonlyArray<Uint8Array>): Uint8Array => {
@@ -14,7 +14,8 @@ const concat = (...parts: ReadonlyArray<Uint8Array>): Uint8Array => {
   return out;
 };
 
-const bytesOf = (s: string): Uint8Array => ENC.encode(s);
+/** An escaped byte in a ref name goes on the wire as that byte. */
+const bytesOf = (s: string): Uint8Array => encodeEscaped(s);
 
 export interface BuiltDiscovery {
   readonly service: 'git-upload-pack' | 'git-receive-pack';
