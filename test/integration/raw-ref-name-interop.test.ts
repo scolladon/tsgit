@@ -32,6 +32,7 @@ import { fetch } from '../../src/application/commands/fetch.js';
 import { pull } from '../../src/application/commands/pull.js';
 import { push } from '../../src/application/commands/push.js';
 import { readConfig } from '../../src/application/primitives/config-read.js';
+import { disposePackRegistry } from '../../src/application/primitives/read-object.js';
 import { getRefStore } from '../../src/application/primitives/ref-store.js';
 import { renameConfigSection } from '../../src/application/primitives/update-config.js';
 import { updateRef } from '../../src/application/primitives/update-ref.js';
@@ -1047,13 +1048,13 @@ const runClone = async (gitFormat: Backend, peerScript: string) => {
   const theirs = `${work}-clone`;
   const ours = `${work}-clone-ts`;
   const gitExit = exitOf(work, `git clone -q --ref-format=${gitFormat} "${peer}" "${theirs}"`);
-  const outcome = await clone(
-    { ...createNodeContext({ workDir: ours }), transport: backendTransport(peers) },
-    { url: PUSH_URL },
-  ).then(
+  const ctx = { ...createNodeContext({ workDir: ours }), transport: backendTransport(peers) };
+  const outcome = await clone(ctx, { url: PUSH_URL }).then(
     () => 'done',
     (err: unknown) => (err as TsgitError).data,
   );
+  // No repository owns this context, so nothing else closes the packs it opened.
+  await disposePackRegistry(ctx);
   return { peers, peer, theirs, ours, gitExit, outcome };
 };
 
