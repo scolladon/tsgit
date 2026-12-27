@@ -157,7 +157,7 @@ readonly holdsRawBytes?: boolean;
 | browser | absent | OPFS names are `USVString`, which turns an escape into U+FFFD; read, not run |
 | a custom adapter | absent | it is given no ref path with an escape, as today |
 
-It is a sixth `PathPolicy` flag, with a `utf8NamesPolicy` for `darwin` and for Deno, whose `node:fs` turns a byte path back into text. `wrapFsValidator` copies it: the wrapper lists its members, so a
+It is a sixth `PathPolicy` flag, with a `utf8NamesPolicy` for `darwin` and for Deno, whose `node:fs` turns a byte path back into text. Bun gets a `bunPolicy`: its `node:path` spells an escape U+FFFD, so the policy hands it over as half of a pair. `wrapFsValidator` copies it: the wrapper lists its members, so a
 forgotten flag would turn every repository opened through the facade back to refusals.
 
 The four functions of `loose-ref-name.ts` take the file system: a name has a path when it holds no escape **or** `fs.holdsRawBytes` is

@@ -1,5 +1,4 @@
 import { homedir } from 'node:os';
-import * as nodePath from 'node:path';
 import { gitPathSyntaxOf } from '../../application/primitives/internal/git-path-syntax.js';
 import { deriveLimits } from '../../domain/concurrency/derive-limits.js';
 import { configFor } from '../../domain/objects/hash-config.js';
@@ -98,11 +97,11 @@ export const nativeLineEndingFor = (platform: NodeJS.Platform): 'lf' | 'crlf' =>
   platform === 'win32' ? 'crlf' : 'lf';
 
 export function createNodeContext(options: NodeAdapterOptions): Context {
-  const workDir = nodePath.resolve(options.workDir);
+  const workDir = nativePolicy.resolve(options.workDir);
   const gitDir =
     options.gitDir !== undefined
-      ? nodePath.resolve(options.gitDir)
-      : nodePath.join(workDir, '.git');
+      ? nativePolicy.resolve(options.gitDir)
+      : nativePolicy.join(workDir, '.git');
   const algorithm = options.algorithm ?? 'sha1';
   const syncIo = syncIoPolicyFor(options.io);
   const fs = new NodeFileSystem(workDir, syncIoOptions(syncIo));

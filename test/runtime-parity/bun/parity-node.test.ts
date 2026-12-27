@@ -10,7 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { Buffer } from 'node:buffer';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -96,6 +96,29 @@ describe('Given a directory on disk', () => {
       });
     });
   }
+
+  describe('When the Node adapter writes, then removes, in a directory whose name is not UTF-8', () => {
+    it.skipIf(process.platform !== 'linux')('Then only the file it names is touched', async () => {
+      // Arrange
+      const raw = Buffer.from(`${tmpDir}/d\xE9/`, 'latin1');
+      const beside = path.join(tmpDir, 'd\uFFFD');
+      await mkdir(raw);
+      await mkdir(beside);
+      await writeFile(path.join(beside, 'f'), 'kept');
+      const { ctx } = await openRepository({ cwd: tmpDir });
+      const sut = ctx.fs;
+
+      // Act
+      await sut.write(`${tmpDir}/d\uDCE9/f`, new Uint8Array([1]));
+      const written = await readdir(raw);
+      await sut.rm(`${tmpDir}/d\uDCE9/f`);
+
+      // Assert
+      expect(written).toEqual(['f']);
+      expect(await readdir(raw)).toEqual([]);
+      expect(await readdir(beside)).toEqual(['f']);
+    });
+  });
 
   describe('When the Node adapter reads a link whose target holds U+FFFD', () => {
     it('Then the target is the one written', async () => {

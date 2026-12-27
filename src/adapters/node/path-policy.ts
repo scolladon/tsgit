@@ -43,6 +43,8 @@
  */
 
 import * as nodePath from 'node:path';
+import { unsupportedOperation } from '../../domain/error.js';
+import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 
 /**
  * The minimal `nodePath`-shaped surface that `makePolicy` consumes.
@@ -240,6 +242,36 @@ export const normalizeForCompareWithCapabilities = (
   return capabilities.caseInsensitive ? syntaxNormalized.toLowerCase() : syntaxNormalized;
 };
 
+/** The first half that makes a pair of an escape; the pair is a private-use character. */
+const PAIRING = '\uDBFF';
+const LONE_ESCAPES = /(?<![\uD800-\uDBFF])(?=[\uDC80-\uDCFF])/g;
+const PAIRED_ESCAPES = /\uDBFF(?=[\uDC80-\uDCFF])/g;
+
+const pairEscapes = (path: string): string => {
+  if (path.search(PAIRED_ESCAPES) !== -1) {
+    throw unsupportedOperation('filesystem', 'the path holds a character that stands for a byte');
+  }
+  return path.replace(LONE_ESCAPES, PAIRING);
+};
+
+/** `operation` for a runtime that spells a lone surrogate U+FFFD, and so would name another path. */
+const keepsEscapes =
+  (operation: (...paths: string[]) => string) =>
+  (...paths: string[]): string =>
+    paths.some(hasEscapedBytes)
+      ? operation(...paths.map(pairEscapes)).replace(PAIRED_ESCAPES, '')
+      : operation(...paths);
+
+/** @internal — exported only so that a host whose `node:path` keeps escapes can test it. */
+export const escapeKeepingSource = (impl: PathPolicySource): PathPolicySource => ({
+  sep: impl.sep,
+  isAbsolute: impl.isAbsolute,
+  resolve: keepsEscapes(impl.resolve),
+  join: keepsEscapes(impl.join),
+  dirname: keepsEscapes(impl.dirname),
+  basename: keepsEscapes(impl.basename),
+});
+
 const makePolicy = (impl: PathPolicySource, capabilities: PathPolicyCapabilities): PathPolicy => ({
   sep: narrowSep(impl.sep),
   ...capabilities,
@@ -252,14 +284,20 @@ const makePolicy = (impl: PathPolicySource, capabilities: PathPolicyCapabilities
   normalizeForCompare: (path: string) => normalizeForCompareWithCapabilities(capabilities, path),
 });
 
-export const posixPolicy: PathPolicy = makePolicy(nodePath.posix, {
+const POSIX_CAPABILITIES: PathPolicyCapabilities = {
   caseInsensitive: false,
   windowsSyntax: false,
   honoursNoFollow: true,
   honoursRenameKinds: true,
   honoursRmdirKinds: true,
   holdsRawBytes: true,
-});
+};
+export const posixPolicy: PathPolicy = makePolicy(nodePath.posix, POSIX_CAPABILITIES);
+/** Bun's own `node:path` loses an escape. */
+export const bunPolicy: PathPolicy = makePolicy(
+  escapeKeepingSource(nodePath.posix),
+  POSIX_CAPABILITIES,
+);
 /** macOS refuses to create a file whose name is not UTF-8; Deno creates it under another name. */
 export const utf8NamesPolicy: PathPolicy = { ...posixPolicy, holdsRawBytes: false };
 export const windowsPolicy: PathPolicy = makePolicy(nodePath.win32, {
@@ -284,7 +322,7 @@ export const selectNativePolicy = (
 ): PathPolicy => {
   if (platform === 'win32') return windowsPolicy;
   if (platform === 'darwin' || versions.deno !== undefined) return utf8NamesPolicy;
-  return posixPolicy;
+  return versions.bun === undefined ? posixPolicy : bunPolicy;
 };
 
 /** Host-matching policy — chosen by `process.platform` and `process.versions`. */

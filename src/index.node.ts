@@ -6,7 +6,6 @@
  */
 import type { Stats } from 'node:fs';
 import { constants } from 'node:fs/promises';
-import * as nodePath from 'node:path';
 
 import { mayHaveLostBytes, realFsOps } from './adapters/node/fs-operations.js';
 import { nativeLineEndingFor } from './adapters/node/node-adapter.js';
@@ -109,7 +108,9 @@ export const openRepository = async (opts: OpenNodeRepositoryOptions = {}): Prom
   // with PERMISSION_DENIED. `canonicalize` falls back to the un-resolved path
   // when realpath fails (init/clone callers legitimately point at a
   // not-yet-existing directory), and reports that outcome via `canonical`.
-  const { path: resolvedCwd, canonical: cwdCanonical } = await canonicalize(nodePath.resolve(cwd));
+  const { path: resolvedCwd, canonical: cwdCanonical } = await canonicalize(
+    nativePolicy.resolve(cwd),
+  );
   // Discover layout BEFORE constructing the bounded NodeFileSystem. Layout
   // discovery walks up the parent chain looking for `.git` (a directory OR a
   // gitfile pointer — linked worktree, submodule, `--separate-git-dir`); the
@@ -502,7 +503,7 @@ const resolveNodeLayout = async (
     nodeLayoutCapabilities,
   );
   if (resolved === undefined) {
-    const gitDir = nodePath.join(cwd, '.git');
+    const gitDir = nativePolicy.join(cwd, '.git');
     return {
       layout: await markUnsearchableGitDir(
         syntheticFallbackLayout(gitDir, cwd, cwd, explicit, nativePolicy),
@@ -583,7 +584,7 @@ const gitDirIsDerivable = (
   cwdCanonical &&
   resolved.workDir !== undefined &&
   isDerivedFromCanonicalCwd(resolved.workDir, cwd) &&
-  resolved.gitDir === nodePath.join(resolved.workDir, '.git') &&
+  resolved.gitDir === nativePolicy.join(resolved.workDir, '.git') &&
   isPlainDirectory(resolved.gitDir);
 
 /**
