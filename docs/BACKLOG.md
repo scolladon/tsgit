@@ -67,6 +67,7 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a4d2 | **commit text encoding** | ~~32.118~~ | M | data-integrity: `rebase`, `cherry-pick` and `revert` write U+FFFD over every byte that is not UTF-8, author name included; above the wrong-result rows, and before 32.115, which copies the same message; decision point: where the text is decoded, and how a parsed commit keeps its own bytes |
 | 4a4d3 | **raw reflog subjects** | ~~32.119~~ | M | data-integrity: a reftable compaction destroys a byte git wrote in a log, and every replay of a raw commit writes U+FFFD in the reflog; above the wrong-result rows; ruled apart from ~~32.118~~ ([R-1507](RULINGS.md)) |
 | 4a4d4 | **raw ref names** | ~~32.120~~ | M | data-integrity: a reftable compaction or a `packed-refs` rewrite turns a byte that is not UTF-8 in a ref name into U+FFFD, so two branches can become one; above the wrong-result rows; decision point: what a raw byte in a ref name becomes in the public results |
+| 4a4d5 | **loose raw ref names** | 32.121 | L | data-integrity: on Linux `gc` deletes the commits that only a branch with a raw name reaches; ruled right after ~~32.120~~ and before 32.115 ([R-1527](RULINGS.md)); decision point: how a path holds bytes across the file system port |
 | 4a4e | **pick message bytes** | 32.115 | S | wrong-result on the default path: a clean `cherry-pick` rewrites the message it copies, so the commit id differs from git's; the `-x` footer after a trailer block is part (b), same function and suites |
 | 4a4f | **pick and revert hooks** | 32.116 | S | wrong-result where one of the two hooks is installed: `prepare-commit-msg` and `post-commit` never run; reuses the rebase hook module |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
@@ -1120,3 +1121,20 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
     after git: 6048a6cc429bb4fd20a662bb7e12e0abe4db1196    after tsgit: fatal: Needed a single revision
   ```
   Fix: carry the bytes of a name from the reader to the writer on both backends, and merge, sort and look up on them; `decodeEscapingInvalid` and `encodeEscaped` (`src/domain/objects/encoding.ts`) already do this for log records. Decision point: whether a public result shows the escape or U+FFFD. R-985, R-1512 and R-1518 keep names well-formed today, and `checkout -` depends on it. To pin first: loose raw names on Linux, the log keys (`splitLogKey`, `encodeLogKey`), a commit while HEAD is on such a branch, and a fetch that advertises one. Shipped with rulings R-1523 to R-1532; the design is in [raw-ref-name-bytes](design/raw-ref-name-bytes.md).
+
+### Open (scoped 2026-12-27 — follow-ups surfaced by the raw-ref-name-bytes run, triaged)
+
+- [ ] **32.121** On Linux a loose ref whose file name holds a byte that is not UTF-8 is invisible to tsgit, and `gc` deletes the commits only that ref reaches — pre-existing, pinned against git 2.56.1 (Linux, files backend). `branch.list` does not list it and `packRefs` leaves it loose. Seen with no reflog and `gc.pruneExpire=now`. macOS refuses such a file name, so it does not show there. Locus: the loose ref walk in `src/application/primitives/ref-store.ts`, over the string paths of `src/ports/file-system.ts` and `src/adapters/node/node-file-system.ts`. Size L. Data integrity.
+  ```
+  core.logAllRefUpdates=false, gc.pruneExpire=now
+  git checkout -b $'caf\351'; commit two (ad1d2f18); git checkout main; one copy per tool
+
+  git for-each-ref        ad1d2f18 refs/heads/caf\xe9    6f6fcf58 refs/heads/main
+  tsgit branch.list       ["refs/heads/main"]
+
+  after git gc            fsck exit 0; cat-file -t ad1d2f18: commit
+  after tsgit gc          fsck exit 2; cat-file -t ad1d2f18: fatal: could not get object info
+                          error: refs/heads/caf\xe9: invalid sha1 pointer
+  control: the same branch as refs/heads/cafe, tsgit gc: commit kept
+  ```
+  Fix: a form of the port's paths and directory listings that holds bytes. The refusals of R-1526, R-1528 and R-1530 are lifted with it where the file system takes the name. Three rows of [known-divergences](known-divergences.md) need the same port and are to be weighed at its design: 32.28, "raw symbolic link targets" and "raw submodule names". Decision point: how a path holds bytes across the port. Design input: "A loose raw file" in [raw-ref-name-bytes](design/raw-ref-name-bytes.md). Not folded: out of scope.
