@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
-import { readWorkTreeDirectory } from '../../../../../src/application/primitives/internal/read-work-tree-directory.js';
+import {
+  readDirectoryForRemoval,
+  readWorkTreeDirectory,
+} from '../../../../../src/application/primitives/internal/read-work-tree-directory.js';
 import type { DirEntry, FileSystem } from '../../../../../src/ports/file-system.js';
 
 const listing = (entries: ReadonlyArray<DirEntry>): FileSystem => ({
@@ -45,6 +48,25 @@ describe('readWorkTreeDirectory', () => {
 
         // Assert
         expect(result[0]).toBe(entry);
+      });
+    });
+  });
+});
+
+describe('readDirectoryForRemoval', () => {
+  describe('Given a name that is not UTF-8 beside the one that has its U+FFFD spelling', () => {
+    describe('When their directory is listed', () => {
+      it('Then only the second can be paired with a path, and the first keeps its exact name', async () => {
+        // Arrange
+        const sut = readDirectoryForRemoval;
+        const raw = { name: 'f\uDCE9', ...FILE };
+        const twin = { name: 'f\uFFFD', ...FILE };
+
+        // Act
+        const result = await sut(listing([raw, twin]), '/repo');
+
+        // Assert
+        expect(result).toEqual({ entries: [twin], raw: [raw] });
       });
     });
   });

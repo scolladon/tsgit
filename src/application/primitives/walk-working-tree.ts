@@ -8,7 +8,10 @@ import type { Context } from '../../ports/context.js';
 import type { DirEntry, FileStat } from '../../ports/file-system.js';
 import { joinPathSegment } from './internal/join-path-segment.js';
 import { joinPath } from './internal/join-working-tree-path.js';
-import { readWorkTreeDirectory } from './internal/read-work-tree-directory.js';
+import {
+  readDirectoryForRemoval,
+  readWorkTreeDirectory,
+} from './internal/read-work-tree-directory.js';
 import { requireWorkTree } from './internal/repo-state.js';
 import { resolveMaxTreeDepth } from './internal/resolve-max-tree-depth.js';
 import type { WalkIgnorePredicate, WalkWorkingTreeEntry, WalkWorkingTreeOptions } from './types.js';
@@ -26,11 +29,21 @@ interface WalkConfig {
   readonly maxEntries: number;
   readonly ignore: WalkIgnorePredicate | undefined;
   readonly isNestedRepository: WalkNestedRepositoryPredicate | undefined;
-  readonly onEmptyDirectory: EmptyDirectoryReport | undefined;
+  readonly reports: WalkReports;
 }
 
 /** Called with each entered directory whose `readdir` is empty; never with the root, and never counted as an entry. */
 export type EmptyDirectoryReport = (directory: FilePath) => void;
+
+/** Called with each listed path whose last name is not UTF-8, spelled exactly. */
+export type RawNameReport = (path: FilePath) => void;
+
+interface WalkReports {
+  readonly emptyDirectory?: EmptyDirectoryReport;
+  readonly rawName?: RawNameReport;
+}
+
+const NO_REPORTS: WalkReports = {};
 
 interface Counter {
   value: number;
@@ -50,6 +63,16 @@ interface WalkFrame {
   readonly depth: number;
 }
 
+/** The entries to walk in one directory: with a raw-name report, the names it takes are left out. */
+async function listDirectory(config: WalkConfig, prefix: string): Promise<ReadonlyArray<DirEntry>> {
+  const report = config.reports.rawName;
+  const directory = directoryPath(config, prefix);
+  if (report === undefined) return readWorkTreeDirectory(config.ctx.fs, directory);
+  const { entries, raw } = await readDirectoryForRemoval(config.ctx.fs, directory);
+  for (const { name } of raw) report(joinPathSegment(prefix, name) as FilePath);
+  return entries;
+}
+
 /** Guard a directory on entry (depth), `readdir` it, and build its stack frame. */
 async function readDirectoryFrame(
   config: WalkConfig,
@@ -57,7 +80,7 @@ async function readDirectoryFrame(
   depth: number,
 ): Promise<WalkFrame> {
   if (depth > config.maxDepth) throw treeDepthExceeded(depth);
-  const entries = await readWorkTreeDirectory(config.ctx.fs, directoryPath(config, prefix));
+  const entries = await listDirectory(config, prefix);
   return { entries, index: 0, prefix, depth };
 }
 
@@ -185,7 +208,7 @@ export function walkWorkingTree(
   ctx: Context,
   options?: WalkWorkingTreeOptions,
 ): AsyncIterable<WalkWorkingTreeEntry> {
-  return walkEntries(ctx, options, undefined);
+  return walkEntries(ctx, options, NO_REPORTS);
 }
 
 /**
@@ -198,13 +221,25 @@ export function walkWorkingTreeReporting(
   options: WalkWorkingTreeOptions | undefined,
   onEmptyDirectory: EmptyDirectoryReport,
 ): AsyncIterable<WalkWorkingTreeEntry> {
-  return walkEntries(ctx, options, onEmptyDirectory);
+  return walkEntries(ctx, options, { emptyDirectory: onEmptyDirectory });
+}
+
+/**
+ * {@link walkWorkingTree} for a check that lets a directory be removed: an entry whose name is not
+ * UTF-8 is reported, never yielded under the decoded view nor entered.
+ */
+export function walkWorkingTreeForRemoval(
+  ctx: Context,
+  options: WalkWorkingTreeOptions | undefined,
+  onRawName: RawNameReport,
+): AsyncIterable<WalkWorkingTreeEntry> {
+  return walkEntries(ctx, options, { rawName: onRawName });
 }
 
 async function* walkEntries(
   ctx: Context,
   options: WalkWorkingTreeOptions | undefined,
-  onEmptyDirectory: EmptyDirectoryReport | undefined,
+  reports: WalkReports,
 ): AsyncIterable<WalkWorkingTreeEntry> {
   const config: WalkConfig = {
     ctx,
@@ -213,7 +248,7 @@ async function* walkEntries(
     maxEntries: options?.maxEntries ?? MAX_FLAT_TREE_ENTRIES,
     ignore: options?.ignore,
     isNestedRepository: options?.isNestedRepository,
-    onEmptyDirectory,
+    reports,
   };
   const counter: Counter = { value: 0 };
   const stack: WalkFrame[] = [await readDirectoryFrame(config, '', 0)];
@@ -236,7 +271,7 @@ async function* walkEntries(
 }
 
 const descend = (config: WalkConfig, stack: WalkFrame[], frame: WalkFrame): void => {
-  if (frame.entries.length === 0) config.onEmptyDirectory?.(frame.prefix as FilePath);
+  if (frame.entries.length === 0) config.reports.emptyDirectory?.(frame.prefix as FilePath);
   stack.push(frame);
 };
 

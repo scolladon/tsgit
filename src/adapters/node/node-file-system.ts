@@ -469,14 +469,33 @@ const toDirEntry = (entry: fs.Dirent | fs.Dirent<Buffer>): DirEntry => ({
 });
 
 /**
- * A listing is asked again as bytes when a name may have lost one, and taken whole from there:
- * the directory can change between the two, so their entries are never paired.
+ * `asText`, asked again as bytes when a name may have lost one, and taken whole from there: the
+ * directory can change between the two, so their entries are never paired. Where the file system
+ * gives no entry kind, Node looks each name up itself: a lost one then fails the text listing with
+ * ENOENT, and a directory whose path is bytes takes no text names at all.
  */
-const listEntries = async (ops: FsOperations, real: string): Promise<ReadonlyArray<DirEntry>> => {
-  const entries = await ops.readdir(real, { withFileTypes: true });
-  if (!entries.some((entry) => mayHaveLostBytes(entry.name))) return entries.map(toDirEntry);
-  return (await ops.readdir(real, { withFileTypes: true, encoding: 'buffer' })).map(toDirEntry);
+const listExactly = async (
+  real: string,
+  asText: () => Promise<ReadonlyArray<DirEntry>>,
+  asBytes: () => Promise<ReadonlyArray<DirEntry>>,
+): Promise<ReadonlyArray<DirEntry>> => {
+  if (hasEscapedBytes(real)) return asBytes();
+  try {
+    const entries = await asText();
+    if (!entries.some((entry) => mayHaveLostBytes(entry.name))) return entries;
+  } catch (err) {
+    if (!isErrnoException(err) || err.code !== 'ENOENT') throw err;
+  }
+  return asBytes();
 };
+
+const listEntries = (ops: FsOperations, real: string): Promise<ReadonlyArray<DirEntry>> =>
+  listExactly(
+    real,
+    async () => (await ops.readdir(real, { withFileTypes: true })).map(toDirEntry),
+    async () =>
+      (await ops.readdir(real, { withFileTypes: true, encoding: 'buffer' })).map(toDirEntry),
+  );
 
 /** A directory stream takes 'buffer' and then names its entries by bytes; Node's types leave it out. */
 const STREAM_NAMES_AS_BYTES = { encoding: 'buffer' as BufferEncoding };
@@ -488,14 +507,12 @@ const collectEntries = async (dir: fs.Dir): Promise<ReadonlyArray<DirEntry>> => 
 };
 
 /** `listEntries` through the directory stream both times: `readdir` would sort the second listing. */
-const listEntriesInOsOrder = async (
-  ops: FsOperations,
-  real: string,
-): Promise<ReadonlyArray<DirEntry>> => {
-  const entries = await collectEntries(await ops.opendir(real));
-  if (!entries.some((entry) => mayHaveLostBytes(entry.name))) return entries;
-  return collectEntries(await ops.opendir(real, STREAM_NAMES_AS_BYTES));
-};
+const listEntriesInOsOrder = (ops: FsOperations, real: string): Promise<ReadonlyArray<DirEntry>> =>
+  listExactly(
+    real,
+    async () => collectEntries(await ops.opendir(real)),
+    async () => collectEntries(await ops.opendir(real, STREAM_NAMES_AS_BYTES)),
+  );
 
 /** The sync arm of `tryLstat`: a miss answers `undefined`, every other refusal throws. */
 async function tryLstatSync(

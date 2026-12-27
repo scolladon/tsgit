@@ -5482,34 +5482,37 @@ describe('applyChangeset leaving occupants its pre-flight does not judge', () =>
     });
   });
 
-  describe('Given an unmerged update at a directory holding a file whose name holds a byte that is not UTF-8', () => {
+  describe('Given an unmerged update at a directory holding a file whose name holds a byte that is not UTF-8, which reads as an ignored one', () => {
     describe('When applyChangeset runs without force', () => {
-      it('Then the clash check and the clearing both ask the ignore rules about the name read with U+FFFD', async () => {
+      it('Then it is refused as untracked content and the file stays', async () => {
         // Arrange
         const ctx = await buildSeededContext();
         const newId = await writeBlob(ctx, enc('new'));
         await ctx.fs.write(`${WORKDIR}/d/f\uDCE9`, enc('o'));
-        const askedByProbe: string[][] = [];
-        vi.spyOn(ignoreEvaluatorMod, 'buildRepoIgnorePredicate').mockImplementation(async () => {
-          const asked: string[] = [];
-          askedByProbe.push(asked);
-          return async (path) => {
-            asked.push(path);
-            return true;
-          };
-        });
+        await ctx.fs.writeUtf8(`${WORKDIR}/.gitignore`, 'f\uFFFD\n');
         const sut = applyChangeset;
 
         // Act
-        await sut(ctx, {
-          changeset: makeChangeset([unmergedUpdate('d', newId)]),
-          force: false,
-          unmergedPaths: 'reset',
-          workdir: WORKDIR,
-        });
+        let caught: unknown;
+        try {
+          await sut(ctx, {
+            changeset: makeChangeset([unmergedUpdate('d', newId)]),
+            force: false,
+            unmergedPaths: 'reset',
+            workdir: WORKDIR,
+          });
+          expect.unreachable();
+        } catch (error) {
+          caught = error;
+        }
 
         // Assert
-        expect(askedByProbe).toEqual([['d/f\uFFFD'], ['d/f\uFFFD']]);
+        expect((caught as TsgitError).data).toStrictEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: [],
+          untracked: ['d'],
+        });
+        expect(await ctx.fs.exists(`${WORKDIR}/d/f\uDCE9`)).toBe(true);
       });
     });
   });

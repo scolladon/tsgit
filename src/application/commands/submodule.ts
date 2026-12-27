@@ -93,11 +93,10 @@ import {
   currentBranchRef,
   requireWorkTree,
 } from './internal/repo-state.js';
-import { NO_PAIRING } from './internal/status-rename-pairing.js';
 import { isSubmoduleActive } from './internal/submodule-active.js';
 import { mergeRun } from './merge.js';
 import { rebaseRun } from './rebase.js';
-import { statusForDirtyCheck } from './status.js';
+import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
 
 export type { SubmoduleEntry };
 
@@ -439,8 +438,7 @@ export interface SubmoduleDeinitResult {
 const assertSubmoduleClean = async (ctx: Context, name: string, path: FilePath): Promise<void> => {
   const child = await deriveSubmoduleContext(ctx, name, path);
   if (child === undefined) return;
-  // Stryker disable next-line ObjectLiteral: equivalent — pairing only relabels changes, never `clean`, and the gate refuses a malformed rename config first.
-  const result = await statusForDirtyCheck(child, { pairing: NO_PAIRING });
+  const result = await statusForDirtyCheck(child, BEFORE_REMOVAL);
   if (!result.clean) throw submoduleHasModifications(path);
 };
 

@@ -1322,6 +1322,46 @@ describe('statusForDirtyCheck', () => {
     });
   });
 
+  describe('Given a file whose name is not UTF-8 beside the tracked one that has its U+FFFD spelling', () => {
+    describe.each([
+      { mode: 'all', untracked: [] },
+      { mode: 'before-removal', untracked: ['f\uFFFD'] },
+    ] as const)('When the dirty-check status runs with untrackedFiles set to $mode', (row) => {
+      it(`Then ${row.untracked.length} name is listed as untracked`, async () => {
+        // Arrange
+        const ctx = await withoutGitlink();
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/f\uFFFD`, 'twin\n');
+        await add(ctx, ['f\uFFFD']);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/f\uDCE9`, 'raw\n');
+        const sut = statusForDirtyCheck;
+
+        // Act
+        const result = await sut(ctx, { untrackedFiles: row.mode });
+
+        // Assert
+        expect(result.untracked).toEqual(row.untracked);
+      });
+    });
+  });
+
+  describe('Given a file whose name is not UTF-8 in a submodule, and untrackedFiles set to before-removal', () => {
+    describe('When the dirty-check status runs', () => {
+      it('Then the submodule is not clean, whatever its own rules ignore', async () => {
+        // Arrange
+        const { ctx } = await withRealSubmodule();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/modules/sub/info/exclude`, 'f*\n');
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/sub/f\uDCE9`, 'raw\n');
+        const sut = statusForDirtyCheck;
+
+        // Act
+        const result = await sut(ctx, { untrackedFiles: 'before-removal' });
+
+        // Assert
+        expect(result.changes.map((change) => change.path)).toContain('sub');
+      });
+    });
+  });
+
   describe('Given a submodule holding an untracked file and untrackedFiles set to no', () => {
     describe('When the dirty-check status runs', () => {
       it('Then the submodule reports no untracked changes either', async () => {

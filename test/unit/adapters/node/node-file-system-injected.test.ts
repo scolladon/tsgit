@@ -7078,4 +7078,126 @@ describe('NodeFileSystem — a listing that may have lost the bytes of a name (D
       );
     });
   });
+
+  describe('Given a file system that reports no entry kind, where a text listing fails on a lost name', () => {
+    async function* failingStream() {
+      yield listed('plain');
+      throw errnoOf('ENOENT');
+    }
+
+    describe('When readdir lists the directory', () => {
+      it('Then the result is the listing asked again as bytes', async () => {
+        // Arrange
+        const readdir = vi
+          .fn()
+          .mockRejectedValueOnce(errnoOf('ENOENT'))
+          .mockResolvedValueOnce(EXACT_LISTING);
+        const fsOps = directoryOps({ readdir });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await sut.readdir(DIR);
+
+        // Assert
+        expect(result).toStrictEqual([fileNamed('f\uDCE9'), fileNamed('\uFFFD')]);
+        expect(readdir.mock.calls).toStrictEqual([
+          [DIR, { withFileTypes: true }],
+          [DIR, { withFileTypes: true, encoding: 'buffer' }],
+        ]);
+      });
+    });
+
+    describe('When readdirInOsOrder lists the directory', () => {
+      it('Then the result is the second directory stream, whole', async () => {
+        // Arrange
+        const opendir = vi
+          .fn()
+          .mockResolvedValueOnce(failingStream())
+          .mockResolvedValueOnce(streamOf(EXACT_LISTING));
+        const fsOps = directoryOps({ opendir });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await sut.readdirInOsOrder(DIR);
+
+        // Assert
+        expect(result).toStrictEqual([fileNamed('f\uDCE9'), fileNamed('\uFFFD')]);
+        expect(opendir.mock.calls).toStrictEqual([[DIR], [DIR, { encoding: 'buffer' }]]);
+      });
+    });
+  });
+
+  describe('Given a text listing that fails for another reason', () => {
+    describe.each([
+      { surface: 'readdir', run: (sut: NodeFileSystem) => sut.readdir(DIR) },
+      { surface: 'readdirInOsOrder', run: (sut: NodeFileSystem) => sut.readdirInOsOrder(DIR) },
+    ])('When $surface lists the directory', ({ run }) => {
+      it('Then it is refused without a second call', async () => {
+        // Arrange
+        const listing = vi.fn().mockRejectedValue(errnoOf('EACCES'));
+        const fsOps = directoryOps({ readdir: listing, opendir: listing });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        let caught: unknown;
+        try {
+          await run(sut);
+          expect.unreachable();
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toStrictEqual({ code: 'PERMISSION_DENIED', path: DIR });
+        expect(listing).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+
+  describe('Given a directory whose own path holds a byte that is not UTF-8', () => {
+    const RAW_DIR = `${ROOT}/d\uDCE9`;
+    const rawDirectoryOps = (overrides: Partial<FsOperations>): FsOperations =>
+      directoryOps({
+        lstat: vi
+          .fn()
+          .mockImplementation(async (input: string) =>
+            input === RAW_DIR ? entry('directory', 1) : entry('file', 2),
+          ),
+        ...overrides,
+      });
+
+    describe('When readdir lists it', () => {
+      it('Then it is asked once, as bytes', async () => {
+        // Arrange
+        const readdir = vi.fn().mockResolvedValue(EXACT_LISTING);
+        const fsOps = rawDirectoryOps({ readdir });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await sut.readdir(RAW_DIR);
+
+        // Assert
+        expect(result).toStrictEqual([fileNamed('f\uDCE9'), fileNamed('\uFFFD')]);
+        expect(readdir.mock.calls).toStrictEqual([
+          [RAW_DIR, { withFileTypes: true, encoding: 'buffer' }],
+        ]);
+      });
+    });
+
+    describe('When readdirInOsOrder lists it', () => {
+      it('Then it is asked once, as bytes', async () => {
+        // Arrange
+        const opendir = vi.fn().mockResolvedValue(streamOf(EXACT_LISTING));
+        const fsOps = rawDirectoryOps({ opendir });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await sut.readdirInOsOrder(RAW_DIR);
+
+        // Assert
+        expect(result).toStrictEqual([fileNamed('f\uDCE9'), fileNamed('\uFFFD')]);
+        expect(opendir.mock.calls).toStrictEqual([[RAW_DIR, { encoding: 'buffer' }]]);
+      });
+    });
+  });
 });

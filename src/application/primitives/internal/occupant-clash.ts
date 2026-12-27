@@ -23,7 +23,7 @@ import {
 } from './is-entry-stat-clean.js';
 import { joinPath } from './join-working-tree-path.js';
 import { lazily } from './lazily.js';
-import { readWorkTreeDirectory } from './read-work-tree-directory.js';
+import { readDirectoryForRemoval } from './read-work-tree-directory.js';
 import { requireWorkTree } from './repo-state.js';
 import type { LeadingPathScanner } from './symlinked-leading-path.js';
 
@@ -94,7 +94,9 @@ export const holdsSurvivor = async (
   absDir: string,
   scope: ClashScope,
 ): Promise<boolean> => {
-  for (const child of await readWorkTreeDirectory(ctx.fs, absDir)) {
+  const { entries, raw } = await readDirectoryForRemoval(ctx.fs, absDir);
+  if (raw.length > 0) return true;
+  for (const child of entries) {
     if (await childSurvives(ctx, absDir, child, scope)) return true;
   }
   return false;

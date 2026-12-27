@@ -3,6 +3,7 @@ import { createMemoryContext } from '../../../../src/adapters/memory/memory-adap
 import type { WalkWorkingTreeEntry } from '../../../../src/application/primitives/types.js';
 import {
   walkWorkingTree,
+  walkWorkingTreeForRemoval,
   walkWorkingTreeReporting,
 } from '../../../../src/application/primitives/walk-working-tree.js';
 import { TsgitError } from '../../../../src/domain/error.js';
@@ -1201,6 +1202,50 @@ describe('walkWorkingTreeReporting', () => {
 
         // Assert
         expect(result).toEqual(['a.txt']);
+      });
+    });
+  });
+});
+
+describe('walkWorkingTreeForRemoval', () => {
+  describe('Given names that are not UTF-8 beside those that have their U+FFFD spelling', () => {
+    describe('When walked', () => {
+      it('Then the first are reported, nothing below them is read, and the others are yielded', async () => {
+        // Arrange
+        const ctx = await seedFs({
+          'd/f\uDCE9': 'raw',
+          'd/f\uFFFD': 'twin',
+          'g\uDCE9/x': 'raw',
+          'g\uFFFD/x': 'twin',
+        });
+        const sut = walkWorkingTreeForRemoval;
+        const reported: string[] = [];
+
+        // Act
+        const yielded = await collect(sut(ctx, undefined, (path) => reported.push(path)));
+
+        // Assert
+        expect({ yielded: yielded.sort(), reported: reported.sort() }).toEqual({
+          yielded: ['d/f\uFFFD', 'g\uFFFD/x'],
+          reported: ['d/f\uDCE9', 'g\uDCE9'],
+        });
+      });
+    });
+  });
+
+  describe('Given a name that is not UTF-8 in an ignored directory', () => {
+    describe('When walked', () => {
+      it('Then it is not reported', async () => {
+        // Arrange
+        const ctx = await seedFs({ 'ig/f\uDCE9': 'raw' });
+        const sut = walkWorkingTreeForRemoval;
+        const reported: string[] = [];
+
+        // Act
+        await collect(sut(ctx, { ignore: (path) => path === 'ig' }, (path) => reported.push(path)));
+
+        // Assert
+        expect(reported).toEqual([]);
       });
     });
   });

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { applySparseCheckout } from '../../../../../src/application/commands/internal/apply-sparse-checkout.js';
 import { invalidateConfigCache } from '../../../../../src/application/primitives/config-read.js';
-import * as ignoreEvaluatorMod from '../../../../../src/application/primitives/internal/ignore-evaluator.js';
 import * as gitattributesMod from '../../../../../src/application/primitives/internal/read-gitattributes.js';
 import { readIndex, readRawIndex } from '../../../../../src/application/primitives/read-index.js';
 import { writeObject } from '../../../../../src/application/primitives/write-object.js';
@@ -1459,28 +1458,30 @@ describe('commands/internal/apply-sparse-checkout cone directory cleanup', () =>
     });
   });
 
-  describe('Given an untracked file outside the cone whose name holds a byte that is not UTF-8', () => {
+  describe.each([
+    ['beside the tracked file that has its U+FFFD spelling', 'docs/f\uFFFD', 'docs/f\uDCE9', ''],
+    ['covered by an ignore rule as U+FFFD', 'docs/b', 'docs/f\uDCE9', 'f\uFFFD\n'],
+    ['that names a directory', 'docs/b', 'docs/f\uDCE9/x', 'f\uFFFD/\n'],
+  ])('Given a name outside the cone that is not UTF-8, %s', (_label, tracked, raw, exclude) => {
     describe('When applySparseCheckout narrows with inConeDirectory', () => {
-      it('Then the ignore rules are asked about the name read with U+FFFD', async () => {
+      it('Then the directory stays with that name and is reported', async () => {
         // Arrange
-        const asked: string[] = [];
-        const createSession = ignoreEvaluatorMod.createIgnoreSession;
-        vi.spyOn(ignoreEvaluatorMod, 'createIgnoreSession').mockImplementation(async (...args) => {
-          const session = await createSession(...args);
-          return {
-            match: (path, isDirectory) => {
-              asked.push(path);
-              return session.match(path, isDirectory);
-            },
-          };
-        });
         const sut = narrowAfter;
+        const arrange = async (ctx: Context): Promise<void> => {
+          const srcId = await writeBlob(ctx, 'aaa');
+          const docId = await writeBlob(ctx, 'bbb');
+          await seedWorkFile(ctx, tracked, 'bbb');
+          await seedIndex(ctx, [makeEntry('src/a', srcId), await cleanEntry(ctx, tracked, docId)]);
+          if (tracked !== 'docs/b') await ctx.fs.rm(`${ctx.layout.workDir}/docs/b`);
+          await seedWorkFile(ctx, raw, 'precious');
+        };
 
         // Act
-        await sut(async (ctx) => seedWorkFile(ctx, 'docs/f\uDCE9', 'u'));
+        const { ctx, result } = await sut(arrange, exclude);
 
         // Assert
-        expect(asked).toEqual(['docs/f\uFFFD']);
+        expect(result.untrackedDirectories).toEqual(['docs']);
+        expect(await existsAt(ctx, raw)).toBe(true);
       });
     });
   });

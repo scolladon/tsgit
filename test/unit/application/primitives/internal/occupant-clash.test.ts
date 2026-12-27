@@ -903,43 +903,31 @@ describe('classifyOccupant beneath a directory the rules exclude', () => {
     });
   });
 
-  describe('Given a directory holding a file whose name holds a byte that is not UTF-8', () => {
-    describe('When asking whether the directory holds a survivor', () => {
-      it('Then the ignore rules are asked about the name read with U+FFFD', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await ctx.fs.write(`${ctx.layout.workDir}/d/f\uDCE9`, BYTES);
-        const asked: string[] = [];
-        const isIgnoredPath: IgnoredProbe = async (absPath) => {
-          asked.push(absPath);
-          return true;
-        };
-        const sut = holdsSurvivor;
+  describe.each([
+    ['file', 'd/f\uDCE9'],
+    ['directory', 'd/f\uDCE9/x'],
+  ])(
+    'Given a directory holding a %s whose name holds a byte that is not UTF-8',
+    (_label, seeded) => {
+      describe.each([
+        ['the changeset deletes the path that reads as that name', { removed: ['d/f\uFFFD'] }],
+        ['the ignore rules cover the path that reads as that name', { ignored: ['d/f\uFFFD'] }],
+      ])('When %s', (_when, options) => {
+        it('Then the directory holds a survivor', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.write(`${ctx.layout.workDir}/${seeded}`, BYTES);
+          const sut = holdsSurvivor;
 
-        // Act
-        await sut(ctx, `${ctx.layout.workDir}/d`, { ...scopeOf(ctx), isIgnoredPath });
+          // Act
+          const result = await sut(ctx, `${ctx.layout.workDir}/d`, scopeOf(ctx, options));
 
-        // Assert
-        expect(asked).toEqual([`${ctx.layout.workDir}/d/f\uFFFD`]);
+          // Assert
+          expect(result).toBe(true);
+        });
       });
-    });
-
-    describe('When the changeset deletes the path that reads as that name', () => {
-      it('Then no file survives', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await ctx.fs.write(`${ctx.layout.workDir}/d/f\uDCE9`, BYTES);
-        const scope = scopeOf(ctx, { removed: ['d/f\uFFFD'] });
-        const sut = holdsSurvivor;
-
-        // Act
-        const result = await sut(ctx, `${ctx.layout.workDir}/d`, scope);
-
-        // Assert
-        expect(result).toBe(false);
-      });
-    });
-  });
+    },
+  );
 
   describe('Given a directory holding files and no rule', () => {
     describe('When asking whether the directory holds a survivor', () => {

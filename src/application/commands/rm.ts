@@ -72,7 +72,6 @@ import {
   trackPositives,
 } from './internal/pathspec-intake.js';
 import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
-import { NO_PAIRING } from './internal/status-rename-pairing.js';
 import {
   absorbGitDirs,
   type ChildStatus,
@@ -81,7 +80,7 @@ import {
 } from './internal/submodule-absorb.js';
 import { readRecordedGitmodules, readWorkingGitmodules } from './internal/submodule-state.js';
 import { removeDirectory, removeFile } from './internal/working-tree.js';
-import { statusForDirtyCheck } from './status.js';
+import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
 
 const GITMODULES_FILE = '.gitmodules' as FilePath;
 
@@ -408,7 +407,7 @@ const valveDepsOf = async (
   const provider = await buildCheckinAttributeProvider(ctx);
   // git runs the checkout's status with `--ignore-submodules=none -uall`.
   const childStatus: ChildStatus = (child) =>
-    statusForDirtyCheck(child, { submoduleIgnore: 'none', pairing: NO_PAIRING });
+    statusForDirtyCheck(child, { ...BEFORE_REMOVAL, submoduleIgnore: 'none' });
   const executableBit = await readExecutableBitTrust(ctx);
   const statCheck = await readStatCheck(ctx);
   return { scanner, provider, indexMtime, childStatus, executableBit, statCheck };
