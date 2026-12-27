@@ -3784,13 +3784,14 @@ describe('ref-store', () => {
     });
 
     describe('When one applyRefUpdates call deletes each name twice', () => {
-      it('Then it refuses the byte-smallest duplicate', async () => {
+      it.each([
+        { label: 'last', names: [EMOJI, EMOJI, WIDE_A, WIDE_A] },
+        { label: 'first', names: [WIDE_A, WIDE_A, EMOJI, EMOJI] },
+      ])('Then it refuses the byte-smallest duplicate, repeated $label', async ({ names }) => {
         // Arrange
         const ctx = await seed({ loose: [EMOJI, WIDE_A] });
         const sut = createRefStore(ctx);
-        const updates = [EMOJI, EMOJI, WIDE_A, WIDE_A].map(
-          (name): RefUpdate => ({ kind: 'delete', name }),
-        );
+        const updates = names.map((name): RefUpdate => ({ kind: 'delete', name }));
 
         // Act
         let caught: unknown;
@@ -3839,6 +3840,26 @@ describe('ref-store', () => {
         expect((caught as TsgitError).data).toEqual({
           code: 'FILE_EXISTS',
           path: `/repo/.git/${UNDER_WIDE_A}`,
+        });
+      });
+
+      it('Then a file that claims an order it lacks names its first line under it', async () => {
+        // Arrange
+        const ctx = await seed({ packed: [UNDER_EMOJI, UNDER_WIDE_A], header: SORTED_HEADER });
+        const sut = createRefStore(ctx);
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.applyRefUpdates([{ kind: 'set', name: Q, id: ID }]);
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'FILE_EXISTS',
+          path: `/repo/.git/${UNDER_EMOJI}`,
         });
       });
     });

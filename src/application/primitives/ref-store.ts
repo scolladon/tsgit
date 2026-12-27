@@ -831,17 +831,17 @@ interface LoadedPackedRefs {
   readonly entries: readonly PackedRefEntry[];
   readonly byName: () => PackedNameIndex;
   /** Each name that is an ancestor directory of a packed ref, keyed to the
-   *  byte-smallest packed ref under it — built lazily, once per snapshot. */
+   *  first packed ref under it — built lazily, once per snapshot. */
   readonly smallestUnder: () => ReadonlyMap<string, RefName>;
 }
 
-/** Every ancestor prefix of every packed name, keyed to the smallest name under it. */
+/** Every ancestor prefix of every packed name, keyed to the first name under it: the smallest,
+ *  unless the file claims an order it lacks, which git takes at its word. */
 function buildSmallestUnderIndex(entries: readonly PackedRefEntry[]): ReadonlyMap<string, RefName> {
   const index = new Map<string, RefName>();
   for (const { name } of entries) {
     for (const prefix of refNamePrefixes(name)) {
-      const known = index.get(prefix);
-      if (known === undefined || compareRefNames(name, known) < 0) index.set(prefix, name);
+      if (!index.has(prefix)) index.set(prefix, name);
     }
   }
   return index;

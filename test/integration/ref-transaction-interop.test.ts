@@ -1113,6 +1113,40 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
+    describe('Given a packed-refs file claiming the sorted trait over two refs in the wrong order', () => {
+      describe('When git update-ref and applyRefUpdates create the ref both sit under', () => {
+        it('Then both refuse naming the first line', async () => {
+          // Arrange
+          const { peer, ours, ctx } = await filesCasePair('sorted-claim-conflict');
+          const claimed = `# pack-refs with: peeled fully-peeled sorted \n${filesC1} refs/heads/q/b\n${filesC1} refs/heads/q/a\n`;
+          for (const dir of [peer, ours]) {
+            await writeFile(path.join(dir, '.git', 'packed-refs'), claimed);
+          }
+          const sut = getRefStore(ctx);
+
+          // Act
+          const gitResult = tryRunGitWithExit(['-C', peer, 'update-ref', 'refs/heads/q', filesC1]);
+          let caught: unknown;
+          try {
+            await sut.applyRefUpdates([
+              { kind: 'set', name: 'refs/heads/q' as RefName, id: filesC1 as ObjectId },
+            ]);
+          } catch (err) {
+            caught = err;
+          }
+
+          // Assert
+          expect(gitResult.stderr).toContain(
+            "'refs/heads/q/b' exists; cannot create 'refs/heads/q'",
+          );
+          expect((caught as TsgitError).data).toEqual({
+            code: 'FILE_EXISTS',
+            path: `${ctx.layout.gitDir}/refs/heads/q/b`,
+          });
+        });
+      });
+    });
+
     describe('Given a packed-refs file claiming the sorted trait over lines that are not sorted', () => {
       /** Only the line a binary search lands on first is ever reachable; the
        *  two on either side of it are invisible to every lookup. */
