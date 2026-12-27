@@ -293,7 +293,13 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
 - **32.23** A non-fast-forward merge refuses whenever any tracked path lies beyond a symlink — git 2.55 (`merge` exits 128 with `'a/x' is beyond a symbolic link` / `Cannot save the current worktree state`) refuses even when the merge never touches `a/x` (theirs changes only `b`); tsgit refuses only when a CHANGED path lies beyond the link (`findTrackedBeyondSymlink`). The full rule needs a leading-path check per tracked directory on every non-fast-forward merge — measure the cost first. Refusal-mismatch.
 
-- **32.28** Byte-path filesystem port — non-UTF-8 entry names cannot be written, stat'd or unlinked on disk because the `FileSystem` port is string-pathed; tsgit treats them as absent (R-973, matching git on macOS), where git on Linux materialises the raw name. Needs a byte-path variant of the port and adapters. Edge (Linux, legacy-encoded names).
+- **32.28** Work-tree entry names that are not UTF-8 — tsgit reads such a name as U+FFFD and never writes it to disk, where git on Linux uses its bytes; pinned against git 2.56.1 (Linux). The `FileSystem` port holds such a path now, for refs, worktrees, submodule names and alternates. The index and tree paths of the work tree do not use it. On macOS no such file can exist, and tsgit matches git there (R-973). It needs the byte paths of the index carried to every work-tree read and write. Edge (Linux, legacy-encoded names).
+  ```
+  f\xe9 on disk, untracked:       git add . stages f\xe9      tsgit add(['.']): FILE_NOT_FOUND on f<U+FFFD>, nothing staged
+  f\xe9 beside f<U+FFFD>:         git add . stages both       tsgit add(['.']): stages f<U+FFFD> only
+  f\xe9 tracked and unchanged:    git status is clean         tsgit status: f<U+FFFD> deleted, and untracked
+  checkout of a tree that has it: git writes f\xe9            tsgit writes nothing; a file already there stays as it was
+  ```
 
 - **32.33** Literal `add` under an unreadable directory reports `PERMISSION_DENIED` where git reports the missing pathspec — `add(['missing','p/f'])` with `p` at mode 600: git 2.55 dies "pathspec 'missing' did not match" (exit 128) in both orders; tsgit throws `PERMISSION_DENIED` (pinned before and after the pooled literal stats). Not folded: out of scope (pre-existing refusal order). Refusal-mismatch.
 
@@ -421,7 +427,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit mergeRun    -> idx M lib/f x3, H sub, S top; disk lib lib/f
   ```
 
-- **(isIgnored)** An ignore pattern holding bytes that are not valid UTF-8 never matches the path holding those bytes, and matches a path holding U+FFFD where git does not — pre-existing, pinned against git 2.56.1, both `core.ignorecase` values. `.gitignore` = `a\x80*`: `git check-ignore --no-index` reports `a\x80b` ignored (exit 0) and `a`, U+FFFD, `b` not ignored (exit 1). tsgit's `loadCappedUtf8` (`src/application/primitives/internal/read-capped-file.ts`) reads the file with `readUtf8`, so the pattern becomes `a`, U+FFFD, `*`, and `isIgnored` answers the opposite of git on both paths. Fixing it needs ignore files parsed and matched as bytes and a byte-path query, the same gap as the byte-path port 32.28.
+- **(isIgnored)** An ignore pattern holding bytes that are not valid UTF-8 never matches the path holding those bytes, and matches a path holding U+FFFD where git does not — pre-existing, pinned against git 2.56.1, both `core.ignorecase` values. `.gitignore` = `a\x80*`: `git check-ignore --no-index` reports `a\x80b` ignored (exit 0) and `a`, U+FFFD, `b` not ignored (exit 1). tsgit's `loadCappedUtf8` (`src/application/primitives/internal/read-capped-file.ts`) reads the file with `readUtf8`, so the pattern becomes `a`, U+FFFD, `*`, and `isIgnored` answers the opposite of git on both paths. Fixing it needs ignore files parsed and matched as bytes and a byte-path query, the same gap as the work-tree entry names of 32.28.
   ```
   printf 'a\x80*\n' > .gitignore            (core.ignorecase true and false identical)
   git check-ignore -q --no-index 'a\x80b'        -> exit 0
@@ -700,7 +706,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   git: rc=0, q=x; "mine" is gone   tsgit: MERGE_STRATEGY_FAILED; q/f=mine
   ```
 
-- **(raw ref names, commands that write no ref)** On the files backend, `rebase --abort` back to a packed branch whose name holds a byte that is not UTF-8, and `worktree add` of such a branch, succeed — pinned against git 2.56.1 on macOS, which cannot lock the ref file and fails. No ref is written, and the branch keeps its value. The writes tsgit refuses are in [R-1526](RULINGS.md). Not folded: git does the same as tsgit where the file system takes the name.
+- **(raw ref names, commands that write no ref)** On the files backend of a host whose file names cannot hold the byte, `rebase --abort` back to a packed branch whose name holds a byte that is not UTF-8, and `worktree add` of such a branch, succeed — pinned against git 2.56.1 on macOS, which cannot lock the ref file. git's `worktree add` fails. Its `rebase --abort` reports the error, exits 0 and leaves `HEAD` detached. No ref is written, and the branch keeps its value. The writes tsgit refuses there are in [R-1526](RULINGS.md). Not folded: on Linux, where the file system takes the name, git does the same as tsgit.
   ```
   packed-refs holds refs/heads/f\xe9
   git worktree add ../w $'f\xe9'            -> cannot lock ref: Illegal byte sequence; no worktree
@@ -709,7 +715,15 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
 - **(raw ref names, hook arguments)** A hook that receives a ref name holding a byte that is not UTF-8 gets U+FFFD in its arguments (`pre-rebase` and its upstream) — read from the code, not run. Node's `spawn` takes strings, so the byte cannot be passed. What a hook reads on its standard input keeps the byte. Locus: `src/adapters/node/node-hook-runner.ts`.
 
-- **(raw submodule names)** A submodule whose name holds a byte that is not UTF-8 is refused with `UNSUPPORTED_OPERATION` where its directory under `.git/modules` is needed, as no path is built from such a name. git on macOS fails there too; git on Linux was not measured. Locus: `src/application/primitives/internal/submodule-context.ts`.
+- **(raw paths, child processes)** Under a directory whose path holds a byte that is not UTF-8, no hook and no command starts, where git runs it — pinned against git 2.56.1 (Linux) for a `pre-commit` hook and a clean filter; the merge driver, the textconv and the signing program are read from the code. The path is the work tree, the git directory or the program itself. Node's `spawn` takes strings: it would run the child in the directory named U+FFFD when one exists. A hook answers exit code 126 and a command 127, as one that failed. Loci: `src/adapters/node/node-hook-runner.ts`, `src/adapters/node/node-command-runner.ts`.
+  ```
+  worktree at ../w\xe9, a pre-commit hook:
+    git commit      -> the hook runs, the commit is made
+    tsgit commit    -> HOOK_FAILED {"hook":"pre-commit","exitCode":126}; no commit
+  worktree at ../w\xe9, x.u = hello, filter.u.clean = tr a-z A-Z, not required:
+    git add x.u     -> the blob holds HELLO
+    tsgit add x.u   -> the blob holds hello
+  ```
 
 - **(ref names)** A ref name holding a bidirectional override character (U+202A to U+202E, U+2066 to U+2069) is not valid in tsgit, where git accepts it — pinned against git 2.56.1 with U+202E; the other code points are read from the code. The check is deliberate: such a character can disguise a name when it is displayed. `merge` answers `REF_NOT_FOUND`; names with `é` or `中` resolve. Locus: `throwIfBadChars` in `src/domain/refs/ref-validation.ts`, reached through `src/application/primitives/resolve-ref.ts`. Not folded: out of scope.
   ```
@@ -841,7 +855,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
   Not folded: shipping charset tables was refused.
 
-- **(commit text in a name)** A `rebase --rebase-merges` label and the `<path>~<label>` a file/directory conflict moves a file to are built from the commit's well-formed text: a byte that is not UTF-8 is U+FFFD in the ref name, in the todo's `label`, `reset` and `merge` lines and in the moved path — pinned against git 2.56.1 on macOS, which stops at the name (`Illegal byte sequence`); a file system that accepts such a name was not measured. The todo's subjects, the conflict markers and the state files keep the byte. Locus: `src/domain/rebase/merges-script.ts`, `src/domain/merge/three-way-tree.ts`. See [R-1512](RULINGS.md). Not folded: a raw name needs the byte-path port (32.28 above).
+- **(commit text in a name)** A `rebase --rebase-merges` label and the `<path>~<label>` a file/directory conflict moves a file to are built from the commit's well-formed text: a byte that is not UTF-8 is U+FFFD in the ref name, in the todo's `label`, `reset` and `merge` lines and in the moved path — pinned against git 2.56.1 on macOS, which stops at the name (`Illegal byte sequence`); a file system that accepts such a name was not measured. The todo's subjects, the conflict markers and the state files keep the byte. Locus: `src/domain/rebase/merges-script.ts`, `src/domain/merge/three-way-tree.ts`. See [R-1512](RULINGS.md). Not folded: the moved path is a work-tree entry name, which tsgit does not write raw (32.28 above).
 
 - **(commit encoding, UTF-16)** A UTF-16 label on an ASCII commit: tsgit keeps the commit raw and the replay succeeds — pinned against git 2.56.1. git refuses at an even byte count (182 bytes: `unable to parse commit author`, a stop with an empty message and no author script) and replays at an odd one (183 bytes). Locus: `src/domain/objects/charset.ts`. See [R-1509](RULINGS.md). Not folded: replicating the refusal and its stop state was refused.
 
@@ -1040,15 +1054,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
   refs/heads/x/y.lock held; set refs/tags/z/a, delete refs/heads/x/y
   git update-ref --stdin  exit 128 "cannot lock ref 'refs/heads/x/y'"      refs/tags/z/a at its old id
   tsgit applyRefUpdates   REF_LOCKED refs/heads/x/y                        refs/tags/z/a at the new id
-  ```
-
-- **(raw symbolic link targets)** `add` stores a link target holding a byte that is not UTF-8 as U+FFFD, on Linux and on macOS — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the raw-ref-name-bytes run. On Linux, `status` also reports a clean link as modified, and `checkout` writes the damaged target. Locus: `readlink` and `symlink` in `src/ports/file-system.ts`, which take and return strings. It needs the byte-path port 32.28 describes, which [32.121](BACKLOG.md) brings. Not folded: out of scope.
-  ```
-  ln -s $'tgt\351' link
-  blob after git add link          74 67 74 e9
-  blob after tsgit add .           74 67 74 ef bf bd     (Linux and macOS)
-  Linux, link committed by git:    git status clean      tsgit status: link modified
-  Linux, tsgit checkout -f main    link written as 74 67 74 ef bf bd
   ```
 
 ## Performance off the hot path

@@ -142500,7 +142500,7 @@
 							},
 							{
 								"kind": "text",
-								"text": "  — raw file bytes (no hash). For a symlink, returns the\n              target as UTF-8 bytes.\n- "
+								"text": "  — raw file bytes (no hash). For a symlink, returns the\n              target bytes.\n- "
 							},
 							{
 								"kind": "code",

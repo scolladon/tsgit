@@ -20,6 +20,8 @@ Same as the [`submodule.list`](../commands/submodule.md) command — same name v
 
 An entry's `name`, `url` and `branch` hold a [raw byte escape](../commands/log.md#commit-text) for each byte of `.gitmodules` that is not UTF-8. `path` shows U+FFFD there.
 
+A recursive walk needs the git directory of each submodule, which is named after it. Where a file name can hold the byte (Linux and other POSIX hosts, the memory adapter), a submodule with such a name is descended into as any other. On a host whose file names cannot hold the byte (macOS, Windows, the browser), a checked-out one throws `UNSUPPORTED_OPERATION`; one that is not checked out yields its entry and no children.
+
 A recursive descent's local-availability skip (uninitialised, missing-commit,
 cycle-detected, and depth-capped submodules yield their own entry but no
 children) does **not** cover a hostile gitlink path: the gitlink entry's own
@@ -34,6 +36,8 @@ that submodule happens to be initialised locally.
   index-entry name rules (absolute path; `.`, `..`, or empty segment;
   `.git`/`.gitmodules` alias). Checked at every level of a recursive descent,
   ahead of the local-availability probe.
+- `UNSUPPORTED_OPERATION` — a recursive walk met a checked-out submodule whose
+  name holds a raw byte escape, on a host whose file names cannot hold the byte.
 
 ## Example
 
