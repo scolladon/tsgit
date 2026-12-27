@@ -1164,12 +1164,12 @@ function createFilesRefStore(ctx: Context): RefStore {
   }
 
   /** Whether `err` refused a loose symbolic ref for its target, which is no ref name. git keeps
-   *  that ref symbolic, so its iterators leave it out where a broken one stops them. */
+   *  that ref symbolic, so its iterators leave it out where a broken one stops them. A link is
+   *  followed, as the read that threw did. */
   async function isSymrefToNoName(name: RefName, err: unknown): Promise<boolean> {
     if (errorDataCode(err) !== 'INVALID_REF') return false;
-    const leaf = await readLooseLeaf(location(name).loose);
-    if (leaf.kind !== 'content') return false;
-    return readLooseBody(leaf.content, ctx.hashConfig.hexLength).kind === 'symbolic';
+    const content = await readEscapedUtf8(ctx.fs, location(name).loose);
+    return readLooseBody(content, ctx.hashConfig.hexLength).kind === 'symbolic';
   }
 
   /** Whether the directory of a loose file too long to read shows that file: its value is the

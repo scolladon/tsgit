@@ -234,6 +234,21 @@ describe('Given a loose symbolic ref whose target is no ref name', () => {
       // Assert
       expect(result).toEqual({ kind: 'missing' });
     });
+
+    it('Then a link to a file holding one names nothing either', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const { gitDir } = ctx.layout;
+      await ctx.fs.writeUtf8(`${gitDir}/outside`, 'ref: refs/heads/a..b\n');
+      await ctx.fs.symlink(`${gitDir}/outside`, `${gitDir}/${NAME}`);
+      const sut = createRefStore(ctx);
+
+      // Act
+      const result = await sut.resolveListed(NAME);
+
+      // Assert
+      expect(result).toEqual({ kind: 'missing' });
+    });
   });
 });
 
@@ -252,6 +267,21 @@ describe('Given a loose ref that is neither an id nor symbolic', () => {
 
       // Assert
       expect(result).toEqual({ code: 'INVALID_REF', reason: `${NAME} is broken` });
+    });
+
+    it('Then a link to such a file stays broken too', async () => {
+      // Arrange
+      const ctx = await buildSeededContext();
+      const { gitDir } = ctx.layout;
+      await ctx.fs.writeUtf8(`${gitDir}/outside`, 'garbage\n');
+      await ctx.fs.symlink(`${gitDir}/outside`, `${gitDir}/${NAME}`);
+      const sut = createRefStore(ctx);
+
+      // Act
+      const result = await errorOf(sut.resolveListed(NAME));
+
+      // Assert
+      expect(result).toMatchObject({ code: 'INVALID_REF' });
     });
   });
 });

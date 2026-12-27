@@ -18,7 +18,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import * as os from 'node:os';
@@ -1628,6 +1630,29 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
           // Assert
           const { refs: _listed, ...expected } = theirs;
           expect(expected.fsckExit).toBeGreaterThan(0);
+          expect(ours).toMatchObject(expected);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe('When it is a link to a file that holds a name git refuses', () => {
+      it(
+        'Then tsgit walks, names and bundles the repository as git does',
+        async () => {
+          // Arrange
+          const sut = readAsBothTools;
+          const dir = seedRemoteHead('refs/heads/a..b');
+          const outside = path.join(dir, '.git/outside');
+          renameSync(path.join(dir, '.git/refs/remotes/origin/HEAD'), outside);
+          symlinkSync(outside, path.join(dir, '.git/refs/remotes/origin/HEAD'));
+
+          // Act
+          const { theirs, ours } = await sut(dir);
+
+          // Assert
+          const { refs: _listed, ...expected } = theirs;
+          expect(expected.name).toBe(`remotes/origin/${LONG_NAME}`);
           expect(ours).toMatchObject(expected);
         },
         ROW_TIMEOUT,
