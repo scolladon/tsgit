@@ -107,3 +107,10 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Rule:** return the escape, the lone surrogate that stands for the byte, where git prints the byte unchanged, and write a caller's text that holds one as that byte; never return U+FFFD with a byte field beside it. Paths, and names built from commit text, keep their own rulings: they stay on the decoded view.
 - **Evidence:** R-1502, R-1514, R-1523
 - **Counter-cases:** none
+
+## D-16 — A name or path a command returns names the same thing when it is passed back
+
+- **Trigger:** a command returns the name or path of something on disk that another command takes back as an argument, a byte of it is not UTF-8, and the returned text could name another file or directory.
+- **Rule:** the returned text names the same thing when it is passed back: it keeps the byte. Work-tree entry names, and names built from commit text, keep their own rulings.
+- **Evidence:** R-1541 (tested)
+- **Counter-cases:** none
