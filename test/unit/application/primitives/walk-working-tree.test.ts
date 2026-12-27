@@ -3,6 +3,7 @@ import { createMemoryContext } from '../../../../src/adapters/memory/memory-adap
 import type { WalkWorkingTreeEntry } from '../../../../src/application/primitives/types.js';
 import {
   walkWorkingTree,
+  walkWorkingTreeForRemoval,
   walkWorkingTreeReporting,
 } from '../../../../src/application/primitives/walk-working-tree.js';
 import { TsgitError } from '../../../../src/domain/error.js';
@@ -58,6 +59,22 @@ describe('walkWorkingTree', () => {
 
         // Assert
         expect(result).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a file whose name holds a byte that is not UTF-8', () => {
+    describe('When walked', () => {
+      it('Then the path yielded reads that byte as U+FFFD', async () => {
+        // Arrange
+        const ctx = await seedFs({ 'f\uDCE9': 'a' });
+        const sut = walkWorkingTree;
+
+        // Act
+        const result = await collect(sut(ctx));
+
+        // Assert
+        expect(result).toEqual(['f\uFFFD']);
       });
     });
   });
@@ -751,6 +768,39 @@ describe('walkWorkingTree', () => {
     });
   });
 
+  describe('Given a name that is not UTF-8 beside a plain one, in a directory', () => {
+    describe('When a predicate is asked about each entry', () => {
+      it('Then it gets the exact path of the raw name alone', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/d/f\uDCE9`, 'raw');
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/d/plain`, 'plain');
+        const asked: unknown[][] = [];
+        const sut = walkWorkingTree;
+
+        // Act
+        await collect(
+          sut(ctx, {
+            ignore: (...given) => {
+              asked.push(given);
+              return false;
+            },
+          }),
+        );
+
+        // Assert
+        expect(asked).toHaveLength(3);
+        expect(asked).toEqual(
+          expect.arrayContaining([
+            ['d', true],
+            ['d/f\uFFFD', false, 'd/f\uDCE9'],
+            ['d/plain', false],
+          ]),
+        );
+      });
+    });
+  });
+
   describe('Given an ignore predicate that prunes a directory', () => {
     describe('When walked', () => {
       it('Then NO leaf under it is yielded AND no lstat is invoked for those leaves', async () => {
@@ -1185,6 +1235,50 @@ describe('walkWorkingTreeReporting', () => {
 
         // Assert
         expect(result).toEqual(['a.txt']);
+      });
+    });
+  });
+});
+
+describe('walkWorkingTreeForRemoval', () => {
+  describe('Given names that are not UTF-8 beside those that have their U+FFFD spelling', () => {
+    describe('When walked', () => {
+      it('Then the first are reported, nothing below them is read, and the others are yielded', async () => {
+        // Arrange
+        const ctx = await seedFs({
+          'd/f\uDCE9': 'raw',
+          'd/f\uFFFD': 'twin',
+          'g\uDCE9/x': 'raw',
+          'g\uFFFD/x': 'twin',
+        });
+        const sut = walkWorkingTreeForRemoval;
+        const reported: string[] = [];
+
+        // Act
+        const yielded = await collect(sut(ctx, undefined, (path) => reported.push(path)));
+
+        // Assert
+        expect({ yielded: yielded.sort(), reported: reported.sort() }).toEqual({
+          yielded: ['d/f\uFFFD', 'g\uFFFD/x'],
+          reported: ['d/f\uDCE9', 'g\uDCE9'],
+        });
+      });
+    });
+  });
+
+  describe('Given a name that is not UTF-8 in an ignored directory', () => {
+    describe('When walked', () => {
+      it('Then it is not reported', async () => {
+        // Arrange
+        const ctx = await seedFs({ 'ig/f\uDCE9': 'raw' });
+        const sut = walkWorkingTreeForRemoval;
+        const reported: string[] = [];
+
+        // Act
+        await collect(sut(ctx, { ignore: (path) => path === 'ig' }, (path) => reported.push(path)));
+
+        // Assert
+        expect(reported).toEqual([]);
       });
     });
   });

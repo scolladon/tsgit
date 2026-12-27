@@ -18,8 +18,9 @@ import type { TsgitError } from '../../../../src/domain/error.js';
 import { latin1Text } from '../../../../src/domain/objects/encoding.js';
 import type { FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { withoutRawBytes } from '../primitives/fixtures.js';
 import { seedIndex } from './add-index-fixtures.js';
-import { embedRepository, withSubmodule, workPath } from './submodule-fixtures.js';
+import { embedRepository, recordGitlink, withSubmodule, workPath } from './submodule-fixtures.js';
 import { buildSubmoduleRemote } from './submodule-network-fixture.js';
 
 const RAW_NAME = 'caf\uDCE9';
@@ -56,6 +57,9 @@ const withRawName = async (): Promise<Context> => {
   return ctx;
 };
 
+/** The memory file system, whose paths hold any byte. */
+const asItIs = (ctx: Context): Context => ctx;
+
 const refusalOf = async (run: Promise<unknown>): Promise<unknown> => {
   try {
     await run;
@@ -64,6 +68,9 @@ const refusalOf = async (run: Promise<unknown>): Promise<unknown> => {
   }
   return expect.unreachable('the raw name must be refused');
 };
+
+const workTreeNames = async (ctx: Context): Promise<ReadonlyArray<string>> =>
+  (await ctx.fs.readdir(ctx.layout.workDir as string)).map((entry) => entry.name);
 
 const lossyModuleExists = (ctx: Context): Promise<boolean> =>
   ctx.fs.exists(`${ctx.layout.gitDir}/modules/${LOSSY_NAME}`);
@@ -199,6 +206,139 @@ const stagedModules = async (ctx: Context): Promise<string> => {
   return latin1Text((await readBlob(ctx, id)).content);
 };
 
+const RAW_GITFILE = 'gitdir: ../.git/modules/caf\xe9\n';
+const OTHER_HEAD = 'other\n';
+
+const rawModule = (ctx: Context, file: string): string =>
+  `${ctx.layout.gitDir}/modules/${RAW_NAME}/${file}`;
+
+const lossyModule = (ctx: Context): string => `${ctx.layout.gitDir}/modules/${LOSSY_NAME}`;
+
+/** Registers the raw name, and seeds the store of a submodule that really has the lossy one. */
+const beside = async (ctx: Context, url: string): Promise<void> => {
+  await appendConfig(ctx, `[submodule "caf\xe9"]\n\turl = ${url}\n`);
+  await ctx.fs.writeUtf8(`${lossyModule(ctx)}/HEAD`, OTHER_HEAD);
+};
+
+/** A clean checkout at `sub` whose repository is under `modules` by its raw name. */
+const withRawStore = async (): Promise<Context> => {
+  const { ctx } = await withSubmodule('sub', RAW_NAME);
+  await ctx.fs.write(modulesFile(ctx), latin1Bytes(SECTIONS));
+  await ctx.fs.write(workPath(ctx, 'sub/.git'), latin1Bytes(RAW_GITFILE));
+  await beside(ctx, '/u');
+  return ctx;
+};
+
+/** A superproject that records a commit of the remote at `sub`, which nothing has cloned. */
+const withRawPin = async (): Promise<Context> => {
+  const { ctx } = await withSubmodule('sub', 'sub');
+  const { transport, commits } = await buildSubmoduleRemote(ctx, {
+    branches: [{ name: 'main', file: 'lib.txt', content: 'lib v1\n' }],
+    head: 'main',
+  });
+  await recordGitlink(ctx, 'sub', commits.get('main') as ObjectId);
+  await ctx.fs.rmRecursive(workPath(ctx, 'sub'));
+  await ctx.fs.rmRecursive(`${ctx.layout.gitDir}/modules/sub`);
+  await ctx.fs.write(modulesFile(ctx), latin1Bytes(SECTIONS));
+  await beside(ctx, SUB_URL);
+  return { ...ctx, transport };
+};
+
+const expectLossyModuleUntouched = async (ctx: Context): Promise<void> => {
+  expect(await ctx.fs.readdir(lossyModule(ctx))).toHaveLength(1);
+  expect(await ctx.fs.readUtf8(`${lossyModule(ctx)}/HEAD`)).toBe(OTHER_HEAD);
+};
+
+describe('Given a submodule named by a raw byte beside one that has the lossy name', () => {
+  describe('When it is updated from its own git directory', () => {
+    it('Then HEAD is detached there', async () => {
+      // Arrange
+      const ctx = await withRawStore();
+      const sut = submoduleUpdate;
+
+      // Act
+      const result = await sut(ctx, { paths: ['sub'] });
+
+      // Assert
+      expect(result.entries).toMatchObject([{ name: RAW_NAME, cloned: false, changed: true }]);
+      expect(await ctx.fs.readUtf8(rawModule(ctx, 'HEAD'))).toBe(`${result.entries[0]?.id}\n`);
+      await expectLossyModuleUntouched(ctx);
+    });
+  });
+
+  describe('When it is updated for the first time', () => {
+    it('Then the clone goes to its own git directory, which the .git file names by its bytes', async () => {
+      // Arrange
+      const ctx = await withRawPin();
+      const sut = submoduleUpdate;
+
+      // Act
+      const result = await sut(ctx, { paths: ['sub'] });
+
+      // Assert
+      expect(result.entries).toMatchObject([{ name: RAW_NAME, cloned: true, changed: true }]);
+      expect(await ctx.fs.readUtf8(rawModule(ctx, 'HEAD'))).toBe(`${result.entries[0]?.id}\n`);
+      expect(await bytesOf(ctx, workPath(ctx, 'sub/.git'))).toBe(RAW_GITFILE);
+      expect(await ctx.fs.readUtf8(workPath(ctx, 'sub/lib.txt'))).toBe('lib v1\n');
+      await expectLossyModuleUntouched(ctx);
+    });
+  });
+
+  describe('When its url is synced', () => {
+    it('Then the config of its own git directory takes the url', async () => {
+      // Arrange
+      const ctx = await withRawStore();
+      const sut = submoduleSync;
+
+      // Act
+      const result = await sut(ctx, { paths: ['sub'] });
+
+      // Assert
+      expect(result.entries).toMatchObject([{ name: RAW_NAME, syncedRemote: true }]);
+      expect(await bytesOf(ctx, rawModule(ctx, 'config'))).toContain(
+        '[remote "origin"]\n\turl = /u\xe9\n',
+      );
+      await expectLossyModuleUntouched(ctx);
+    });
+  });
+
+  describe('When it is deinitialised', () => {
+    it('Then its clean work tree goes and its own git directory stays', async () => {
+      // Arrange
+      const ctx = await withRawStore();
+      const sut = submoduleDeinit;
+
+      // Act
+      const result = await sut(ctx, { paths: ['sub'] });
+
+      // Assert
+      expect(result.entries).toMatchObject([{ name: RAW_NAME, cleared: true }]);
+      expect(await ctx.fs.readdir(workPath(ctx, 'sub'))).toEqual([]);
+      expect(await ctx.fs.exists(rawModule(ctx, 'HEAD'))).toBe(true);
+      await expectLossyModuleUntouched(ctx);
+    });
+  });
+
+  describe('When its embedded repository is absorbed', () => {
+    it('Then it moves to its own git directory, which the .git file names by its bytes', async () => {
+      // Arrange
+      const ctx = await withRawStore();
+      await embedRepository(ctx, 'sub', `${ctx.layout.gitDir}/modules/${RAW_NAME}`);
+      const rows = [{ name: RAW_NAME, path: 'sub' }];
+      const sut = absorbGitDirs;
+
+      // Act
+      await sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], rows);
+
+      // Assert
+      expect(await bytesOf(ctx, workPath(ctx, 'sub/.git'))).toBe(RAW_GITFILE);
+      expect(await ctx.fs.exists(rawModule(ctx, 'HEAD'))).toBe(true);
+      expect(await bytesOf(ctx, rawModule(ctx, 'config'))).toContain('\tworktree = ../../../sub\n');
+      await expectLossyModuleUntouched(ctx);
+    });
+  });
+});
+
 describe('Given a checked-out submodule whose name has no path', () => {
   describe('When a command needs its git directory', () => {
     it.each([
@@ -210,7 +350,7 @@ describe('Given a checked-out submodule whose name has no path', () => {
       { command: 'update', run: (ctx: Context) => submoduleUpdate(ctx, { paths: ['sub'] }) },
     ])('Then $command refuses and leaves the directory of a lossy name alone', async ({ run }) => {
       // Arrange
-      const ctx = await withRawName();
+      const ctx = withoutRawBytes(await withRawName());
       await appendConfig(ctx, '[submodule "caf\xe9"]\n\turl = /u\n');
       await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/modules/${LOSSY_NAME}/HEAD`, 'other\n');
       const sut = run;
@@ -228,7 +368,7 @@ describe('Given a checked-out submodule whose name has no path', () => {
   describe('When its embedded repository is absorbed', () => {
     it('Then it refuses before anything moves', async () => {
       // Arrange
-      const ctx = await withRawName();
+      const ctx = withoutRawBytes(await withRawName());
       await embedRepository(ctx, 'sub', `${ctx.layout.gitDir}/modules/sub`);
       const rows = [{ name: RAW_NAME, path: 'sub' }];
       const sut = absorbGitDirs;
@@ -248,7 +388,7 @@ describe('Given a checked-out submodule whose name has no path', () => {
   describe('When its embedded repository has the lossy name of a repository above it', () => {
     it('Then the refusal is about its bytes, not about that repository', async () => {
       // Arrange
-      const ctx = await withRawName();
+      const ctx = withoutRawBytes(await withRawName());
       await embedRepository(ctx, 'sub', `${ctx.layout.gitDir}/modules/sub`);
       const above = `${ctx.layout.gitDir}/modules/${LOSSY_NAME}`;
       await ctx.fs.writeUtf8(`${above}/HEAD`, 'ref: refs/heads/main\n');
@@ -293,22 +433,57 @@ describe('Given a .gitmodules holding raw bytes and a submodule to add', () => {
     });
   });
 
-  describe('When its name has no path', () => {
+  describe.each([
+    { host: 'names the byte', arm: asItIs },
+    { host: 'cannot name the byte', arm: withoutRawBytes },
+  ])('When its path holds such a byte, on a host that $host', ({ arm }) => {
     it.each([
-      { name: RAW_NAME, holding: 'an escaped byte' },
-      { name: 'caf\uD800', holding: 'a lone surrogate' },
-    ])('Then a name holding $holding is refused before anything is written', async ({ name }) => {
+      { label: 'with a plain name', name: 'lib' },
+      { label: 'named after it', name: undefined },
+    ])('Then the path $label is refused before anything is written', async ({ name }) => {
       // Arrange
-      const { ctx } = await withSubmodule('sub', 'sub');
+      const { ctx: base } = await withSubmodule('sub', 'sub');
+      const ctx = arm(base);
+      const namesBefore = await workTreeNames(ctx);
       const sut = submoduleAdd;
 
       // Act
-      const result = await refusalOf(sut(ctx, { url: SUB_URL, path: 'lib', name }));
+      const result = await refusalOf(
+        sut(ctx, { url: SUB_URL, path: RAW_NAME, ...(name !== undefined && { name }) }),
+      );
 
       // Assert
-      expect(result).toEqual(REFUSAL);
-      expect(await lossyModuleExists(ctx)).toBe(false);
-      expect(await ctx.fs.exists(modulesFile(ctx))).toBe(false);
+      expect(result).toEqual({
+        code: 'UNSUPPORTED_OPERATION',
+        operation: 'submodule.add',
+        reason: 'the path holds a byte that is not UTF-8',
+      });
+      expect(await workTreeNames(ctx)).toEqual(namesBefore);
+      expect(await ctx.fs.exists(`${ctx.layout.gitDir}/modules/lib`)).toBe(false);
     });
+  });
+
+  describe('When its name has no path', () => {
+    it.each([
+      { name: RAW_NAME, holding: 'an escaped byte', arm: withoutRawBytes },
+      { name: 'caf\uD800', holding: 'a lone surrogate', arm: withoutRawBytes },
+      { name: 'caf\uD800', holding: 'a lone surrogate, raw bytes allowed,', arm: asItIs },
+    ])(
+      'Then a name holding $holding is refused before anything is written',
+      async ({ name, arm }) => {
+        // Arrange
+        const { ctx: base } = await withSubmodule('sub', 'sub');
+        const ctx = arm(base);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: 'lib', name }));
+
+        // Assert
+        expect(result).toEqual(REFUSAL);
+        expect(await lossyModuleExists(ctx)).toBe(false);
+        expect(await ctx.fs.exists(modulesFile(ctx))).toBe(false);
+      },
+    );
   });
 });

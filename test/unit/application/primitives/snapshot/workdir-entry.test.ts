@@ -40,6 +40,20 @@ const makeFileRow = (path: FilePath, stat: WorkdirStat): WorkdirEntryRow => ({
   stat,
 });
 
+const seedLink = async (ctx: SeededContext, target: string): Promise<WorkdirEntryRow> => {
+  const absPath = `${ctx.layout.workDir}/link`;
+  await ctx.fs.symlink(target, absPath);
+  const { size, mtimeMs, ino } = await ctx.fs.lstat(absPath);
+  const mode: FileMode = '120000';
+  return {
+    source: 'workdir',
+    path: 'link' as FilePath,
+    mode,
+    kind: 'symlink',
+    stat: { mode, size, mtimeMs, ino: BigInt(ino) },
+  };
+};
+
 describe('createWorkdirEntry', () => {
   describe('Given a regular file in the working tree', () => {
     describe('When read() is called', () => {
@@ -200,6 +214,61 @@ describe('createWorkdirEntry', () => {
 
         // Assert
         expect(target).toBe('target-path');
+      });
+    });
+  });
+
+  describe.each([
+    ['holds a byte that is not UTF-8', 'to\uDCE9', 'f05ef181daf325a2c272e1315d02d43bb4ee978d'],
+    ['holds a real replacement character', 'to\uFFFD', '56fc879230b15dc1064c071e6341f6e17807d646'],
+    ['holds a two-byte character', 'to\u00E9', '93bff8db34c5b6c7d4e69b68062ad889b9e71f96'],
+    [
+      'holds a lone surrogate that stands for no byte',
+      'to\uD800',
+      '56fc879230b15dc1064c071e6341f6e17807d646',
+    ],
+  ])('Given a symlink whose target %s', (_label, target, id) => {
+    describe('When hash() is called', () => {
+      it('Then it returns the id git gives the link', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = createWorkdirEntry(ctx, await seedLink(ctx, target));
+
+        // Act
+        const result = await sut.hash();
+
+        // Assert
+        expect(result).toBe(id);
+      });
+    });
+  });
+
+  describe('Given a symlink whose target holds an escaped byte', () => {
+    describe('When readLink() is called', () => {
+      it('Then it returns the escape', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = createWorkdirEntry(ctx, await seedLink(ctx, 'to\uDCE9'));
+
+        // Act
+        const result = await sut.readLink();
+
+        // Assert
+        expect(result).toBe('to\uDCE9');
+      });
+    });
+
+    describe('When read() is called', () => {
+      it('Then it returns the byte', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const sut = createWorkdirEntry(ctx, await seedLink(ctx, 'to\uDCE9'));
+
+        // Act
+        const result = await sut.read();
+
+        // Assert
+        expect([...result]).toEqual([0x74, 0x6f, 0xe9]);
       });
     });
   });

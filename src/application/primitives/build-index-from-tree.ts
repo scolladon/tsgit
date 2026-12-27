@@ -27,7 +27,11 @@ import {
   STAGE0_FLAGS,
   skipWorktreeEntry,
 } from '../../domain/git-index/index.js';
-import { type IndexPathKey, indexPathKey } from '../../domain/git-index/index-path-key.js';
+import {
+  escapedPathOf,
+  type IndexPathKey,
+  indexPathKey,
+} from '../../domain/git-index/index-path-key.js';
 import { pathComparatorFor } from '../../domain/git-index/index-writer.js';
 import { type IndexPathRules, NO_PARSER_OFFSET } from '../../domain/git-index/path-validator.js';
 import {
@@ -121,7 +125,7 @@ const projectLeaf = (
   pathRules.validateIndexPath(leaf.path, NO_PARSER_OFFSET, leaf.mode, leaf.pathBytes);
   // An excluded path is rebuilt as a zero-stat skip-worktree entry — the file
   // is absent from disk, so any donor stat cache is meaningless.
-  if (sparse !== undefined && !sparse(leaf.path)) return skipWorktreeEntry(leaf);
+  if (sparse !== undefined && !sparse(escapedPathOf(leaf))) return skipWorktreeEntry(leaf);
   const donor = donors.get(indexPathKey(leaf));
   const matches = donor !== undefined && donor.id === leaf.id && donor.mode === leaf.mode;
   if (!matches) return zeroStatEntry(leaf);

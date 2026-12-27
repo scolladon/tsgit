@@ -9,12 +9,12 @@
  *
  * Design notes:
  * - `sep` is the platform separator string, used for prefix containment.
- * - Five independent capability flags — `caseInsensitive`, `windowsSyntax`,
- *  `honoursNoFollow`, `honoursRenameKinds`, `honoursRmdirKinds` — each say
- *  exactly what they
- *  gate, so a policy that mixes capabilities (e.g. a hypothetical
- *  case-insensitive POSIX filesystem) sets each on its own merits instead
- *  of one flag standing in for all five. `caseInsensitive` drives ONLY the
+ * - Six independent capability flags — `caseInsensitive`, `windowsSyntax`,
+ *  `honoursNoFollow`, `honoursRenameKinds`, `honoursRmdirKinds`,
+ *  `holdsRawBytes` — each say exactly what they gate, so a policy that
+ *  mixes capabilities (e.g. a hypothetical case-insensitive POSIX
+ *  filesystem) sets each on its own merits instead
+ *  of one flag standing in for all six. `caseInsensitive` drives ONLY the
  *  case-fold in `normalizeForCompare`; tsgit treats macOS as case-sensitive
  *  per Git's `core.ignorecase` default and POSIX convention, so no shipped
  *  policy sets it without also being Windows today.
@@ -31,6 +31,9 @@
  * - `honoursRmdirKinds` says whether the platform's own `rmdir` enforces
  *  POSIX `rmdir(2)`'s kind rules. `false` forces `NodeFileSystem.rmdir`
  *  onto an explicit pre-removal kind check.
+ * - `holdsRawBytes` says whether a file name can hold a byte that is not
+ *  UTF-8. `false` makes every write surface refuse such a path: the file
+ *  would land under another name.
  * - `rootOf` returns the volume/drive prefix produced by `path.parse`.
  *  Examples: `/` on POSIX, `'C:\\'` on Windows, `'\\\\server\\share\\'`
  *  for UNC paths.
@@ -40,6 +43,8 @@
  */
 
 import * as nodePath from 'node:path';
+import { unsupportedOperation } from '../../domain/error.js';
+import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 
 /**
  * The minimal `nodePath`-shaped surface that `makePolicy` consumes.
@@ -90,6 +95,12 @@ export interface PathPolicy {
    * forces `NodeFileSystem.rmdir` onto an explicit pre-removal kind check.
    */
   readonly honoursRmdirKinds: boolean;
+  /**
+   * Whether this platform's file names hold bytes that are not UTF-8.
+   * `false` forces write surfaces to refuse a path carrying an escaped byte,
+   * which would otherwise be written under another name.
+   */
+  readonly holdsRawBytes: boolean;
   isAbsolute(path: string): boolean;
   resolve(...parts: string[]): string;
   join(...parts: string[]): string;
@@ -187,7 +198,7 @@ const windowsRootOf = (path: string): string => {
 };
 
 /**
- * The five platform-capability flags a policy factory sets independently
+ * The six platform-capability flags a policy factory sets independently
  * of one another — see the module header's design notes for what each one
  * gates.
  */
@@ -197,6 +208,7 @@ interface PathPolicyCapabilities {
   readonly honoursNoFollow: boolean;
   readonly honoursRenameKinds: boolean;
   readonly honoursRmdirKinds: boolean;
+  readonly holdsRawBytes: boolean;
 }
 
 /**
@@ -230,6 +242,36 @@ export const normalizeForCompareWithCapabilities = (
   return capabilities.caseInsensitive ? syntaxNormalized.toLowerCase() : syntaxNormalized;
 };
 
+/** The first half that makes a pair of an escape; the pair is a private-use character. */
+const PAIRING = '\uDBFF';
+const LONE_ESCAPES = /(?<![\uD800-\uDBFF])(?=[\uDC80-\uDCFF])/g;
+const PAIRED_ESCAPES = /\uDBFF(?=[\uDC80-\uDCFF])/g;
+
+const pairEscapes = (path: string): string => {
+  if (path.search(PAIRED_ESCAPES) !== -1) {
+    throw unsupportedOperation('filesystem', 'the path holds a character that stands for a byte');
+  }
+  return path.replace(LONE_ESCAPES, PAIRING);
+};
+
+/** `operation` for a runtime that spells a lone surrogate U+FFFD, and so would name another path. */
+const keepsEscapes =
+  (operation: (...paths: string[]) => string) =>
+  (...paths: string[]): string =>
+    paths.some(hasEscapedBytes)
+      ? operation(...paths.map(pairEscapes)).replace(PAIRED_ESCAPES, '')
+      : operation(...paths);
+
+/** @internal — exported only so that a host whose `node:path` keeps escapes can test it. */
+export const escapeKeepingSource = (impl: PathPolicySource): PathPolicySource => ({
+  sep: impl.sep,
+  isAbsolute: impl.isAbsolute,
+  resolve: keepsEscapes(impl.resolve),
+  join: keepsEscapes(impl.join),
+  dirname: keepsEscapes(impl.dirname),
+  basename: keepsEscapes(impl.basename),
+});
+
 const makePolicy = (impl: PathPolicySource, capabilities: PathPolicyCapabilities): PathPolicy => ({
   sep: narrowSep(impl.sep),
   ...capabilities,
@@ -242,30 +284,46 @@ const makePolicy = (impl: PathPolicySource, capabilities: PathPolicyCapabilities
   normalizeForCompare: (path: string) => normalizeForCompareWithCapabilities(capabilities, path),
 });
 
-export const posixPolicy: PathPolicy = makePolicy(nodePath.posix, {
+const POSIX_CAPABILITIES: PathPolicyCapabilities = {
   caseInsensitive: false,
   windowsSyntax: false,
   honoursNoFollow: true,
   honoursRenameKinds: true,
   honoursRmdirKinds: true,
-});
+  holdsRawBytes: true,
+};
+export const posixPolicy: PathPolicy = makePolicy(nodePath.posix, POSIX_CAPABILITIES);
+/** Bun's own `node:path` loses an escape. */
+export const bunPolicy: PathPolicy = makePolicy(
+  escapeKeepingSource(nodePath.posix),
+  POSIX_CAPABILITIES,
+);
+/** macOS refuses to create a file whose name is not UTF-8; Deno creates it under another name. */
+export const utf8NamesPolicy: PathPolicy = { ...posixPolicy, holdsRawBytes: false };
 export const windowsPolicy: PathPolicy = makePolicy(nodePath.win32, {
   caseInsensitive: true,
   windowsSyntax: true,
   honoursNoFollow: false,
   honoursRenameKinds: false,
   honoursRmdirKinds: false,
+  holdsRawBytes: false,
 });
 
 /**
- * Pick the policy that matches the given platform string. Extracted as a
- * pure helper so both arms are unit-testable on any host (the inline
+ * Pick the policy that matches the given platform and runtime. Extracted as a
+ * pure helper so every arm is unit-testable on any host (the inline
  * `process.platform` branch is otherwise only ever exercised on its native
- * arm and hides the other from coverage / mutation testing).
+ * arm and hides the others from coverage / mutation testing).
  * @internal
  */
-export const selectNativePolicy = (platform: NodeJS.Platform): PathPolicy =>
-  platform === 'win32' ? windowsPolicy : posixPolicy;
+export const selectNativePolicy = (
+  platform: NodeJS.Platform,
+  versions: Readonly<Record<string, string | undefined>>,
+): PathPolicy => {
+  if (platform === 'win32') return windowsPolicy;
+  if (platform === 'darwin' || versions.deno !== undefined) return utf8NamesPolicy;
+  return versions.bun === undefined ? posixPolicy : bunPolicy;
+};
 
-/** Host-matching policy — chosen by `process.platform`. */
-export const nativePolicy: PathPolicy = selectNativePolicy(process.platform);
+/** Host-matching policy — chosen by `process.platform` and `process.versions`. */
+export const nativePolicy: PathPolicy = selectNativePolicy(process.platform, process.versions);

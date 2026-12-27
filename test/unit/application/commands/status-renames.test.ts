@@ -981,4 +981,38 @@ describe('status intent-to-add pairing sources', () => {
       });
     });
   });
+
+  describe('Given a link whose target holds a byte that is not UTF-8, moved and marked intent-to-add', () => {
+    describe('When status runs', () => {
+      it('Then the new link pairs exactly with the old one', async () => {
+        // Arrange
+        const sut = status;
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await ctx.fs.symlink('to\uDCE9', `${ctx.layout.workDir}/L`);
+        await add(ctx, ['L']);
+        await commit(ctx, { message: 'one', author: AUTHOR });
+        const id = 'f05ef181daf325a2c272e1315d02d43bb4ee978d';
+        await ctx.fs.rm(`${ctx.layout.workDir}/L`);
+        await ctx.fs.symlink('to\uDCE9', `${ctx.layout.workDir}/M`);
+        await add(ctx, ['M']);
+        await markIntentToAdd(ctx, 'M');
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.changes).toEqual([
+          {
+            path: 'M',
+            unstaged: 'renamed',
+            origin: { path: 'L', score: 100 },
+            head: { id, mode: SYMLINK },
+            index: { id, mode: SYMLINK },
+            worktree: { mode: SYMLINK },
+          },
+        ]);
+      });
+    });
+  });
 });

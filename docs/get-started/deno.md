@@ -65,6 +65,16 @@ const repo = await openRepository({
 No filesystem permissions required; everything lives in an in-process
 `Map`.
 
+## Names that are not UTF-8
+
+On Linux a file name can hold any byte. Deno 2.9 turns such a name into
+text, with U+FFFD in place of each lost byte, so tsgit cannot reach the
+file. As on macOS, it refuses to write one (`UNSUPPORTED_OPERATION`).
+
+A loose ref with such a name is not seen, so `gc` can remove the commits
+that only it reaches. Use Node or Bun for a repository that holds such
+names.
+
 ## Parity with Node
 
 The runtime-parity matrix (CI job `parity-deno`) runs the exact same

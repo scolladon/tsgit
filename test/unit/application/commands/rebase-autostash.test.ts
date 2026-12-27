@@ -16,6 +16,8 @@ import type { TsgitError } from '../../../../src/domain/error.js';
 import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { refusingWrite } from '../primitives/fixtures.js';
+import { trackRaw } from './raw-name-before-removal-fixtures.js';
 
 const AUTHOR = { name: 'Feat', email: 'feat@y', timestamp: 100, timezoneOffset: '+0000' };
 
@@ -213,6 +215,64 @@ describe('rebaseRun with autostash', () => {
         expect(logger.info).toHaveBeenLastCalledWith('Applied autostash.');
       },
     );
+  });
+
+  describe('Given a tracked file whose name is not UTF-8, which the clean check cannot pair', () => {
+    const RUNS: ReadonlyArray<readonly [string, Parameters<typeof rebaseRun>[1]]> = [
+      ['a plain run', { upstream: 'main', autostash: true }],
+      ['an interactive run', { upstream: 'main', autostash: true, interactive: [] }],
+      ['an up-to-date run', { upstream: 'topic', autostash: true }],
+    ];
+
+    describe.each(RUNS)('When %s refuses', (_run, input) => {
+      it('Then the stashed edit is back on disk', async () => {
+        // Arrange
+        const { ctx } = await seed();
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/f`, 'f\n');
+        await trackRaw(ctx, ['r\uDCE9'], '');
+        await commit(ctx, { message: 'raw', author: AUTHOR });
+        await write(ctx, 'r\uDCE9', 'tracked');
+        await write(ctx, 'f', 'dirty\n');
+        const sut = rebaseRun;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut(ctx, input);
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data.code).toBe('WORKING_TREE_DIRTY');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('dirty\n');
+        expect(await stashRef(ctx)).toBe('missing');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a state file that cannot be written', () => {
+    describe('When rebased with autostash', () => {
+      it('Then the same error comes out and the stashed edit is back on disk', async () => {
+        // Arrange
+        const { ctx } = await seed();
+        const refusing = refusingWrite(ctx, 'rebase-merge/autostash');
+        const sut = rebaseRun;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut(refusing, { upstream: 'main', autostash: true });
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data.code).toBe('PERMISSION_DENIED');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('dirty\n');
+      });
+    });
   });
 
   describe('Given a dirty tree and a basic diff key git cannot read', () => {

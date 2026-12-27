@@ -27,6 +27,21 @@ describe('portablePosixPolicy', () => {
     });
   });
 
+  describe('Given a host that cannot hold a path byte outside UTF-8', () => {
+    describe('When holdsRawBytes is read', () => {
+      it('Then it is false', () => {
+        // Arrange
+        const sut = portablePosixPolicy;
+
+        // Act
+        const result = sut.holdsRawBytes;
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
   describe('Given an absolute path', () => {
     describe('When isAbsolute runs', () => {
       it('Then it returns true', () => {

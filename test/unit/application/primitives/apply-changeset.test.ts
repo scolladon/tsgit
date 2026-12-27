@@ -1384,6 +1384,32 @@ describe('applyChangeset', () => {
     });
   });
 
+  describe.each([
+    ['holds a byte that is not UTF-8', 'to\uDCE9', 'f05ef181daf325a2c272e1315d02d43bb4ee978d'],
+    ['holds a real replacement character', 'to\uFFFD', '56fc879230b15dc1064c071e6341f6e17807d646'],
+    ['holds a two-byte character', 'to\u00E9', '93bff8db34c5b6c7d4e69b68062ad889b9e71f96'],
+    [
+      'holds a lone surrogate that stands for no byte',
+      'to\uD800',
+      '56fc879230b15dc1064c071e6341f6e17807d646',
+    ],
+  ])('Given a link whose target %s, recorded under the id git gives it', (_label, target, id) => {
+    describe('When isWorkingTreeDirty compares it against that id', () => {
+      it('Then the link is clean', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.symlink(target, `${WORKDIR}/link`);
+        const sut = isWorkingTreeDirty;
+
+        // Act
+        const result = await sut(ctx, `${WORKDIR}/link`, id);
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
   describe('Given a delete entry whose leading directory component is a symlink, and lstat on the resolved leaf would (on a real filesystem) succeed by following the link', () => {
     describe('When applyChangeset runs with force', () => {
       it('Then the removal is skipped without calling rm, and the symlink is left intact', async () => {
@@ -5452,6 +5478,41 @@ describe('applyChangeset leaving occupants its pre-flight does not judge', () =>
 
         // Assert
         expect(await ctx.fs.exists(`${WORKDIR}/d`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given an unmerged update at a directory holding a file whose name holds a byte that is not UTF-8, which reads as an ignored one', () => {
+    describe('When applyChangeset runs without force', () => {
+      it('Then it is refused as untracked content and the file stays', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const newId = await writeBlob(ctx, enc('new'));
+        await ctx.fs.write(`${WORKDIR}/d/f\uDCE9`, enc('o'));
+        await ctx.fs.writeUtf8(`${WORKDIR}/.gitignore`, 'f\uFFFD\n');
+        const sut = applyChangeset;
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut(ctx, {
+            changeset: makeChangeset([unmergedUpdate('d', newId)]),
+            force: false,
+            unmergedPaths: 'reset',
+            workdir: WORKDIR,
+          });
+          expect.unreachable();
+        } catch (error) {
+          caught = error;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toStrictEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: [],
+          untracked: ['d'],
+        });
+        expect(await ctx.fs.exists(`${WORKDIR}/d/f\uDCE9`)).toBe(true);
       });
     });
   });

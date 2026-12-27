@@ -31,6 +31,7 @@ import {
 import type { Context } from '../../../../src/ports/context.js';
 import type { FileSystem } from '../../../../src/ports/file-system.js';
 import { wrapFsValidator } from '../../../../src/repository/wrap-fs-validator.js';
+import { withoutRawBytes } from './fixtures.js';
 import { commonReftableDir, withReftableStorage, writeReftableFiles } from './reftable-fixtures.js';
 
 const oid = (fill: number): ObjectId => ObjectId.fromRaw(new Uint8Array(20).fill(fill));
@@ -1343,7 +1344,7 @@ describe('reftable-transaction', () => {
         { kind: 'reflogReplace', entries: [] },
       ] as const)('Then the $kind is refused and no stack is locked', async (change) => {
         // Arrange
-        const ctx = withReftableStorage(createMemoryContext());
+        const ctx = withoutRawBytes(withReftableStorage(createMemoryContext()));
         await ctx.fs.writeUtf8(tablesListPath(`${ctx.layout.gitDir}/worktrees/\uDCFF`), '');
         const writeExclusive = vi.spyOn(ctx.fs, 'writeExclusive');
         const sut = applyReftableUpdates;
@@ -1363,6 +1364,28 @@ describe('reftable-transaction', () => {
           reason: 'the worktree id holds a byte that is not UTF-8',
         });
         expect(writeExclusive).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('Given a worktree with a raw id, on a file system that holds the byte', () => {
+    describe('When applyReftableUpdates writes a ref of that worktree', () => {
+      it('Then the record is in its own stack, and the common stack has none', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const admin = `${ctx.layout.gitDir}/worktrees/w\uDCE9`;
+        const name = ref('worktrees/w\uDCE9/refs/bisect/bad');
+        await ctx.fs.writeUtf8(tablesListPath(admin), '');
+        const sut = applyReftableUpdates;
+
+        // Act
+        await sut(ctx, [{ kind: 'set', name, id: oid(1) }]);
+
+        // Assert
+        const own = await loadReftableStack(ctx, reftableDir(admin));
+        const common = await loadReftableStack(ctx, commonReftableDir(ctx));
+        expect([...own.names()]).toEqual([name]);
+        expect([...common.names()]).toEqual([]);
       });
     });
   });

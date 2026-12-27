@@ -11,6 +11,8 @@ evidence:
   - test/unit/domain/reflog/reflog-format.test.ts
   - src/application/commands/internal/fsck/roots.ts
   - test/integration/alternates-gc-fsck-interop.test.ts
+  - src/application/primitives/internal/tracked-raw-names.ts
+  - test/unit/application/commands/raw-name-before-removal.test.ts
 source: { run: raw-reflog-subjects, phase: review, date: 2026-12-25 }
 status: active
 supersedes: []
@@ -51,3 +53,9 @@ Refreshed 2026-12-27: `src/application/commands/internal/fsck/roots.ts`, `resolv
 symbolic ref with an unreadable target count as no value, for every reader of a listed ref. gc is one
 of them, and it would have deleted the commits behind a target the permissions hide.
 `test/integration/alternates-gc-fsck-interop.test.ts` holds the row that pins the refusal.
+
+Refreshed 2026-12-27: `src/application/primitives/internal/tracked-raw-names.ts`, `createTrackedRawProbe` —
+reads began to let through file names that are not UTF-8, which every walk had skipped. Commands that
+remove a directory nobody forced then judged such a file under its decoded name, took it for a tracked
+or an ignored one, and deleted it. `test/unit/application/commands/raw-name-before-removal.test.ts` holds
+one row per command, "Then it counts as content to keep".

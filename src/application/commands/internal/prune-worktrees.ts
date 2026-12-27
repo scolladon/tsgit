@@ -21,14 +21,21 @@
  *   kind:    equivalent-under-readback
  *   format:  git-worktree-admin
  */
-import { asciiLower } from '../../../domain/pretty/ascii.js';
+import { comparePaths } from '../../../domain/diff/path-compare.js';
+import type { FilePath } from '../../../domain/objects/object-id.js';
 import { resolveWorktreePath } from '../../../domain/worktree/resolve-path.js';
 import type { Context } from '../../../ports/context.js';
 import type { DirEntry, FileStat } from '../../../ports/file-system.js';
 import { realpathAllowingMissingLeaf } from '../../primitives/internal/alternate-chain.js';
+import { removeIfEmptyDirectory } from '../../primitives/internal/empty-directories.js';
+import { readEscapedUtf8 } from '../../primitives/internal/fs-probes.js';
 import { gitPathSyntaxOf } from '../../primitives/internal/git-path-syntax.js';
 import { isUnopenableFile } from '../../primitives/internal/linked-worktrees.js';
 import { worktreeScopedFs } from '../../primitives/internal/worktree-context.js';
+import {
+  type WorktreePathOrder,
+  worktreePathOrderOf,
+} from '../../primitives/internal/worktree-path-order.js';
 import { narrowAlternatePathProbe } from '../../primitives/object-store.js';
 import { commonGitDir } from '../../primitives/path-layout.js';
 import { stripGitSuffix } from './fsck/roots.js';
@@ -58,7 +65,7 @@ const MS_PER_SECOND = 1000;
 /** The `gitdir` pointer without trailing line ends, or `undefined` when git cannot open it. */
 const readGitdirPointer = async (ctx: Context, adminDir: string): Promise<string | undefined> => {
   try {
-    return (await ctx.fs.readUtf8(`${adminDir}/gitdir`)).replace(TRAILING_LINE_ENDS, '');
+    return (await readEscapedUtf8(ctx.fs, `${adminDir}/gitdir`)).replace(TRAILING_LINE_ENDS, '');
   } catch (err) {
     if (isUnopenableFile(err)) return undefined;
     throw err;
@@ -157,32 +164,31 @@ const deleteAdminEntry = async (ctx: Context, path: string): Promise<void> => {
   await ctx.fs.rm(path);
 };
 
+const byBytes = (left: string, right: string): number =>
+  comparePaths(left as FilePath, right as FilePath);
+
 const byDotGitThenId =
-  (fold: (path: string) => string) =>
-  (a: KeptWorktree, b: KeptWorktree): number => {
-    const left = fold(a.dotGit);
-    const right = fold(b.dotGit);
-    if (left !== right) return left < right ? -1 : 1;
-    return a.id < b.id ? -1 : 1;
-  };
+  (order: WorktreePathOrder) =>
+  (a: KeptWorktree, b: KeptWorktree): number =>
+    order.compare(a.dotGit, b.dotGit) || byBytes(a.id, b.id);
 
 /** git's `prune_dups`: every entry naming the same path as the one sorted before it. */
 const duplicateIds = (
   kept: ReadonlyArray<KeptWorktree>,
-  fold: (path: string) => string,
+  order: WorktreePathOrder,
 ): ReadonlyArray<string> => {
-  const sorted = [...kept].sort(byDotGitThenId(fold));
+  const sorted = [...kept].sort(byDotGitThenId(order));
   const duplicates: string[] = [];
   sorted.reduce((previous, current) => {
-    if (fold(previous.dotGit) === fold(current.dotGit)) duplicates.push(current.id);
+    if (order.compare(previous.dotGit, current.dotGit) === 0) duplicates.push(current.id);
     return current;
   });
   return duplicates;
 };
 
-/** git's `delete_worktrees_dir_if_empty`: an `rmdir` that only ever removes an empty dir. */
-const removeIfEmpty = async (ctx: Context, root: string): Promise<void> => {
-  if ((await ctx.fs.readdir(root)).length === 0) await ctx.fs.rm(root);
+/** git's `delete_worktrees_dir_if_empty`: one `rmdir`, its failure ignored, as another removal may win. */
+export const deleteWorktreesDirIfEmpty = async (ctx: Context): Promise<void> => {
+  await removeIfEmptyDirectory(ctx, `${commonGitDir(ctx)}/worktrees`);
 };
 
 export const pruneWorktrees = async (ctx: Context, opts: PruneWorktreesOptions): Promise<void> => {
@@ -196,7 +202,7 @@ export const pruneWorktrees = async (ctx: Context, opts: PruneWorktreesOptions):
     if (verdict === PRUNE) await deleteAdminEntry(ctx, path);
     else if (verdict !== LOCKED) kept.push(verdict);
   }
-  const fold = opts.ignoreCase ? asciiLower : (path: string) => path;
-  for (const id of duplicateIds(kept, fold)) await deleteAdminEntry(ctx, `${root}/${id}`);
-  await removeIfEmpty(ctx, root);
+  for (const id of duplicateIds(kept, worktreePathOrderOf(opts)))
+    await deleteAdminEntry(ctx, `${root}/${id}`);
+  await deleteWorktreesDirIfEmpty(ctx);
 };

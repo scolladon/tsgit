@@ -107,14 +107,19 @@ const newlyHiddenPaths = (
         .map(escapedPathOf)
         .filter((path) => !sparse(path));
 
-const occupantScopeOf = (ctx: Context): ClashScope => ({
+const occupantScopeOf = (ctx: Context): ClashScope => {
   // Stryker disable next-line StringLiteral: equivalent — a merge refuses a repository with no work tree before any write, so the operation name is never rendered.
-  workdir: requireWorkTree(ctx, 'merge'),
-  removed: new Set(),
-  isIgnoredPath: createIgnoredProbe(ctx),
-  scanner: createLeadingPathScanner(ctx),
-  tracked: async () => undefined,
-});
+  const workdir = requireWorkTree(ctx, 'merge');
+  return {
+    workdir,
+    removed: new Set(),
+    isIgnoredPath: createIgnoredProbe(ctx),
+    scanner: createLeadingPathScanner(ctx),
+    // The index holds the asked path itself, so it tracks nothing beneath it.
+    holdsTrackedRaw: async () => false,
+    tracked: async () => undefined,
+  };
+};
 
 /** Nothing stands at the path, or a directory holding nothing but ignored files. */
 const isVacant = async (

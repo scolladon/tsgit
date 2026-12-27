@@ -16,7 +16,7 @@ import { writeSymbolicRef } from '../../../../src/application/primitives/write-s
 import { TsgitError } from '../../../../src/domain/error.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
-import { withNameLimit } from '../primitives/fixtures.js';
+import { withNameLimit, withoutRawBytes } from '../primitives/fixtures.js';
 import { withReftableStorage } from '../primitives/reftable-fixtures.js';
 
 const seed = async (ctx: Context, content?: string): Promise<void> => {
@@ -3137,7 +3137,7 @@ describe('Given a logged loose tracking ref and a packed one whose name has no p
   describe('When remoteRename runs on the files backend', () => {
     it('Then it is refused with only the section header of the config renamed', async () => {
       // Arrange
-      const ctx = createMemoryContext();
+      const ctx = withoutRawBytes(createMemoryContext());
       await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${BRANCH_ON_ORIGIN}`);
       const reflog = { oldId: ZERO_ID, newId: ORIGIN_ID, message: 'fetch', unconditional: true };
       await getRefStore(ctx).applyRefUpdates([
@@ -3178,7 +3178,7 @@ describe('Given a configured remote whose name is not UTF-8', () => {
   ])('When remoteRename runs on the files backend, the remote $label', ({ namespace }) => {
     it('Then it is refused before any write', async () => {
       // Arrange
-      const ctx = createMemoryContext();
+      const ctx = withoutRawBytes(createMemoryContext());
       await init(ctx);
       const config = `[remote "caf\xe9"]\n\turl = u\n\tfetch = +refs/heads/*:refs/remotes/${namespace}/*\n`;
       await ctx.fs.write(`${ctx.layout.gitDir}/config`, Buffer.from(config, 'latin1'));
@@ -3213,7 +3213,7 @@ describe('Given a remote whose tracking names are all UTF-8', () => {
       { label: 'a direct ref alone', kind: 'direct' },
     ])('Then it is refused and every ref is kept, with $label', async ({ kind }) => {
       // Arrange
-      const ctx = createMemoryContext();
+      const ctx = withoutRawBytes(createMemoryContext());
       await seed(ctx, ORIGIN_TRACKING_CONFIG);
       const name = 'refs/remotes/origin/HEAD' as RefName;
       await getRefStore(ctx).applyRefUpdates([

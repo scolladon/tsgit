@@ -6,14 +6,14 @@ phases: [implementation, review]
 kind: trap
 trigger: putting a single-entry memo in front of a pure function that more than one caller reaches
 evidence:
-  - src/domain/pathspec/compile-glob.ts:99-118
+  - src/domain/pathspec/compile-glob.ts:101-117
   - test/perf/domain/pathspec/compile-glob.perf.test.ts:160
   - test/perf/domain/pathspec/compile-glob.perf.test.ts:199
   - docs/RULINGS.md:1266
 source: { run: wildmatch-bracket-class, phase: review, date: 2026-11-24 }
 status: active
 supersedes: []
-last-verified: 2026-12-25
+last-verified: 2026-12-27
 ---
 # 054 — A cache of the last input is sized against the caller that alternates
 
@@ -39,6 +39,6 @@ Add one perf row per order of calls: the alternating row is the one a single ent
 
 ## Evidence
 
-`src/domain/pathspec/compile-glob.ts:99-118` — `remembering`, two slots, used for the fold and for the byte encoding.
+`src/domain/pathspec/compile-glob.ts:101-117` — `remembering`, two slots, used for the fold and for the byte encoding.
 `test/perf/domain/pathspec/compile-glob.perf.test.ts:160` and `:199` — the rows where rules alternate between the path and its basename.
 `R-1260` — the decision that superseded the single entry, with the measurements.

@@ -25,8 +25,10 @@ import type { TreeDiff } from '../../domain/diff/diff-change.js';
 import { diffPresplitLines, splitLines } from '../../domain/diff/line-diff.js';
 import { errorDataCode } from '../../domain/error-data-code.js';
 import type { IndexEntry } from '../../domain/git-index/index-entry.js';
+import { escapedPathOf } from '../../domain/git-index/index-path-key.js';
 import type { CommitData } from '../../domain/objects/commit.js';
 import { subjectLine } from '../../domain/objects/commit-message.js';
+import { encodeEscaped } from '../../domain/objects/encoding.js';
 import { FILE_MODE } from '../../domain/objects/file-mode.js';
 import type {
   AuthorIdentity,
@@ -64,8 +66,6 @@ import {
 } from './internal/commit-ish.js';
 import { readCommitData } from './internal/history-rewrite.js';
 import { requireWorkTree } from './internal/repo-state.js';
-
-const LINK_ENCODER = new TextEncoder();
 
 export interface BlameOptions {
   /** Commit-ish to blame as-of (default: HEAD). Mutually exclusive with `worktree`. */
@@ -297,7 +297,7 @@ const seedWorkingTree = async (
     finalizeUncommitted(sb, path, workingLines, kept, { commit: head, path });
     return;
   }
-  if (index.entries.some((entry) => entry.path === path)) {
+  if (index.entries.some((entry) => escapedPathOf(entry) === path)) {
     finalizeUncommitted(sb, path, workingLines, whole, undefined);
     return;
   }
@@ -318,7 +318,7 @@ const readWorkingFile = async (
   const absPath = joinPath(workDir, path);
   const stat = await ctx.fs.lstat(absPath).catch(() => undefined);
   if (stat === undefined) throw worktreeFileAbsent(path);
-  if (stat.isSymbolicLink) return LINK_ENCODER.encode(await ctx.fs.readlink(absPath));
+  if (stat.isSymbolicLink) return encodeEscaped(await ctx.fs.readlink(absPath));
   return convertWorkingBytes(ctx, path, await ctx.fs.read(absPath), indexEntries);
 };
 
@@ -331,7 +331,8 @@ const convertWorkingBytes = async (
   const settings = await readEolSettings(ctx);
   const provider = await buildCheckinAttributeProvider(ctx);
   const conversion = await resolveConversion(ctx, provider, path, settings);
-  const indexBlob = indexRuleEntries(indexEntries.filter((entry) => entry.path === path))[0]?.id;
+  const staged = indexEntries.filter((entry) => escapedPathOf(entry) === path);
+  const indexBlob = indexRuleEntries(staged)[0]?.id;
   const converted = await convertToGit(ctx, {
     path,
     bytes,

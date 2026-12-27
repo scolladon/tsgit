@@ -843,3 +843,34 @@ describe('compileGlob', () => {
     });
   });
 });
+
+describe('compileGlob over bytes that are not UTF-8', () => {
+  describe.each([
+    { pattern: 'x\uDCE9', path: 'x\uDCE9', expected: true },
+    { pattern: 'x\uDCE9', path: 'x\uFFFD', expected: false },
+    { pattern: 'x?', path: 'x\uDCE9', expected: true },
+    { pattern: '\uDCE9?', path: '\uDCE9b', expected: true },
+    { pattern: '\uDCE9?', path: '\uFFFDb', expected: false },
+    { pattern: '[\uDCE9]', path: '\uDCE9', expected: true },
+    { pattern: '[\uDCE9]', path: '\u00EF', expected: false },
+    { pattern: '*\uDCA9', path: 'f\u00E9', expected: true },
+    { pattern: 'f\uDCC3*', path: 'f\u00E9', expected: true },
+    { pattern: 'f\uDCC3\\\uDCA9', path: 'f\u00E9', expected: true },
+  ])('Given the pattern $pattern', ({ pattern, path, expected }) => {
+    describe.each([false, true])(
+      `When it is tested against ${path}, folding case is %s`,
+      (caseFold) => {
+        it(`Then the bytes decide: ${expected}`, () => {
+          // Arrange
+          const sut = compileGlob;
+
+          // Act
+          const result = sut(pattern, { anchored: false, caseFold }).test(path);
+
+          // Assert
+          expect(result).toBe(expected);
+        });
+      },
+    );
+  });
+});

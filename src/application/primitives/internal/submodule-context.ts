@@ -1,6 +1,10 @@
 import { unsupportedOperation } from '../../../domain/error.js';
 import { NO_PARSER_OFFSET } from '../../../domain/git-index/path-validator.js';
-import { wellFormed } from '../../../domain/objects/encoding.js';
+import {
+  decodeEscapingInvalid,
+  encodeEscaped,
+  wellFormed,
+} from '../../../domain/objects/encoding.js';
 import { FILE_MODE, type FilePath } from '../../../domain/objects/index.js';
 import type { Context, RepositoryLayout } from '../../../ports/context.js';
 import type { FileSystem } from '../../../ports/file-system.js';
@@ -10,15 +14,21 @@ import { joinPath } from './join-working-tree-path.js';
 import { inheritedAcceptanceVerdicts } from './layout-verdict.js';
 import { requireWorkTree } from './repo-state.js';
 
-const hasModulePath = (name: string): boolean => wellFormed(name) === name;
+const isSpellingOfItsBytes = (name: string): boolean =>
+  decodeEscapingInvalid(encodeEscaped(name)) === name;
+
+/** A second spelling of the same bytes has no path anywhere: it would be the directory of another name. */
+const hasModulePath = (ctx: Context, name: string): boolean =>
+  wellFormed(name) === name || (ctx.fs.holdsRawBytes === true && isSpellingOfItsBytes(name));
 
 /**
- * The absorbed git directory of the submodule called `name`. A port path is a string, and
- * Node writes an escaped byte as U+FFFD: the directory of another submodule. Such a name is
- * refused rather than lead there; the refusal does not echo it.
+ * The absorbed git directory of the submodule called `name`. A raw byte of the name is an
+ * escape in a port path, and a file system that cannot hold that byte would write U+FFFD:
+ * the directory of another submodule. Such a name is refused rather than lead there; the
+ * refusal does not echo it.
  */
 export const moduleGitDir = (ctx: Context, name: string): string => {
-  if (!hasModulePath(name)) {
+  if (!hasModulePath(ctx, name)) {
     throw unsupportedOperation(
       'reach the git directory of a submodule',
       'the submodule name holds a byte that is not UTF-8',
@@ -125,7 +135,7 @@ export const deriveSubmoduleContext = async (
   // rather than where the context is built, so a hostile name is refused
   // whether or not the submodule happens to be initialised locally.
   indexPathRulesOf(ctx).validateIndexPath(treeRelPath, NO_PARSER_OFFSET, FILE_MODE.GITLINK);
-  if (!hasModulePath(name) && !(await isCheckedOut(ctx, treeRelPath))) return undefined;
+  if (!hasModulePath(ctx, name) && !(await isCheckedOut(ctx, treeRelPath))) return undefined;
   const gitDir = moduleGitDir(ctx, name);
   // Defense-in-depth: under the absorbed layout + safe-name rules, the child
   // gitDir strictly extends an ancestor (`/modules/<name>` is appended at every

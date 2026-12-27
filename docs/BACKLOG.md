@@ -67,12 +67,15 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a4d2 | **commit text encoding** | ~~32.118~~ | M | data-integrity: `rebase`, `cherry-pick` and `revert` write U+FFFD over every byte that is not UTF-8, author name included; above the wrong-result rows, and before 32.115, which copies the same message; decision point: where the text is decoded, and how a parsed commit keeps its own bytes |
 | 4a4d3 | **raw reflog subjects** | ~~32.119~~ | M | data-integrity: a reftable compaction destroys a byte git wrote in a log, and every replay of a raw commit writes U+FFFD in the reflog; above the wrong-result rows; ruled apart from ~~32.118~~ ([R-1507](RULINGS.md)) |
 | 4a4d4 | **raw ref names** | ~~32.120~~ | M | data-integrity: a reftable compaction or a `packed-refs` rewrite turns a byte that is not UTF-8 in a ref name into U+FFFD, so two branches can become one; above the wrong-result rows; decision point: what a raw byte in a ref name becomes in the public results |
-| 4a4d5 | **loose raw ref names** | 32.121 | L | data-integrity: on Linux `gc` deletes the commits that only a branch with a raw name reaches; ruled right after ~~32.120~~ and before 32.115 ([R-1527](RULINGS.md)); decision point: how a path holds bytes across the file system port |
+| 4a4d5 | **loose raw ref names** | ~~32.121~~ | L | data-integrity: on Linux `gc` deletes the commits that only a branch with a raw name reaches; ruled right after ~~32.120~~ and before 32.115 ([R-1527](RULINGS.md)); decision point: how a path holds bytes across the file system port |
+| 4a4d6 | **sparse-checkout arguments** | 32.122 | S | data-integrity: a cone `set` that names a tracked file deletes ignored files outside the cone, where git refuses first; above the wrong-result rows; decision point: whether a caller can skip the checks, as `--skip-checks` does |
 | 4a4e | **pick message bytes** | 32.115 | S | wrong-result on the default path: a clean `cherry-pick` rewrites the message it copies, so the commit id differs from git's; the `-x` footer after a trailer block is part (b), same function and suites |
 | 4a4f | **pick and revert hooks** | 32.116 | S | wrong-result where one of the two hooks is installed: `prepare-commit-msg` and `post-commit` never run; reuses the rebase hook module |
+| 4a4g | **init file-system probes** | 32.123 | S | wrong-result on macOS: git stages both names of a case-only rename in a repository tsgit made, for `core.ignorecase` is missing; takes `core.logallrefupdates` with it, in the same config block |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
 | 4a6 | **detached pick** | 32.111 | S | refusal mismatch on a common path: `cherry-pick` and `revert` refuse every detached HEAD where git picks onto it; own seam (`history-rewrite.ts`) and pins |
 | 4a7 | **failed pick resume** | 32.117 | S | refusal mismatch: a pick whose commit fails cannot be continued; next to 32.111, which moves the same ref update |
+| 4a8 | **ssh URL paths** | 32.124 | S | refusal mismatch: a remote whose `ssh://` path holds a space or an accent cannot be reached; own parser (`remote-url.ts`) and pins |
 | 4b | **merge command** | 32.1 rows A2, A13 · 32.9 | M | one file and one interop suite: the state gate, the octopus step and the `pre-merge-commit` / `commit-msg` hooks; the hooks are a wrong-result that sat in row 8 behind options needing new capabilities |
 | 4c | **stash** | 32.8 | M | tsgit applies a stash git refuses; own files and pins |
 | 4d | **branch tracking** | 32.1 rows A20, B17 | S | both decide a branch's upstream; A20 is note-only — pin git first and strike it if it is not a gap |
@@ -1124,7 +1127,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 
 ### Open (scoped 2026-12-27 — follow-ups surfaced by the raw-ref-name-bytes run, triaged)
 
-- [ ] **32.121** On Linux a loose ref whose file name holds a byte that is not UTF-8 is invisible to tsgit, and `gc` deletes the commits only that ref reaches — pre-existing, pinned against git 2.56.1 (Linux, files backend). `branch.list` does not list it and `packRefs` leaves it loose. Seen with no reflog and `gc.pruneExpire=now`. macOS refuses such a file name, so it does not show there. Locus: the loose ref walk in `src/application/primitives/ref-store.ts`, over the string paths of `src/ports/file-system.ts` and `src/adapters/node/node-file-system.ts`. Size L. Data integrity.
+- [x] **32.121** On Linux a loose ref whose file name holds a byte that is not UTF-8 is invisible to tsgit, and `gc` deletes the commits only that ref reaches — pre-existing, pinned against git 2.56.1 (Linux, files backend). `branch.list` does not list it and `packRefs` leaves it loose. Seen with no reflog and `gc.pruneExpire=now`. macOS refuses such a file name, so it does not show there. Locus: the loose ref walk in `src/application/primitives/ref-store.ts`, over the string paths of `src/ports/file-system.ts` and `src/adapters/node/node-file-system.ts`. Size L. Data integrity.
   ```
   core.logAllRefUpdates=false, gc.pruneExpire=now
   git checkout -b $'caf\351'; commit two (ad1d2f18); git checkout main; one copy per tool
@@ -1137,4 +1140,56 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
                           error: refs/heads/caf\xe9: invalid sha1 pointer
   control: the same branch as refs/heads/cafe, tsgit gc: commit kept
   ```
-  Fix: a form of the port's paths and directory listings that holds bytes. The refusals of R-1526, R-1528 and R-1530 are lifted with it where the file system takes the name. Three rows of [known-divergences](known-divergences.md) need the same port and are to be weighed at its design: 32.28, "raw symbolic link targets" and "raw submodule names". Decision point: how a path holds bytes across the port. Design input: "A loose raw file" in [raw-ref-name-bytes](design/raw-ref-name-bytes.md). Not folded: out of scope.
+  Fix: a form of the port's paths and directory listings that holds bytes. The refusals of R-1526, R-1528 and R-1530 are lifted with it where the file system takes the name. Three rows of [known-divergences](known-divergences.md) need the same port and are to be weighed at its design: 32.28, "raw symbolic link targets" and "raw submodule names". Decision point: how a path holds bytes across the port. Design input: "A loose raw file" in [raw-ref-name-bytes](design/raw-ref-name-bytes.md). Shipped with rulings R-1533 to R-1552, the last two rows with it; 32.28 stays in the ledger ([R-1544](RULINGS.md)). The design is in [loose-raw-ref-paths](design/loose-raw-ref-paths.md).
+
+### Open (scoped 2026-12-27 — follow-ups surfaced by the loose-raw-ref-paths run, triaged)
+
+- [ ] **32.122** `sparseCheckout.set` and `add` in cone mode accept a tracked file as a directory, and patterns git refuses — pre-existing at c765312b, pinned against git 2.56.1 on a well-formed repository. git exits 128 before it changes the work tree. tsgit applies the cone: it removes every tracked directory outside it, with the ignored files in it, which nothing can restore. With a file at the top level as the argument, every directory goes. `cone` left out does the same, for cone is the default. A leading `/` and a leading `!` are accepted too. Locus: `sparseCheckoutSet`, `sparseCheckoutAdd` and `buildSpecAndText` in `src/application/commands/sparse-checkout.ts`. Size S. Data integrity.
+  ```
+  tracked: .gitignore (*.log), d/x, d/y, e/z, top; ignored: e/keep.log
+
+  git sparse-checkout set --cone d/x
+    exit 128, fatal: 'd/x' is not a directory; to treat it as a directory anyway, rerun with --skip-checks
+    e/z and e/keep.log kept; no pattern file; core.sparseCheckout and core.sparseCheckoutCone = true
+  tsgit sparseCheckout.set({ patterns: ['d/x'], cone: true })
+    { cone: true, materialized: 0, removed: 1, retained: [] }
+    e/ gone, e/keep.log with it; index S e/z
+
+  argument      git                                                      tsgit
+  top           exit 128, 'top' is not a directory                       d/ and e/ gone, 3 files removed
+  !d            exit 128, specify directories rather than patterns       d/ and e/ gone, pattern /!d/
+  /d            exit 128, specify directories (no leading slash)         runs as d; e/ gone
+  add d/x       exit 128, 'd/x' is not a directory; nothing changed      d/x and d/y written, pattern added
+  d*            exit 128, config already written                         INVALID_OPTION, config not written
+
+  other arguments of set --cone, git only
+  exit 128      a tracked symlink; a gitlink; 'd d/x'; 'x' run from d/; '/d d/x' and 'd/x /d' (both report the slash)
+  exit 0        'd/x/'; 'd/x/k'; './d/x'; 'd//x'; 'd\x'; an untracked file; a missing name; any of them with --skip-checks
+  ```
+  Fix: check the arguments after the mode is recorded and before the apply: the leading `/`, the leading `!` and the glob characters over all arguments first, then an exact match of each argument with an index entry. git records the mode before it refuses, so the config stays written. To pin first: an unmerged path, `set` run from a subdirectory, and `d\x`. Decision point: an option for `--skip-checks`.
+  Not folded: out of scope.
+
+- [ ] **32.123** A repository made by `init` or `clone` on macOS has no `core.ignorecase` and no `core.precomposeunicode`, so git misreads a case-only rename in it and shows a decomposed name — pre-existing at c765312b, pinned against git 2.56.1. Locus: `coreBlock` in `src/application/commands/internal/bootstrap.ts`, whose comment records that both are probes of the file system. Size S. Wrong result.
+  ```
+  init; commit File; rename it to file on disk; git status --porcelain; git add -A; git ls-files
+    made by git init:    status empty; index: File
+    made by tsgit init:  ?? file; index: File, file
+  an untracked name with a decomposed e and acute; git status --porcelain
+    made by git init:    ?? "caf\303\251"
+    made by tsgit init:  ?? "cafe\314\201"
+  ```
+  Fix: probe the file system as git's `init` does, and write each key only where the probe answers. The missing `core.logallrefupdates` of [known-divergences](known-divergences.md) is in the same block and goes with it. Decision point: how the port answers the two probes, and what the memory and browser adapters say.
+  Not folded: out of scope.
+
+- [ ] **32.124** The path of an `ssh://` remote goes to ssh as the URL spells it, so a path with a space or an accent cannot be fetched — pre-existing at c765312b, pinned against git 2.56.1. It is never percent-decoded, `..` is collapsed and `#` cuts it. The `host:path` form sends `café` as git does. Locus: `parseSshUrlForm` in `src/application/commands/internal/remote-url.ts`, which takes `URL.pathname`. Size S. Refusal mismatch.
+  ```
+  core.sshCommand = a script that runs its last argument locally; fetch of a real repository
+  url path     git                   tsgit
+  a%20b        exit 0                NETWORK_ERROR, ssh exited with code 128 (it asks for a%20b)
+  café         exit 0                NETWORK_ERROR, 128 (it asks for caf%C3%A9)
+  x#y          exit 0                NETWORK_ERROR, 128 (it asks for x)
+  plain        exit 0                ok
+  argument for /srv/x/../r: git '/srv/x/../r', tsgit '/srv/r'
+  ```
+  Fix: take the path from the text of the URL and percent-decode it as git's `parse_connect_url` does. Read that function whole first, for the host, the port and the user pass through it too. The refusals that guard the ssh argument must read the decoded path.
+  Not folded: out of scope.

@@ -184,6 +184,6 @@ export const buildRepoIgnorePredicate = async (
   index?: HeldIndex,
 ): Promise<IgnorePredicate> => {
   const session = await createIgnoreSession(ctx, undefined, index);
-  return async (path, isDirectory) =>
-    (await session.match(path, isDirectory)).verdict === 'ignored';
+  return async (path, isDirectory, exactPath = path) =>
+    (await session.match(exactPath, isDirectory)).verdict === 'ignored';
 };

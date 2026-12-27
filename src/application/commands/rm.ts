@@ -71,8 +71,8 @@ import {
   resolveCommandPathspec,
   trackPositives,
 } from './internal/pathspec-intake.js';
+import { rawFileOnDisk } from './internal/raw-file-on-disk.js';
 import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
-import { NO_PAIRING } from './internal/status-rename-pairing.js';
 import {
   absorbGitDirs,
   type ChildStatus,
@@ -81,7 +81,7 @@ import {
 } from './internal/submodule-absorb.js';
 import { readRecordedGitmodules, readWorkingGitmodules } from './internal/submodule-state.js';
 import { removeDirectory, removeFile } from './internal/working-tree.js';
-import { statusForDirtyCheck } from './status.js';
+import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
 
 const GITMODULES_FILE = '.gitmodules' as FilePath;
 
@@ -376,6 +376,17 @@ interface ValveDeps {
   readonly statCheck: StatCheck;
 }
 
+const RAW_VERDICTS = { absent: 'vanished', same: 'clean', other: 'modified' } as const;
+
+/** The decoded path of a raw entry is absent, or another file: judged by it, the staged content would go unasked. */
+const rawLocalModificationOf = async (
+  ctx: Context,
+  entry: IndexEntry,
+): Promise<GitlinkLocalModification> => {
+  const file = { path: escapedPathOf(entry), id: entry.id, mode: entry.mode };
+  return RAW_VERDICTS[await rawFileOnDisk(ctx, requireWorkTree(ctx, 'rm'), file)];
+};
+
 /**
  * git's `check_local_mod` on one entry: a gitlink is judged as `bad_to_remove_submodule`
  * does, a file by its working copy against the index; a path already gone is skipped.
@@ -388,6 +399,7 @@ const localModificationOf = async (
   if (entry.mode === FILE_MODE.GITLINK) {
     return gitlinkLocalModification(ctx, scanner, entry, childStatus);
   }
+  if (isLossy(entry)) return rawLocalModificationOf(ctx, entry);
   const scope = {
     provider,
     scanner,
@@ -406,9 +418,7 @@ const valveDepsOf = async (
   indexMtime: GitIndex['indexMtime'],
 ): Promise<ValveDeps> => {
   const provider = await buildCheckinAttributeProvider(ctx);
-  // git runs the checkout's status with `--ignore-submodules=none -uall`.
-  const childStatus: ChildStatus = (child) =>
-    statusForDirtyCheck(child, { submoduleIgnore: 'none', pairing: NO_PAIRING });
+  const childStatus: ChildStatus = (child) => statusForDirtyCheck(child, BEFORE_REMOVAL);
   const executableBit = await readExecutableBitTrust(ctx);
   const statCheck = await readStatCheck(ctx);
   return { scanner, provider, indexMtime, childStatus, executableBit, statCheck };

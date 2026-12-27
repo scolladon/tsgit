@@ -16,6 +16,7 @@ import {
   buildReftableHeader,
   buildReftableLogBlock,
 } from '../../../fixtures/refs/reftable-writers.js';
+import { withoutRawBytes } from './fixtures.js';
 import { commonReftableDir, withReftableStorage, writeReftableFiles } from './reftable-fixtures.js';
 
 const oid = (fill: number): Uint8Array => new Uint8Array(20).fill(fill);
@@ -1218,7 +1219,7 @@ describe('reftable-ref-store', () => {
 
       it('Then its value is missing, whatever sits at the escaped spelling', async () => {
         // Arrange
-        const base = withReftableStorage(createMemoryContext());
+        const base = withoutRawBytes(withReftableStorage(createMemoryContext()));
         await writeSingleRefTable(base, admin(base), 'HEAD', ID_TAG);
         const sut = createReftableRefStore(base);
 
@@ -1231,7 +1232,7 @@ describe('reftable-ref-store', () => {
 
       it('Then its log is absent, whatever sits at the escaped spelling', async () => {
         // Arrange
-        const base = withReftableStorage(createMemoryContext());
+        const base = withoutRawBytes(withReftableStorage(createMemoryContext()));
         await writeSingleLogTable(base, admin(base), 'HEAD', oid(0x03));
         const sut = createReftableRefStore(base);
 
@@ -1243,6 +1244,50 @@ describe('reftable-ref-store', () => {
       });
     });
 
+    describe('When a ref of a worktree with a raw id is read where the id has a path', () => {
+      const NAME = ref('worktrees/w\uDCE9/HEAD');
+      const admin = (ctx: Context): string => `${ctx.layout.gitDir}/worktrees/w\uDCE9/reftable`;
+
+      it('Then its value is the record of its own stack', async () => {
+        // Arrange
+        const base = withReftableStorage(createMemoryContext());
+        await writeSingleRefTable(base, admin(base), 'HEAD', ID_TAG);
+        const sut = createReftableRefStore(base);
+
+        // Act
+        const result = await sut.resolveDirect(NAME);
+
+        // Assert
+        expect(result).toEqual({ kind: 'direct', id: hexOid(0x03) });
+      });
+
+      it('Then its log is the log of its own stack', async () => {
+        // Arrange
+        const base = withReftableStorage(createMemoryContext());
+        await writeSingleLogTable(base, admin(base), 'HEAD', oid(0x03));
+        const sut = createReftableRefStore(base);
+
+        // Act
+        const result = await sut.readReflog(NAME);
+
+        // Assert
+        expect(result.map(({ newId }) => newId)).toEqual([hexOid(0x03)]);
+      });
+    });
+
+    describe('When assertStorable is asked about a worktree with a raw id that has a path', () => {
+      it('Then it answers nothing', () => {
+        // Arrange
+        const sut = createReftableRefStore(withReftableStorage(createMemoryContext()));
+
+        // Act
+        const result = sut.assertStorable([ref('worktrees/w\uDCE9/HEAD')]);
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+
     describe('When assertStorable is asked about a worktree whose id has no path', () => {
       it.each([
         { names: ['worktrees/\uDCFF/HEAD'], refused: true },
@@ -1250,7 +1295,9 @@ describe('reftable-ref-store', () => {
         { names: ['worktrees/wt/refs/bisect/\uDCFF', 'refs/heads/\uDCFF', 'HEAD'], refused: false },
       ])('Then $names is refused: $refused', ({ names, refused }) => {
         // Arrange
-        const sut = createReftableRefStore(withReftableStorage(createMemoryContext()));
+        const sut = createReftableRefStore(
+          withoutRawBytes(withReftableStorage(createMemoryContext())),
+        );
 
         // Act
         let result = false;

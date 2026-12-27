@@ -1807,6 +1807,33 @@ describe('add', () => {
     });
   });
 
+  describe.each([
+    ['holds a byte that is not UTF-8', 'to\uDCE9', 'f05ef181daf325a2c272e1315d02d43bb4ee978d'],
+    ['holds a real replacement character', 'to\uFFFD', '56fc879230b15dc1064c071e6341f6e17807d646'],
+    ['holds a two-byte character', 'to\u00E9', '93bff8db34c5b6c7d4e69b68062ad889b9e71f96'],
+    [
+      'holds a lone surrogate that stands for no byte',
+      'to\uD800',
+      '56fc879230b15dc1064c071e6341f6e17807d646',
+    ],
+  ])('Given a link whose target %s', (_label, target, id) => {
+    describe('When add stages it', () => {
+      it('Then the entry names the blob git gives the link', async () => {
+        // Arrange
+        const ctx = await seedFreshRepo();
+        await ctx.fs.symlink(target, `${ctx.layout.workDir}/link`);
+        const sut = add;
+
+        // Act
+        await sut(ctx, ['link']);
+
+        // Assert
+        const result = (await readIndex(ctx)).entries.find((entry) => entry.path === 'link');
+        expect(result?.id).toBe(id);
+      });
+    });
+  });
+
   describe('Given a negation-only pathspec on an aborted ctx', () => {
     describe('When add', () => {
       it('Then throws OPERATION_ABORTED (routes through addByPathspec walk)', async () => {

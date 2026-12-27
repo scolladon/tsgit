@@ -7,6 +7,7 @@ import {
   reftableDir,
 } from '../../../../src/application/primitives/path-layout.js';
 import { TsgitError } from '../../../../src/domain/error.js';
+import { encodeEscaped } from '../../../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import {
@@ -495,6 +496,26 @@ describe('listWorktrees', () => {
     });
   });
 
+  describe('Given a lock reason that holds a byte that is not UTF-8', () => {
+    describe('When listWorktrees runs', () => {
+      it('Then the reason keeps that byte', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedMainHead(ctx);
+        await seedAdmin(ctx, { id: 'wt', path: '/repo/wts/wt', head: OID_WT });
+        const reason = encodeEscaped('r\uDCE9\n');
+        await ctx.fs.write(`${ctx.layout.gitDir}/worktrees/wt/locked`, reason);
+        const sut = listWorktrees;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result[1]?.locked).toStrictEqual({ reason: 'r\uDCE9' });
+      });
+    });
+  });
+
   describe('Given a linked worktree whose directory is gone', () => {
     describe('When listWorktrees runs', () => {
       it('Then it is flagged prunable', async () => {
@@ -622,6 +643,70 @@ describe('listWorktrees', () => {
     });
   });
 
+  describe('Given a live linked worktree whose gitdir pointer holds a byte that is not UTF-8', () => {
+    describe('When listWorktrees runs', () => {
+      it('Then its path keeps that byte and it is not prunable', async () => {
+        // Arrange
+        const ctx = await buildSeededContext({
+          refs: [{ name: 'refs/heads/main' as RefName, id: OID_MAIN }],
+        });
+        await seedMainHead(ctx);
+        const path = '/repo/w\uDCE9/sub';
+        await seedAdmin(ctx, { id: 'sub', path, head: OID_WT });
+        await ctx.fs.write(
+          `${ctx.layout.gitDir}/worktrees/sub/gitdir`,
+          encodeEscaped(`${path}/.git\n`),
+        );
+        const sut = listWorktrees;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result[1]).toEqual({
+          id: 'sub',
+          path,
+          head: OID_WT,
+          detached: true,
+          bare: false,
+          main: false,
+        });
+      });
+    });
+  });
+
+  describe('Given a live linked worktree whose gitdir pointer holds a real U+FFFD', () => {
+    describe('When listWorktrees runs', () => {
+      it('Then its path keeps that character and it is not prunable', async () => {
+        // Arrange
+        const ctx = await buildSeededContext({
+          refs: [{ name: 'refs/heads/main' as RefName, id: OID_MAIN }],
+        });
+        await seedMainHead(ctx);
+        const path = '/repo/w\uFFFD/sub';
+        await seedAdmin(ctx, { id: 'sub', path, head: OID_WT });
+        await ctx.fs.write(
+          `${ctx.layout.gitDir}/worktrees/sub/gitdir`,
+          encodeEscaped(`${path}/.git\n`),
+        );
+        const sut = listWorktrees;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result[1]).toEqual({
+          id: 'sub',
+          path,
+          head: OID_WT,
+          detached: true,
+          bare: false,
+          main: false,
+        });
+      });
+    });
+  });
+
   describe('Given a stray non-directory entry under the worktrees admin root', () => {
     describe('When listWorktrees runs', () => {
       it('Then the stray file is skipped and only the real worktree is listed', async () => {
@@ -662,6 +747,61 @@ describe('listWorktrees', () => {
           '/repo/wts/alpha',
           '/repo/wts/zebra',
         ]);
+      });
+    });
+  });
+
+  describe('Given linked worktrees whose paths sort by byte in another order than as text', () => {
+    describe('When listWorktrees runs', () => {
+      it('Then linked entries are sorted by byte', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedMainHead(ctx);
+        const names = ['w\u{1F600}', 'w\uDCE9', 'w\u00E9', 'w\uDC80'];
+        for (const id of names) {
+          await seedAdmin(ctx, { id, path: `/repo/wts/${id}`, head: OID_WT });
+          const pointer = encodeEscaped(`/repo/wts/${id}/.git\n`);
+          await ctx.fs.write(`${ctx.layout.gitDir}/worktrees/${id}/gitdir`, pointer);
+        }
+        const sut = listWorktrees;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.slice(1).map((entry) => entry.id)).toStrictEqual([
+          'w\uDC80',
+          'w\u00E9',
+          'w\uDCE9',
+          'w\u{1F600}',
+        ]);
+      });
+    });
+  });
+
+  describe('Given linked worktrees whose paths sort in another order once their case is folded', () => {
+    describe.each([
+      { ignoreCase: true, ids: ['a', 'B'] },
+      { ignoreCase: false, ids: ['B', 'a'] },
+    ])('When listWorktrees runs with core.ignoreCase = $ignoreCase', ({ ignoreCase, ids }) => {
+      it('Then linked entries are sorted as git compares paths there', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedMainHead(ctx);
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/config`,
+          `[core]\n\tignoreCase = ${ignoreCase}\n`,
+        );
+        for (const id of ['B', 'a']) {
+          await seedAdmin(ctx, { id, path: `/repo/wts/${id}`, head: OID_WT });
+        }
+        const sut = listWorktrees;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.slice(1).map((entry) => entry.id)).toStrictEqual(ids);
       });
     });
   });

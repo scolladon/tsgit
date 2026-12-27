@@ -1,15 +1,21 @@
+import * as nodePath from 'node:path';
 import * as nodeWin32Path from 'node:path/win32';
 import { describe, expect, it } from 'vitest';
 
 import {
+  bunPolicy,
+  escapeKeepingSource,
   narrowSep,
   nativePolicy,
   normalizeForCompareWithCapabilities,
   posixPolicy,
   rootOfForSyntax,
   selectNativePolicy,
+  utf8NamesPolicy,
   windowsPolicy,
 } from '../../../../src/adapters/node/path-policy.js';
+import type { TsgitError } from '../../../../src/domain/index.js';
+import { wellFormed } from '../../../../src/domain/objects/encoding.js';
 
 describe('selectNativePolicy', () => {
   describe('Given a platform', () => {
@@ -22,24 +28,169 @@ describe('selectNativePolicy', () => {
         },
         {
           platform: 'darwin' as const,
-          expected: posixPolicy,
-          label: '"darwin" returns posixPolicy',
+          expected: utf8NamesPolicy,
+          label: '"darwin" returns utf8NamesPolicy',
         },
         { platform: 'linux' as const, expected: posixPolicy, label: '"linux" returns posixPolicy' },
         {
           // `freebsd` is a valid `NodeJS.Platform` member, so no cast is needed. This row
-          // guards the default arm of the ternary against a ConditionalExpression mutant
-          // that would flip the fallback to windowsPolicy.
+          // guards the fallback against a mutant that
+          // would make it answer another policy.
           platform: 'freebsd' as const,
           expected: posixPolicy,
           label: 'any other platform falls back to posixPolicy',
         },
       ])('Then $label', ({ platform, expected }) => {
         // Arrange & Act
-        const result = selectNativePolicy(platform);
+        const result = selectNativePolicy(platform, {});
 
         // Assert
         expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given Deno, whose node:fs decodes a path given as bytes', () => {
+    describe('When selectNativePolicy is called', () => {
+      it.each([
+        { platform: 'win32' as const, expected: windowsPolicy, name: 'windowsPolicy' },
+        { platform: 'darwin' as const, expected: utf8NamesPolicy, name: 'utf8NamesPolicy' },
+        { platform: 'linux' as const, expected: utf8NamesPolicy, name: 'utf8NamesPolicy' },
+      ])('Then $platform gets $name', ({ platform, expected }) => {
+        // Arrange
+        const sut = selectNativePolicy;
+
+        // Act
+        const result = sut(platform, { deno: '2.9.9' });
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+});
+
+describe('Given Bun, whose node:path loses an escape', () => {
+  describe('When selectNativePolicy is called', () => {
+    it.each([
+      { platform: 'linux' as const, expected: bunPolicy, name: 'bunPolicy' },
+      { platform: 'darwin' as const, expected: utf8NamesPolicy, name: 'utf8NamesPolicy' },
+      { platform: 'win32' as const, expected: windowsPolicy, name: 'windowsPolicy' },
+    ])('Then $platform gets $name', ({ platform, expected }) => {
+      // Arrange
+      const sut = selectNativePolicy;
+
+      // Act
+      const result = sut(platform, { bun: '1.5.0' });
+
+      // Assert
+      expect(result).toBe(expected);
+    });
+  });
+});
+
+describe('escapeKeepingSource', () => {
+  const losing =
+    (operation: (...paths: string[]) => string) =>
+    (...paths: string[]): string =>
+      operation(...paths.map(wellFormed));
+  const LOSING_SOURCE = {
+    sep: nodePath.posix.sep,
+    isAbsolute: nodePath.posix.isAbsolute,
+    resolve: losing(nodePath.posix.resolve),
+    join: losing(nodePath.posix.join),
+    dirname: losing(nodePath.posix.dirname),
+    basename: losing(nodePath.posix.basename),
+  };
+
+  describe('Given a node:path that spells a lone surrogate U+FFFD', () => {
+    describe('When a path holds escapes', () => {
+      it.each([
+        { name: 'resolve', paths: ['/r/x', '../d\uDCE9', 'f'], expected: '/r/d\uDCE9/f' },
+        {
+          name: 'join',
+          paths: ['/r\uDCC3\uDCE9', '\uDC80\uDCFF'],
+          expected: '/r\uDCC3\uDCE9/\uDC80\uDCFF',
+        },
+        { name: 'dirname', paths: ['/r/d\uDCE9/f'], expected: '/r/d\uDCE9' },
+        { name: 'basename', paths: ['/r/\u{1F4E9}\uDCE9'], expected: '\u{1F4E9}\uDCE9' },
+      ] as const)('Then $name keeps them', ({ name, paths, expected }) => {
+        // Arrange
+        const sut: (...given: string[]) => string = escapeKeepingSource(LOSING_SOURCE)[name];
+
+        // Act
+        const result = sut(...paths);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+
+    describe('When a path holds no escape', () => {
+      it('Then a character of the private range is kept', () => {
+        // Arrange
+        const sut = escapeKeepingSource;
+
+        // Act
+        const result = sut(LOSING_SOURCE).join('/r', '\uDBFF\uDCE9');
+
+        // Assert
+        expect(result).toBe('/r/\uDBFF\uDCE9');
+      });
+    });
+
+    describe('When an escape stands beside a character that would read as one', () => {
+      it('Then the path is refused', () => {
+        // Arrange
+        const sut = escapeKeepingSource;
+
+        // Act
+        let caught: unknown;
+        try {
+          sut(LOSING_SOURCE).join('/d\uDCE9', '\uDBFF\uDCE9');
+          expect.unreachable();
+        } catch (error) {
+          caught = error;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toStrictEqual({
+          code: 'UNSUPPORTED_OPERATION',
+          operation: 'filesystem',
+          reason: 'the path holds a character that stands for a byte',
+        });
+      });
+    });
+
+    describe('When what no escape can change is read', () => {
+      it('Then it is the one of the source', () => {
+        // Arrange
+        const sut = escapeKeepingSource;
+
+        // Act
+        const { sep, isAbsolute } = sut(LOSING_SOURCE);
+
+        // Assert
+        expect(sep).toBe('/');
+        expect(isAbsolute).toBe(nodePath.posix.isAbsolute);
+      });
+    });
+  });
+
+  describe('Given bunPolicy', () => {
+    describe('When its capabilities are compared with those of posixPolicy', () => {
+      it('Then they are the same', () => {
+        // Arrange
+        const flagsOf = (policy: object) =>
+          Object.entries(policy).filter(([, value]) => typeof value !== 'function');
+        const sut = bunPolicy;
+
+        // Act
+        const result = flagsOf(sut);
+
+        // Assert
+        expect(result).toStrictEqual(flagsOf(posixPolicy));
+        expect(sut.join('/r', 'd\uDCE9')).toBe('/r/d\uDCE9');
       });
     });
   });
@@ -118,12 +269,12 @@ describe('narrowSep', () => {
 describe('nativePolicy', () => {
   describe('Given the host platform', () => {
     describe('When nativePolicy is inspected', () => {
-      it('Then it matches selectNativePolicy(process.platform)', () => {
+      it('Then it matches selectNativePolicy for this process', () => {
         // Arrange & Act
         const result = nativePolicy;
 
         // Assert
-        expect(result).toBe(selectNativePolicy(process.platform));
+        expect(result).toBe(selectNativePolicy(process.platform, process.versions));
       });
     });
   });
@@ -361,6 +512,41 @@ describe('windowsPolicy.rootOf — parity with path.win32.parse(p).root', () => 
 });
 
 describe('policy capability flags', () => {
+  describe('Given a platform', () => {
+    describe('When the holdsRawBytes flag of its policy is read', () => {
+      it.each([
+        { platform: 'linux' as const, expected: true },
+        { platform: 'freebsd' as const, expected: true },
+        { platform: 'darwin' as const, expected: false },
+        { platform: 'win32' as const, expected: false },
+      ])('Then it is $expected on $platform', ({ platform, expected }) => {
+        // Arrange
+        const sut = selectNativePolicy;
+
+        // Act
+        const result = sut(platform, {}).holdsRawBytes;
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given utf8NamesPolicy', () => {
+    describe('When it is compared with posixPolicy', () => {
+      it('Then only holdsRawBytes differs', () => {
+        // Arrange
+        const sut = utf8NamesPolicy;
+
+        // Act
+        const result = { ...sut, holdsRawBytes: true };
+
+        // Assert
+        expect(result).toStrictEqual(posixPolicy);
+      });
+    });
+  });
+
   describe('Given posixPolicy', () => {
     describe('When its capability flags are read', () => {
       it('Then caseInsensitive/windowsSyntax are false and honoursNoFollow/honoursRenameKinds/honoursRmdirKinds are true', () => {

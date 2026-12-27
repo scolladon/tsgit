@@ -5,9 +5,9 @@
  * core factory with the fallback pre-bound.
  */
 import type { Stats } from 'node:fs';
-import { access, constants, lstat, readFile, readlink, realpath, stat } from 'node:fs/promises';
-import * as nodePath from 'node:path';
+import { constants } from 'node:fs/promises';
 
+import { mayHaveLostBytes, realFsOps } from './adapters/node/fs-operations.js';
 import { nativeLineEndingFor } from './adapters/node/node-adapter.js';
 import { NodeCommandRunner } from './adapters/node/node-command-runner.js';
 import { NodeCompressor } from './adapters/node/node-compressor.js';
@@ -28,6 +28,7 @@ import {
   syncIoPolicyFor,
 } from './adapters/node/sync-io-budget.js';
 import { deriveLimits } from './domain/concurrency/derive-limits.js';
+import { decodeEscapingInvalid } from './domain/objects/encoding.js';
 import { configFor } from './domain/objects/hash-config.js';
 import type { ObjectContent } from './domain/objects/index.js';
 import { createLruCache } from './domain/storage/lru-cache.js';
@@ -49,14 +50,11 @@ import {
   type Repository,
 } from './repository.js';
 
+/** The layout probe names a path exactly as the adapter does, or each would judge another directory. */
+const { access, lstat, readFile, readlink, realpath, stat } = realFsOps;
+
 const DEFAULT_DELTA_CACHE_BYTES = 16 * 1024 * 1024;
 const DEFAULT_DELTA_CACHE_ENTRIES = 65_536;
-// `ignoreBOM: true` keeps a leading BOM in the decoded string, matching
-// `readFile(p, 'utf8')`'s non-stripping decode (the threadpool arm) and
-// git's own gitfile/HEAD/commondir readers, which require `gitdir: ` (etc.)
-// at byte 0 — the default `TextDecoder` would strip the BOM and silently
-// change the sync arm's verdict on a BOM-prefixed file.
-const DECODER = new TextDecoder('utf-8', { ignoreBOM: true });
 
 /**
  * Node-runtime extension to `OpenRepositoryOptions`. Adds `allowInsecureHttp`
@@ -84,6 +82,12 @@ export interface OpenNodeRepositoryOptions extends OpenRepositoryOptions {
   readonly io?: 'sync-fast-path' | 'threadpool';
 }
 
+/** Node spells a byte of the process directory that is not UTF-8 as U+FFFD; the real path of `.` keeps it. */
+const processDirectory = async (): Promise<string> => {
+  const directory = process.cwd();
+  return mayHaveLostBytes(directory) ? realpath('.') : directory;
+};
+
 export const openRepository = async (opts: OpenNodeRepositoryOptions = {}): Promise<Repository> => {
   // This shim strips the five cache-sizing options (deltaCacheMaxBytes,
   // deltaCacheMaxEntries, parsedObjectMemoMaxEntries, flatTreeCacheMaxBytes,
@@ -96,7 +100,7 @@ export const openRepository = async (opts: OpenNodeRepositoryOptions = {}): Prom
   // module-level singleton.
   const syncIo = syncIoPolicyFor(opts.io);
   const canonicalize = createCanonicalize(syncIo);
-  const cwd = opts.cwd ?? process.cwd();
+  const cwd = opts.cwd ?? (await processDirectory());
   // Resolve to the real path (follows symlinks). On macOS, /var/folders/...
   // symlinks to /private/var/folders/..., and the NodeFileSystem's containment
   // check compares against the realpath of paths it operates on. Without
@@ -104,7 +108,9 @@ export const openRepository = async (opts: OpenNodeRepositoryOptions = {}): Prom
   // with PERMISSION_DENIED. `canonicalize` falls back to the un-resolved path
   // when realpath fails (init/clone callers legitimately point at a
   // not-yet-existing directory), and reports that outcome via `canonical`.
-  const { path: resolvedCwd, canonical: cwdCanonical } = await canonicalize(nodePath.resolve(cwd));
+  const { path: resolvedCwd, canonical: cwdCanonical } = await canonicalize(
+    nativePolicy.resolve(cwd),
+  );
   // Discover layout BEFORE constructing the bounded NodeFileSystem. Layout
   // discovery walks up the parent chain looking for `.git` (a directory OR a
   // gitfile pointer — linked worktree, submodule, `--separate-git-dir`); the
@@ -230,23 +236,32 @@ const lstatOrUndefined = (
       ).catch(() => undefined);
 
 /**
- * Reads `p` as UTF-8, `undefined` on any error. Without a policy, today's
- * `fs.promises.readFile`; with one, the sync fast path's whole-file read
- * decoded as UTF-8 — `readRegularFileSync` returns `undefined` for a
- * non-regular or over-cap file, which falls back to the same async read
+ * Reads `p` whole, `undefined` on any error. Without a policy, today's
+ * `fs.promises.readFile`; with one, the sync fast path's whole-file read —
+ * `readRegularFileSync` returns `undefined` for a non-regular or over-cap
+ * file, which falls back to the same async read
  * rather than reporting absence (defense in depth: `findLayout` already
  * gates every real call behind an `isFile` stat, but this arm must still
  * behave correctly if ever reached directly).
  */
+const readBytesOrUndefined = async (
+  syncIo: SyncIoPolicy | undefined,
+  p: string,
+): Promise<Uint8Array | undefined> => {
+  if (syncIo === undefined) return readFile(p).catch(() => undefined);
+  const bytes = await runWithinBudget(syncIo.budget, () =>
+    readRegularFileSync(syncIo.ops, p, syncIo.maxSyncReadBytes),
+  ).catch(() => undefined);
+  return bytes ?? readFile(p).catch(() => undefined);
+};
+
+/** The decode keeps a leading BOM: git requires `gitdir: ` at byte 0, so stripping it would accept a file git refuses. */
 const readUtf8OrUndefined = async (
   syncIo: SyncIoPolicy | undefined,
   p: string,
 ): Promise<string | undefined> => {
-  if (syncIo === undefined) return readFile(p, 'utf8').catch(() => undefined);
-  const bytes = await runWithinBudget(syncIo.budget, () =>
-    readRegularFileSync(syncIo.ops, p, syncIo.maxSyncReadBytes),
-  ).catch(() => undefined);
-  return bytes === undefined ? readFile(p, 'utf8').catch(() => undefined) : DECODER.decode(bytes);
+  const bytes = await readBytesOrUndefined(syncIo, p);
+  return bytes === undefined ? undefined : decodeEscapingInvalid(bytes);
 };
 
 /** The settled shape `LayoutProbe['stat']` resolves to. */
@@ -488,7 +503,7 @@ const resolveNodeLayout = async (
     nodeLayoutCapabilities,
   );
   if (resolved === undefined) {
-    const gitDir = nodePath.join(cwd, '.git');
+    const gitDir = nativePolicy.join(cwd, '.git');
     return {
       layout: await markUnsearchableGitDir(
         syntheticFallbackLayout(gitDir, cwd, cwd, explicit, nativePolicy),
@@ -569,7 +584,7 @@ const gitDirIsDerivable = (
   cwdCanonical &&
   resolved.workDir !== undefined &&
   isDerivedFromCanonicalCwd(resolved.workDir, cwd) &&
-  resolved.gitDir === nodePath.join(resolved.workDir, '.git') &&
+  resolved.gitDir === nativePolicy.join(resolved.workDir, '.git') &&
   isPlainDirectory(resolved.gitDir);
 
 /**

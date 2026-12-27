@@ -15,6 +15,7 @@
  * Each class is returned sorted ascending; a path that is both classes is
  * reported as a local change only.
  */
+
 import { comparePaths } from '../../domain/diff/index.js';
 import { conflictedPaths } from '../../domain/diff/index-diff.js';
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
@@ -49,6 +50,7 @@ import {
   createLeadingPathScanner,
   type LeadingPathScanner,
 } from './internal/symlinked-leading-path.js';
+import { createTrackedRawProbe } from './internal/tracked-raw-names.js';
 import { readExecutableBitTrust } from './read-executable-bit-trust.js';
 import { readStatCheck } from './read-stat-check.js';
 
@@ -181,6 +183,7 @@ const clashScopeOf = async (
     removed: new Set(leaving.map((path) => joinPath(workdir, path))),
     isIgnoredPath: createIgnoredProbe(ctx),
     scanner,
+    holdsTrackedRaw: createTrackedRawProbe(ctx, workdir, async () => byPath.values()),
     tracked: async (path) => {
       const entry = byPath.get(path);
       return entry === undefined ? undefined : { entry, indexMtime };

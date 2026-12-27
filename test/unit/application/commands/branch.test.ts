@@ -33,6 +33,7 @@ import { ObjectId, serializeObject, zeroOid } from '../../../../src/domain/objec
 import type { ReflogEntry } from '../../../../src/domain/reflog/reflog-entry.js';
 import type { Context } from '../../../../src/ports/context.js';
 import type { FileStat } from '../../../../src/ports/file-system.js';
+import { withoutRawBytes } from '../primitives/fixtures.js';
 import { withReftableStorage } from '../primitives/reftable-fixtures.js';
 
 const author: AuthorIdentity = {
@@ -2240,7 +2241,8 @@ describe('branch rename — a name the files backend has no path for', () => {
     describe('When branch rename runs', () => {
       it('Then it is refused and the git directory is unchanged', async () => {
         // Arrange
-        const { ctx, commitId } = await seedWithCommit();
+        const { ctx: base, commitId } = await seedWithCommit();
+        const ctx = withoutRawBytes(base);
         await packRawBranch(ctx, commitId);
         if (planted !== undefined) await plantBranch(ctx, planted, commitId);
         const before = await gitFilesOf(ctx);

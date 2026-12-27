@@ -9,7 +9,8 @@
  * `node:fs` / `node:crypto` polyfill differing from Node's.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { Buffer } from 'node:buffer';
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -51,6 +52,86 @@ describe.each(supported)('Given the $name scenario', (scenario) => {
 
       // Assert
       expect(result).toEqual(scenario.expected);
+    });
+  });
+});
+
+describe('Given a directory on disk', () => {
+  let tmpDir = '';
+
+  beforeEach(async () => {
+    tmpDir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-parity-bun-name-')));
+  });
+
+  afterEach(async () => {
+    await rm(tmpDir, { recursive: true, force: true });
+  });
+
+  const nameCases = [
+    { held: 'U+FFFD', bytes: Buffer.from('a\uFFFDb'), listed: 'a\uFFFDb', skipped: false },
+    {
+      held: 'a byte that is not UTF-8',
+      bytes: Buffer.from('a\xE9b', 'latin1'),
+      listed: 'a\uDCE9b',
+      skipped: process.platform !== 'linux',
+    },
+  ];
+
+  for (const { held, bytes, listed, skipped } of nameCases) {
+    describe(`When the Node adapter lists a file whose name holds ${held}`, () => {
+      it.skipIf(skipped)('Then both listings hold that name, typed as a file', async () => {
+        // Arrange
+        await writeFile(Buffer.concat([Buffer.from(`${tmpDir}/`), bytes]), 'x');
+        const { ctx } = await openRepository({ cwd: tmpDir });
+        const sut = ctx.fs;
+
+        // Act
+        const sorted = await sut.readdir(tmpDir);
+        const inOsOrder = await sut.readdirInOsOrder?.(tmpDir);
+
+        // Assert
+        const expected = { name: listed, isFile: true, isDirectory: false, isSymbolicLink: false };
+        expect(sorted).toEqual([expected]);
+        expect(inOsOrder).toEqual([expected]);
+      });
+    });
+  }
+
+  describe('When the Node adapter writes, then removes, in a directory whose name is not UTF-8', () => {
+    it.skipIf(process.platform !== 'linux')('Then only the file it names is touched', async () => {
+      // Arrange
+      const raw = Buffer.from(`${tmpDir}/d\xE9/`, 'latin1');
+      const beside = path.join(tmpDir, 'd\uFFFD');
+      await mkdir(raw);
+      await mkdir(beside);
+      await writeFile(path.join(beside, 'f'), 'kept');
+      const { ctx } = await openRepository({ cwd: tmpDir });
+      const sut = ctx.fs;
+
+      // Act
+      await sut.write(`${tmpDir}/d\uDCE9/f`, new Uint8Array([1]));
+      const written = await readdir(raw);
+      await sut.rm(`${tmpDir}/d\uDCE9/f`);
+
+      // Assert
+      expect(written).toEqual(['f']);
+      expect(await readdir(raw)).toEqual([]);
+      expect(await readdir(beside)).toEqual(['f']);
+    });
+  });
+
+  describe('When the Node adapter reads a link whose target holds U+FFFD', () => {
+    it('Then the target is the one written', async () => {
+      // Arrange
+      await symlink('t\uFFFD', path.join(tmpDir, 'link'));
+      const { ctx } = await openRepository({ cwd: tmpDir });
+      const sut = ctx.fs;
+
+      // Act
+      const result = await sut.readlink(path.join(tmpDir, 'link'));
+
+      // Assert
+      expect(result).toBe('t\uFFFD');
     });
   });
 });

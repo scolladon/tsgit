@@ -180,6 +180,7 @@ export const wrapFsValidator = (
     if (guardReads) guard(path);
   };
   return {
+    ...(fs.holdsRawBytes === undefined ? {} : { holdsRawBytes: fs.holdsRawBytes }),
     read: (p) => {
       readGuard(p);
       return fs.read(p);

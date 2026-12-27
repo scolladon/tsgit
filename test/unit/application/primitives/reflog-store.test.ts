@@ -17,11 +17,16 @@ import { ZERO_OID } from '../../../../src/domain/objects/index.js';
 import type { ReflogEntry } from '../../../../src/domain/reflog/index.js';
 import { serializeReflogLine } from '../../../../src/domain/reflog/index.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { withoutRawBytes } from './fixtures.js';
 
 const OID_A = 'a'.repeat(40) as ObjectId;
 const OID_B = 'b'.repeat(40) as ObjectId;
 const HEAD = 'HEAD' as RefName;
 const BRANCH = 'refs/heads/main' as RefName;
+
+const RAW_BRANCH = 'refs/heads/caf\uDCE9' as RefName;
+const REPLACED_BRANCH = 'refs/heads/caf\uFFFD' as RefName;
+const logPath = (ctx: Context, ref: RefName): string => `${ctx.layout.gitDir}/logs/${ref}`;
 
 const IDENTITY: AuthorIdentity = {
   name: 'Ada',
@@ -345,6 +350,26 @@ describe('reflog-store', () => {
       },
     );
 
+    describe.each([
+      { label: 'that name', seeded: RAW_BRANCH, expected: true },
+      { label: 'its U+FFFD spelling', seeded: REPLACED_BRANCH, expected: false },
+    ])('Given the only log is of $label', ({ seeded, expected }) => {
+      describe('When reflogExists asks for a name that is not UTF-8', () => {
+        it(`Then returns ${expected}`, async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.writeUtf8(logPath(ctx, seeded), 'log\n');
+          const sut = reflogExists;
+
+          // Act
+          const result = await sut(ctx, RAW_BRANCH);
+
+          // Assert
+          expect(result).toBe(expected);
+        });
+      });
+    });
+
     describe('Given no reflog file', () => {
       describe('When reflogExists', () => {
         it('Then returns false', async () => {
@@ -472,6 +497,25 @@ describe('reflog-store', () => {
       });
     });
 
+    describe('Given the logs of a name that is not UTF-8 and of its U+FFFD spelling', () => {
+      describe('When deleteReflog takes the first', () => {
+        it('Then its file goes and the other keeps its bytes', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.writeUtf8(logPath(ctx, RAW_BRANCH), 'raw\n');
+          await ctx.fs.writeUtf8(logPath(ctx, REPLACED_BRANCH), 'replaced\n');
+          const sut = deleteReflog;
+
+          // Act
+          await sut(ctx, RAW_BRANCH);
+
+          // Assert
+          expect(await ctx.fs.exists(logPath(ctx, RAW_BRANCH))).toBe(false);
+          expect(await ctx.fs.readUtf8(logPath(ctx, REPLACED_BRANCH))).toBe('replaced\n');
+        });
+      });
+    });
+
     describe('Given a missing reflog', () => {
       describe('When deleteReflog', () => {
         it('Then it is a no-op (does not throw)', async () => {
@@ -590,7 +634,7 @@ describe('reflog-store', () => {
     const RAW = 'refs/heads/caf\uDCE9' as RefName;
     const LOG = serializeReflogLine(entry(), 40);
     const seeded = async () => {
-      const ctx = createMemoryContext();
+      const ctx = withoutRawBytes(createMemoryContext());
       const path = `${ctx.layout.gitDir}/logs/${RAW}`;
       await ctx.fs.writeUtf8(path, LOG);
       return { ctx, path };

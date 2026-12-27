@@ -1,10 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { __resetConfigCacheForTests } from '../../../../src/application/primitives/config-read.js';
+import { hashBlob } from '../../../../src/application/primitives/hash-blob.js';
+import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
+import { stage0Entry } from '../../../../src/application/primitives/internal/synthetic-index-entry.js';
 import { isIgnored } from '../../../../src/application/primitives/is-ignored.js';
 import { MAX_GITIGNORE_BYTES } from '../../../../src/application/primitives/types.js';
 import { permissionDenied, TsgitError } from '../../../../src/domain/error.js';
+import { encodeEscaped } from '../../../../src/domain/objects/encoding.js';
+import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 import type { FilePath } from '../../../../src/domain/objects/object-id.js';
+import type { Context } from '../../../../src/ports/context.js';
 
 afterEach(() => __resetConfigCacheForTests());
 
@@ -14,6 +20,14 @@ const seedRepo = async (homeDir?: string) => {
   const ctx = homeDir === undefined ? createMemoryContext() : createMemoryContext({ homeDir });
   await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/HEAD`, 'ref: refs/heads/main\n');
   return ctx;
+};
+
+/** A `.gitignore` the work tree lacks, kept by the index alone as a sparse checkout leaves it. */
+const holdInIndex = async (ctx: Context, content: string): Promise<void> => {
+  const id = await hashBlob(ctx, encodeEscaped(content), { write: true });
+  const entry = stage0Entry(path('.gitignore'), id, FILE_MODE.REGULAR);
+  const lock = await acquireIndexLock(ctx);
+  await lock.commit([{ ...entry, flags: { ...entry.flags, skipWorktree: true } }], 'update');
 };
 
 describe('isIgnored', () => {
@@ -1244,20 +1258,55 @@ describe('isIgnored', () => {
     });
   });
 
-  describe('Given a .gitignore pattern holding a byte that is not UTF-8', () => {
-    describe('When isIgnored checks a path shown with U+FFFD', () => {
-      it('Then the pattern matches it, read with U+FFFD too', async () => {
+  describe.each([
+    { source: 'a .gitignore', directory: 'workDir', file: '.gitignore' },
+    { source: 'info/exclude', directory: 'gitDir', file: 'info/exclude' },
+    { source: 'the global excludes', directory: 'homeDir', file: 'global' },
+    { source: 'the .gitignore the index holds', directory: undefined, file: '.gitignore' },
+  ] as const)('Given $source with a pattern that is not UTF-8', ({ directory, file }) => {
+    const seedPattern = async (pattern: string) => {
+      const ctx = await seedRepo('/repo/home');
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\texcludesfile = ~/global\n');
+      if (directory === undefined) await holdInIndex(ctx, pattern);
+      else await ctx.fs.write(`${ctx.layout[directory]}/${file}`, encodeEscaped(pattern));
+      return ctx;
+    };
+
+    describe.each([
+      { pattern: 'x\uDCE9', matched: 'x\uDCE9', other: 'x\uFFFD' },
+      { pattern: '\uDCE9*', matched: '\uDCE9b', other: '\uFFFDb' },
+      { pattern: 'x?', matched: 'x\uDCE9', other: 'x\uFFFD' },
+      { pattern: 'x[\uDCE9]', matched: 'x\uDCE9', other: 'x\uFFFD' },
+      { pattern: '\uFEFFx\uDCE9', matched: 'x\uDCE9', other: 'x\uFFFD' },
+      { pattern: 'x\uDCE9  ', matched: 'x\uDCE9', other: 'x\uFFFD' },
+    ])('When isIgnored judges $pattern', ({ pattern, matched, other }) => {
+      it('Then it ignores the path with the same bytes, not the one with U+FFFD', async () => {
         // Arrange
-        const ctx = await seedRepo();
-        await ctx.fs.write(`${ctx.layout.workDir}/.gitignore`, Uint8Array.of(0x78, 0xe9, 0x0a));
+        const ctx = await seedPattern(`${pattern}\n`);
         const sut = isIgnored;
 
         // Act
-        const [result] = await sut(ctx, [{ path: path('x\uFFFD') }]);
+        const result = await sut(ctx, [{ path: path(matched) }, { path: path(other) }]);
 
         // Assert
-        expect(result?.ignored).toBe(true);
-        expect(result?.source?.pattern).toBe('x\uFFFD');
+        expect(result.map(({ ignored }) => ignored)).toEqual([true, false]);
+      });
+    });
+  });
+
+  describe('Given a .gitignore that starts with a byte order mark', () => {
+    describe('When isIgnored checks the path its first line names', () => {
+      it('Then the mark is no part of the pattern', async () => {
+        // Arrange
+        const ctx = await seedRepo();
+        await ctx.fs.write(`${ctx.layout.workDir}/.gitignore`, encodeEscaped('\uFEFFx\n'));
+        const sut = isIgnored;
+
+        // Act
+        const [result] = await sut(ctx, [{ path: path('x') }]);
+
+        // Assert
+        expect(result?.source?.pattern).toBe('x');
       });
     });
   });

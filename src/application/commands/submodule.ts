@@ -14,6 +14,7 @@ import {
   pathspecNoMatch,
   workingTreeFileTooLarge,
 } from '../../domain/commands/error.js';
+import { TsgitError, unsupportedOperation } from '../../domain/error.js';
 import {
   type IndexPathKey,
   indexPathKey,
@@ -24,7 +25,7 @@ import {
   rewriteStageZero,
   type StageZeroEntry,
 } from '../../domain/git-index/stage-zero-rewrite.js';
-import { encodeEscaped } from '../../domain/objects/encoding.js';
+import { encodeEscaped, hasEscapedBytes } from '../../domain/objects/encoding.js';
 import {
   FILE_MODE,
   type FilePath,
@@ -80,6 +81,7 @@ import {
 import {
   applyConfigOpInText,
   type ConfigOperation,
+  unsetConfigEntry,
   updateConfigOperations,
 } from '../primitives/update-config.js';
 import { type OwnedSubmoduleEntry, walkOwnedSubmodules } from '../primitives/walk-submodules.js';
@@ -92,11 +94,10 @@ import {
   currentBranchRef,
   requireWorkTree,
 } from './internal/repo-state.js';
-import { NO_PAIRING } from './internal/status-rename-pairing.js';
 import { isSubmoduleActive } from './internal/submodule-active.js';
 import { mergeRun } from './merge.js';
 import { rebaseRun } from './rebase.js';
-import { statusForDirtyCheck } from './status.js';
+import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
 
 export type { SubmoduleEntry };
 
@@ -435,29 +436,50 @@ export interface SubmoduleDeinitResult {
 }
 
 /** Refuse when a checked-out submodule has local modifications (unless forced). */
-const assertSubmoduleClean = async (ctx: Context, name: string, path: FilePath): Promise<void> => {
-  const child = await deriveSubmoduleContext(ctx, name, path);
-  if (child === undefined) return;
-  // Stryker disable next-line ObjectLiteral: equivalent — pairing only relabels changes, never `clean`, and the gate refuses a malformed rename config first.
-  const result = await statusForDirtyCheck(child, { pairing: NO_PAIRING });
+const assertSubmoduleClean = async (child: Context, path: FilePath): Promise<void> => {
+  const result = await statusForDirtyCheck(child, BEFORE_REMOVAL);
   if (!result.clean) throw submoduleHasModifications(path);
 };
 
+/**
+ * The submodule's config stops naming a working tree nothing is checked out in: git cannot run in
+ * a git directory whose `core.worktree` is gone. A key held twice, or a config git cannot read, is
+ * a warning there and stays as it is, for the submodule is already cleared.
+ */
+const forgetWorkTree = async (child: Context): Promise<void> => {
+  try {
+    await unsetConfigEntry({ ctx: child, key: 'core.worktree', scope: 'local' });
+  } catch (error) {
+    if (!(error instanceof TsgitError)) throw error;
+  }
+};
+
 /** Clear a submodule working-tree directory's contents, keeping the empty dir. */
-const clearWorktree = async (ctx: Context, workDir: string, path: FilePath): Promise<boolean> => {
-  const dir = joinPath(workDir, path);
-  if (!(await ctx.fs.exists(dir))) return false;
+const clearDirectory = async (ctx: Context, dir: string): Promise<boolean> => {
   if ((await ctx.fs.readdir(dir)).length === 0) return false;
   await ctx.fs.rmRecursive(dir);
   await ctx.fs.mkdir(dir);
   return true;
 };
 
+/** Clear what is checked out in `dir`; git leaves the config alone when the directory is gone. */
+const clearWorktree = async (
+  ctx: Context,
+  dir: string,
+  child: Context | undefined,
+): Promise<boolean> => {
+  if (!(await ctx.fs.exists(dir))) return false;
+  const cleared = await clearDirectory(ctx, dir);
+  if (child !== undefined) await forgetWorkTree(child);
+  return cleared;
+};
+
 /**
  * Unregister submodules and clear their working trees (`git submodule deinit`).
- * Requires `paths` or `all`. Removes each submodule's `.git/config` section and
- * clears its working-tree contents (the empty directory, `.gitmodules`, the
- * index gitlink, and `.git/modules/<name>` are all left intact). Refuses a
+ * Requires `paths` or `all`. Removes each submodule's `.git/config` section,
+ * clears its working-tree contents and unsets `core.worktree` in
+ * `.git/modules/<name>` (the empty directory, `.gitmodules`, the index gitlink
+ * and the rest of `.git/modules/<name>` are left intact). Refuses a
  * submodule with local modifications unless `force`.
  */
 export const submoduleDeinit = async (
@@ -482,8 +504,9 @@ export const submoduleDeinit = async (
   // leaves earlier ones completely deinit'd rather than half-done.
   for (const row of selected) {
     const path = row.path as FilePath;
-    if (opts.force !== true) await assertSubmoduleClean(ctx, row.name, path);
-    const cleared = await clearWorktree(ctx, workDir, path);
+    const child = await deriveSubmoduleContext(ctx, row.name, path);
+    if (child !== undefined && opts.force !== true) await assertSubmoduleClean(child, path);
+    const cleared = await clearWorktree(ctx, joinPath(workDir, path), child);
     if (config.submodule?.has(row.name) === true) {
       await updateConfigOperations(ctx, [
         { kind: 'removeSection', section: 'submodule', subsection: row.name },
@@ -598,6 +621,9 @@ export type SubmoduleAddResult = SubmoduleAddEntry;
 const assertAddInputs = (name: string, path: string, url: string): void => {
   if (url === '') throw invalidOption('submodule.add', 'url must not be empty');
   if (path === '') throw invalidOption('submodule.add', 'path must not be empty');
+  // The index names it with U+FFFD, so the checkout would stand under another name than the entry.
+  if (hasEscapedBytes(path))
+    throw unsupportedOperation('submodule.add', 'the path holds a byte that is not UTF-8');
   if (isUnsafeSubmoduleName(name))
     throw invalidOption('submodule.add.name', `unsafe name '${name}'`);
   if (isUnsafeSubmoduleName(path))
@@ -731,7 +757,8 @@ const cloneSubmoduleInto = async (
   await updateConfigOperations(child, [
     { kind: 'set', section: 'core', key: 'worktree', value: submoduleCoreWorktree(name, path) },
   ]);
-  await ctx.fs.writeUtf8(joinPath(workDir, `${path}/.git`), `${submoduleGitfile(name, path)}\n`);
+  const gitfile = joinPath(workDir, `${path}/.git`);
+  await writeEscapedText(ctx, gitfile, `${submoduleGitfile(name, path)}\n`);
 };
 
 /** The short branch name HEAD points at, or `''` when detached. */

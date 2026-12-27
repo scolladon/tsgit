@@ -293,7 +293,24 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
 - **32.23** A non-fast-forward merge refuses whenever any tracked path lies beyond a symlink — git 2.55 (`merge` exits 128 with `'a/x' is beyond a symbolic link` / `Cannot save the current worktree state`) refuses even when the merge never touches `a/x` (theirs changes only `b`); tsgit refuses only when a CHANGED path lies beyond the link (`findTrackedBeyondSymlink`). The full rule needs a leading-path check per tracked directory on every non-fast-forward merge — measure the cost first. Refusal-mismatch.
 
-- **32.28** Byte-path filesystem port — non-UTF-8 entry names cannot be written, stat'd or unlinked on disk because the `FileSystem` port is string-pathed; tsgit treats them as absent (R-973, matching git on macOS), where git on Linux materialises the raw name. Needs a byte-path variant of the port and adapters. Edge (Linux, legacy-encoded names).
+- **32.28** Work-tree entry names that are not UTF-8 — tsgit reads such a name as U+FFFD and never writes it to disk, where git on Linux uses its bytes; pinned against git 2.56.1 (Linux). The `FileSystem` port holds such a path now, for refs, worktrees, submodule names and alternates. The index and tree paths of the work tree do not use it. On macOS no such file can exist, and tsgit matches git there (R-973). It needs the byte paths of the index carried to every work-tree read and write. Edge (Linux, legacy-encoded names).
+  ```
+  f\xe9 on disk, untracked:       git add . stages f\xe9      tsgit add(['.']): FILE_NOT_FOUND on f<U+FFFD>, nothing staged
+  f\xe9 beside f<U+FFFD>:         git add . stages both       tsgit add(['.']): stages f<U+FFFD> only
+  f\xe9 tracked and unchanged:    git status is clean         tsgit status: f<U+FFFD> deleted, and untracked
+  checkout of a tree that has it: git writes f\xe9            tsgit writes nothing; a file already there stays as it was
+  ```
+  An unforced removal keeps such a name, for tsgit does not pair it with its index entry, and asks no ignore rule about it. `worktree.remove`, `submodule.deinit`, `rm` of a submodule and a `checkout` that turns the directory into a file refuse, as for untracked content. A narrowing cone keeps the directory and lists it in `untrackedDirectories`. A sparse pattern that leaves out a raw file on disk leaves the file there, and its entry without the skip-worktree bit. git removes three of them: a tracked raw file that is unchanged, a raw file that an ignore pattern with the same bytes covers, and an empty raw directory. An untracked one inside an ignored directory goes with it, as in git; a tracked one there is kept, for tsgit does not compare it with its entry. Pinned by `test/integration/raw-name-before-removal-interop.test.ts` (Linux).
+
+  `add` of the whole tree keeps the entry of a raw file or submodule that still stands on disk, as git does, but stages no edit of it. Pinned by `test/integration/raw-gitlink-walk-interop.test.ts` (Linux).
+
+  `rm` of a tracked raw path refuses what git refuses, for staged or edited content. Where git removes the file too, tsgit drops the index entry and leaves the file. It compares bytes and mode as they are, so it also refuses an unchanged file that differs from its entry only by a clean filter, an end-of-line conversion or `core.fileMode = false`, where git accepts.
+
+  Ignore files and the sparse pattern file are read by their bytes: a raw pattern covers the raw name git covers, never the U+FFFD one. `status` and `add` leave out a raw entry that a pattern covers. Pinned by `test/integration/raw-ignore-pattern-interop.test.ts` (Linux).
+
+  `stash.push` cannot hold such a name, where git saves it. With `includeUntracked` it refuses with `UNSUPPORTED_OPERATION`, before any write, when an untracked raw name outside the ignored directories would have to be saved. One that an ignore pattern with the same bytes covers is refused too, where git leaves it alone. With or without that option it refuses when its reset would put a file over a directory that holds a tracked raw file.
+
+  A stash that git made can hold such a name. `stash.apply` leaves it out without saying so, and keeps the entry: the untracked raw files, and the raw files the stash changed. `stash.pop` refuses with `UNSUPPORTED_OPERATION`, before any write, when dropping the entry would lose one: an untracked raw file, or a raw file that a part of the stash changed and that does not stand on disk with that content. With `restoreIndex`, one that the index part alone holds goes back to the index. An autostash that holds one is kept in the stash list, not applied. Pinned by `test/integration/stash-raw-name-interop.test.ts` (Linux).
 
 - **32.33** Literal `add` under an unreadable directory reports `PERMISSION_DENIED` where git reports the missing pathspec — `add(['missing','p/f'])` with `p` at mode 600: git 2.55 dies "pathspec 'missing' did not match" (exit 128) in both orders; tsgit throws `PERMISSION_DENIED` (pinned before and after the pooled literal stats). Not folded: out of scope (pre-existing refusal order). Refusal-mismatch.
 
@@ -421,14 +438,13 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit mergeRun    -> idx M lib/f x3, H sub, S top; disk lib lib/f
   ```
 
-- **(isIgnored)** An ignore pattern holding bytes that are not valid UTF-8 never matches the path holding those bytes, and matches a path holding U+FFFD where git does not — pre-existing, pinned against git 2.56.1, both `core.ignorecase` values. `.gitignore` = `a\x80*`: `git check-ignore --no-index` reports `a\x80b` ignored (exit 0) and `a`, U+FFFD, `b` not ignored (exit 1). tsgit's `loadCappedUtf8` (`src/application/primitives/internal/read-capped-file.ts`) reads the file with `readUtf8`, so the pattern becomes `a`, U+FFFD, `*`, and `isIgnored` answers the opposite of git on both paths. Fixing it needs ignore files parsed and matched as bytes and a byte-path query, the same gap as the byte-path port 32.28.
+- **(isIgnored)** `isIgnored` answers for a raw path as git does, and a removal does not ask it — pinned against git 2.56.1, both `core.ignorecase` values, for `.gitignore`, `info/exclude`, `core.excludesFile` and a skip-worktree `.gitignore` of the index. An ignore pattern keeps its bytes: it covers the path that holds them, never the one with U+FFFD. What is left is the caller: an unforced removal and `stash.push` keep, or refuse on, a raw name that such a pattern covers, where git removes it or leaves it alone (32.28).
   ```
-  printf 'a\x80*\n' > .gitignore            (core.ignorecase true and false identical)
-  git check-ignore -q --no-index 'a\x80b'        -> exit 0
-  git check-ignore -q --no-index 'a<U+FFFD>b'    -> exit 1
-  tsgit isIgnored a\uDC80b / a<U+FFFD>b / axb    -> [false, true, false]   (base f77dbbaa: same)
+  .gitignore = f\xe9; f\xe9 untracked in d, a directory that `git worktree remove` takes away
+  git   check-ignore f\xe9 -> exit 0; worktree remove -> removed
+  tsgit isIgnored    f\xe9 -> true;   worktree.remove -> WORKTREE_DIRTY, f\xe9 kept
   ```
-  Not folded: out of scope — the file is decoded before the glob compiler sees a pattern.
+  Pinned by `test/integration/raw-ignore-pattern-interop.test.ts` and `test/integration/raw-name-before-removal-interop.test.ts` (Linux).
 
 - **(checkout)** Under `core.ignorecase = true`, a switch to a tree that adds `F` beside the tracked `f` is refused, where git switches — pre-existing, pinned against git 2.56.1 on a case-insensitive file system (macOS). Base commit `f`=`one`; `other` carries both `f` and `F`=`cap`; the work tree is clean. git `checkout other` exits 0 and the disk holds one file, `F` with `cap`. tsgit `checkout(ctx, { rev: 'other' })` throws `CHECKOUT_OVERWRITE_DIRTY` with `untracked: ['F']`: the case-only occupant of the added path is read as an untracked file (`classifyAddedPath`, `src/application/primitives/internal/occupant-clash.ts`). With `core.ignorecase = false`, or once `f` is dirty, both refuse. Sibling of 32.76.
   ```
@@ -700,7 +716,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   git: rc=0, q=x; "mine" is gone   tsgit: MERGE_STRATEGY_FAILED; q/f=mine
   ```
 
-- **(raw ref names, commands that write no ref)** On the files backend, `rebase --abort` back to a packed branch whose name holds a byte that is not UTF-8, and `worktree add` of such a branch, succeed — pinned against git 2.56.1 on macOS, which cannot lock the ref file and fails. No ref is written, and the branch keeps its value. The writes tsgit refuses are in [R-1526](RULINGS.md). Not folded: git does the same as tsgit where the file system takes the name.
+- **(raw ref names, commands that write no ref)** On the files backend of a host whose file names cannot hold the byte, `rebase --abort` back to a packed branch whose name holds a byte that is not UTF-8, and `worktree add` of such a branch, succeed — pinned against git 2.56.1 on macOS, which cannot lock the ref file. git's `worktree add` fails. Its `rebase --abort` reports the error, exits 0 and leaves `HEAD` detached. No ref is written, and the branch keeps its value. The writes tsgit refuses there are in [R-1526](RULINGS.md). Not folded: on Linux, where the file system takes the name, git does the same as tsgit.
   ```
   packed-refs holds refs/heads/f\xe9
   git worktree add ../w $'f\xe9'            -> cannot lock ref: Illegal byte sequence; no worktree
@@ -709,7 +725,15 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
 - **(raw ref names, hook arguments)** A hook that receives a ref name holding a byte that is not UTF-8 gets U+FFFD in its arguments (`pre-rebase` and its upstream) — read from the code, not run. Node's `spawn` takes strings, so the byte cannot be passed. What a hook reads on its standard input keeps the byte. Locus: `src/adapters/node/node-hook-runner.ts`.
 
-- **(raw submodule names)** A submodule whose name holds a byte that is not UTF-8 is refused with `UNSUPPORTED_OPERATION` where its directory under `.git/modules` is needed, as no path is built from such a name. git on macOS fails there too; git on Linux was not measured. Locus: `src/application/primitives/internal/submodule-context.ts`.
+- **(raw paths, child processes)** Under a directory whose path holds a byte that is not UTF-8, no hook and no command starts, where git runs it — pinned against git 2.56.1 (Linux) for a `pre-commit` hook and a clean filter; the merge driver, the textconv and the signing program are read from the code. The path is the work tree, the git directory, the program itself or one of its arguments, such as `gpg.ssh.allowedSignersFile`: an ssh signature then reads as bad. A textconv command is one of those arguments, so one that holds such a byte does not start either. Node's `spawn` takes strings: it would run the child in, or with, the path named U+FFFD when one exists. A hook answers exit code 126 and a command 127, as one that failed. A filter or a merge driver whose configured command holds the byte does not start either — pinned against git 2.56.1 (Linux), which runs it: an optional filter then leaves the content as it is, and a merge driver leaves a conflict. It is judged before the placeholders are filled, so a label or a path that holds the byte still reaches a driver that starts, with U+FFFD in its place. Loci: `src/adapters/node/node-hook-runner.ts`, `src/adapters/node/node-command-runner.ts`, `src/application/primitives/internal/driver-command.ts`.
+  ```
+  worktree at ../w\xe9, a pre-commit hook:
+    git commit      -> the hook runs, the commit is made
+    tsgit commit    -> HOOK_FAILED {"hook":"pre-commit","exitCode":126}; no commit
+  worktree at ../w\xe9, x.u = hello, filter.u.clean = tr a-z A-Z, not required:
+    git add x.u     -> the blob holds HELLO
+    tsgit add x.u   -> the blob holds hello
+  ```
 
 - **(ref names)** A ref name holding a bidirectional override character (U+202A to U+202E, U+2066 to U+2069) is not valid in tsgit, where git accepts it — pinned against git 2.56.1 with U+202E; the other code points are read from the code. The check is deliberate: such a character can disguise a name when it is displayed. `merge` answers `REF_NOT_FOUND`; names with `é` or `中` resolve. Locus: `throwIfBadChars` in `src/domain/refs/ref-validation.ts`, reached through `src/application/primitives/resolve-ref.ts`. Not folded: out of scope.
   ```
@@ -841,7 +865,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
 
   Not folded: shipping charset tables was refused.
 
-- **(commit text in a name)** A `rebase --rebase-merges` label and the `<path>~<label>` a file/directory conflict moves a file to are built from the commit's well-formed text: a byte that is not UTF-8 is U+FFFD in the ref name, in the todo's `label`, `reset` and `merge` lines and in the moved path — pinned against git 2.56.1 on macOS, which stops at the name (`Illegal byte sequence`); a file system that accepts such a name was not measured. The todo's subjects, the conflict markers and the state files keep the byte. Locus: `src/domain/rebase/merges-script.ts`, `src/domain/merge/three-way-tree.ts`. See [R-1512](RULINGS.md). Not folded: a raw name needs the byte-path port (32.28 above).
+- **(commit text in a name)** A `rebase --rebase-merges` label and the `<path>~<label>` a file/directory conflict moves a file to are built from the commit's well-formed text: a byte that is not UTF-8 is U+FFFD in the ref name, in the todo's `label`, `reset` and `merge` lines and in the moved path — pinned against git 2.56.1 on macOS, which stops at the name (`Illegal byte sequence`); a file system that accepts such a name was not measured. The todo's subjects, the conflict markers and the state files keep the byte. Locus: `src/domain/rebase/merges-script.ts`, `src/domain/merge/three-way-tree.ts`. See [R-1512](RULINGS.md). Not folded: the moved path is a work-tree entry name, which tsgit does not write raw (32.28 above).
 
 - **(commit encoding, UTF-16)** A UTF-16 label on an ASCII commit: tsgit keeps the commit raw and the replay succeeds — pinned against git 2.56.1. git refuses at an even byte count (182 bytes: `unable to parse commit author`, a stop with an empty message and no author script) and replays at an odd one (183 bytes). Locus: `src/domain/objects/charset.ts`. See [R-1509](RULINGS.md). Not folded: replicating the refusal and its stop state was refused.
 
@@ -1001,7 +1025,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit branch.create, track    ok; ., r2
   ```
 
-- **(ref names too long for a path)** `clone`, `packRefs` and `push` throw `PATH_TOO_LONG` on a valid ref name the file system cannot hold, where git keeps it in `packed-refs` and pushes it — pre-existing, pinned against git 2.56.1 (macOS). It takes a component of about 255 bytes, on a reftable remote or already packed. `clone` leaves no repository; `packRefs` packs nothing. git's push fails to write the tracking ref, says so, and exits 0. Locus: `applyRefUpdates` and `packRefs` in `src/application/primitives/ref-store.ts`, where `importPacked` does what git's clone does for raw names; `src/application/commands/push.ts`. Not folded: out of scope.
+- **(ref names too long for a path)** `clone`, `packRefs`, `push` and `fetch` throw `PATH_TOO_LONG` on a valid ref name the file system cannot hold, where git keeps it in `packed-refs` and pushes it — pre-existing, pinned against git 2.56.1 (macOS). It takes a component of about 255 bytes, on a reftable remote or already packed. `clone` leaves no repository; `packRefs` packs nothing. git's push fails to write the tracking ref, says so, and exits 0. Both tools refuse the fetch, but tsgit has already moved the tracking refs before the long one, where git moves none. Locus: `applyRefUpdates` and `packRefs` in `src/application/primitives/ref-store.ts`, where `importPacked` does what git's clone does for raw names; `src/application/commands/push.ts`. Not folded: out of scope.
   ```
   L = refs/heads/ followed by 300 x
   L on a reftable remote:       git clone --ref-format=files   exit 0, the tracking ref is packed
@@ -1010,6 +1034,8 @@ A well-formed repository, but a configuration, layout or argument shape few call
                                 tsgit packRefs                 PATH_TOO_LONG, the loose branch stays
   L packed only:                git push o L:L                 exit 0, the remote holds L
                                 tsgit push                     PATH_TOO_LONG, the remote holds nothing
+  L and main moved on a remote: git fetch                      exit 255, origin/main unmoved
+                                tsgit fetch                    PATH_TOO_LONG, origin/main moved
   ```
 
 - **(describe, name-rev, symbolic refs)** `describe({ all: true })` and `nameRev` skip symbolic refs, where git names a commit by one — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the raw-ref-name-bytes run. A clone whose local branch is behind `origin/main` is enough. Locus: the checks for a direct ref in `src/application/commands/describe.ts` and `src/application/commands/name-rev.ts`. Not folded: out of scope.
@@ -1040,14 +1066,24 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit applyRefUpdates   REF_LOCKED refs/heads/x/y                        refs/tags/z/a at the new id
   ```
 
-- **(raw symbolic link targets)** `add` stores a link target holding a byte that is not UTF-8 as U+FFFD, on Linux and on macOS — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the raw-ref-name-bytes run. On Linux, `status` also reports a clean link as modified, and `checkout` writes the damaged target. Locus: `readlink` and `symlink` in `src/ports/file-system.ts`, which take and return strings. It needs the byte-path port 32.28 describes, which [32.121](BACKLOG.md) brings. Not folded: out of scope.
+- **(init, clone, submodule update)** The config of a new repository that is not bare has no `core.logallrefupdates`, where git writes `true` — pre-existing, pinned against git 2.56.1. The default is the same, so it shows only when a wider config sets it to `false`: git's own repository still logs, one made by tsgit does not. Locus: `coreBlock` in `src/application/commands/internal/bootstrap.ts`, which 32.123 changes.
   ```
-  ln -s $'tgt\351' link
-  blob after git add link          74 67 74 e9
-  blob after tsgit add .           74 67 74 ef bf bd     (Linux and macOS)
-  Linux, link committed by git:    git status clean      tsgit status: link modified
-  Linux, tsgit checkout -f main    link written as 74 67 74 ef bf bd
+  submodule update --init; git config -f .git/modules/sp/config core.logallrefupdates
+    git: exit 0, true        tsgit: exit 1, no value
+  init; one commit; global config core.logAllRefUpdates=false; git branch nb
+    made by git init:    .git/logs/refs/heads/nb exists
+    made by tsgit init:  no such file
   ```
+  Not folded: out of scope.
+
+- **(raw remote paths, ssh)** A remote path that holds a byte that is not UTF-8 reaches ssh with U+FFFD in its place, where git passes the byte — pre-existing, pinned against git 2.56.1. The `ssh://` form also percent-encodes it (32.124). Node's `spawn` takes strings, so the byte cannot be passed as it is. Loci: `parseSshUrlForm` in `src/application/commands/internal/remote-url.ts`, `src/adapters/node/node-ssh-transport.ts`.
+  ```
+  core.sshCommand = a script that writes each argument to a file; fetch; last argument
+  url                 git                              tsgit
+  ssh://h/srv/f\xe9   git-upload-pack '/srv/f\xe9'     git-upload-pack '/srv/f%EF%BF%BD'
+  h:/srv/f\xe9        git-upload-pack '/srv/f\xe9'     git-upload-pack '/srv/f\xef\xbf\xbd'
+  ```
+  Not folded: out of scope.
 
 ## Performance off the hot path
 
@@ -1088,6 +1124,16 @@ Measured, on a command that is not on a common caller path.
 - **31.6 (c)** gc re-reads what it just packed (code path; no bench number was recorded) — `gc-pipeline.ts:994-1001` re-reads and re-hashes the whole reachable set with `verifyHash:true` after writing — git's `prune-packed` only does an index lookup, which `packedAnywhere` already performs. If it is taken up, the decision is whether the pass stays as opt-in `{ verify: true }` or goes (a deliberate non-git safety net). Bench: `maintenance.bench` gc. Moved from backlog 31.6 on 2026-12-06.
 
 - **31.6 (d)** fsck reads every object twice — `fsck.ts:66,85-89,102-105` derives `auditCtx` with `createNoDeltaCache()`, `buildObjectCache` reads + parses all N (full inflate incl. blob bodies to project `{type}`), `runContentValidationPass` reads all N again raw, both loops `for…of await` with no pool, in oid order not pack order — a delta chain is re-inflated from its base twice per object (the 110 µs/object); git's `verify_packfile` walks in pack order and consults `delta_base_cache`. One pass: raw bytes once per object, hash for the content pass, parse into the projection, drop the bytes; a private bounded delta-base cache (isolation is about the *opening* Context's cache, not about having none); fold findings in universe order. The nightly +160 ms for `.rev`+`.bitmap` (878 → 1037 ms) is within two independent estimates of ~1 ms and the nightly's ~12–18 % resolution — re-run interleaved before designing. Bench: `fsck-artefacts.bench`, interleaved re-run. Moved from backlog 31.6 on 2026-12-06.
+
+- **(memory adapter, long packed ref names)** Resolving a packed ref whose name has many components costs about the cube of their number on the memory adapter — pre-existing, measured on this change and on main at c765312b, one run each. `isBlockedAt` (`src/application/primitives/ref-store.ts`) makes one `stat` per missing ancestor. Each `stat` walks the whole path again in `resolveSegments` (`src/adapters/memory/memory-file-system.ts`), which builds a longer string at every step. A walk that stops at the first absent ancestor would bound it.
+  ```
+  resolveDirect('refs/heads/q' + '/a'.repeat(n)), the name in packed-refs, memory adapter
+  n          10      50      250      500       1000       2000
+  change     0.3ms   1.2ms   24.1ms   154.6ms   1183.0ms   9028.9ms
+  main       0.3ms   1.2ms   24.4ms   157.6ms   1169.7ms   9019.8ms
+  name not in packed-refs, n=2000: 13.4ms, no stat call
+  ```
+  Not folded: out of scope.
 
 ## Feature gaps
 

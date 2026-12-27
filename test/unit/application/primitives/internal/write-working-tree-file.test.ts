@@ -332,6 +332,32 @@ describe('write-working-tree-file', () => {
       });
     });
 
+    describe.each([
+      ['a byte that is not UTF-8', [0x74, 0x6f, 0xe9], 'to\uDCE9'],
+      ['a leading byte order mark', [0xef, 0xbb, 0xbf, 0x74, 0x6f], '\uFEFFto'],
+      [
+        'a byte order mark and a byte that is not UTF-8',
+        [0xef, 0xbb, 0xbf, 0x74, 0x6f, 0xe9],
+        '\uFEFFto\uDCE9',
+      ],
+      ['a real replacement character', [0x74, 0x6f, 0xef, 0xbf, 0xbd], 'to\uFFFD'],
+    ])('Given a symlink mode and a content holding %s', (_label, content, expected) => {
+      describe('When the entry is written', () => {
+        it('Then the link target keeps every byte', async () => {
+          // Arrange
+          const ctx = await buildSeededContext();
+          const sut = writeWorkingTreeEntry;
+
+          // Act
+          await sut(ctx, 'link' as FilePath, Uint8Array.from(content), FILE_MODE.SYMLINK);
+
+          // Assert
+          const result = await ctx.fs.readlink(`${ctx.layout.workDir}/link`);
+          expect(result).toBe(expected);
+        });
+      });
+    });
+
     describe('Given a symlink mode and an existing regular file at the path', () => {
       describe('When the entry is written', () => {
         it('Then the existing file is replaced by the symlink', async () => {

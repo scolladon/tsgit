@@ -632,6 +632,27 @@ describe('stash push', () => {
     });
   });
 
+  describe('Given a tracked file replaced by a link whose target holds a byte that is not UTF-8', () => {
+    describe('When push runs', () => {
+      it('Then the W tree names the blob git gives the link', async () => {
+        // Arrange
+        const ctx = await setupRepo();
+        await ctx.fs.rm(`${ctx.layout.workDir}/a.txt`);
+        await ctx.fs.symlink('to\uDCE9', `${ctx.layout.workDir}/a.txt`);
+        const sut = stashPush;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        if (result.kind !== 'saved') throw new Error('expected saved');
+        const entry = await workTreeEntryOf(ctx, result.stash, 'a.txt');
+        expect(entry?.mode).toBe(FILE_MODE.SYMLINK);
+        expect(entry?.id).toBe('f05ef181daf325a2c272e1315d02d43bb4ee978d');
+      });
+    });
+  });
+
   describe('Given a gitlink staged over a path where nothing stands', () => {
     describe('When push runs', () => {
       it('Then the W tree does not hold the path', async () => {

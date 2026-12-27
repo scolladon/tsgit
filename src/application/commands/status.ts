@@ -24,7 +24,7 @@ import {
   viewOfEscaped,
 } from '../../domain/git-index/index-path-key.js';
 import { unmergedModeDonor } from '../../domain/git-index/unmerged-mode-donor.js';
-import { hasEscapedBytes } from '../../domain/objects/encoding.js';
+import { hasEscapedBytes, lossyView } from '../../domain/objects/encoding.js';
 import { type ExecutableBitTrust, indexModeFromStat } from '../../domain/objects/file-mode.js';
 import { FILE_MODE, type FileMode, type RefName } from '../../domain/objects/index.js';
 import type { FilePath, ObjectId } from '../../domain/objects/object-id.js';
@@ -53,11 +53,11 @@ import { readHeadTreeEscaped } from '../primitives/read-head-tree.js';
 import { readIndex } from '../primitives/read-index.js';
 import { isUnreadableRef, resolveRefOrMissing } from '../primitives/resolve-ref.js';
 import type { WalkWorkingTreeEntry } from '../primitives/types.js';
-import { walkWorkingTree } from '../primitives/walk-working-tree.js';
+import { walkWorkingTree, walkWorkingTreeForRemoval } from '../primitives/walk-working-tree.js';
 import { buildRepoIgnorePredicate } from './internal/build-ignore-evaluator.js';
 import { embeddedRepositories } from './internal/embedded-repository.js';
 import { createGranularityTracker } from './internal/progress-tracker.js';
-import { pruneGitlinkDirectories } from './internal/prune-gitlink-directories.js';
+import { decodedPathOf, pruneGitlinkDirectories } from './internal/prune-gitlink-directories.js';
 import { updateIndexIfAble } from './internal/refresh-index.js';
 import { branchRefFromHead, readHeadRaw, requireWorkTree } from './internal/repo-state.js';
 import { resolveRevisionName } from './internal/revision-name.js';
@@ -188,8 +188,11 @@ const STATUS_SCAN_GRANULARITY = 100;
 export const status = (ctx: Context, opts: StatusOptions = {}): Promise<StatusResult> =>
   withFilterProcessPool(ctx, () => statusInScope(ctx, opts));
 
-/** git's `-uno` (`no`) or its default untracked walk (`all`). */
-export type UntrackedFilesMode = 'all' | 'no';
+/**
+ * git's `-uno` (`no`), its default untracked walk (`all`), or that walk before a removal
+ * (`before-removal`): a name that is not UTF-8 is then untracked, whatever its decoded view matches.
+ */
+export type UntrackedFilesMode = 'all' | 'no' | 'before-removal';
 
 /**
  * How a dirty check runs a checkout's status — git's `-uno` and `--ignore-submodules=none`
@@ -205,6 +208,16 @@ export interface DirtyCheckStatusOptions extends StatusOptions {
   /** The pairing used in place of the rename config, left unread; the dirty checks pass `NO_PAIRING`. */
   readonly pairing?: StagedPairing;
 }
+
+/**
+ * The check that lets a command remove a checkout: only whether it is clean is read. As git runs it,
+ * no configured mode hides a change of a submodule that would go with it.
+ */
+export const BEFORE_REMOVAL = {
+  untrackedFiles: 'before-removal',
+  submoduleIgnore: 'none',
+  pairing: NO_PAIRING,
+} as const satisfies DirtyCheckStatusOptions;
 
 /** The diff config classes a status gate runs: its own, or none for an in-process dirty check. */
 export type StatusDiffConfig = Extract<DiffConfigClass, 'status' | 'none'>;
@@ -263,7 +276,9 @@ const reportUnderLock = async (
 ): Promise<StatusReport> => {
   try {
     const untracked =
-      untrackedFiles === 'no' ? [] : await scanUntracked(ctx, index, tracked.trackedPaths);
+      untrackedFiles === 'no'
+        ? []
+        : await scanUntracked(ctx, index, tracked.trackedPaths, untrackedFiles);
     const workingMap = withoutChanges(trackedScan.workingMap, hidden);
     const scanned = { workingMap, submodules, untracked };
     const report = await reportStatus(ctx, { index, tracked, scanned, workDir, pairing });
@@ -474,7 +489,7 @@ interface DirtyChecks {
 const childUntrackedFiles = (
   inherited: UntrackedFilesMode,
   ignore: SubmoduleIgnore,
-): UntrackedFilesMode => (inherited === 'no' || ignore === 'untracked' ? 'no' : 'all');
+): UntrackedFilesMode => (ignore === 'untracked' ? 'no' : inherited);
 
 const scanTrackedTree = async (
   ctx: Context,
@@ -533,14 +548,23 @@ const scanUntracked = async (
   ctx: Context,
   index: GitIndex,
   trackedPaths: ReadonlySet<IndexPathKey>,
+  mode: Exclude<UntrackedFilesMode, 'no'>,
 ): Promise<FilePath[]> => {
-  const ignore = pruneGitlinkDirectories(await buildRepoIgnorePredicate(ctx, index), index.entries);
+  const ignore = pruneGitlinkDirectories(
+    await buildRepoIgnorePredicate(ctx, index),
+    index.entries,
+    mode === 'all' ? decodedPathOf : escapedPathOf,
+  );
   const repositories = embeddedRepositories(ctx, index.entries);
   const untracked: FilePath[] = [];
-  for await (const entry of walkWorkingTree(ctx, {
-    ignore,
-    isNestedRepository: repositories.holds,
-  })) {
+  const options = { ignore, isNestedRepository: repositories.holds };
+  const walked =
+    mode === 'all'
+      ? walkWorkingTree(ctx, options)
+      : walkWorkingTreeForRemoval(ctx, options, (path) =>
+          untracked.push(lossyView(path) as FilePath),
+        );
+  for await (const entry of walked) {
     if (!trackedPaths.has(keyOfPath(entry.path))) untracked.push(untrackedSpelling(entry));
   }
   return untracked.sort(comparePaths);

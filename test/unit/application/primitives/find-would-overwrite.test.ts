@@ -16,6 +16,7 @@ import { readIndex } from '../../../../src/application/primitives/read-index.js'
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import type { GitIndex, IndexEntry } from '../../../../src/domain/git-index/index.js';
 import { STAGE0_FLAGS } from '../../../../src/domain/git-index/index.js';
+import { indexPathOfEscaped } from '../../../../src/domain/git-index/index-path-key.js';
 import type { MergeConflict, MergeOutcome } from '../../../../src/domain/merge/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type { FileMode, FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
@@ -1528,6 +1529,29 @@ describe('resultModesOf', () => {
 
         // Assert
         expect(result).toEqual(new Map());
+      });
+    });
+  });
+
+  describe('Given a tracked raw file edited in an ignored directory', () => {
+    describe('When a file is about to be written at that directory', () => {
+      it('Then the directory counts as untracked content', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await work(ctx, '.gitignore', '/d/\n');
+        await work(ctx, 'd/f\uDCE9', 'edited');
+        const raw = {
+          ...entryOf('d', await blob(ctx, 'tracked')),
+          ...indexPathOfEscaped('d/f\uDCE9' as FilePath),
+        };
+        const sut = findWouldOverwrite;
+
+        // Act
+        const result = await sut(ctx, set('d'), indexOf([raw]));
+
+        // Assert
+        expect(result.untracked).toEqual(['d']);
       });
     });
   });

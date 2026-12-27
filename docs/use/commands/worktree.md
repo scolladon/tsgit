@@ -63,7 +63,8 @@ interface WorktreeRemoveResult { readonly path: FilePath; readonly id: string; }
   per-worktree index are materialised, the admin pointer files
   (`HEAD`/`commondir`/`gitdir`/`ORIG_HEAD`/`logs/HEAD`) and the worktree `.git`
   gitfile are written byte-for-byte to git's format.
-- **`list`** — the main worktree first, then linked worktrees sorted by path.
+- **`list`** — the main worktree first, then linked worktrees sorted by
+  the bytes of their path, ASCII case folded when `core.ignoreCase` is true.
   The main entry's path is always derived from the common dir (a trailing
   `/.git` stripped), so `list` run from inside a linked worktree still reports
   the *main* worktree first with its own path — never the linked worktree the
@@ -88,6 +89,16 @@ interface WorktreeRemoveResult { readonly path: FilePath; readonly id: string; }
   filesystem capability (the worktree path + the common dir only) so the
   workDir guard is not dropped (R-298). Sandboxed adapters (memory/browser)
   confine worktrees under their root.
+- **Paths that are not UTF-8.** A returned `path` or `id` holds a [raw byte
+  escape](log.md#commit-text) for each byte that is not UTF-8. You may pass such
+  a path back to `move` and `remove`. On a host whose file names cannot hold the
+  byte (macOS, Windows, Deno, the browser), `add` and `move` to such a path throw
+  `UNSUPPORTED_OPERATION`. On macOS a refused call leaves what git leaves: `add`
+  with `branch` has already created the branch.
+- **No child process in such a worktree.** Node cannot start one in a directory
+  whose path is not UTF-8. A hook there fails with exit code 126, so a commit
+  that has a `pre-commit` hook throws `HOOK_FAILED`. A filter, a merge driver, a
+  textconv or a signing program fails with exit code 127. git runs them.
 - **Caller projection — `git worktree list`.** Reconstruct each porcelain block
   from the fields: `worktree <path>` / `HEAD <head>` / (`branch <branch>` |
   `detached`) / optional `locked` / `prunable` / `bare`.
@@ -118,6 +129,7 @@ await repo.worktree.remove('../feature-2', { force: true });
 - `WORKTREE_DIRTY` — `remove` on a worktree with modified/untracked files (no force).
 - `NOT_A_WORKTREE` — `move`/`remove` on a path that is not a linked worktree.
 - `INVALID_OPTION` — `move`/`remove` targeting the main worktree.
+- `UNSUPPORTED_OPERATION` — `add` or `move` to a path holding a raw byte escape, on a host whose file names cannot hold the byte.
 - `OBJECT_NOT_FOUND` / `REVPARSE_UNRESOLVED` — the start point does not resolve.
 - `CONFIG_BAD_NUMERIC_VALUE` — a malformed `core.maxTreeDepth` / `core.deltaBaseCacheLimit` (the repo-settings class), checked by `list`, `add`, `move` and `remove` alike right after the operational gate, transcribing git's own per-builtin prologue. `worktree` carries no work-tree requirement of its own, so nothing runs ahead of it. See [`internals.md`](../primitives/internals.md#assertreposettingsvalid).
 

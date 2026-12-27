@@ -27,6 +27,7 @@ import { TsgitError } from '../../domain/error.js';
 import { cheatsUptodate, type IndexEntry } from '../../domain/git-index/index-entry.js';
 import { isLossy } from '../../domain/git-index/index-path-key.js';
 import type { StatCheck } from '../../domain/git-index/stat-check.js';
+import { encodeEscaped } from '../../domain/objects/encoding.js';
 import {
   type ExecutableBitTrust,
   FILE_MODE,
@@ -86,8 +87,6 @@ export interface WorkingTreeDelta {
  */
 export const isWorkingTreeModified = (comparison: WorkingTreeComparison): boolean =>
   comparison !== 'unchanged' && comparison !== 'absent';
-
-const LINK_ENCODER = new TextEncoder();
 
 /** No attribute sources: a caller without a provider still gets `core.autocrlf`. */
 const EMPTY_PROVIDER: AttributeProvider = {
@@ -463,7 +462,7 @@ const readWorkingBytes = async (
 ): Promise<Uint8Array | undefined> => {
   try {
     return stat.isSymbolicLink
-      ? LINK_ENCODER.encode(await ctx.fs.readlink(absPath))
+      ? encodeEscaped(await ctx.fs.readlink(absPath))
       : await ctx.fs.read(absPath);
   } catch {
     return undefined;

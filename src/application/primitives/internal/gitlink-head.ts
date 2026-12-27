@@ -14,6 +14,7 @@ import type { FileStat, FileSystem } from '../../../ports/file-system.js';
 import type { AlternatePathProbe } from '../../../ports/object-source-access.js';
 import { narrowAlternatePathProbe } from '../object-store.js';
 import { resolveRefOrMissing } from '../resolve-ref.js';
+import { readEscapedUtf8 } from './fs-probes.js';
 import { refStorageOf } from './gitlink-ref-storage.js';
 import { type HeadFile, seedHeadFile } from './head-file.js';
 import { joinPath } from './join-working-tree-path.js';
@@ -33,7 +34,6 @@ const COMMONDIR_MAX_BYTES = MAX_GITFILE_SIZE;
 // Resolving HEAD reads the whole file, which a ref line cannot outgrow: PATH_MAX for the name plus `ref: `.
 const HEAD_REF_LINE_MAX_BYTES = 4096 + 'ref: '.length;
 const NUL = 0;
-const TEXT_DECODER = new TextDecoder();
 const UNFOLLOWED_LINK_CODES: ReadonlySet<string> = new Set(['FILE_NOT_FOUND', 'PERMISSION_DENIED']);
 const NOT_A_DIRECTORY_CODES: ReadonlySet<string> = new Set([
   ...UNFOLLOWED_LINK_CODES,
@@ -197,9 +197,9 @@ const commondirBytes = async (fs: FileSystem, path: string): Promise<Uint8Array 
  */
 const commondirValue = (bytes: Uint8Array): ReturnType<typeof parseCommondir> | 'unnameable' => {
   const nul = bytes.indexOf(NUL);
-  if (nul !== -1) return { kind: 'ok', path: TEXT_DECODER.decode(bytes.subarray(0, nul)) };
+  if (nul !== -1) return { kind: 'ok', path: decodeEscapingInvalid(bytes.subarray(0, nul)) };
   if (bytes.length > COMMONDIR_MAX_BYTES) return 'unnameable';
-  return parseCommondir(TEXT_DECODER.decode(bytes));
+  return parseCommondir(decodeEscapingInvalid(bytes));
 };
 
 interface BoundedHead {
@@ -344,7 +344,8 @@ const gitfileCheckout = async (
   path: FilePath,
 ): Promise<Located | Broken> => {
   const dotGit = dotGitShown(path);
-  const pointer = parseGitfilePointer(await ctx.fs.readUtf8(`${checkout}${SEPARATOR}${DOT_GIT}`));
+  const text = await readEscapedUtf8(ctx.fs, `${checkout}${SEPARATOR}${DOT_GIT}`);
+  const pointer = parseGitfilePointer(text);
   if (pointer.kind !== 'ok') return broken(dotGit, 'unparsed-gitfile');
   const gitDir = resolveWorktreePath(checkout, pointer.path);
   return {

@@ -14,6 +14,7 @@
  */
 
 import { invalidOption } from '../../domain/commands/error.js';
+import { encodeEscaped } from '../../domain/objects/encoding.js';
 import { type FilePath, type ObjectId, type RefName, zeroOid } from '../../domain/objects/index.js';
 import { resetMovingTo } from '../../domain/reflog/reflog-messages.js';
 import { HEADS_PREFIX } from '../../domain/refs/ref-prefixes.js';
@@ -51,10 +52,10 @@ import { readTree } from '../primitives/read-tree.js';
 import { getRefStore, type RefUpdate } from '../primitives/ref-store.js';
 import { branchCreate } from './branch.js';
 import { interpretBranchName, previousCheckoutArg } from './internal/prior-checkout.js';
+import { deleteWorktreesDirIfEmpty } from './internal/prune-worktrees.js';
 import { assertOperationalRepository } from './internal/repo-state.js';
 import { resolveCommit } from './internal/resolve-rev.js';
-import { NO_PAIRING } from './internal/status-rename-pairing.js';
-import { statusForDirtyCheck } from './status.js';
+import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
 
 export type { WorktreeEntry };
 
@@ -175,11 +176,36 @@ const adminHeadUpdate = (head: WorktreeHead): RefUpdate =>
     ? { kind: 'setSymbolic', name: HEAD_REF, target: head.ref }
     : { kind: 'set', name: HEAD_REF, id: head.oid };
 
-/** A reftable admin dir carries git's ref-directory stubs, or git refuses it as a repository. */
-const writeRefDirectoryStubs = async (ctx: Context, admin: string): Promise<void> => {
-  if (ctx.layout.refStorage !== 'reftable') return;
+/** An admin dir holds an empty `refs`; a reftable one holds git's stubs there, or git refuses it as a repository. */
+const writeRefDirectory = async (ctx: Context, admin: string): Promise<void> => {
+  if (ctx.layout.refStorage !== 'reftable') return ctx.fs.mkdir(`${admin}/refs`);
   await ctx.fs.writeUtf8(`${admin}/HEAD`, `${PLACEHOLDER_HEAD_STUB}\n`);
   await ctx.fs.writeUtf8(`${admin}/refs/heads`, `${REFTABLE_REFS_HEADS_STUB}\n`);
+};
+
+/**
+ * Create the shared `worktrees` directory, then the worktree's own. Both come
+ * before any admin file: a worktree directory the host refuses must leave no
+ * admin entry, which would list a worktree that does not exist.
+ */
+const createWorktreeDirectories = async (ctx: Context, worktreePath: string): Promise<void> => {
+  await ctx.fs.mkdir(`${commonGitDir(ctx)}/worktrees`);
+  await worktreeScopedFs(ctx, worktreePath).mkdir(worktreePath);
+};
+
+/** Point the admin dir at the worktree. The byte of a raw path is written as it is, or `gc` prunes a live worktree. */
+const writeGitdir = async (ctx: Context, admin: string, worktreePath: string): Promise<void> => {
+  const pointer = `${worktreeGitdirPointer(worktreePath)}\n`;
+  await ctx.fs.write(`${admin}/gitdir`, encodeEscaped(pointer));
+};
+
+/** Point the worktree's `.git` at its admin dir. */
+const writeGitfile = async (ctx: Context, worktreePath: string, admin: string): Promise<void> => {
+  const gitfile = `${worktreePath}/.git`;
+  await worktreeScopedFs(ctx, worktreePath).write(
+    gitfile,
+    encodeEscaped(`${worktreeGitfile(admin)}\n`),
+  );
 };
 
 /** Write the admin pointer files + the worktree `.git` gitfile. Returns the admin dir. */
@@ -190,17 +216,15 @@ const writeAdmin = async (
   head: WorktreeHead,
   oid: ObjectId,
 ): Promise<string> => {
+  await createWorktreeDirectories(ctx, worktreePath);
   const admin = `${commonGitDir(ctx)}/worktrees/${id}`;
   await ctx.fs.writeUtf8(`${admin}/commondir`, `${WORKTREE_COMMONDIR}\n`);
-  await ctx.fs.writeUtf8(`${admin}/gitdir`, `${worktreeGitdirPointer(worktreePath)}\n`);
-  await writeRefDirectoryStubs(ctx, admin);
+  await writeGitdir(ctx, admin, worktreePath);
+  await writeRefDirectory(ctx, admin);
   const child = deriveWorktreeContext(ctx, id, worktreePath);
   await getRefStore(child).applyRefUpdates([adminHeadUpdate(head)]);
   await writeRootRef(child, ORIG_HEAD as RefName, oid);
-  await worktreeScopedFs(ctx, worktreePath).writeUtf8(
-    `${worktreePath}/.git`,
-    `${worktreeGitfile(admin)}\n`,
-  );
+  await writeGitfile(ctx, worktreePath, admin);
   return admin;
 };
 
@@ -349,7 +373,7 @@ export const worktreeMove = async (
   await assertTargetFree(ctx, toPath);
   await worktreeScopedFs(ctx, [fromPath, toPath]).rename(fromPath, toPath);
   const admin = `${commonGitDir(ctx)}/worktrees/${entry.id}`;
-  await ctx.fs.writeUtf8(`${admin}/gitdir`, `${worktreeGitdirPointer(toPath)}\n`);
+  await writeGitdir(ctx, admin, toPath);
   return { from: fromPath, to: toPath, id: entry.id };
 };
 
@@ -380,11 +404,11 @@ export const worktreeRemove = async (
   assertUnlocked(entry, opts.force === true);
   if (opts.force !== true) {
     const child = deriveWorktreeContext(ctx, entry.id, worktreePath);
-    // Stryker disable next-line ObjectLiteral: equivalent — pairing only relabels changes, never `clean`, and the gate refuses a malformed rename config first.
-    if (!(await statusForDirtyCheck(child, { pairing: NO_PAIRING })).clean)
+    if (!(await statusForDirtyCheck(child, BEFORE_REMOVAL)).clean)
       throw worktreeDirty(worktreePath);
   }
   await worktreeScopedFs(ctx, worktreePath).rmRecursive(worktreePath);
   await ctx.fs.rmRecursive(`${commonGitDir(ctx)}/worktrees/${entry.id}`);
+  await deleteWorktreesDirIfEmpty(ctx);
   return { path: worktreePath, id: entry.id };
 };

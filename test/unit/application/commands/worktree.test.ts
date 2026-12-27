@@ -16,7 +16,8 @@ import { deriveWorktreeContext } from '../../../../src/application/primitives/in
 import { readTree } from '../../../../src/application/primitives/read-tree.js';
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
-import { TsgitError } from '../../../../src/domain/error.js';
+import { permissionDenied, TsgitError } from '../../../../src/domain/error.js';
+import { latin1Text } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { buildSeededContext, seedMaxTreeDepth } from '../primitives/fixtures.js';
@@ -37,6 +38,10 @@ const seedWithCommit = async (): Promise<{ ctx: Context; commitId: ObjectId }> =
   const c = await commit(ctx, { message: 'first', author });
   return { ctx, commitId: c.id };
 };
+
+/** The bytes of a file, one character each. */
+const latin1Of = async (ctx: Context, path: string): Promise<string> =>
+  latin1Text(await ctx.fs.read(path));
 
 const expectError = async (fn: () => Promise<unknown>, code: string): Promise<void> => {
   let caught: unknown;
@@ -234,6 +239,25 @@ describe('worktreeAdd', () => {
     });
   });
 
+  describe('Given a path holding a byte that is not UTF-8', () => {
+    describe('When worktreeAdd runs', () => {
+      it('Then the gitdir file and the .git file hold the byte', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        const sut = worktreeAdd;
+
+        // Act
+        const result = await sut(ctx, { path: 'w\uDCE9', detach: true });
+
+        // Assert
+        expect(await latin1Of(ctx, adminFile(ctx, result.id, 'gitdir'))).toBe('/repo/w\xE9/.git\n');
+        expect(await latin1Of(ctx, '/repo/w\uDCE9/.git')).toBe(
+          'gitdir: /repo/.git/worktrees/w\xE9\n',
+        );
+      });
+    });
+  });
+
   describe('Given a path that resolves to the filesystem root', () => {
     describe('When worktreeAdd runs', () => {
       it('Then it refuses with INVALID_OPTION carrying the command and reason', async () => {
@@ -421,6 +445,18 @@ describe('worktreeAdd', () => {
 
   describe('Given a files repository', () => {
     describe('When worktreeAdd lays down the admin dir', () => {
+      it('Then it makes an empty refs directory', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        const sut = worktreeAdd;
+
+        // Act
+        const result = await sut(ctx, { path: 'wt-files' });
+
+        // Assert
+        expect(await ctx.fs.readdir(adminFile(ctx, result.id, 'refs'))).toStrictEqual([]);
+      });
+
       it('Then it writes no refs/heads stub', async () => {
         // Arrange
         const { ctx } = await seedWithCommit();
@@ -477,6 +513,34 @@ describe('worktreeAdd', () => {
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/worktrees/wt-fail/index.lock`)).toBe(
           false,
         );
+      });
+    });
+  });
+
+  describe('Given a worktree-scoped fs adapter that refuses the directory', () => {
+    describe('When worktreeAdd runs', () => {
+      it('Then no admin entry is left', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        const refusing: Context = {
+          ...ctx,
+          worktreeFs: () => ({
+            ...ctx.fs,
+            exists: ctx.fs.exists.bind(ctx.fs),
+            mkdir: async (path) => {
+              throw permissionDenied(path);
+            },
+          }),
+        };
+
+        // Act
+        await expectErrorData(
+          () => worktreeAdd(refusing, { path: '/repo/refused', detach: true }),
+          { code: 'PERMISSION_DENIED', path: '/repo/refused' },
+        );
+
+        // Assert
+        expect(await ctx.fs.readdir(`${ctx.layout.gitDir}/worktrees`)).toStrictEqual([]);
       });
     });
   });
@@ -567,6 +631,23 @@ describe('worktreeMove', () => {
         );
         expect(await ctx.fs.exists('/repo/wm-moved/a.txt')).toBe(true);
         expect(await ctx.fs.exists('/repo/wm/.git')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a destination holding a byte that is not UTF-8', () => {
+    describe('When worktreeMove runs', () => {
+      it('Then the gitdir file holds the byte', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        const added = await worktreeAdd(ctx, { path: 'wm', detach: true });
+        const sut = worktreeMove;
+
+        // Act
+        await sut(ctx, 'wm', 'w\uDCE9');
+
+        // Assert
+        expect(await latin1Of(ctx, adminFile(ctx, added.id, 'gitdir'))).toBe('/repo/w\xE9/.git\n');
       });
     });
   });
@@ -688,6 +769,61 @@ describe('worktreeRemove', () => {
         expect(await ctx.fs.exists('/repo/wr')).toBe(false);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/worktrees/${added.id}`)).toBe(false);
         await expect(resolveRef(ctx, 'refs/heads/wr' as RefName)).resolves.toBeDefined();
+      });
+    });
+  });
+
+  describe('Given the last linked worktree', () => {
+    describe('When worktreeRemove runs', () => {
+      it('Then the directory that held its admin entry goes too', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        await worktreeAdd(ctx, { path: 'last' });
+        const sut = worktreeRemove;
+
+        // Act
+        await sut(ctx, 'last');
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/worktrees`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given three linked worktrees', () => {
+    describe('When all three are removed at once', () => {
+      it('Then no removal is refused and no worktrees directory is left', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        const names = ['wr-a', 'wr-b', 'wr-c'];
+        for (const name of names) await worktreeAdd(ctx, { path: name, detach: true });
+        const sut = worktreeRemove;
+
+        // Act
+        const result = await Promise.all(names.map((name) => sut(ctx, name)));
+
+        // Assert
+        expect(result.map(({ id }) => id)).toEqual(names);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/worktrees`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a second linked worktree', () => {
+    describe('When worktreeRemove runs on the first', () => {
+      it('Then the admin entry of the second stays', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        await worktreeAdd(ctx, { path: 'first' });
+        const { id } = await worktreeAdd(ctx, { path: 'second' });
+        const sut = worktreeRemove;
+
+        // Act
+        await sut(ctx, 'first');
+
+        // Assert
+        const left = await ctx.fs.readdir(`${ctx.layout.gitDir}/worktrees`);
+        expect(left.map(({ name }) => name)).toStrictEqual([id]);
       });
     });
   });

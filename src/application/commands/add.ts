@@ -36,6 +36,7 @@ import {
 import type { StatCheck } from '../../domain/git-index/stat-check.js';
 import { unmergedModeDonor } from '../../domain/git-index/unmerged-mode-donor.js';
 import { emptyPathspec, pathspecNoMatch } from '../../domain/index.js';
+import { encodeEscaped } from '../../domain/objects/encoding.js';
 import { type ExecutableBitTrust, indexModeFromStat } from '../../domain/objects/file-mode.js';
 import { FILE_MODE, type FileMode, type ObjectId } from '../../domain/objects/index.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
@@ -109,7 +110,7 @@ import {
   trackPositives,
   unmatchedPositives,
 } from './internal/pathspec-intake.js';
-import { pruneGitlinkDirectories } from './internal/prune-gitlink-directories.js';
+import { decodedPathOf, pruneGitlinkDirectories } from './internal/prune-gitlink-directories.js';
 import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
 import {
   assertNoSymlinkedLeadingPath,
@@ -1450,6 +1451,7 @@ const stageIgnoredWalk = async (
   const ignore = pruneGitlinkDirectories(
     withPathspec(collector.ignore, matcher, unmergedStages),
     existing.values(),
+    decodedPathOf,
   );
   const repositories = embeddedRepositories(ctx, sorted);
   const { kept, outside } = splitWalkBySparse(
@@ -1704,8 +1706,8 @@ const collectIgnored = (
   const reached = (path: FilePath): boolean =>
     prefixes.some((prefix) => prefix === path || prefix.startsWith(path + SEPARATOR));
   const recorded = new Set<FilePath>();
-  const ignore: IgnorePredicate = async (path, isDirectory) => {
-    const verdict = await repoIgnore(path, isDirectory);
+  const ignore: IgnorePredicate = async (path, isDirectory, exactPath) => {
+    const verdict = await repoIgnore(path, isDirectory, exactPath);
     if (verdict && !existing.has(keyOfPath(path)) && reached(path)) recorded.add(path);
     return verdict;
   };
@@ -1722,8 +1724,8 @@ const withPathspec =
     matcher: ResolvedPathspec['matcher'],
     unmergedStages: ReadonlyMap<IndexPathKey, ReadonlyArray<IndexEntry>>,
   ): IgnorePredicate =>
-  async (path, isDirectory) => {
-    if (await ignore(path, isDirectory)) return true;
+  async (path, isDirectory, exactPath) => {
+    if (await ignore(path, isDirectory, exactPath)) return true;
     if (isDirectory || matchesPathspec(matcher, path)) return false;
     const stages = unmergedStages.get(keyOfPath(path));
     return stages === undefined || !matchesUnmergedPath(matcher, path, stages.length);
@@ -1913,7 +1915,7 @@ const walkEverything = async (
   { entries: existing }: ExistingIndexState,
   exclusion: SparseExclusion,
 ): Promise<{ readonly reached: ReachedWalk; readonly outside: FilePath[] }> => {
-  const walkIgnore = pruneGitlinkDirectories(ignore, existing.values());
+  const walkIgnore = pruneGitlinkDirectories(ignore, existing.values(), decodedPathOf);
   const walkedEntries = await collectWalk(
     walkWorkingTree(ctx, { ignore: walkIgnore, isNestedRepository: repositories.holds }),
   );
@@ -1931,16 +1933,19 @@ interface WalkOutcome {
 /**
  * A path under a leading component that is no longer a directory, or is a symlink
  * (git's `has_symlink_leading_path`), is as gone as a missing one; so is a tracked file
- * or symlink a directory replaced. A submodule checkout is a directory by design.
+ * or symlink a directory replaced. A submodule checkout is a directory by design. A path
+ * that is not UTF-8 is asked about by its exact name, where a file system can hold it.
  */
 const presentOnDisk = async (
   ctx: Context,
   scanner: LeadingPathScanner,
   entry: IndexEntry,
 ): Promise<boolean> => {
+  if (isLossy(entry) && ctx.fs.holdsRawBytes !== true) return false;
+  const path = escapedPathOf(entry);
   try {
-    if (await scanner.hasSymlinkedLeadingPath(entry.path)) return false;
-    const stat = await lstatOrMissing(ctx, entry.path);
+    if (await scanner.hasSymlinkedLeadingPath(path)) return false;
+    const stat = await lstatOrMissing(ctx, path);
     if (stat === undefined) return false;
     return !stat.isDirectory || entry.mode === FILE_MODE.GITLINK;
   } catch (err) {
@@ -1953,11 +1958,8 @@ const presentOnDisk = async (
  * The post-walk removal pass: every prior index entry the walk did not see is a
  * candidate, removed when it is really gone from disk. Ignore rules never
  * untrack, and never shield a missing tracked path from `add`, so presence on
- * disk (not the walk's ignore filter) decides. Two cases need no stat:
- *
- * - **sparse-excluded** — a skip-worktree or out-of-pattern entry is legitimately absent;
- *   staging its removal would silently un-sparse it into a deletion.
- * - **lossy path** — its raw bytes have no faithful working-tree name to stat.
+ * disk (not the walk's ignore filter) decides. A sparse-excluded entry needs no stat: it is
+ * legitimately absent, and staging its removal would silently un-sparse it into a deletion.
  */
 const collectRemovedEntries = async (
   ctx: Context,
@@ -1970,7 +1972,7 @@ const collectRemovedEntries = async (
   for (const [key, entry] of existing) {
     if (seen.has(key)) continue;
     if (isExcluded(entry)) continue;
-    if (!isLossy(entry) && (await presentOnDisk(ctx, scanner, entry))) continue;
+    if (await presentOnDisk(ctx, scanner, entry)) continue;
     removed.push(entry);
   }
   return removed;
@@ -2330,7 +2332,7 @@ const readContent = async (
 ): Promise<Uint8Array> => {
   const workDir = requireWorkTree(ctx, 'add');
   if (stat.isSymbolicLink) {
-    const bytes = new TextEncoder().encode(await ctx.fs.readlink(joinPath(workDir, path)));
+    const bytes = encodeEscaped(await ctx.fs.readlink(joinPath(workDir, path)));
     // Defence against an FS adapter that mis-reports symlink target length:
     // lstat reports the target byte length as `stat.size`, but a hostile
     // adapter could return an arbitrarily long string from readlink.

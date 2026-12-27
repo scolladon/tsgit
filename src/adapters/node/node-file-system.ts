@@ -12,6 +12,7 @@ import {
   TsgitError,
   unsupportedOperation,
 } from '../../domain/index.js';
+import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 import { createLruCache } from '../../domain/storage/lru-cache.js';
 import type {
   DirEntry,
@@ -21,7 +22,7 @@ import type {
   WriteOptions,
 } from '../../ports/file-system.js';
 import type { FsOperations, SyncFsOperations } from './fs-operations.js';
-import { realFsOps } from './fs-operations.js';
+import { exactText, mayHaveLostBytes, realFsOps } from './fs-operations.js';
 import type { PathPolicy } from './path-policy.js';
 import { nativePolicy } from './path-policy.js';
 import type { SyncIoPolicy, TurnBudget } from './sync-io-budget.js';
@@ -460,12 +461,127 @@ async function runSyncAbsent(
   return runWithinBudget(budget, () => disambiguateMiss(ops, parent, path));
 }
 
-const toDirEntry = (entry: fs.Dirent): DirEntry => ({
-  name: entry.name,
-  isFile: entry.isFile(),
-  isDirectory: entry.isDirectory(),
-  isSymbolicLink: entry.isSymbolicLink(),
+type EntryKind = Pick<fs.Dirent, 'isFile' | 'isDirectory' | 'isSymbolicLink'>;
+
+const namedEntry = (name: string, kind: EntryKind): DirEntry => ({
+  name,
+  isFile: kind.isFile(),
+  isDirectory: kind.isDirectory(),
+  isSymbolicLink: kind.isSymbolicLink(),
 });
+
+const toDirEntry = (entry: fs.Dirent | fs.Dirent<Buffer>): DirEntry =>
+  namedEntry(exactText(entry.name), entry);
+
+/** What Node's own look-up of a name it spelt U+FFFD fails with. */
+const LOST_NAME_ERRNOS: ReadonlySet<string | undefined> = new Set(['ENOENT', 'ENAMETOOLONG']);
+
+const LOST_NAME_REASON = 'the directory holds a name that cannot be listed';
+
+/**
+ * The byte listing. Its ENOENT can be that of one entry: callers read it as a directory that is not
+ * there, so where the directory stands it is refused as a listing nobody has.
+ */
+const listStanding = async (
+  ops: FsOperations,
+  real: string,
+  asBytes: () => Promise<ReadonlyArray<DirEntry>>,
+): Promise<ReadonlyArray<DirEntry>> => {
+  try {
+    return await asBytes();
+  } catch (err) {
+    if (!isErrnoException(err) || err.code !== 'ENOENT') throw err;
+    // A listing follows a link, so this must too.
+    if ((await ops.stat(real)).isDirectory()) {
+      throw unsupportedOperation('filesystem', LOST_NAME_REASON);
+    }
+    throw err;
+  }
+};
+
+/**
+ * `asText`, asked again as bytes when a name may have lost one, and taken whole from there: the
+ * directory can change between the two, so their entries are never paired. Where the file system
+ * gives no entry kind, Node looks each name up itself: a lost one then fails the text listing with
+ * ENOENT, or ENAMETOOLONG as U+FFFD is three bytes long, and a directory whose path is bytes takes
+ * no text names at all.
+ */
+const listExactly = async (
+  ops: FsOperations,
+  real: string,
+  asText: () => Promise<ReadonlyArray<DirEntry>>,
+  asBytes: () => Promise<ReadonlyArray<DirEntry>>,
+): Promise<ReadonlyArray<DirEntry>> => {
+  if (hasEscapedBytes(real)) return listStanding(ops, real, asBytes);
+  try {
+    const entries = await asText();
+    if (!entries.some((entry) => mayHaveLostBytes(entry.name))) return entries;
+  } catch (err) {
+    if (!isErrnoException(err) || !LOST_NAME_ERRNOS.has(err.code)) throw err;
+  }
+  return listStanding(ops, real, asBytes);
+};
+
+/** Bun answers a byte listing with bare names, so the kind of each is asked for. */
+const typedEntry = async (ops: FsOperations, dir: string, bareName: Buffer): Promise<DirEntry> => {
+  const name = exactText(bareName);
+  return namedEntry(name, await ops.lstat(`${dir}/${name}`));
+};
+
+const listNamedByBytes = async (
+  ops: FsOperations,
+  real: string,
+): Promise<ReadonlyArray<DirEntry>> => {
+  const listed: ReadonlyArray<fs.Dirent<Buffer> | Buffer> = await ops.readdir(real, {
+    withFileTypes: true,
+    encoding: 'buffer',
+  });
+  return Promise.all(
+    listed.map((entry) =>
+      Buffer.isBuffer(entry) ? typedEntry(ops, real, entry) : toDirEntry(entry),
+    ),
+  );
+};
+
+const listEntries = (ops: FsOperations, real: string): Promise<ReadonlyArray<DirEntry>> =>
+  listExactly(
+    ops,
+    real,
+    async () => (await ops.readdir(real, { withFileTypes: true })).map(toDirEntry),
+    () => listNamedByBytes(ops, real),
+  );
+
+/**
+ * A directory stream takes 'buffer' and then names its entries by bytes; Node's types leave it out.
+ * The size is Node's default: Deno refuses options that hold none.
+ */
+const STREAM_NAMES_AS_BYTES = { encoding: 'buffer' as BufferEncoding, bufferSize: 32 };
+
+const collectStream = async (dir: fs.Dir): Promise<ReadonlyArray<fs.Dirent>> => {
+  const entries: fs.Dirent[] = [];
+  for await (const entry of dir) entries.push(entry);
+  return entries;
+};
+
+/** Deno's stream answers text and Bun's bare names: there the exact names matter more than the order. */
+const streamNamedByBytes = async (
+  ops: FsOperations,
+  real: string,
+): Promise<ReadonlyArray<DirEntry>> => {
+  const streamed = await collectStream(await ops.opendir(real, STREAM_NAMES_AS_BYTES));
+  return streamed.every(({ name }) => Buffer.isBuffer(name))
+    ? streamed.map(toDirEntry)
+    : listNamedByBytes(ops, real);
+};
+
+/** `listEntries` through the directory stream both times: `readdir` would sort the second listing. */
+const listEntriesInOsOrder = (ops: FsOperations, real: string): Promise<ReadonlyArray<DirEntry>> =>
+  listExactly(
+    ops,
+    real,
+    async () => (await collectStream(await ops.opendir(real))).map(toDirEntry),
+    () => streamNamedByBytes(ops, real),
+  );
 
 /** The sync arm of `tryLstat`: a miss answers `undefined`, every other refusal throws. */
 async function tryLstatSync(
@@ -886,6 +1002,8 @@ export interface NodeFileSystemOptions {
 }
 
 export class NodeFileSystem implements FileSystem {
+  readonly holdsRawBytes: boolean;
+
   /**
    * Every containment root this adapter admits. A path is contained when it
    * is inside ANY of them — the set is the repository layout's own roots
@@ -1008,6 +1126,7 @@ export class NodeFileSystem implements FileSystem {
     this.rootDirs = roots;
     this.rootDir = primary;
     this.pathPolicy = pathPolicy;
+    this.holdsRawBytes = pathPolicy.holdsRawBytes;
     this.fsOps = fsOps;
     this.syncIo = syncIo;
     if (syncIo !== undefined) this.lstatReachableSync = (path) => this.reachableSync(syncIo, path);
@@ -1459,21 +1578,14 @@ export class NodeFileSystem implements FileSystem {
   readdir = async (path: string): Promise<ReadonlyArray<DirEntry>> => {
     const { all } = this.resolvedRootSet ?? (await this.loadRootSet());
     const real = this.resolveRead(path, all);
-    return runFs(async () => {
-      const entries = await this.fsOps.readdir(real, { withFileTypes: true });
-      return entries.map(toDirEntry);
-    }, path);
+    return runFs(() => listEntries(this.fsOps, real), path);
   };
 
   /** `readdir`, unsorted: the `Dir` yields the entries as the kernel returns them. */
   readdirInOsOrder = async (path: string): Promise<ReadonlyArray<DirEntry>> => {
     const { all } = this.resolvedRootSet ?? (await this.loadRootSet());
     const real = this.resolveRead(path, all);
-    return runFs(async () => {
-      const entries: DirEntry[] = [];
-      for await (const entry of await this.fsOps.opendir(real)) entries.push(toDirEntry(entry));
-      return entries;
-    }, path);
+    return runFs(() => listEntriesInOsOrder(this.fsOps, real), path);
   };
 
   mkdir = async (path: string): Promise<void> => {
@@ -1842,10 +1954,7 @@ export class NodeFileSystem implements FileSystem {
       await runFs(() => this.fsOps.rm(real, { force: true }), originalPath);
       return;
     }
-    const entries = await runFs(
-      () => this.fsOps.readdir(real, { withFileTypes: true }),
-      originalPath,
-    );
+    const entries = await runFs(() => listEntries(this.fsOps, real), originalPath);
     await mapConcurrent(entries, this.removeTreeConcurrency, (entry) =>
       this.removeTree(this.pathPolicy.join(real, entry.name), originalPath),
     );
@@ -2002,6 +2111,12 @@ export class NodeFileSystem implements FileSystem {
     return candidate;
   }
 
+  /** Node spells an escaped byte U+FFFD, so the write would land under another name. */
+  private assertPathHeld(path: string): void {
+    if (this.pathPolicy.holdsRawBytes || !hasEscapedBytes(path)) return;
+    throw unsupportedOperation('filesystem', 'the path holds a byte that is not UTF-8');
+  }
+
   /**
    * The single write guard: leading-path containment via
    * `realpathForCreation` (never the leaf itself — a dangling symlink,
@@ -2013,6 +2128,7 @@ export class NodeFileSystem implements FileSystem {
    * top of the `real` path this returns.
    */
   private async resolveWrite(path: string): Promise<string> {
+    this.assertPathHeld(path);
     // `policy.resolve` normalises embedded `..`/`.` segments AND foreign
     // separators (a `/` on Windows). The adapter is contractually allowed
     // to receive mixed-separator input; resolving here produces a

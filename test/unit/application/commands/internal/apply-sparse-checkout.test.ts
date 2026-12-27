@@ -1458,6 +1458,34 @@ describe('commands/internal/apply-sparse-checkout cone directory cleanup', () =>
     });
   });
 
+  describe.each([
+    ['beside the tracked file that has its U+FFFD spelling', 'docs/f\uFFFD', 'docs/f\uDCE9', ''],
+    ['covered by an ignore rule as U+FFFD', 'docs/b', 'docs/f\uDCE9', 'f\uFFFD\n'],
+    ['that names a directory', 'docs/b', 'docs/f\uDCE9/x', 'f\uFFFD/\n'],
+  ])('Given a name outside the cone that is not UTF-8, %s', (_label, tracked, raw, exclude) => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the directory stays with that name and is reported', async () => {
+        // Arrange
+        const sut = narrowAfter;
+        const arrange = async (ctx: Context): Promise<void> => {
+          const srcId = await writeBlob(ctx, 'aaa');
+          const docId = await writeBlob(ctx, 'bbb');
+          await seedWorkFile(ctx, tracked, 'bbb');
+          await seedIndex(ctx, [makeEntry('src/a', srcId), await cleanEntry(ctx, tracked, docId)]);
+          if (tracked !== 'docs/b') await ctx.fs.rm(`${ctx.layout.workDir}/docs/b`);
+          await seedWorkFile(ctx, raw, 'precious');
+        };
+
+        // Act
+        const { ctx, result } = await sut(arrange, exclude);
+
+        // Assert
+        expect(result.untrackedDirectories).toEqual(['docs']);
+        expect(await existsAt(ctx, raw)).toBe(true);
+      });
+    });
+  });
+
   describe('Given an untracked file two directories down outside the cone', () => {
     describe('When applySparseCheckout narrows with inConeDirectory', () => {
       it('Then the top directory stays and is reported', async () => {
@@ -1724,6 +1752,25 @@ describe('commands/internal/apply-sparse-checkout cone directory cleanup', () =>
         expect(await existsAt(ctx, 'store/sub')).toBe(false);
         expect(await existsAt(ctx, 'store/h')).toBe(false);
         expect(result.untrackedDirectories).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given the directory outside the cone is a link to a directory whose file name holds a byte that is not UTF-8', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then that file goes', async () => {
+        // Arrange
+        const sut = narrowAfter;
+
+        // Act
+        const { ctx } = await sut(async (seeded) => {
+          await seeded.fs.rmRecursive(`${seeded.layout.workDir}/docs`);
+          await seedWorkFile(seeded, 'store/h\uDCE9', 'h');
+          await seeded.fs.symlink('store', `${seeded.layout.workDir}/docs`);
+        });
+
+        // Assert
+        expect(await ctx.fs.readdir(`${ctx.layout.workDir}/store`)).toEqual([]);
       });
     });
   });

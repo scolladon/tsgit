@@ -170,6 +170,59 @@ describe.skipIf(!GIT_AVAILABLE)('worktree interop', () => {
       });
     });
 
+    describe('When worktree.remove removes the last worktree', () => {
+      it('Then neither tool leaves an empty worktrees directory', async () => {
+        // Arrange
+        const oursPath = sibling('last');
+        await repo.worktree.add({ path: oursPath, detach: true });
+        const peer = await realpath(pair.peer);
+        const theirsPath = `${peer}-last`;
+        created.push(theirsPath);
+        runGit(['init', '-q', '-b', 'main', peer], { env: COMMIT_ENV });
+        await writeFile(path.join(peer, 'a.txt'), 'x');
+        runGit(['-C', peer, 'add', 'a.txt'], { env: COMMIT_ENV });
+        runGit(['-C', peer, 'commit', '-q', '-m', 'c'], { env: COMMIT_ENV });
+        runGit(['-C', peer, 'worktree', 'add', '-q', '--detach', theirsPath], { env: COMMIT_ENV });
+        const sut = repo.worktree.remove;
+
+        // Act
+        await sut(oursPath);
+
+        // Assert
+        runGit(['-C', peer, 'worktree', 'remove', theirsPath], { env: COMMIT_ENV });
+        const worktreesOf = async (dir: string) =>
+          (await readdir(path.join(dir, '.git'))).includes('worktrees');
+        expect(await worktreesOf(peer)).toBe(false);
+        expect(await worktreesOf(ours)).toBe(false);
+      });
+    });
+
+    describe.each(['true', 'false'])(
+      'When worktree.list runs over ../B and ../a with core.ignoreCase = %s',
+      (ignoreCase) => {
+        it('Then the order is that of git worktree list', async () => {
+          // Arrange
+          git(ours, 'config', 'core.ignoreCase', ignoreCase);
+          for (const suffix of ['B', 'a']) {
+            await repo.worktree.add({ path: sibling(suffix), detach: true });
+          }
+          const fresh = await openRepository({ cwd: ours });
+          const sut = fresh.worktree.list;
+
+          // Act
+          const result = await sut();
+          await fresh.dispose();
+
+          // Assert
+          const listed = git(ours, 'worktree', 'list', '--porcelain')
+            .split('\n')
+            .filter((line) => line.startsWith('worktree '))
+            .map((line) => line.slice('worktree '.length));
+          expect(result.entries.map((entry) => entry.path)).toStrictEqual(listed);
+        });
+      },
+    );
+
     describe('When worktree.remove on a dirty worktree', () => {
       it('Then tsgit and canonical git both refuse', async () => {
         // Arrange

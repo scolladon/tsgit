@@ -43,6 +43,7 @@ const scopeOf = (ctx: Context, options: ScopeOptions = {}): ClashScope => {
     removed: new Set((options.removed ?? []).map((p) => `${workdir}/${p}`)),
     isIgnoredPath,
     scanner: createLeadingPathScanner(ctx),
+    holdsTrackedRaw: async () => false,
     tracked: options.tracked ?? (async () => undefined),
   };
 };
@@ -899,6 +900,56 @@ describe('classifyOccupant beneath a directory the rules exclude', () => {
 
         // Assert
         expect(result).toBe(false);
+      });
+    });
+  });
+
+  describe.each([
+    ['file', 'd/f\uDCE9'],
+    ['directory', 'd/f\uDCE9/x'],
+  ])(
+    'Given a directory holding a %s whose name holds a byte that is not UTF-8',
+    (_label, seeded) => {
+      describe.each([
+        ['the changeset deletes the path that reads as that name', { removed: ['d/f\uFFFD'] }],
+        ['the ignore rules cover the path that reads as that name', { ignored: ['d/f\uFFFD'] }],
+      ])('When %s', (_when, options) => {
+        it('Then the directory holds a survivor', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.write(`${ctx.layout.workDir}/${seeded}`, BYTES);
+          const sut = holdsSurvivor;
+
+          // Act
+          const result = await sut(ctx, `${ctx.layout.workDir}/d`, scopeOf(ctx, options));
+
+          // Assert
+          expect(result).toBe(true);
+        });
+      });
+    },
+  );
+
+  describe('Given an ignored directory holding a file whose name holds a byte that is not UTF-8', () => {
+    describe('When asking whether the directory holds a survivor', () => {
+      it('Then nothing survives, and no rule was asked about that name', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const directory = `${ctx.layout.workDir}/d`;
+        await ctx.fs.write(`${directory}/f\uDCE9`, BYTES);
+        const asked: string[] = [];
+        const isIgnoredPath = async (path: string) => {
+          asked.push(path);
+          return path === directory;
+        };
+        const sut = holdsSurvivor;
+
+        // Act
+        const result = await sut(ctx, directory, { ...scopeOf(ctx, {}), isIgnoredPath });
+
+        // Assert
+        expect(result).toBe(false);
+        expect(asked).toStrictEqual([directory]);
       });
     });
   });

@@ -51,7 +51,13 @@ function fakeRemoveTreeFsOps(
   const fileStat = { isDirectory: () => false, isSymbolicLink: () => false } as Stats;
   const entries = Array.from(
     { length: width },
-    (_unused, i) => ({ name: `f${i}.txt`, isDirectory: () => false }) as Dirent,
+    (_unused, i) =>
+      ({
+        name: `f${i}.txt`,
+        isFile: () => true,
+        isDirectory: () => false,
+        isSymbolicLink: () => false,
+      }) as Dirent,
   );
   const fsOps: FsOperations = {
     ...fsPromises,

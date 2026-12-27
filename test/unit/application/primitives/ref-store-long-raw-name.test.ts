@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { createRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { encodeEscaped } from '../../../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/object-id.js';
-import { buildSeededContext } from './fixtures.js';
+import { buildSeededContext, withoutRawBytes } from './fixtures.js';
 
 const ID = 'a'.repeat(40) as ObjectId;
 const LONG_TAIL = 30_000;
 
 /** Resolves a packed name, with a regular file at `blocker` when one is given. */
 const resolvePackedName = async (name: string, blocker?: string) => {
-  const ctx = await buildSeededContext();
+  const ctx = withoutRawBytes(await buildSeededContext());
   await ctx.fs.write(`${ctx.layout.gitDir}/packed-refs`, encodeEscaped(`${ID} ${name}\n`));
   if (blocker !== undefined) await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/${blocker}`, `${ID}\n`);
   return createRefStore(ctx).resolveDirect(name as RefName);

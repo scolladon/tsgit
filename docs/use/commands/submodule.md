@@ -39,7 +39,8 @@ interface SubmoduleEntry {
 ```
 
 - **Source of truth = the tree.** Every gitlink (mode `160000`) at any depth becomes one entry; joined with `submodule.<name>.{path,url,branch}` from the tree's `.gitmodules` blob.
-- **Bytes of `.gitmodules`.** `name`, `url` and `branch` hold a [raw byte escape](log.md#commit-text) for each byte that is not UTF-8; `path` shows U+FFFD there, as index and tree paths do. The verbs that rewrite `.gitmodules` or `.git/config` keep those bytes.
+- **Bytes of `.gitmodules`.** `name`, `url` and `branch` hold a [raw byte escape](log.md#commit-text) for each byte that is not UTF-8; `path` shows U+FFFD there, as index and tree paths do, and `add` refuses a `path` that holds such an escape with `UNSUPPORTED_OPERATION`, before it writes anything. The verbs that rewrite `.gitmodules` or `.git/config` keep those bytes.
+- **Submodule names that are not UTF-8.** The name is a directory under `.git/modules`. Where a file name can hold the byte (Linux and other POSIX hosts, the memory adapter), such a submodule is used as any other. On a host whose file names cannot hold the byte (macOS, Windows, the browser), a verb that needs that directory throws `UNSUPPORTED_OPERATION`: `add`, the clone or checkout of `update`, and `sync`, `deinit` or a recursive `list` of a checked-out submodule. `init` still registers it, and `update({ init: true })` registers it before it throws. A custom adapter says that it holds the byte with [`holdsRawBytes`](../primitives/resolve-ref.md#names-that-are-not-utf-8).
 - **Network is never touched.** `url` is opaque data carried through from `.gitmodules`.
 - **Nested recursion** descends only when the submodule is active and its absorbed gitdir (`<gitDir>/modules/<name>`) is locally available. Inactive, uninitialised, unpopulated, missing-commit, cycle-detected, and depth-capped submodules yield their own entry but no children — git-faithful with `git submodule status --recursive`.
 - **A hostile gitlink path refuses instead of being silently skipped.** The
@@ -263,10 +264,11 @@ interface SubmoduleDeinitEntry {
 
 Unregisters submodules and clears their working-tree contents. Requires `paths`
 or `all: true` (a bare `deinit` refuses). Removes each `[submodule "<name>"]`
-config section and clears its working-tree directory (the empty directory,
-`.gitmodules`, the index gitlink, and `.git/modules/<name>` are left intact). A
-submodule with local modifications (modified tracked content **or** untracked
-files) refuses with `SUBMODULE_HAS_MODIFICATIONS` unless `force: true`. Each
+config section and clears its working-tree directory. It also unsets
+`core.worktree` in `.git/modules/<name>/config`, unless the directory was already
+deleted. The empty directory, `.gitmodules`, the index gitlink and the rest of
+`.git/modules/<name>` are left intact. A submodule with local
+modifications (modified tracked content **or** untracked files) refuses with `SUBMODULE_HAS_MODIFICATIONS` unless `force: true`. Each
 submodule is fully deinit-ed before the next, so a later dirty one leaves earlier
 ones completely deinit-ed (git's incremental behaviour). The cleanliness check
 derives the same submodule context `list` does, so a hostile gitlink path

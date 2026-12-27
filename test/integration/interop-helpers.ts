@@ -154,7 +154,7 @@ const SAFE_ENV: NodeJS.ProcessEnv = buildSafeEnv();
  * whole suite until the runner's own outer timeout fires, reporting a vague
  * suite-level timeout instead of which `git` call hung.
  */
-const GIT_SPAWN_TIMEOUT_MS = 60_000;
+export const GIT_SPAWN_TIMEOUT_MS = 60_000;
 
 /**
  * `true` for a `execFileSync`/`spawnSync` failure caused by the `timeout`

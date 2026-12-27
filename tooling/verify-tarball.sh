@@ -684,7 +684,15 @@ done
 # Raised 1639 -> 1646 KiB for the bytes of a ref name: the measured pack stands at 1 683 557 B,
 # 5 221 B over the old cap, attributable to the order, the escapes and the refusals of names
 # outside UTF-8 and to the config editor by offset — runtime code in every distribution form.
-SIZE_CAP=$((1646 * 1024))
+# Raised 1646 -> 1649 KiB for paths that hold raw bytes: the measured pack stands at 1 686 567 B,
+# 1 063 B over the old cap, attributable to the path wrappers of the Node adapter, the exact
+# listing and the refusals of the child process runners — runtime code of the Node distribution.
+# Raised 1649 -> 1654 KiB for judging a file by its exact name before a removal: the measured pack
+# stands at 1 690 739 B, 2 163 B over the old cap, attributable to the raw-name checks of checkout,
+# sparse, status and stash and to the refusal of a raw driver command — runtime code in every form.
+# Raised 1654 -> 1656 KiB for the byte listings and path functions of Deno and Bun: the measured pack
+# is 1693699 bytes, 3 over the former cap.
+SIZE_CAP=$((1656 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders

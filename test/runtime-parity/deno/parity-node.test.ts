@@ -14,7 +14,7 @@
  */
 
 import { assertEquals } from 'jsr:@std/assert@1';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -54,3 +54,71 @@ for (const scenario of supported) {
     }
   });
 }
+
+Deno.test('Given a file whose name holds U+FFFD, When the Node adapter lists its directory', async (t) => {
+  const tmpDir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-parity-deno-name-')));
+  try {
+    await t.step('Then both listings hold that name, typed as a file', async () => {
+      // Arrange
+      await writeFile(path.join(tmpDir, 'a\uFFFDb'), 'x');
+      const { ctx } = await openRepository({ cwd: tmpDir });
+      const sut = ctx.fs;
+
+      // Act
+      const sorted = await sut.readdir(tmpDir);
+      const inOsOrder = await sut.readdirInOsOrder?.(tmpDir);
+
+      // Assert
+      const expected = [
+        { name: 'a\uFFFDb', isFile: true, isDirectory: false, isSymbolicLink: false },
+      ];
+      assertEquals(sorted, expected);
+      assertEquals(inOsOrder, expected);
+    });
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+Deno.test('Given a path with a byte that is not UTF-8, When the Node adapter writes it', async (t) => {
+  const tmpDir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-parity-deno-raw-')));
+  try {
+    await t.step('Then it is refused and no file lands under another name', async () => {
+      // Arrange
+      const { ctx } = await openRepository({ cwd: tmpDir });
+      const sut = ctx.fs;
+
+      // Act
+      const refusal = await sut.write(`${tmpDir}/a\uDCE9b`, new Uint8Array([1])).then(
+        () => undefined,
+        (error) => error.data.code,
+      );
+
+      // Assert
+      assertEquals(refusal, 'UNSUPPORTED_OPERATION');
+      assertEquals(await readdir(tmpDir), []);
+    });
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+Deno.test('Given a link whose target holds U+FFFD, When the Node adapter reads it', async (t) => {
+  const tmpDir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-parity-deno-link-')));
+  try {
+    await t.step('Then the target is the one written', async () => {
+      // Arrange
+      await symlink('t\uFFFD', path.join(tmpDir, 'link'));
+      const { ctx } = await openRepository({ cwd: tmpDir });
+      const sut = ctx.fs;
+
+      // Act
+      const result = await sut.readlink(path.join(tmpDir, 'link'));
+
+      // Assert
+      assertEquals(result, 't\uFFFD');
+    });
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});

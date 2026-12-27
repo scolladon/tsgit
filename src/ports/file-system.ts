@@ -57,6 +57,15 @@ export interface WriteOptions {
 }
 
 export interface FileSystem {
+  /**
+   * Whether a path can hold a byte that is not UTF-8. Such a byte is written in a path as an
+   * escape: the lone surrogate `U+DC00` plus the byte, so `0xE9` is `U+DCE9`. When `true`,
+   * every member takes a path in which an escape stands for its byte, and `readdir` returns
+   * such a name with its escape. OPTIONAL: an adapter that leaves it out, or sets `false`, is
+   * never given a ref path built from such a name.
+   */
+  readonly holdsRawBytes?: boolean;
+
   /** Read entire file as bytes. Throws FILE_NOT_FOUND if not found. */
   readonly read: (path: string) => Promise<Uint8Array>;
 

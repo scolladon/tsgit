@@ -34,7 +34,7 @@ import type {
   HttpResponse,
   HttpTransport,
 } from '../../../../src/ports/http-transport.js';
-import { withNameLimit } from '../primitives/fixtures.js';
+import { withNameLimit, withoutRawBytes } from '../primitives/fixtures.js';
 import { buildSyntheticPack, writeSyntheticPack } from '../primitives/pack-fixture.js';
 import { recordingProgress, seedRepo, withProgress } from './fixtures.js';
 
@@ -3007,6 +3007,10 @@ describe('fetch — FETCH_HEAD and command-line refspecs', () => {
     ctx.fs.readUtf8(`${ctx.layout.gitDir}/FETCH_HEAD`);
   const ORIGIN_FETCH = '  fetch = +refs/heads/*:refs/remotes/origin/*\n';
   const MERGE_B2 = '[branch "main"]\n  remote = origin\n  merge = refs/heads/b2\n';
+  const arrangeWithoutRawBytes = async (...args: Parameters<typeof arrange>) => {
+    const { ctx, ...rest } = await arrange(...args);
+    return { ...rest, ctx: withoutRawBytes(ctx) };
+  };
   const RAW_BRANCH = 'refs/heads/caf\uDCE9';
   const RAW_TRACKING = 'refs/remotes/origin/caf\uDCE9' as RefName;
   const STALE_RAW = 'refs/remotes/origin/caf\uDCE8' as RefName;
@@ -3386,7 +3390,10 @@ describe('fetch — FETCH_HEAD and command-line refspecs', () => {
     describe('When fetch runs', () => {
       it('Then it refuses, stores no ref and leaves FETCH_HEAD listing both', async () => {
         // Arrange
-        const { ctx, tip } = await arrange(ORIGIN_FETCH, ['refs/heads/main', RAW_BRANCH]);
+        const { ctx, tip } = await arrangeWithoutRawBytes(ORIGIN_FETCH, [
+          'refs/heads/main',
+          RAW_BRANCH,
+        ]);
         const sut = fetch;
 
         // Act
@@ -3478,7 +3485,7 @@ describe('fetch — FETCH_HEAD and command-line refspecs', () => {
     describe('When fetch runs', () => {
       it('Then it refuses before storing the mapped branch', async () => {
         // Arrange
-        const { ctx } = await arrange(ORIGIN_FETCH, []);
+        const { ctx } = await arrangeWithoutRawBytes(ORIGIN_FETCH, []);
         const built = await buildSyntheticPack(ctx, [
           { kind: 'base', type: 'blob', content: ENCODER.encode('first\n') },
           { kind: 'base', type: 'blob', content: ENCODER.encode('second\n') },
@@ -3524,7 +3531,7 @@ describe('fetch — FETCH_HEAD and command-line refspecs', () => {
 
   describe('Given a packed stale raw tracking ref beside a loose stale one', () => {
     const seedStale = async () => {
-      const { ctx, tip } = await arrange(ORIGIN_FETCH, ['refs/heads/main']);
+      const { ctx, tip } = await arrangeWithoutRawBytes(ORIGIN_FETCH, ['refs/heads/main']);
       await writePackedRefs(ctx, [[tip, STALE_RAW]]);
       await seedRef(ctx, STALE_PLAIN, tip, { reflogMessage: 'seed' });
       return { ctx, tip };
@@ -3576,7 +3583,10 @@ describe('fetch — FETCH_HEAD and command-line refspecs', () => {
     describe('When fetch prunes and the remote advertises its HEAD', () => {
       it('Then the refused prune sets no remote HEAD', async () => {
         // Arrange
-        const { ctx, tip } = await arrange(ORIGIN_FETCH, ['HEAD', 'refs/heads/main']);
+        const { ctx, tip } = await arrangeWithoutRawBytes(ORIGIN_FETCH, [
+          'HEAD',
+          'refs/heads/main',
+        ]);
         await writePackedRefs(ctx, [[tip, STALE_RAW]]);
         const sut = fetch;
 

@@ -196,7 +196,7 @@ import {
 import { rejectUnmergedIndex } from './internal/unmerged-index.js';
 import { writeContinuedIndex } from './internal/write-index-cache-tree.js';
 import { evaluateRevision } from './rev-parse.js';
-import { applyAutostash, createAutostash } from './stash.js';
+import { applyAutostash, createAutostash, returningAutostash } from './stash.js';
 
 export type { ConflictType } from '../../domain/merge/index.js';
 
@@ -1217,11 +1217,7 @@ const autostashIfWanted = async (
 ): Promise<ObjectId | undefined> => {
   if (!(given ?? (await configuredAutostash(ctx, 'rebase')) ?? false)) return undefined;
   // git's `stash create` reads the basic diff config, so a dirty tree refuses before it is stashed.
-  const stash = await createAutostash(ctx, () => assertDiffConfigValid(ctx, 'basic'));
-  if (stash !== undefined) {
-    ctx.logger?.info?.(`Created autostash: ${await abbreviateObjectId(ctx, stash)}`);
-  }
-  return stash;
+  return createAutostash(ctx, () => assertDiffConfigValid(ctx, 'basic'));
 };
 
 /** End the rebase's state, then re-apply its autostash, as git's `apply_autostash` does. */
@@ -1261,40 +1257,45 @@ export const rebaseRun = async (
     throw invalidOption('rebaseMerges', 'interactive instructions cannot carry merges');
   }
   const stash = await autostashIfWanted(ctx, input.autostash);
-  const preflight = await cleanWorkTreePreflight(ctx, await treeOf(ctx, sides.headCommit));
+  const preflight = await returningAutostash(ctx, stash, () => recordRun(ctx, input, sides, stash));
+  if (preflight === undefined) return finishUpToDate(ctx, stash);
   if (input.interactive !== undefined) {
-    await assertDiffConfigValid(ctx, 'basic');
-    if (stash !== undefined) await writeAutostash(ctx, stash);
     const { branch, headCommit, upstream, onto, ontoName } = sides;
     const submoduleIgnores = preflight.modes;
     const interactiveSides = { branch, headCommit, upstream, onto, ontoName, submoduleIgnores };
     return startInteractive(ctx, sides.upstreamName, input.interactive, interactiveSides);
   }
-  return replayUnlessUpToDate(ctx, input.rebaseMerges, sides, { stash, reflogAction, preflight });
+  return startReplay(ctx, input.rebaseMerges, sides, { reflogAction, preflight });
 };
 
 interface RunOptions {
-  readonly stash: ObjectId | undefined;
   readonly reflogAction: string;
   /** What the pre-flight read: the ignore modes kept for the run as git's process keeps them, and the staged gitlinks to carry. */
   readonly preflight: WorkTreePreflight;
 }
 
-/** git fires pre-rebase only when the rebase will do work; an up-to-date rebase
- *  (nothing to replay or fast-forward) returns before the hook, matching git. */
-const replayUnlessUpToDate = async (
+/**
+ * The checks of a start, up to the state file that names the autostash; `undefined` when a plain
+ * run has nothing to replay or fast-forward. git fires pre-rebase only past that point.
+ */
+const recordRun = async (
   ctx: Context,
-  mode: RebaseRunInput['rebaseMerges'],
-  sides: RunSides,
-  run: RunOptions,
-): Promise<RebaseResult> => {
-  const { onto, upstream, branchBase } = sides;
-  if (await canFastForward(ctx, { onto, upstream, head: sides.headCommit, branchBase })) {
-    return finishUpToDate(ctx, run.stash);
+  input: RebaseRunInput,
+  { onto, upstream, branchBase, headCommit: head }: RunSides,
+  stash: ObjectId | undefined,
+): Promise<WorkTreePreflight | undefined> => {
+  if (stash !== undefined) {
+    ctx.logger?.info?.(`Created autostash: ${await abbreviateObjectId(ctx, stash)}`);
+  }
+  const preflight = await cleanWorkTreePreflight(ctx, await treeOf(ctx, head));
+  const isPlain = input.interactive === undefined;
+  if (isPlain && (await canFastForward(ctx, { onto, upstream, head, branchBase }))) {
+    await removeAutoMerge(ctx);
+    return undefined;
   }
   await assertDiffConfigValid(ctx, 'basic');
-  if (run.stash !== undefined) await writeAutostash(ctx, run.stash);
-  return startReplay(ctx, mode, sides, run);
+  if (stash !== undefined) await writeAutostash(ctx, stash);
+  return preflight;
 };
 
 /** git reads `commit.cleanup` when its sequencer starts, so a valueless key dies once work is due:
@@ -1327,7 +1328,6 @@ const resolveRunSides = async (ctx: Context, input: RebaseRunInput): Promise<Run
 
 /** git's `finish_rebase`, which the merge backend's own pick loop never reaches. */
 const finishUpToDate = async (ctx: Context, stash: ObjectId | undefined): Promise<RebaseResult> => {
-  await removeAutoMerge(ctx);
   if (stash !== undefined) await applyAutostash(ctx, stash);
   return { kind: 'up-to-date' };
 };
@@ -1337,7 +1337,7 @@ const startReplay = async (
   ctx: Context,
   mode: RebaseRunInput['rebaseMerges'],
   sides: RunSides,
-  { reflogAction, preflight }: Pick<RunOptions, 'reflogAction' | 'preflight'>,
+  { reflogAction, preflight }: RunOptions,
 ): Promise<RebaseResult> => {
   const { headCommit, upstream, onto } = sides;
   await assertEverySourceLoadable(ctx);

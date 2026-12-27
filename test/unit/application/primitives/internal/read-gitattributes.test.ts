@@ -584,8 +584,8 @@ describe('attributeBlobLookup', () => {
         // Arrange
         const id = '1'.repeat(40) as ObjectId;
         const entries = [
-          { path: '.gitattributes', id, mode: FILE_MODE.GITLINK },
-          { path: 'sub/.gitattributes', id, mode: FILE_MODE.REGULAR },
+          { path: '.gitattributes' as FilePath, id, mode: FILE_MODE.GITLINK },
+          { path: 'sub/.gitattributes' as FilePath, id, mode: FILE_MODE.REGULAR },
         ];
         const sut = attributeBlobLookup;
 

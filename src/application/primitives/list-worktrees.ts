@@ -13,7 +13,9 @@ import type { Context } from '../../ports/context.js';
 import { readConfig } from './config-read.js';
 import { deriveContext } from './derive-context.js';
 import { boundedMapFor } from './internal/concurrency.js';
+import { readEscapedUtf8 } from './internal/fs-probes.js';
 import { deriveWorktreeContext, worktreeScopedFs } from './internal/worktree-context.js';
+import { worktreePathOrderOf } from './internal/worktree-path-order.js';
 import { commonGitDir } from './path-layout.js';
 import { getRefStore } from './ref-store.js';
 
@@ -138,7 +140,7 @@ const readLocked = async (
   adminDir: string,
 ): Promise<{ readonly reason: string } | undefined> => {
   if (!(await ctx.fs.exists(`${adminDir}/locked`))) return undefined;
-  return { reason: (await ctx.fs.readUtf8(`${adminDir}/locked`)).trim() };
+  return { reason: (await readEscapedUtf8(ctx.fs, `${adminDir}/locked`)).trim() };
 };
 
 /** Build the entry for one linked worktree from its admin dir. */
@@ -155,7 +157,7 @@ const linkedEntry = async (
   // value is still subject to the same worktree-scoped fs containment.
   const gitdirPointer = resolveWorktreePath(
     adminDir,
-    (await ctx.fs.readUtf8(`${adminDir}/gitdir`)).trim(),
+    (await readEscapedUtf8(ctx.fs, `${adminDir}/gitdir`)).trim(),
   );
   const path = stripGitSuffix(gitdirPointer) as FilePath;
   // Verdict: foreign-worktree — each linked worktree owns its own HEAD;
@@ -182,14 +184,6 @@ const linkedEntry = async (
   };
 };
 
-const byPath = (a: WorktreeEntry, b: WorktreeEntry): number => {
-  // Stryker disable next-line EqualityOperator: equivalent — worktree paths are unique across a repository's worktree set, so `a.path <= b.path` returns -1 on exactly the same distinct pairs as `<`.
-  if (a.path < b.path) return -1;
-  // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent — for any distinct-path pair V8's sort derives the order from the `<` rule above, so this `>` branch never changes the observable sort result.
-  if (a.path > b.path) return 1;
-  return 0;
-};
-
 export const listWorktrees = async (ctx: Context): Promise<ReadonlyArray<WorktreeEntry>> => {
   // Built once and reused by every entry below (main AND every linked
   // worktree) for the shared-ref lookup — the "immediate win" a session
@@ -207,5 +201,6 @@ export const listWorktrees = async (ctx: Context): Promise<ReadonlyArray<Worktre
   const linked = await boundedMapFor(ctx, 'ioBound', admins, (dir) =>
     linkedEntry(ctx, mainCtx, dir.name, `${root}/${dir.name}`),
   );
-  return [main, ...linked.slice().sort(byPath)];
+  const order = worktreePathOrderOf((await readConfig(ctx)).core ?? {});
+  return [main, ...[...linked].sort((a, b) => order.compare(a.path, b.path))];
 };

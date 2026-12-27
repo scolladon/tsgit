@@ -76,6 +76,33 @@ describe('NodeHookRunner (POSIX real-process smoke)', () => {
     },
   ];
 
+  describe.skipIf(process.platform !== 'linux')(
+    'Given a runnable hook in a directory whose name is not UTF-8',
+    () => {
+      describe('When run', () => {
+        it('Then it is found, and answers the exit code of a hook that cannot start', async () => {
+          // Arrange
+          const rawDir = Buffer.from(`${root}/h\xE9`, 'latin1');
+          await fsPromises.mkdir(rawDir);
+          const script = Buffer.concat([rawDir, Buffer.from('/pre-commit')]);
+          await fsPromises.writeFile(script, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+          const sut = new NodeHookRunner();
+
+          // Act
+          const result = await sut.run(request('pre-commit', { hooksDir: `${root}/h\uDCE9` }));
+
+          // Assert
+          expect(result).toStrictEqual({
+            kind: 'ran',
+            exitCode: 126,
+            stdout: '',
+            stderr: 'cannot run the hook: a path holds a byte that is not UTF-8',
+          });
+        });
+      });
+    },
+  );
+
   describe('Given a hook that cannot run (missing file or non-executable), When run', () => {
     it.each(skippedCases)('Then $label resolves skipped', async ({ setup }) => {
       // Arrange

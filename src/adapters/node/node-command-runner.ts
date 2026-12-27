@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 import type {
   CommandExit,
   CommandProcess,
@@ -18,6 +19,7 @@ import {
 
 /** Conventional exit code for "command could not be spawned". */
 const SPAWN_ERROR_EXIT = 127;
+const CHANGED_PATH_MESSAGE = 'cannot run the command: a path holds a byte that is not UTF-8';
 /** Exit code reported for a command killed by a signal (e.g. an abort). */
 const SIGNAL_KILLED_EXIT = 128;
 /** `errno` code raised when writing to a pipe whose reader has already gone. */
@@ -141,15 +143,30 @@ const invocationOf = (
     : { file: request.command, args: request.args, env };
 };
 
+const namesRawGitDir = ([name, value]: readonly [string, string]): boolean =>
+  name === 'GIT_DIR' && hasEscapedBytes(value);
+
+/**
+ * Node spells an escaped byte U+FFFD when it spawns, so the command would start in, from or with
+ * another path when one has that name. A shell command line is let through: it can hold the label or
+ * the path of a merge, which are text, and whoever fills it judges the configured command first.
+ */
+const spawnWouldChangePath = ({ cwd, env, command, args }: CommandRequest): boolean =>
+  hasEscapedBytes(cwd) ||
+  Object.entries(env).some(namesRawGitDir) ||
+  (args !== undefined && [command, ...args].some(hasEscapedBytes));
+
 /**
  * Spawns `request` directly when it names its arguments, else through the
- * launcher's shell; a program the launcher cannot find never starts.
+ * launcher's shell; a program the launcher cannot find never starts, nor does
+ * a request with a path the spawn would change.
  */
 const startChild = (
   ops: CommandRunnerOps,
   launcher: Launcher,
   request: CommandRequest,
 ): Started => {
+  if (spawnWouldChangePath(request)) return { error: new Error(CHANGED_PATH_MESSAGE) };
   const invocation = invocationOf(launcher, ops.env, request);
   try {
     const file = launcher.resolve(invocation.file);

@@ -76,7 +76,7 @@ export const refLocation = (ctx: Context, name: RefName): RefLocation => {
 
 /** The log file a ref name selects, in the same store as its loose file — git's `files_reflog_path`. */
 export const refReflogPath = (ctx: Context, name: RefName): string => {
-  assertLoosePaths([name]);
+  assertLoosePaths(ctx.fs, [name]);
   const target = parseWorktreeRef(name);
   return reflogPath(worktreeStoreDir(ctx, target), target.bare);
 };

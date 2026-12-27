@@ -163,7 +163,7 @@ hop of the symbolic walk read the file the write lands on.
 
 ### Names that are not UTF-8
 
-`name` may hold raw byte escapes. On the files backend such a write or delete throws `UNSUPPORTED_OPERATION` before any ref of the run is written; reftable stores it. See [names that are not UTF-8](resolve-ref.md#names-that-are-not-utf-8).
+`name` may hold raw byte escapes. On the files backend of a host whose file names cannot hold the byte (macOS, Windows, the browser), such a write or delete throws `UNSUPPORTED_OPERATION` before any ref of the run is written. Other hosts store the ref, and reftable stores it on every host. See [names that are not UTF-8](resolve-ref.md#names-that-are-not-utf-8).
 
 ### Deletes
 

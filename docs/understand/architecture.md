@@ -33,6 +33,10 @@ Beyond the required members, the port offers optional probes that let a caller s
 - `lstatIfReachable(path)`: `lstat` that resolves `undefined` for any miss, `ENOENT` and `ENOTDIR` alike.
 - `lstatReachableSync(path)`: whether an entry is reachable at `path`, answered synchronously. `true` where `lstat` succeeds, `false` wherever it refuses for any reason, `undefined` when this call cannot be answered synchronously (the Node adapter before its root set is resolved, or once the turn's 1 ms sync budget is spent). It builds no refusal for a miss, so a walk over many mostly-absent paths pays the syscall alone. The Node adapter offers it only with a sync-I/O policy: under `io: 'threadpool'` it is absent, so a caller can tell an adapter that never answers from one whose turn is spent. The memory adapter offers it; the browser adapters omit it. The present-file clear behind [`readIndex`](../use/primitives/read-index.md) is its caller and falls back to `lstatIfReachable`, then `lstat`.
 
+### `FileSystem` optional capability
+
+`holdsRawBytes` is optional too, but it is no probe: leaving it out changes answers. Set it to `true` only when every member takes a path in which a raw byte escape stands for its byte, and `readdir` returns such a name with its escape. Without it, tsgit gives the adapter no ref path built from such a name, and refuses to write one. See [names that are not UTF-8](../use/primitives/resolve-ref.md#names-that-are-not-utf-8).
+
 ## Tiered API
 
 | Tier | Purpose | Entry point |
