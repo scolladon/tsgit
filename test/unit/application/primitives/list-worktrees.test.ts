@@ -496,6 +496,25 @@ describe('listWorktrees', () => {
     });
   });
 
+  describe('Given a lock reason that holds a byte that is not UTF-8', () => {
+    describe('When listWorktrees runs', () => {
+      it('Then the reason keeps that byte', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedMainHead(ctx);
+        await seedAdmin(ctx, { id: 'wt', path: '/repo/wts/wt', head: OID_WT });
+        const reason = encodeEscaped('r\uDCE9\n');
+        await ctx.fs.write(`${ctx.layout.gitDir}/worktrees/wt/locked`, reason);
+
+        // Act
+        const result = await listWorktrees(ctx);
+
+        // Assert
+        expect(result[1]?.locked).toStrictEqual({ reason: 'r\uDCE9' });
+      });
+    });
+  });
+
   describe('Given a linked worktree whose directory is gone', () => {
     describe('When listWorktrees runs', () => {
       it('Then it is flagged prunable', async () => {
@@ -726,6 +745,33 @@ describe('listWorktrees', () => {
           ctx.layout.workDir,
           '/repo/wts/alpha',
           '/repo/wts/zebra',
+        ]);
+      });
+    });
+  });
+
+  describe('Given linked worktrees whose paths sort by byte in another order than as text', () => {
+    describe('When listWorktrees runs', () => {
+      it('Then linked entries are sorted by byte', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedMainHead(ctx);
+        const names = ['w\u{1F600}', 'w\uDCE9', 'w\u00E9', 'w\uDC80'];
+        for (const id of names) {
+          await seedAdmin(ctx, { id, path: `/repo/wts/${id}`, head: OID_WT });
+          const pointer = encodeEscaped(`/repo/wts/${id}/.git\n`);
+          await ctx.fs.write(`${ctx.layout.gitDir}/worktrees/${id}/gitdir`, pointer);
+        }
+
+        // Act
+        const result = await listWorktrees(ctx);
+
+        // Assert
+        expect(result.slice(1).map((entry) => entry.id)).toStrictEqual([
+          'w\uDC80',
+          'w\u00E9',
+          'w\uDCE9',
+          'w\u{1F600}',
         ]);
       });
     });

@@ -727,6 +727,24 @@ describe('pruneWorktrees', () => {
     });
   });
 
+  describe('Given admin dirs pointing at one worktree, one id holding a byte below a well-formed one', () => {
+    describe('When worktrees are pruned', () => {
+      it('Then the id whose bytes sort first is kept', async () => {
+        // Arrange — as text the escape of 80 sorts after `é`, whose first byte is c3
+        const ctx = await seed();
+        await writeLive(ctx, 'w\u00E9', '/repo/wts/live');
+        await writeAdmin(ctx, 'w\uDC80', '/repo/wts/live/.git\n');
+        const sut = pruneWorktrees;
+
+        // Act
+        await sut(ctx, OPTIONS);
+
+        // Assert
+        expect(await entriesOf(ctx)).toEqual(['w\uDC80']);
+      });
+    });
+  });
+
   describe('Given an admin dir pointing at the main repository', () => {
     describe('When worktrees are pruned', () => {
       it('Then it is removed as a duplicate of the main worktree', async () => {

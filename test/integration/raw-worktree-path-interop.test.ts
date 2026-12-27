@@ -364,6 +364,10 @@ const gitWorktreePaths = (site: string): ReadonlyArray<string> =>
     .filter((line) => line.startsWith('worktree '))
     .map((line) => line.slice('worktree '.length));
 
+/** The admin directories, by the bytes of their ids. */
+const adminNamesOf = (site: string): ReadonlyArray<string> =>
+  readdirSync(path.join(site, ADMIN), { encoding: 'buffer' }).map(latin1);
+
 const headOf = (site: string, gitDir: string): string =>
   readFileSync(path.join(site, 'repo', gitDir, 'HEAD'), 'utf8');
 
@@ -466,16 +470,16 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
       });
     });
 
-    describe('Given a worktree in a raw directory and one below another', () => {
+    describe('Given worktrees in raw directories, below one and in plain ones', () => {
       describe('When worktree.list runs', () => {
         it(
-          'Then it gives the paths git gives, and none is prunable',
+          'Then it gives the paths git gives, in its order, and none is prunable',
           async () => {
             // Arrange
-            const other = `"$(printf 'v\\351')"/sub`;
+            const words = [`"$(printf 'v\\351')"/sub`, `"$(printf 'w\\200')"`, 'w\u00E9', RAW_WORD];
             const site = seedRaw(
               plantReplaced,
-              `${addsWorktree(RAW_WORD)} && ${addsWorktree(other)}`,
+              [...words, 'w\u{1F600}'].map(addsWorktree).join(' && '),
             );
 
             // Act
@@ -483,12 +487,66 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
 
             // Assert
             const paths = result.entries.map((entry) => latin1(encodeEscaped(entry.path)));
-            expect(paths.sort()).toStrictEqual([...gitWorktreePaths(site)].sort());
+            expect(paths).toStrictEqual(gitWorktreePaths(site));
             expect(paths).toContain(`${site}/w\xE9`);
             expect(paths).toContain(`${site}/v\xE9/sub`);
             expect(result.entries.filter((entry) => entry.prunable !== undefined)).toStrictEqual(
               [],
             );
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    });
+
+    describe('Given a lock reason that holds a raw byte', () => {
+      describe('When worktree.list runs', () => {
+        it(
+          'Then it gives the bytes git gives',
+          async () => {
+            // Arrange
+            const reason = `"$(printf 'r\\351')"`;
+            const site = seedRaw(
+              plantNothing,
+              `${addsWorktree('linked')} && git worktree lock --reason ${reason} ../linked`,
+            );
+
+            // Act
+            const result = await inRepository(site, (sut) => sut.worktree.list());
+
+            // Assert
+            const listed = latin1(
+              runGitBytes(['-C', path.join(site, 'repo'), 'worktree', 'list', '--porcelain', '-z']),
+            );
+            expect(result.entries[1]?.locked).toStrictEqual({ reason: 'r\uDCE9' });
+            expect(listed).toContain('locked r\xE9\0');
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    });
+
+    describe('Given three admin directories that name one worktree, two of them raw', () => {
+      describe('When gc prunes the duplicates', () => {
+        it(
+          'Then the one git keeps is kept',
+          async () => {
+            // Arrange
+            const copies = [`"$(printf 'w\\200')"`, RAW_WORD].map(
+              (word) => `cp -R .git/worktrees/w\u00E9 .git/worktrees/${word}`,
+            );
+            const seed = [addsWorktree('w\u00E9'), ...copies, PRUNE_NOW].join(' && ');
+            const theirs = seedRaw(plantNothing, seed);
+            const ours = seedRaw(plantNothing, seed);
+            shell(theirs, 'git worktree prune --expire=now');
+
+            // Act
+            await inRepository(ours, (sut) => sut.maintenance({ tasks: ['gc'] }));
+
+            // Assert
+            const result = adminNamesOf(ours);
+            expect(result).toStrictEqual(['w\x80']);
+            expect(result).toStrictEqual(adminNamesOf(theirs));
           },
           ROW_TIMEOUT,
         );

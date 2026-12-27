@@ -21,6 +21,8 @@
  *   kind:    equivalent-under-readback
  *   format:  git-worktree-admin
  */
+import { comparePaths } from '../../../domain/diff/path-compare.js';
+import type { FilePath } from '../../../domain/objects/object-id.js';
 import { asciiLower } from '../../../domain/pretty/ascii.js';
 import { resolveWorktreePath } from '../../../domain/worktree/resolve-path.js';
 import type { Context } from '../../../ports/context.js';
@@ -158,14 +160,13 @@ const deleteAdminEntry = async (ctx: Context, path: string): Promise<void> => {
   await ctx.fs.rm(path);
 };
 
+const byBytes = (left: string, right: string): number =>
+  comparePaths(left as FilePath, right as FilePath);
+
 const byDotGitThenId =
   (fold: (path: string) => string) =>
-  (a: KeptWorktree, b: KeptWorktree): number => {
-    const left = fold(a.dotGit);
-    const right = fold(b.dotGit);
-    if (left !== right) return left < right ? -1 : 1;
-    return a.id < b.id ? -1 : 1;
-  };
+  (a: KeptWorktree, b: KeptWorktree): number =>
+    byBytes(fold(a.dotGit), fold(b.dotGit)) || byBytes(a.id, b.id);
 
 /** git's `prune_dups`: every entry naming the same path as the one sorted before it. */
 const duplicateIds = (
