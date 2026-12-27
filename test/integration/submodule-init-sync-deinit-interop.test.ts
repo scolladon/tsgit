@@ -15,10 +15,13 @@
 import { execFileSync } from 'node:child_process';
 import {
   appendFileSync,
+  cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -68,6 +71,14 @@ const submoduleSections = (repoDir: string): string => {
     if (inSection) out.push(line);
   }
   return out.join('\n');
+};
+
+const MODULE_CONFIG = '.git/modules/libs/sub/config';
+
+/** The text of the submodule's own config, `undefined` when there is none. */
+const moduleConfigOf = (repoDir: string): string | undefined => {
+  const file = path.join(repoDir, MODULE_CONFIG);
+  return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
 };
 
 /** A state without the `core` and `remote` sections, which name the clone. */
@@ -207,6 +218,55 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
         const moduleConfig = (clone: string): string =>
           readFileSync(path.join(clone, '.git', 'modules', 'libs', 'sub', 'config'), 'utf8');
         expect(moduleConfig(tsgitClone)).toBe(moduleConfig(gitClone));
+      });
+    });
+  });
+
+  describe('Given a checked-out submodule whose git directory names its working tree', () => {
+    describe.each([
+      { state: 'as update left it', prepare: (): void => {} },
+      {
+        state: 'its directory emptied',
+        prepare: (dir: string): void => {
+          rmSync(path.join(dir, 'libs/sub'), { recursive: true });
+          mkdirSync(path.join(dir, 'libs/sub'));
+        },
+      },
+      {
+        state: 'its directory gone',
+        prepare: (dir: string): void => rmSync(path.join(dir, 'libs/sub'), { recursive: true }),
+      },
+      {
+        state: 'the key held twice',
+        prepare: (dir: string): void => {
+          git(dir, 'config', '-f', MODULE_CONFIG, '--add', 'core.worktree', '../../../../other');
+        },
+      },
+      {
+        state: 'its config damaged',
+        prepare: (dir: string): void => appendFileSync(path.join(dir, MODULE_CONFIG), '[bad\n'),
+      },
+      {
+        state: 'its config gone',
+        prepare: (dir: string): void => rmSync(path.join(dir, MODULE_CONFIG)),
+      },
+    ])('When a forced deinit runs, $state', ({ prepare }) => {
+      it('Then the config of the git directory matches git', async () => {
+        // Arrange
+        const seeded = freshClone();
+        git(seeded, 'submodule', '-q', 'update', '--init');
+        prepare(seeded);
+        const peer = path.join(path.dirname(seeded), `${path.basename(seeded)}-peer`);
+        cpSync(seeded, peer, { recursive: true });
+        git(peer, 'submodule', '-q', 'deinit', '-f', 'libs/sub');
+        const sut = submoduleDeinit;
+
+        // Act
+        await sut(createNodeContext({ workDir: seeded }), { paths: ['libs/sub'], force: true });
+
+        // Assert
+        expect(moduleConfigOf(seeded)).toBe(moduleConfigOf(peer));
+        expect(submoduleSections(seeded)).toBe(submoduleSections(peer));
       });
     });
   });

@@ -601,6 +601,19 @@ const seedCheckedOut = async (
   await ctx.fs.writeUtf8(`${childGitDir}/HEAD`, `${commitId}\n`);
 };
 
+const failingToRead = (base: Context, file: string, fault: Error): Context => ({
+  ...base,
+  fs: {
+    ...base.fs,
+    read: async (path) => {
+      if (path === file) throw fault;
+      return base.fs.read(path);
+    },
+  },
+});
+
+const NAMES_WORK_TREE = '[core]\n\tbare = false\n\tworktree = ../../../../libs/a\n';
+
 const REGISTERED_ONE = `${ORIGIN}[submodule "libs/a"]\n\tactive = true\n\turl = https://h.x/g/a\n`;
 
 describe('commands/submodule — deinit', () => {
@@ -729,6 +742,68 @@ describe('commands/submodule — deinit', () => {
         // Assert
         expect(result.entries[0]?.cleared).toBe(true);
         expect(await ctx.fs.exists(`${ctx.layout.workDir}/libs/a/dirty.txt`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a checked-out submodule whose config names its working tree', () => {
+    describe.each([
+      {
+        state: 'its directory standing',
+        config: NAMES_WORK_TREE,
+        standing: true,
+        kept: '[core]\n\tbare = false\n',
+      },
+      {
+        state: 'its directory gone',
+        config: NAMES_WORK_TREE,
+        standing: false,
+        kept: NAMES_WORK_TREE,
+      },
+      {
+        state: 'the key held twice',
+        config: `${NAMES_WORK_TREE}\tworktree = other\n`,
+        standing: true,
+        kept: `${NAMES_WORK_TREE}\tworktree = other\n`,
+      },
+    ])('When deinit runs, $state', ({ config, standing, kept }) => {
+      it('Then the config says what git leaves, and the submodule is unregistered', async () => {
+        // Arrange
+        const ctx = await seed({ gitmodules: GITMODULES_ONE, config: REGISTERED_ONE });
+        await seedCheckedOut(ctx, 'libs/a');
+        const moduleConfig = `${ctx.layout.gitDir}/modules/libs/a/config`;
+        await ctx.fs.writeUtf8(moduleConfig, config);
+        if (standing) await writeWorktreeFile(ctx, 'libs/a', 'file.txt');
+        const sut = submoduleDeinit;
+
+        // Act
+        await sut(ctx, { paths: ['libs/a'], force: true });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(moduleConfig)).toBe(kept);
+        expect(await readConfigText(ctx)).not.toContain('[submodule "libs/a"]');
+      });
+    });
+  });
+
+  describe('Given a submodule whose config makes the file system itself fail', () => {
+    describe('When deinit runs', () => {
+      it('Then the fault of the file system goes through', async () => {
+        // Arrange
+        const seeded = await seed({ gitmodules: GITMODULES_ONE, config: REGISTERED_ONE });
+        await seedCheckedOut(seeded, 'libs/a');
+        const moduleConfig = `${seeded.layout.gitDir}/modules/libs/a/config`;
+        await seeded.fs.writeUtf8(moduleConfig, NAMES_WORK_TREE);
+        await writeWorktreeFile(seeded, 'libs/a', 'file.txt');
+        const fault = new Error('the disk is gone');
+        const ctx = failingToRead(seeded, moduleConfig, fault);
+        const sut = submoduleDeinit;
+
+        // Act
+        const result = sut(ctx, { paths: ['libs/a'], force: true });
+
+        // Assert
+        await expect(result).rejects.toBe(fault);
       });
     });
   });

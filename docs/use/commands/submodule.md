@@ -264,10 +264,11 @@ interface SubmoduleDeinitEntry {
 
 Unregisters submodules and clears their working-tree contents. Requires `paths`
 or `all: true` (a bare `deinit` refuses). Removes each `[submodule "<name>"]`
-config section and clears its working-tree directory (the empty directory,
-`.gitmodules`, the index gitlink, and `.git/modules/<name>` are left intact). A
-submodule with local modifications (modified tracked content **or** untracked
-files) refuses with `SUBMODULE_HAS_MODIFICATIONS` unless `force: true`. Each
+config section and clears its working-tree directory. It also unsets
+`core.worktree` in `.git/modules/<name>/config`, unless the directory was already
+deleted. The empty directory, `.gitmodules`, the index gitlink and the rest of
+`.git/modules/<name>` are left intact. A submodule with local
+modifications (modified tracked content **or** untracked files) refuses with `SUBMODULE_HAS_MODIFICATIONS` unless `force: true`. Each
 submodule is fully deinit-ed before the next, so a later dirty one leaves earlier
 ones completely deinit-ed (git's incremental behaviour). The cleanliness check
 derives the same submodule context `list` does, so a hostile gitlink path

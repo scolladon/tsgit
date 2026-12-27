@@ -14,7 +14,7 @@ import {
   pathspecNoMatch,
   workingTreeFileTooLarge,
 } from '../../domain/commands/error.js';
-import { unsupportedOperation } from '../../domain/error.js';
+import { TsgitError, unsupportedOperation } from '../../domain/error.js';
 import {
   type IndexPathKey,
   indexPathKey,
@@ -81,6 +81,7 @@ import {
 import {
   applyConfigOpInText,
   type ConfigOperation,
+  unsetConfigEntry,
   updateConfigOperations,
 } from '../primitives/update-config.js';
 import { type OwnedSubmoduleEntry, walkOwnedSubmodules } from '../primitives/walk-submodules.js';
@@ -435,28 +436,50 @@ export interface SubmoduleDeinitResult {
 }
 
 /** Refuse when a checked-out submodule has local modifications (unless forced). */
-const assertSubmoduleClean = async (ctx: Context, name: string, path: FilePath): Promise<void> => {
-  const child = await deriveSubmoduleContext(ctx, name, path);
-  if (child === undefined) return;
+const assertSubmoduleClean = async (child: Context, path: FilePath): Promise<void> => {
   const result = await statusForDirtyCheck(child, BEFORE_REMOVAL);
   if (!result.clean) throw submoduleHasModifications(path);
 };
 
+/**
+ * The submodule's config stops naming a working tree nothing is checked out in: git cannot run in
+ * a git directory whose `core.worktree` is gone. A key held twice, or a config git cannot read, is
+ * a warning there and stays as it is, for the submodule is already cleared.
+ */
+const forgetWorkTree = async (child: Context): Promise<void> => {
+  try {
+    await unsetConfigEntry({ ctx: child, key: 'core.worktree', scope: 'local' });
+  } catch (error) {
+    if (!(error instanceof TsgitError)) throw error;
+  }
+};
+
 /** Clear a submodule working-tree directory's contents, keeping the empty dir. */
-const clearWorktree = async (ctx: Context, workDir: string, path: FilePath): Promise<boolean> => {
-  const dir = joinPath(workDir, path);
-  if (!(await ctx.fs.exists(dir))) return false;
+const clearDirectory = async (ctx: Context, dir: string): Promise<boolean> => {
   if ((await ctx.fs.readdir(dir)).length === 0) return false;
   await ctx.fs.rmRecursive(dir);
   await ctx.fs.mkdir(dir);
   return true;
 };
 
+/** Clear what is checked out in `dir`; git leaves the config alone when the directory is gone. */
+const clearWorktree = async (
+  ctx: Context,
+  dir: string,
+  child: Context | undefined,
+): Promise<boolean> => {
+  if (!(await ctx.fs.exists(dir))) return false;
+  const cleared = await clearDirectory(ctx, dir);
+  if (child !== undefined) await forgetWorkTree(child);
+  return cleared;
+};
+
 /**
  * Unregister submodules and clear their working trees (`git submodule deinit`).
- * Requires `paths` or `all`. Removes each submodule's `.git/config` section and
- * clears its working-tree contents (the empty directory, `.gitmodules`, the
- * index gitlink, and `.git/modules/<name>` are all left intact). Refuses a
+ * Requires `paths` or `all`. Removes each submodule's `.git/config` section,
+ * clears its working-tree contents and unsets `core.worktree` in
+ * `.git/modules/<name>` (the empty directory, `.gitmodules`, the index gitlink
+ * and the rest of `.git/modules/<name>` are left intact). Refuses a
  * submodule with local modifications unless `force`.
  */
 export const submoduleDeinit = async (
@@ -481,8 +504,9 @@ export const submoduleDeinit = async (
   // leaves earlier ones completely deinit'd rather than half-done.
   for (const row of selected) {
     const path = row.path as FilePath;
-    if (opts.force !== true) await assertSubmoduleClean(ctx, row.name, path);
-    const cleared = await clearWorktree(ctx, workDir, path);
+    const child = await deriveSubmoduleContext(ctx, row.name, path);
+    if (child !== undefined && opts.force !== true) await assertSubmoduleClean(child, path);
+    const cleared = await clearWorktree(ctx, joinPath(workDir, path), child);
     if (config.submodule?.has(row.name) === true) {
       await updateConfigOperations(ctx, [
         { kind: 'removeSection', section: 'submodule', subsection: row.name },

@@ -81,7 +81,6 @@ const RAW_ROWS: ReadonlyArray<RawRow> = [
     seed: seedCheckout,
     theirs: ['submodule', '-q', 'deinit', 'm'],
     ours: (ctx) => submoduleDeinit(ctx, { paths: ['m'] }),
-    skippedKey: 'worktree',
   },
   {
     label: 'the absorption of an embedded repository',

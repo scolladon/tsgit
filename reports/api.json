@@ -180673,15 +180673,15 @@
 									},
 									{
 										"kind": "text",
-										"text": " section and\nclears its working-tree contents (the empty directory, "
+										"text": " section,\nclears its working-tree contents and unsets "
 									},
 									{
 										"kind": "code",
-										"text": "`.gitmodules`"
+										"text": "`core.worktree`"
 									},
 									{
 										"kind": "text",
-										"text": ", the\nindex gitlink, and "
+										"text": " in\n"
 									},
 									{
 										"kind": "code",
@@ -180689,7 +180689,23 @@
 									},
 									{
 										"kind": "text",
-										"text": " are all left intact). Refuses a\nsubmodule with local modifications unless "
+										"text": " (the empty directory, "
+									},
+									{
+										"kind": "code",
+										"text": "`.gitmodules`"
+									},
+									{
+										"kind": "text",
+										"text": ", the index gitlink\nand the rest of "
+									},
+									{
+										"kind": "code",
+										"text": "`.git/modules/<name>`"
+									},
+									{
+										"kind": "text",
+										"text": " are left intact). Refuses a\nsubmodule with local modifications unless "
 									},
 									{
 										"kind": "code",
