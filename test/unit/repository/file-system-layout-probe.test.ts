@@ -108,6 +108,39 @@ describe('fileSystemLayoutProbe', () => {
     });
   });
 
+  describe('Given a MemoryFileSystem with a file holding a byte outside UTF-8', () => {
+    describe('When readUtf8 runs on that path', () => {
+      it('Then it resolves with the escape of that byte', async () => {
+        // Arrange
+        const fs = new MemoryFileSystem({ rootDir: '/repo' });
+        await fs.write('/repo/.git', Buffer.from('gitdir: /w\xe9\n', 'latin1'));
+        const sut = fileSystemLayoutProbe(fs);
+
+        // Act
+        const result = await sut.readUtf8('/repo/.git');
+
+        // Assert
+        expect(result).toBe('gitdir: /w\udce9\n');
+      });
+    });
+  });
+
+  describe('Given an fs that reads text but has no byte read', () => {
+    describe('When readUtf8 runs on a plain text', () => {
+      it('Then it resolves with that text', async () => {
+        // Arrange
+        const fs = { readUtf8: async () => 'gitdir: /elsewhere\n' } as unknown as FileSystem;
+        const sut = fileSystemLayoutProbe(fs);
+
+        // Act
+        const result = await sut.readUtf8('/repo/.git');
+
+        // Assert
+        expect(result).toBe('gitdir: /elsewhere\n');
+      });
+    });
+  });
+
   describe('Given a MemoryFileSystem with no file at a path', () => {
     describe('When readUtf8 runs on that path', () => {
       it('Then it resolves to undefined', async () => {

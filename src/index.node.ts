@@ -28,6 +28,7 @@ import {
   syncIoPolicyFor,
 } from './adapters/node/sync-io-budget.js';
 import { deriveLimits } from './domain/concurrency/derive-limits.js';
+import { decodeEscapingInvalid } from './domain/objects/encoding.js';
 import { configFor } from './domain/objects/hash-config.js';
 import type { ObjectContent } from './domain/objects/index.js';
 import { createLruCache } from './domain/storage/lru-cache.js';
@@ -51,12 +52,6 @@ import {
 
 const DEFAULT_DELTA_CACHE_BYTES = 16 * 1024 * 1024;
 const DEFAULT_DELTA_CACHE_ENTRIES = 65_536;
-// `ignoreBOM: true` keeps a leading BOM in the decoded string, matching
-// `readFile(p, 'utf8')`'s non-stripping decode (the threadpool arm) and
-// git's own gitfile/HEAD/commondir readers, which require `gitdir: ` (etc.)
-// at byte 0 — the default `TextDecoder` would strip the BOM and silently
-// change the sync arm's verdict on a BOM-prefixed file.
-const DECODER = new TextDecoder('utf-8', { ignoreBOM: true });
 
 /**
  * Node-runtime extension to `OpenRepositoryOptions`. Adds `allowInsecureHttp`
@@ -230,23 +225,32 @@ const lstatOrUndefined = (
       ).catch(() => undefined);
 
 /**
- * Reads `p` as UTF-8, `undefined` on any error. Without a policy, today's
- * `fs.promises.readFile`; with one, the sync fast path's whole-file read
- * decoded as UTF-8 — `readRegularFileSync` returns `undefined` for a
- * non-regular or over-cap file, which falls back to the same async read
+ * Reads `p` whole, `undefined` on any error. Without a policy, today's
+ * `fs.promises.readFile`; with one, the sync fast path's whole-file read —
+ * `readRegularFileSync` returns `undefined` for a non-regular or over-cap
+ * file, which falls back to the same async read
  * rather than reporting absence (defense in depth: `findLayout` already
  * gates every real call behind an `isFile` stat, but this arm must still
  * behave correctly if ever reached directly).
  */
+const readBytesOrUndefined = async (
+  syncIo: SyncIoPolicy | undefined,
+  p: string,
+): Promise<Uint8Array | undefined> => {
+  if (syncIo === undefined) return readFile(p).catch(() => undefined);
+  const bytes = await runWithinBudget(syncIo.budget, () =>
+    readRegularFileSync(syncIo.ops, p, syncIo.maxSyncReadBytes),
+  ).catch(() => undefined);
+  return bytes ?? readFile(p).catch(() => undefined);
+};
+
+/** The decode keeps a leading BOM: git requires `gitdir: ` at byte 0, so stripping it would accept a file git refuses. */
 const readUtf8OrUndefined = async (
   syncIo: SyncIoPolicy | undefined,
   p: string,
 ): Promise<string | undefined> => {
-  if (syncIo === undefined) return readFile(p, 'utf8').catch(() => undefined);
-  const bytes = await runWithinBudget(syncIo.budget, () =>
-    readRegularFileSync(syncIo.ops, p, syncIo.maxSyncReadBytes),
-  ).catch(() => undefined);
-  return bytes === undefined ? readFile(p, 'utf8').catch(() => undefined) : DECODER.decode(bytes);
+  const bytes = await readBytesOrUndefined(syncIo, p);
+  return bytes === undefined ? undefined : decodeEscapingInvalid(bytes);
 };
 
 /** The settled shape `LayoutProbe['stat']` resolves to. */

@@ -14,6 +14,7 @@ import type { FileStat, FileSystem } from '../../../ports/file-system.js';
 import type { AlternatePathProbe } from '../../../ports/object-source-access.js';
 import { narrowAlternatePathProbe } from '../object-store.js';
 import { resolveRefOrMissing } from '../resolve-ref.js';
+import { readEscapedUtf8 } from './fs-probes.js';
 import { refStorageOf } from './gitlink-ref-storage.js';
 import { type HeadFile, seedHeadFile } from './head-file.js';
 import { joinPath } from './join-working-tree-path.js';
@@ -344,7 +345,8 @@ const gitfileCheckout = async (
   path: FilePath,
 ): Promise<Located | Broken> => {
   const dotGit = dotGitShown(path);
-  const pointer = parseGitfilePointer(await ctx.fs.readUtf8(`${checkout}${SEPARATOR}${DOT_GIT}`));
+  const text = await readEscapedUtf8(ctx.fs, `${checkout}${SEPARATOR}${DOT_GIT}`);
+  const pointer = parseGitfilePointer(text);
   if (pointer.kind !== 'ok') return broken(dotGit, 'unparsed-gitfile');
   const gitDir = resolveWorktreePath(checkout, pointer.path);
   return {

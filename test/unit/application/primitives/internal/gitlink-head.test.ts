@@ -214,6 +214,28 @@ describe('gitlinkHeadOf', () => {
     });
   });
 
+  describe('Given a gitfile naming a repository whose path holds a byte outside UTF-8', () => {
+    describe('When the gitlink head is asked', () => {
+      it('Then the repository is found under the escape of that byte', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { gitDir, workDir } = ctx.layout;
+        await layOutRepository(ctx, `${gitDir}/modules/s\udce9`, HEAD_COMMIT);
+        await ctx.fs.write(
+          `${workDir}/sub/.git`,
+          Buffer.from('gitdir: ../.git/modules/s\xe9\n', 'latin1'),
+        );
+        const sut = gitlinkHeadOf;
+
+        // Act
+        const result = await sut(ctx, SUB);
+
+        // Assert
+        expect(result).toBe(HEAD_COMMIT);
+      });
+    });
+  });
+
   describe('Given a HEAD naming a packed branch whose name holds a byte outside UTF-8', () => {
     describe('When the gitlink head is asked', () => {
       it('Then it is the commit of that branch', async () => {

@@ -732,6 +732,69 @@ describe('Given a directory whose HEAD is a dangling symlink into refs/', () => 
   });
 });
 
+describe('Node shim — layout files read with their bytes', () => {
+  const IO_STRATEGIES = ['sync-fast-path', 'threadpool'] as const;
+
+  describe('Given a core.worktree holding a byte outside UTF-8', () => {
+    describe('When openRepository runs', () => {
+      it.each(IO_STRATEGIES)(
+        'Then the work tree keeps the escape of that byte (io: %s)',
+        async (io) => {
+          // Arrange
+          const gitDir = path.join(tmpdir, '.git');
+          await makeGitDir(gitDir);
+          const root = (await realpath(tmpdir)).replaceAll('\\', '/');
+          await writeFile(
+            path.join(gitDir, 'config'),
+            Buffer.concat([
+              Buffer.from(`[core]\n\tworktree = ${root}/w`),
+              Buffer.from([0xe9]),
+              Buffer.from('\n'),
+            ]),
+          );
+
+          // Act
+          const sut = await openRepository({ cwd: tmpdir, io });
+
+          try {
+            // Assert
+            expect(sut.ctx.layout.workDir).toMatch(/[\\/]w\udce9$/);
+          } finally {
+            await sut.dispose();
+          }
+        },
+      );
+    });
+  });
+
+  describe('Given a .git file that starts with a byte order mark', () => {
+    describe('When openRepository runs', () => {
+      it.each(IO_STRATEGIES)('Then it is refused as no gitfile (io: %s)', async (io) => {
+        // Arrange
+        await makeGitDir(path.join(tmpdir, 'admin'));
+        await writeFile(path.join(tmpdir, '.git'), '\ufeffgitdir: admin\n');
+        const dotGit = path.join(await realpath(tmpdir), '.git');
+        const sut = openRepository;
+
+        // Act
+        let thrown: unknown;
+        try {
+          await sut({ cwd: tmpdir, io });
+          expect.unreachable();
+        } catch (error) {
+          thrown = error;
+        }
+
+        // Assert
+        expect((thrown as TsgitError).data).toEqual({
+          code: 'GITFILE_INVALID_FORMAT',
+          path: dotGit,
+        });
+      });
+    });
+  });
+});
+
 describe('Node shim — symlink hop limit', () => {
   describe('Given a repository opened through the node entry', () => {
     describe('When reading ctx.symlinkHopLimit', () => {
