@@ -88,9 +88,35 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
 
             // Assert
             await sut.dispose();
-            const result = printed(ours, 'git ls-files -s new');
-            expect(result).toBe(printed(theirs, 'git ls-files -s new'));
+            const result = printed(ours, 'git ls-files -s');
+            expect(result).toBe(printed(theirs, 'git ls-files -s'));
             expect(result).toContain('\tnew\n');
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    });
+
+    describe('Given a tracked raw file that an ignore pattern covers', () => {
+      describe('When the whole tree is added', () => {
+        it(
+          'Then the index keeps it as git keeps it',
+          async () => {
+            // Arrange
+            const more =
+              'echo t > "f$raw" && echo "f$raw" > .gitignore && git add -f . && echo n > new';
+            const ours = seed(more);
+            const theirs = seed(`${more} && git add .`);
+            const sut = await openRepository({ cwd: path.join(ours, 'repo') });
+
+            // Act
+            await sut.add(['.']);
+
+            // Assert
+            await sut.dispose();
+            const result = printed(ours, 'git ls-files -s');
+            expect(result).toBe(printed(theirs, 'git ls-files -s'));
+            expect(result).toContain('"fs\\351"');
           },
           ROW_TIMEOUT,
         );

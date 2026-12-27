@@ -1933,16 +1933,19 @@ interface WalkOutcome {
 /**
  * A path under a leading component that is no longer a directory, or is a symlink
  * (git's `has_symlink_leading_path`), is as gone as a missing one; so is a tracked file
- * or symlink a directory replaced. A submodule checkout is a directory by design.
+ * or symlink a directory replaced. A submodule checkout is a directory by design. A path
+ * that is not UTF-8 is asked about by its exact name, where a file system can hold it.
  */
 const presentOnDisk = async (
   ctx: Context,
   scanner: LeadingPathScanner,
   entry: IndexEntry,
 ): Promise<boolean> => {
+  if (isLossy(entry) && ctx.fs.holdsRawBytes !== true) return false;
+  const path = escapedPathOf(entry);
   try {
-    if (await scanner.hasSymlinkedLeadingPath(entry.path)) return false;
-    const stat = await lstatOrMissing(ctx, entry.path);
+    if (await scanner.hasSymlinkedLeadingPath(path)) return false;
+    const stat = await lstatOrMissing(ctx, path);
     if (stat === undefined) return false;
     return !stat.isDirectory || entry.mode === FILE_MODE.GITLINK;
   } catch (err) {
@@ -1955,11 +1958,8 @@ const presentOnDisk = async (
  * The post-walk removal pass: every prior index entry the walk did not see is a
  * candidate, removed when it is really gone from disk. Ignore rules never
  * untrack, and never shield a missing tracked path from `add`, so presence on
- * disk (not the walk's ignore filter) decides. Two cases need no stat:
- *
- * - **sparse-excluded** — a skip-worktree or out-of-pattern entry is legitimately absent;
- *   staging its removal would silently un-sparse it into a deletion.
- * - **lossy path** — its raw bytes have no faithful working-tree name to stat.
+ * disk (not the walk's ignore filter) decides. A sparse-excluded entry needs no stat: it is
+ * legitimately absent, and staging its removal would silently un-sparse it into a deletion.
  */
 const collectRemovedEntries = async (
   ctx: Context,
@@ -1972,7 +1972,7 @@ const collectRemovedEntries = async (
   for (const [key, entry] of existing) {
     if (seen.has(key)) continue;
     if (isExcluded(entry)) continue;
-    if (!isLossy(entry) && (await presentOnDisk(ctx, scanner, entry))) continue;
+    if (await presentOnDisk(ctx, scanner, entry)) continue;
     removed.push(entry);
   }
   return removed;

@@ -7,11 +7,15 @@ import { worktreeAdd, worktreeRemove } from '../../../../src/application/command
 import { stage0Entry } from '../../../../src/application/primitives/internal/synthetic-index-entry.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
-import { indexPathOfEscaped } from '../../../../src/domain/git-index/index-path-key.js';
+import {
+  escapedPathOf,
+  indexPathOfEscaped,
+} from '../../../../src/domain/git-index/index-path-key.js';
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 import type { FilePath } from '../../../../src/domain/objects/object-id.js';
 import type { Context } from '../../../../src/ports/context.js';
-import { replaceIndexEntries } from './raw-name-before-removal-fixtures.js';
+import { withoutRawBytes } from '../primitives/fixtures.js';
+import { replaceIndexEntries, seedStash } from './raw-name-before-removal-fixtures.js';
 import { SUBMODULE_AUTHOR as AUTHOR, withSubmodule, workPath } from './submodule-fixtures.js';
 
 const RAW = 's\uDCE9' as FilePath;
@@ -63,6 +67,46 @@ describe('Given a checked-out submodule whose path is not UTF-8 and an untracked
 
       // Assert
       expect(result.added).toEqual(['new']);
+      expect(result.removed).toEqual([]);
+      expect((await readIndex(ctx)).entries.map(escapedPathOf)).toContain(RAW);
+    });
+  });
+});
+
+describe('Given a tracked submodule whose path is not UTF-8, on a file system that cannot hold it', () => {
+  describe('When the whole tree is added', () => {
+    it('Then its entry goes, as for any path no longer there', async () => {
+      // Arrange
+      const ctx = await withRawGitlink();
+      const sut = add;
+
+      // Act
+      const result = await sut(withoutRawBytes(ctx), ['.']);
+
+      // Assert
+      expect(result.removed).toEqual(['s\uFFFD']);
+    });
+  });
+});
+
+describe('Given a tracked file whose name is not UTF-8, which an ignore pattern covers', () => {
+  describe.each([
+    { state: 'still on disk', present: true, removed: [] },
+    { state: 'gone from disk', present: false, removed: ['d/f\uFFFD'] },
+  ])('When the whole tree is added, the file being $state', ({ present, removed }) => {
+    it('Then its entry goes only with the file', async () => {
+      // Arrange
+      const ctx = await seedStash(['b', 'f\uDCE9'], 'f\uDCE9\n');
+      if (present) await ctx.fs.writeUtf8(workPath(ctx, 'd/f\uDCE9'), 'tracked');
+      const sut = add;
+
+      // Act
+      const result = await sut(ctx, ['.']);
+
+      // Assert
+      expect(result.removed).toEqual(removed);
+      const tracked = (await readIndex(ctx)).entries.map(escapedPathOf);
+      expect(tracked.includes('d/f\uDCE9' as FilePath)).toBe(present);
     });
   });
 });
