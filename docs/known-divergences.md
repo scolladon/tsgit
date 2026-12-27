@@ -1001,7 +1001,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit branch.create, track    ok; ., r2
   ```
 
-- **(ref names too long for a path)** `clone`, `packRefs` and `push` throw `PATH_TOO_LONG` on a valid ref name the file system cannot hold, where git keeps it in `packed-refs` and pushes it — pre-existing, pinned against git 2.56.1 (macOS). It takes a component of about 255 bytes, on a reftable remote or already packed. `clone` leaves no repository; `packRefs` packs nothing. git's push fails to write the tracking ref, says so, and exits 0. Locus: `applyRefUpdates` and `packRefs` in `src/application/primitives/ref-store.ts`, where `importPacked` does what git's clone does for raw names; `src/application/commands/push.ts`. Not folded: out of scope.
+- **(ref names too long for a path)** `clone`, `packRefs`, `push` and `fetch` throw `PATH_TOO_LONG` on a valid ref name the file system cannot hold, where git keeps it in `packed-refs` and pushes it — pre-existing, pinned against git 2.56.1 (macOS). It takes a component of about 255 bytes, on a reftable remote or already packed. `clone` leaves no repository; `packRefs` packs nothing. git's push fails to write the tracking ref, says so, and exits 0. Both tools refuse the fetch, but tsgit has already moved the tracking refs before the long one, where git moves none. Locus: `applyRefUpdates` and `packRefs` in `src/application/primitives/ref-store.ts`, where `importPacked` does what git's clone does for raw names; `src/application/commands/push.ts`. Not folded: out of scope.
   ```
   L = refs/heads/ followed by 300 x
   L on a reftable remote:       git clone --ref-format=files   exit 0, the tracking ref is packed
@@ -1010,6 +1010,8 @@ A well-formed repository, but a configuration, layout or argument shape few call
                                 tsgit packRefs                 PATH_TOO_LONG, the loose branch stays
   L packed only:                git push o L:L                 exit 0, the remote holds L
                                 tsgit push                     PATH_TOO_LONG, the remote holds nothing
+  L and main moved on a remote: git fetch                      exit 255, origin/main unmoved
+                                tsgit fetch                    PATH_TOO_LONG, origin/main moved
   ```
 
 - **(describe, name-rev, symbolic refs)** `describe({ all: true })` and `nameRev` skip symbolic refs, where git names a commit by one — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the raw-ref-name-bytes run. A clone whose local branch is behind `origin/main` is enough. Locus: the checks for a direct ref in `src/application/commands/describe.ts` and `src/application/commands/name-rev.ts`. Not folded: out of scope.
