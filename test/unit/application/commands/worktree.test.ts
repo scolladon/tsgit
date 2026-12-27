@@ -790,6 +790,25 @@ describe('worktreeRemove', () => {
     });
   });
 
+  describe('Given three linked worktrees', () => {
+    describe('When all three are removed at once', () => {
+      it('Then no removal is refused and no worktrees directory is left', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        const names = ['wr-a', 'wr-b', 'wr-c'];
+        for (const name of names) await worktreeAdd(ctx, { path: name, detach: true });
+        const sut = worktreeRemove;
+
+        // Act
+        const result = await Promise.all(names.map((name) => sut(ctx, name)));
+
+        // Assert
+        expect(result.map(({ id }) => id)).toEqual(names);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/worktrees`)).toBe(false);
+      });
+    });
+  });
+
   describe('Given a second linked worktree', () => {
     describe('When worktreeRemove runs on the first', () => {
       it('Then the admin entry of the second stays', async () => {

@@ -32,6 +32,7 @@ import {
   writeRawObjectBytes,
 } from '../primitives/fixtures.js';
 import { asBareContext } from './fixtures.js';
+import { trackRaw } from './raw-name-before-removal-fixtures.js';
 
 const ident = (name: string, timestamp: number): AuthorIdentity => ({
   name,
@@ -1456,6 +1457,24 @@ describe('Given a new file staged but never committed', () => {
   });
 });
 
+describe('Given a raw LF file and a committed CRLF one with its U+FFFD spelling', () => {
+  describe('When blame runs on the unchanged CRLF file under core.autocrlf', () => {
+    it('Then the blob of the file itself keeps the CRLF and every line is committed', async () => {
+      // Arrange
+      const ctx = await seed();
+      await commitFile(ctx, 'c1', 'f\uFFFD', 'a\r\nb\r\n');
+      await trackRaw(ctx, ['f\uDCE9'], '');
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tautocrlf = true\n');
+
+      // Act
+      const result = await blame(ctx, 'f\uFFFD', { worktree: true });
+
+      // Assert
+      expect(result.lines.map((l) => l.committed)).toEqual([true, true]);
+    });
+  });
+});
+
 describe('Given a committed symlink whose target changed in the worktree', () => {
   describe('When blaming the worktree', () => {
     it('Then the link blames the pseudo-commit with its new target as content', async () => {
@@ -1637,6 +1656,16 @@ describe('Given a worktree blame that cannot resolve the path', () => {
         },
         path: 'untracked.txt',
         expected: { code: 'PATH_NOT_IN_TREE', rev: 'HEAD', path: 'untracked.txt' },
+      },
+      {
+        label: 'an untracked file beside a staged raw one that decodes to its name',
+        arrange: async (ctx: Context): Promise<void> => {
+          await commitFile(ctx, 'c1', 'other.txt', 'x\n');
+          await trackRaw(ctx, ['f\uDCE9'], '');
+          await write(ctx, 'f\uFFFD', 'a\n');
+        },
+        path: 'f\uFFFD',
+        expected: { code: 'PATH_NOT_IN_TREE', rev: 'HEAD', path: 'f\\xFFFD' },
       },
       {
         label: 'a tracked file deleted from disk',

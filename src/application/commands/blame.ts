@@ -25,6 +25,7 @@ import type { TreeDiff } from '../../domain/diff/diff-change.js';
 import { diffPresplitLines, splitLines } from '../../domain/diff/line-diff.js';
 import { errorDataCode } from '../../domain/error-data-code.js';
 import type { IndexEntry } from '../../domain/git-index/index-entry.js';
+import { escapedPathOf } from '../../domain/git-index/index-path-key.js';
 import type { CommitData } from '../../domain/objects/commit.js';
 import { subjectLine } from '../../domain/objects/commit-message.js';
 import { encodeEscaped } from '../../domain/objects/encoding.js';
@@ -296,7 +297,7 @@ const seedWorkingTree = async (
     finalizeUncommitted(sb, path, workingLines, kept, { commit: head, path });
     return;
   }
-  if (index.entries.some((entry) => entry.path === path)) {
+  if (index.entries.some((entry) => escapedPathOf(entry) === path)) {
     finalizeUncommitted(sb, path, workingLines, whole, undefined);
     return;
   }
@@ -330,7 +331,8 @@ const convertWorkingBytes = async (
   const settings = await readEolSettings(ctx);
   const provider = await buildCheckinAttributeProvider(ctx);
   const conversion = await resolveConversion(ctx, provider, path, settings);
-  const indexBlob = indexRuleEntries(indexEntries.filter((entry) => entry.path === path))[0]?.id;
+  const staged = indexEntries.filter((entry) => escapedPathOf(entry) === path);
+  const indexBlob = indexRuleEntries(staged)[0]?.id;
   const converted = await convertToGit(ctx, {
     path,
     bytes,

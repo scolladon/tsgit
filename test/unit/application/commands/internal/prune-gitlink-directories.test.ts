@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { IgnorePredicate } from '../../../../../src/application/commands/internal/add-ignore.js';
-import { pruneGitlinkDirectories } from '../../../../../src/application/commands/internal/prune-gitlink-directories.js';
+import {
+  decodedPathOf,
+  pruneGitlinkDirectories,
+} from '../../../../../src/application/commands/internal/prune-gitlink-directories.js';
 import { type IndexEntry, STAGE0_FLAGS } from '../../../../../src/domain/git-index/index.js';
-import { indexPathOfEscaped } from '../../../../../src/domain/git-index/index-path-key.js';
+import {
+  escapedPathOf,
+  indexPathOfEscaped,
+} from '../../../../../src/domain/git-index/index-path-key.js';
 import { FILE_MODE, type FileMode } from '../../../../../src/domain/objects/index.js';
 import type { FilePath } from '../../../../../src/domain/objects/object-id.js';
 
@@ -25,6 +31,7 @@ describe('pruneGitlinkDirectories', () => {
             return false;
           },
           [entry('sub', FILE_MODE.GITLINK)],
+          escapedPathOf,
         );
 
         // Act
@@ -40,7 +47,7 @@ describe('pruneGitlinkDirectories', () => {
       it('Then the wrapped predicate decides', async () => {
         // Arrange
         const sut = pruneGitlinkDirectories;
-        const ignore = sut(keepEverything, [entry('sub', FILE_MODE.GITLINK)]);
+        const ignore = sut(keepEverything, [entry('sub', FILE_MODE.GITLINK)], escapedPathOf);
 
         // Act
         const verdict = await ignore('sub' as FilePath, false);
@@ -54,7 +61,7 @@ describe('pruneGitlinkDirectories', () => {
       it('Then the wrapped predicate decides', async () => {
         // Arrange
         const sut = pruneGitlinkDirectories;
-        const ignore = sut(keepEverything, [entry('sub', FILE_MODE.GITLINK)]);
+        const ignore = sut(keepEverything, [entry('sub', FILE_MODE.GITLINK)], escapedPathOf);
 
         // Act
         const verdict = await ignore('other' as FilePath, true);
@@ -70,7 +77,7 @@ describe('pruneGitlinkDirectories', () => {
       it('Then the wrapped predicate decides', async () => {
         // Arrange
         const sut = pruneGitlinkDirectories;
-        const ignore = sut(keepEverything, [entry('sub', FILE_MODE.GITLINK, 1)]);
+        const ignore = sut(keepEverything, [entry('sub', FILE_MODE.GITLINK, 1)], escapedPathOf);
 
         // Act
         const verdict = await ignore('sub' as FilePath, true);
@@ -86,7 +93,7 @@ describe('pruneGitlinkDirectories', () => {
       it('Then the wrapped verdict is returned', async () => {
         // Arrange
         const sut = pruneGitlinkDirectories;
-        const ignore = sut(dropEverything, [entry('sub', FILE_MODE.REGULAR)]);
+        const ignore = sut(dropEverything, [entry('sub', FILE_MODE.REGULAR)], escapedPathOf);
 
         // Act
         const verdict = await ignore('sub' as FilePath, true);
@@ -100,7 +107,7 @@ describe('pruneGitlinkDirectories', () => {
       it('Then the directory is not pruned', async () => {
         // Arrange
         const sut = pruneGitlinkDirectories;
-        const ignore = sut(keepEverything, [entry('sub', FILE_MODE.REGULAR)]);
+        const ignore = sut(keepEverything, [entry('sub', FILE_MODE.REGULAR)], escapedPathOf);
 
         // Act
         const verdict = await ignore('sub' as FilePath, true);
@@ -111,22 +118,25 @@ describe('pruneGitlinkDirectories', () => {
     });
   });
 
-  describe('Given a raw gitlink and the real U+FFFD directory it decodes to', () => {
-    describe('When the walk asks about that directory', () => {
-      it('Then the wrapped predicate decides', async () => {
+  describe('Given a raw gitlink and the U+FFFD directory it decodes to', () => {
+    describe.each([
+      { walk: 'on exact names', spellingOf: escapedPathOf, pruned: false },
+      { walk: 'on the decoded view', spellingOf: decodedPathOf, pruned: true },
+    ])('When a walk $walk asks about that directory', ({ spellingOf, pruned }) => {
+      it(`Then ${pruned ? 'it is pruned' : 'the wrapped predicate decides'}`, async () => {
         // Arrange
         const raw = {
           ...entry('s', FILE_MODE.GITLINK),
           ...indexPathOfEscaped('s\uDCE9' as FilePath),
         };
         const sut = pruneGitlinkDirectories;
-        const ignore = sut(keepEverything, [raw]);
+        const ignore = sut(keepEverything, [raw], spellingOf);
 
         // Act
         const verdict = await ignore('s\uFFFD' as FilePath, true);
 
         // Assert
-        expect(verdict).toBe(false);
+        expect(verdict).toBe(pruned);
       });
     });
   });

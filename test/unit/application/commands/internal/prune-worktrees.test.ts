@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { init } from '../../../../../src/application/commands/init.js';
-import { pruneWorktrees } from '../../../../../src/application/commands/internal/prune-worktrees.js';
+import {
+  deleteWorktreesDirIfEmpty,
+  pruneWorktrees,
+} from '../../../../../src/application/commands/internal/prune-worktrees.js';
 import { commonGitDir } from '../../../../../src/application/primitives/path-layout.js';
 import { permissionDenied } from '../../../../../src/domain/error.js';
 import { encodeEscaped } from '../../../../../src/domain/objects/encoding.js';
@@ -830,6 +833,39 @@ describe('pruneWorktrees', () => {
 
         // Assert
         expect(await ctx.fs.exists(rootOf(ctx))).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a worktrees dir another removal already took', () => {
+    describe('When it is deleted if empty', () => {
+      it('Then nothing is refused', async () => {
+        // Arrange
+        const ctx = await seed();
+        const sut = deleteWorktreesDirIfEmpty;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await ctx.fs.exists(rootOf(ctx))).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a worktrees dir that holds an entry', () => {
+    describe('When it is deleted if empty', () => {
+      it('Then it stays, with its entry', async () => {
+        // Arrange
+        const ctx = await seed();
+        await writeLive(ctx, 'a', '/repo/wts/live');
+        const sut = deleteWorktreesDirIfEmpty;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await entriesOf(ctx)).toEqual(['a']);
       });
     });
   });

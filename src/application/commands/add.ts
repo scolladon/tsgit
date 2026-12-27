@@ -110,7 +110,7 @@ import {
   trackPositives,
   unmatchedPositives,
 } from './internal/pathspec-intake.js';
-import { pruneGitlinkDirectories } from './internal/prune-gitlink-directories.js';
+import { decodedPathOf, pruneGitlinkDirectories } from './internal/prune-gitlink-directories.js';
 import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
 import {
   assertNoSymlinkedLeadingPath,
@@ -1451,6 +1451,7 @@ const stageIgnoredWalk = async (
   const ignore = pruneGitlinkDirectories(
     withPathspec(collector.ignore, matcher, unmergedStages),
     existing.values(),
+    decodedPathOf,
   );
   const repositories = embeddedRepositories(ctx, sorted);
   const { kept, outside } = splitWalkBySparse(
@@ -1914,7 +1915,7 @@ const walkEverything = async (
   { entries: existing }: ExistingIndexState,
   exclusion: SparseExclusion,
 ): Promise<{ readonly reached: ReachedWalk; readonly outside: FilePath[] }> => {
-  const walkIgnore = pruneGitlinkDirectories(ignore, existing.values());
+  const walkIgnore = pruneGitlinkDirectories(ignore, existing.values(), decodedPathOf);
   const walkedEntries = await collectWalk(
     walkWorkingTree(ctx, { ignore: walkIgnore, isNestedRepository: repositories.holds }),
   );

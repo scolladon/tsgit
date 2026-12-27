@@ -57,7 +57,7 @@ import { walkWorkingTree, walkWorkingTreeForRemoval } from '../primitives/walk-w
 import { buildRepoIgnorePredicate } from './internal/build-ignore-evaluator.js';
 import { embeddedRepositories } from './internal/embedded-repository.js';
 import { createGranularityTracker } from './internal/progress-tracker.js';
-import { pruneGitlinkDirectories } from './internal/prune-gitlink-directories.js';
+import { decodedPathOf, pruneGitlinkDirectories } from './internal/prune-gitlink-directories.js';
 import { updateIndexIfAble } from './internal/refresh-index.js';
 import { branchRefFromHead, readHeadRaw, requireWorkTree } from './internal/repo-state.js';
 import { resolveRevisionName } from './internal/revision-name.js';
@@ -550,7 +550,11 @@ const scanUntracked = async (
   trackedPaths: ReadonlySet<IndexPathKey>,
   mode: Exclude<UntrackedFilesMode, 'no'>,
 ): Promise<FilePath[]> => {
-  const ignore = pruneGitlinkDirectories(await buildRepoIgnorePredicate(ctx, index), index.entries);
+  const ignore = pruneGitlinkDirectories(
+    await buildRepoIgnorePredicate(ctx, index),
+    index.entries,
+    mode === 'all' ? decodedPathOf : escapedPathOf,
+  );
   const repositories = embeddedRepositories(ctx, index.entries);
   const untracked: FilePath[] = [];
   const options = { ignore, isNestedRepository: repositories.holds };

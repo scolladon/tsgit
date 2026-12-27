@@ -27,6 +27,7 @@ import { resolveWorktreePath } from '../../../domain/worktree/resolve-path.js';
 import type { Context } from '../../../ports/context.js';
 import type { DirEntry, FileStat } from '../../../ports/file-system.js';
 import { realpathAllowingMissingLeaf } from '../../primitives/internal/alternate-chain.js';
+import { removeIfEmptyDirectory } from '../../primitives/internal/empty-directories.js';
 import { readEscapedUtf8 } from '../../primitives/internal/fs-probes.js';
 import { gitPathSyntaxOf } from '../../primitives/internal/git-path-syntax.js';
 import { isUnopenableFile } from '../../primitives/internal/linked-worktrees.js';
@@ -185,10 +186,9 @@ const duplicateIds = (
   return duplicates;
 };
 
-/** git's `delete_worktrees_dir_if_empty`: an `rmdir` that only ever removes an empty dir. */
+/** git's `delete_worktrees_dir_if_empty`: one `rmdir`, its failure ignored, as another removal may win. */
 export const deleteWorktreesDirIfEmpty = async (ctx: Context): Promise<void> => {
-  const root = `${commonGitDir(ctx)}/worktrees`;
-  if ((await ctx.fs.readdir(root)).length === 0) await ctx.fs.rm(root);
+  await removeIfEmptyDirectory(ctx, `${commonGitDir(ctx)}/worktrees`);
 };
 
 export const pruneWorktrees = async (ctx: Context, opts: PruneWorktreesOptions): Promise<void> => {
