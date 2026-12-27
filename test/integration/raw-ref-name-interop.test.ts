@@ -34,6 +34,7 @@ import { push } from '../../src/application/commands/push.js';
 import { readConfig } from '../../src/application/primitives/config-read.js';
 import { getRefStore } from '../../src/application/primitives/ref-store.js';
 import { renameConfigSection } from '../../src/application/primitives/update-config.js';
+import { updateRef } from '../../src/application/primitives/update-ref.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../src/domain/objects/index.js';
@@ -1246,6 +1247,71 @@ const seedMarkedConfig = (): string => {
   return dir;
 };
 
+/** A worktree id as a word of a double-quoted shell string, and as tsgit spells it. */
+const WORKTREE_IDS = [
+  { label: 'worktree with a plain id', word: 'w', id: 'w' },
+  { label: 'worktree with a raw id', word: "$(printf 'w\\351')", id: 'w\uDCE9' },
+];
+
+const WORKTREE_WRITES = WORKTREE_IDS.flatMap((worktree) => [
+  { ...worktree, written: 'a new ref', ref: 'refs/bisect/bad' },
+  { ...worktree, written: 'the HEAD', ref: 'HEAD' },
+]);
+
+const REFUSED_WORKTREE_WRITES = WORKTREE_IDS.flatMap(({ label, word, id }) => [
+  {
+    label,
+    word,
+    refused: 'a ref from a wrong old value',
+    target: { word, id },
+    expected: 'HEAD',
+    code: 'REF_UPDATE_CONFLICT',
+  },
+  {
+    label: `absent ${label}`,
+    word,
+    refused: 'a ref',
+    target: { word: `x${word}`, id: `x${id}` },
+    expected: '',
+    code: 'FILE_NOT_FOUND',
+  },
+]);
+
+/** What `script` prints in `dir`, one character per byte. */
+const printedBy = (dir: string, script: string): string =>
+  latin1(execFileSync('sh', ['-c', script], { cwd: dir, env: DATED_ENV }));
+
+/** main at two commits, and two detached worktrees whose refs/bisect/good is the first. */
+const seedLinkedWorktrees = (word: string): string => {
+  const dir = initRepo('reftable');
+  write(dir, 'c', 'one\n');
+  commitAll(dir, 'one');
+  write(dir, 'c', 'two\n');
+  commitAll(dir, 'two');
+  for (const name of [word, '\uFFFD']) {
+    shell(
+      dir,
+      `l="${dir}-linked/${name}"; git worktree add -q --detach "$l" && git -C "$l" update-ref refs/bisect/good HEAD~1`,
+    );
+  }
+  return dir;
+};
+
+/** Every record under a prefixed name. git keeps the prefix when it writes and drops it when it reads, so no command shows one. */
+const PREFIXED_NAMES =
+  "cat .git/worktrees/*/reftable/*.ref | LC_ALL=C grep -a -o -E 'worktrees/[^/]+/(refs/bisect/bad|HEAD)'";
+
+/** The refs, HEAD and its log in each worktree, and the directories that hold their stacks. */
+const worktreesOf = (dir: string, word: string): ReadonlyArray<string> => [
+  printedBy(dir, `ls .git/worktrees; ${PREFIXED_NAMES} || true`),
+  ...[dir, `${dir}-linked/${word}`, `${dir}-linked/\uFFFD`].map((worktree) =>
+    printedBy(
+      dir,
+      `cd "${worktree}" && git for-each-ref --format='%(refname) %(objectname)' && git rev-parse HEAD && git log -g --date=raw --format='%gD %H %gn %ge %gs' HEAD`,
+    ),
+  ),
+];
+
 describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
@@ -1899,11 +1965,8 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
         );
       });
 
-      // Linux git creates the directory of a raw worktree id, so only macOS refuses it on files.
-      const refusing = BACKENDS.filter(
-        (backend) => backend === 'reftable' || process.platform === 'darwin',
-      );
-      describe.each(refusing)('When tsgit writes a ref of the worktree FF on %s', (backend) => {
+      const unnameable = process.platform === 'darwin' ? BACKENDS : [];
+      describe.each(unnameable)('When tsgit writes a ref of the worktree FF on %s', (backend) => {
         it(
           'Then it refuses, as git does, and the worktree there keeps its refs',
           async () => {
@@ -1928,6 +1991,103 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
           ROW_TIMEOUT,
         );
       });
+    },
+  );
+
+  describe.skipIf(process.platform !== 'linux')(
+    'Given a reftable repository with a linked worktree, and one named U+FFFD beside it',
+    () => {
+      describe.each(WORKTREE_IDS)('When tsgit reads refs of the $label', ({ word, id }) => {
+        it(
+          'Then each ref of the worktree there reads as git reads it, and one of no worktree is missing',
+          async () => {
+            // Arrange
+            const dir = seedLinkedWorktrees(word);
+            const names = [`worktrees/${id}/refs/bisect/good`, `worktrees/x${id}/refs/bisect/good`];
+
+            // Act
+            const result = await withRepository(dir, (repo) => {
+              const sut = getRefStore(repo.ctx);
+              return Promise.all(names.map((name) => sut.resolveDirect(name as RefName)));
+            });
+
+            // Assert
+            const verify = (name: string): string => `git rev-parse -q --verify "${name}"`;
+            const good = printedBy(dir, verify(`worktrees/${word}/refs/bisect/good`)).trim();
+            expect(result).toEqual([{ kind: 'direct', id: good }, { kind: 'missing' }]);
+            expect(good).toBe(idOf(dir, 'HEAD~1'));
+            expect(exitOf(dir, verify(`worktrees/x${word}/refs/bisect/good`))).toBe(1);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+
+      describe.each(WORKTREE_WRITES)(
+        'When git and tsgit each write $written of the $label',
+        ({ word, id, ref }) => {
+          it(
+            'Then tsgit leaves the refs and logs git leaves in every worktree',
+            async () => {
+              // Arrange
+              const theirs = seedLinkedWorktrees(word);
+              const ours = seedLinkedWorktrees(word);
+              const before = worktreesOf(ours, word);
+              shell(theirs, `git update-ref -m move "worktrees/${word}/${ref}" HEAD~1`);
+              const sut = updateRef;
+
+              // Act
+              await withRepository(ours, (repo) =>
+                sut(
+                  repo.ctx,
+                  `worktrees/${id}/${ref}` as RefName,
+                  idOf(ours, 'HEAD~1') as ObjectId,
+                  {
+                    reflogMessage: 'move',
+                  },
+                ),
+              );
+
+              // Assert
+              expect(worktreesOf(ours, word)).toEqual(worktreesOf(theirs, word));
+              expect(worktreesOf(ours, word)).not.toEqual(before);
+            },
+            ROW_TIMEOUT,
+          );
+        },
+      );
+
+      describe.each(REFUSED_WORKTREE_WRITES)(
+        'When git and tsgit each write $refused of the $label',
+        ({ word, target, expected, code }) => {
+          it(
+            `Then both refuse, tsgit with ${code}, and every worktree keeps its refs`,
+            async () => {
+              // Arrange
+              const theirs = seedLinkedWorktrees(word);
+              const ours = seedLinkedWorktrees(word);
+              const before = worktreesOf(ours, word);
+              const id = idOf(ours, 'HEAD') as ObjectId;
+              const sut = updateRef;
+              const script = `git update-ref "worktrees/${target.word}/refs/bisect/good" HEAD ${expected}`;
+
+              // Act
+              const result = await refusalOf(ours, (repo) =>
+                sut(repo.ctx, `worktrees/${target.id}/refs/bisect/good` as RefName, id, {
+                  reflogMessage: 'move',
+                  ...(expected === '' ? {} : { expected: id }),
+                }),
+              );
+
+              // Assert
+              expect(result).toMatchObject({ code });
+              expect(exitOf(theirs, script)).toBe(128);
+              expect(worktreesOf(ours, word)).toEqual(before);
+              expect(worktreesOf(theirs, word)).toEqual(before);
+            },
+            ROW_TIMEOUT,
+          );
+        },
+      );
     },
   );
 

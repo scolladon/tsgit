@@ -165,7 +165,7 @@ export function createReftableRefStore(ctx: Context): RefStore {
    *  worktree whose id has no path reads as one that does not exist. */
   async function stackFor(name: RefName): Promise<SelectedStack> {
     const target = parseWorktreeRef(name);
-    if (!hasStorePath(target)) return { stack: createReftableStack([]), bare: target.bare };
+    if (!hasStorePath(ctx.fs, target)) return { stack: createReftableStack([]), bare: target.bare };
     return { stack: await stackAt(worktreeStoreDir(ctx, target)), bare: target.bare };
   }
 
@@ -415,6 +415,6 @@ export function createReftableRefStore(ctx: Context): RefStore {
     hasReflog,
     listReflogs,
     packRefs,
-    assertStorable: assertStorePaths,
+    assertStorable: (names) => assertStorePaths(ctx.fs, names),
   };
 }

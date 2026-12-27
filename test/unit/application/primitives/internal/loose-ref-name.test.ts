@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { MemoryFileSystem } from '../../../../../src/adapters/memory/memory-file-system.js';
 import {
   assertLoosePaths,
+  assertStorePaths,
   hasPath,
+  hasStorePath,
 } from '../../../../../src/application/primitives/internal/loose-ref-name.js';
 import type { TsgitError } from '../../../../../src/domain/error.js';
 import type { RefName } from '../../../../../src/domain/objects/index.js';
+import { parseWorktreeRef } from '../../../../../src/domain/refs/per-worktree-ref.js';
 import type { FileSystem } from '../../../../../src/ports/file-system.js';
 
 const PLAIN = 'refs/heads/caf\u00E9';
@@ -53,6 +56,27 @@ describe.each(FLAGS)('Given a file system that $flag', ({ fsOf, hasRaw }) => {
       expect(result).toBe(hasRaw);
     });
   });
+
+  describe('When hasStorePath is asked about the worktree of a ref', () => {
+    it.each([
+      { target: 'a raw worktree id', name: 'worktrees/w\uDCE9/HEAD', expected: hasRaw },
+      {
+        target: 'a raw name under a plain id',
+        name: 'worktrees/wt/refs/bisect/\uDCFF',
+        expected: true,
+      },
+      { target: 'a raw name of its own worktree', name: RAW, expected: true },
+    ])('Then the answer for $target is $expected', ({ name, expected }) => {
+      // Arrange
+      const sut = hasStorePath;
+
+      // Act
+      const result = sut(fsOf(), parseWorktreeRef(name as RefName));
+
+      // Assert
+      expect(result).toBe(expected);
+    });
+  });
 });
 
 const namesOf = (...names: ReadonlyArray<string>): ReadonlyArray<RefName> =>
@@ -84,6 +108,45 @@ describe('Given a file system that holds no raw bytes', () => {
       });
     });
   });
+
+  describe('When assertStorePaths is given names, one of them of a raw worktree id', () => {
+    it.each([
+      { position: 'first', names: namesOf('worktrees/w\uDCE9/HEAD', 'refs/heads/a') },
+      { position: 'last', names: namesOf('refs/heads/a', 'worktrees/w\uDCE9/HEAD') },
+    ])('Then it refuses the $position one and does not echo it', ({ names }) => {
+      // Arrange
+      const sut = assertStorePaths;
+
+      // Act
+      let result: unknown;
+      try {
+        sut(withFlag(false), names);
+        expect.unreachable();
+      } catch (err) {
+        result = (err as TsgitError).data;
+      }
+
+      // Assert
+      expect(result).toEqual({
+        code: 'UNSUPPORTED_OPERATION',
+        operation: 'write a ref of another worktree',
+        reason: 'the worktree id holds a byte that is not UTF-8',
+      });
+    });
+  });
+
+  describe('When assertStorePaths is given raw names of worktrees with a plain id', () => {
+    it('Then it answers nothing', () => {
+      // Arrange
+      const sut = assertStorePaths;
+
+      // Act
+      const result = sut(withFlag(false), namesOf(RAW, 'worktrees/wt/refs/bisect/\uDCFF'));
+
+      // Assert
+      expect(result).toBeUndefined();
+    });
+  });
 });
 
 describe('Given a file system that holds raw bytes', () => {
@@ -94,6 +157,19 @@ describe('Given a file system that holds raw bytes', () => {
 
       // Act
       const result = sut(withFlag(true), namesOf(RAW));
+
+      // Assert
+      expect(result).toBeUndefined();
+    });
+  });
+
+  describe('When assertStorePaths is given a ref of a raw worktree id', () => {
+    it('Then it answers nothing', () => {
+      // Arrange
+      const sut = assertStorePaths;
+
+      // Act
+      const result = sut(withFlag(true), namesOf('worktrees/w\uDCE9/HEAD'));
 
       // Assert
       expect(result).toBeUndefined();

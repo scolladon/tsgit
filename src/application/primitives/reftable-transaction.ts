@@ -1416,7 +1416,10 @@ export async function applyReftableUpdates(
   ctx: Context,
   updates: readonly ReftableInternalUpdate[],
 ): Promise<void> {
-  assertStorePaths(updates.map(({ name }) => name));
+  assertStorePaths(
+    ctx.fs,
+    updates.map(({ name }) => name),
+  );
   const buckets = partitionByStack(ctx, updates);
   if (buckets.length === 0) return;
   await assertForeignStacksExist(ctx, buckets);
