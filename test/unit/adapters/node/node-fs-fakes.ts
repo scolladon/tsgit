@@ -53,6 +53,14 @@ export const entry = (
   dev: BigInt(dev),
 });
 
+/** A fabricated `Dirent` of a regular file, named by a string or by its bytes as the encoding asked for. */
+export const listed = (name: string | Buffer) => ({
+  name,
+  isFile: () => true,
+  isDirectory: () => false,
+  isSymbolicLink: () => false,
+});
+
 /** A handle that accepts every write and reports an empty regular file; for `open` overrides. */
 export const fakeWriteHandle = () => ({
   writeFile: vi.fn().mockResolvedValue(undefined),

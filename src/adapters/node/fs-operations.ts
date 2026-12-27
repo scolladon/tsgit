@@ -20,6 +20,7 @@
 
 import * as fs from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
+import { REPLACEMENT_CHARACTER } from '../../domain/objects/encoding.js';
 
 export type FsOperations = Pick<
   typeof fsPromises,
@@ -44,6 +45,9 @@ export type FsOperations = Pick<
 
 /** Production FS operations: the real `node:fs/promises` module. */
 export const realFsOps: FsOperations = fsPromises;
+
+/** Node decodes a name that is not UTF-8 to U+FFFD; a name may also hold a real one. */
+export const mayHaveLostBytes = (text: string): boolean => text.includes(REPLACEMENT_CHARACTER);
 
 export type SyncFsOperations = Pick<
   typeof fs,

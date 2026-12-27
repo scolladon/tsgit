@@ -12,7 +12,7 @@ import {
   TsgitError,
   unsupportedOperation,
 } from '../../domain/index.js';
-import { hasEscapedBytes } from '../../domain/objects/encoding.js';
+import { decodeEscapingInvalid, hasEscapedBytes } from '../../domain/objects/encoding.js';
 import { createLruCache } from '../../domain/storage/lru-cache.js';
 import type {
   DirEntry,
@@ -22,7 +22,7 @@ import type {
   WriteOptions,
 } from '../../ports/file-system.js';
 import type { FsOperations, SyncFsOperations } from './fs-operations.js';
-import { realFsOps } from './fs-operations.js';
+import { mayHaveLostBytes, realFsOps } from './fs-operations.js';
 import type { PathPolicy } from './path-policy.js';
 import { nativePolicy } from './path-policy.js';
 import type { SyncIoPolicy, TurnBudget } from './sync-io-budget.js';
@@ -461,12 +461,41 @@ async function runSyncAbsent(
   return runWithinBudget(budget, () => disambiguateMiss(ops, parent, path));
 }
 
-const toDirEntry = (entry: fs.Dirent): DirEntry => ({
-  name: entry.name,
+const toDirEntry = (entry: fs.Dirent | fs.Dirent<Buffer>): DirEntry => ({
+  name: typeof entry.name === 'string' ? entry.name : decodeEscapingInvalid(entry.name),
   isFile: entry.isFile(),
   isDirectory: entry.isDirectory(),
   isSymbolicLink: entry.isSymbolicLink(),
 });
+
+/**
+ * A listing is asked again as bytes when a name may have lost one, and taken whole from there:
+ * the directory can change between the two, so their entries are never paired.
+ */
+const listEntries = async (ops: FsOperations, real: string): Promise<ReadonlyArray<DirEntry>> => {
+  const entries = await ops.readdir(real, { withFileTypes: true });
+  if (!entries.some((entry) => mayHaveLostBytes(entry.name))) return entries.map(toDirEntry);
+  return (await ops.readdir(real, { withFileTypes: true, encoding: 'buffer' })).map(toDirEntry);
+};
+
+/** A directory stream takes 'buffer' and then names its entries by bytes; Node's types leave it out. */
+const STREAM_NAMES_AS_BYTES = { encoding: 'buffer' as BufferEncoding };
+
+const collectEntries = async (dir: fs.Dir): Promise<ReadonlyArray<DirEntry>> => {
+  const entries: DirEntry[] = [];
+  for await (const entry of dir) entries.push(toDirEntry(entry));
+  return entries;
+};
+
+/** `listEntries` through the directory stream both times: `readdir` would sort the second listing. */
+const listEntriesInOsOrder = async (
+  ops: FsOperations,
+  real: string,
+): Promise<ReadonlyArray<DirEntry>> => {
+  const entries = await collectEntries(await ops.opendir(real));
+  if (!entries.some((entry) => mayHaveLostBytes(entry.name))) return entries;
+  return collectEntries(await ops.opendir(real, STREAM_NAMES_AS_BYTES));
+};
 
 /** The sync arm of `tryLstat`: a miss answers `undefined`, every other refusal throws. */
 async function tryLstatSync(
@@ -1460,21 +1489,14 @@ export class NodeFileSystem implements FileSystem {
   readdir = async (path: string): Promise<ReadonlyArray<DirEntry>> => {
     const { all } = this.resolvedRootSet ?? (await this.loadRootSet());
     const real = this.resolveRead(path, all);
-    return runFs(async () => {
-      const entries = await this.fsOps.readdir(real, { withFileTypes: true });
-      return entries.map(toDirEntry);
-    }, path);
+    return runFs(() => listEntries(this.fsOps, real), path);
   };
 
   /** `readdir`, unsorted: the `Dir` yields the entries as the kernel returns them. */
   readdirInOsOrder = async (path: string): Promise<ReadonlyArray<DirEntry>> => {
     const { all } = this.resolvedRootSet ?? (await this.loadRootSet());
     const real = this.resolveRead(path, all);
-    return runFs(async () => {
-      const entries: DirEntry[] = [];
-      for await (const entry of await this.fsOps.opendir(real)) entries.push(toDirEntry(entry));
-      return entries;
-    }, path);
+    return runFs(() => listEntriesInOsOrder(this.fsOps, real), path);
   };
 
   mkdir = async (path: string): Promise<void> => {
@@ -1843,10 +1865,7 @@ export class NodeFileSystem implements FileSystem {
       await runFs(() => this.fsOps.rm(real, { force: true }), originalPath);
       return;
     }
-    const entries = await runFs(
-      () => this.fsOps.readdir(real, { withFileTypes: true }),
-      originalPath,
-    );
+    const entries = await runFs(() => listEntries(this.fsOps, real), originalPath);
     await mapConcurrent(entries, this.removeTreeConcurrency, (entry) =>
       this.removeTree(this.pathPolicy.join(real, entry.name), originalPath),
     );
