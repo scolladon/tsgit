@@ -8,7 +8,7 @@
  */
 import type { ChunkTransform } from '../../../domain/eol/chunk-transform.js';
 import { TsgitError } from '../../../domain/error.js';
-import { hasEscapedBytes } from '../../../domain/objects/encoding.js';
+import { decodeEscapingInvalid, hasEscapedBytes } from '../../../domain/objects/encoding.js';
 import { objectNotFound, unexpectedObjectType } from '../../../domain/objects/error.js';
 import {
   FILE_MODE,
@@ -23,8 +23,6 @@ import { lstatIfPresent } from './fs-probes.js';
 import { joinPath } from './join-working-tree-path.js';
 import { requireWorkTree } from './repo-state.js';
 import { createLeadingPathScanner, type LeadingPathScanner } from './symlinked-leading-path.js';
-
-const decoder = new TextDecoder();
 
 const CREATE_REGULAR_MODE = 0o666;
 const CREATE_EXEC_MODE = 0o777;
@@ -117,7 +115,7 @@ const makeGitlinkDirectory = async (ctx: Context, fullPath: string): Promise<voi
 
 /**
  * Mode-aware working-tree write dispatching on `FileMode`: symlink (120000) →
- * create a symlink whose target is the blob content decoded as UTF-8 (the occupant
+ * create a symlink whose target is the blob content, byte for byte (the occupant
  * cleared first, a directory with its subtree); gitlink (160000) → create the
  * submodule directory (only checkout feeds this arm); regular modes → delegate to `writeRegularFile`, which always clears
  * an occupant first so a kind change self-heals. Exported for the merge conflict
@@ -139,7 +137,7 @@ export const writeWorkingTreeEntry = async (
   const fullPath = joinPath(requireWorkTree(ctx, 'writeWorkingTreeFile'), path);
   if (mode === FILE_MODE.SYMLINK) {
     await clearOccupant(ctx, fullPath);
-    await ctx.fs.symlink(decoder.decode(content), fullPath);
+    await ctx.fs.symlink(decodeEscapingInvalid(content), fullPath);
     activeScanner.invalidate(path);
     return undefined;
   }

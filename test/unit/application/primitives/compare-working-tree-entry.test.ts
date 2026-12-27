@@ -310,6 +310,32 @@ describe('compareWorkingTreeEntry', () => {
     });
   });
 
+  describe.each([
+    ['holds a byte that is not UTF-8', 'to\uDCE9', 'f05ef181daf325a2c272e1315d02d43bb4ee978d'],
+    ['holds a real replacement character', 'to\uFFFD', '56fc879230b15dc1064c071e6341f6e17807d646'],
+    ['holds a two-byte character', 'to\u00E9', '93bff8db34c5b6c7d4e69b68062ad889b9e71f96'],
+    [
+      'holds a lone surrogate that stands for no byte',
+      'to\uD800',
+      '56fc879230b15dc1064c071e6341f6e17807d646',
+    ],
+  ])('Given a link whose target %s, staged under the id git gives it', (_label, target, id) => {
+    describe('When comparing the entry to the working tree', () => {
+      it("Then returns 'unchanged'", async () => {
+        // Arrange
+        const { ctx, entry } = await seedSymlink('link', target);
+        const staged: IndexEntry = { ...entry, id: id as ObjectId };
+        const sut = compareWorkingTreeEntry;
+
+        // Act
+        const result = await sut(ctx, staged);
+
+        // Assert
+        expect(result).toBe('unchanged');
+      });
+    });
+  });
+
   describe('Given a staged symlink (no-dereference audit)', () => {
     describe('When comparing the entry to the working tree, and ctx.fs.read is wired to fail on the symlink path', () => {
       it('Then it never dereferences the link', async () => {

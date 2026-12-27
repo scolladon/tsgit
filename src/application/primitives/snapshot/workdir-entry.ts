@@ -1,4 +1,5 @@
 import { unsupportedOperation, workdirRace } from '../../../domain/error.js';
+import { encodeEscaped } from '../../../domain/objects/encoding.js';
 import type { FileMode } from '../../../domain/objects/file-mode.js';
 import { invalidObjectId, isOid, type ObjectId } from '../../../domain/objects/index.js';
 import type { WorkdirEntryRow, WorkdirStat } from '../../../domain/snapshot/index.js';
@@ -14,7 +15,7 @@ import { requireWorkTree } from '../internal/repo-state.js';
  *               bytes hashed by `ctx.hash`). For a symlink, hashes the
  *               link target bytes (git's convention).
  * - `read()`  — raw file bytes (no hash). For a symlink, returns the
- *               target as UTF-8 bytes.
+ *               target bytes.
  * - `readLink()` — symlink target string. Throws `UNSUPPORTED_OPERATION`
  *               when `kind !== 'symlink'`.
  * - `verify()` — re-`lstat`s the entry; throws `WORKDIR_RACE` if any
@@ -50,10 +51,8 @@ const computeBlobHash = async (ctx: Context, bytes: Uint8Array): Promise<ObjectI
   return hex as ObjectId;
 };
 
-const readSymlinkBytes = async (ctx: Context, absPath: string): Promise<Uint8Array> => {
-  const target = await ctx.fs.readlink(absPath);
-  return BLOB_HEADER_ENCODER.encode(target);
-};
+const readSymlinkBytes = async (ctx: Context, absPath: string): Promise<Uint8Array> =>
+  encodeEscaped(await ctx.fs.readlink(absPath));
 
 const statMatches = (observed: WorkdirStat, current: WorkdirStat): boolean =>
   observed.mode === current.mode &&

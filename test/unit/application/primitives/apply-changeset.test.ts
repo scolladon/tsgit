@@ -1384,6 +1384,32 @@ describe('applyChangeset', () => {
     });
   });
 
+  describe.each([
+    ['holds a byte that is not UTF-8', 'to\uDCE9', 'f05ef181daf325a2c272e1315d02d43bb4ee978d'],
+    ['holds a real replacement character', 'to\uFFFD', '56fc879230b15dc1064c071e6341f6e17807d646'],
+    ['holds a two-byte character', 'to\u00E9', '93bff8db34c5b6c7d4e69b68062ad889b9e71f96'],
+    [
+      'holds a lone surrogate that stands for no byte',
+      'to\uD800',
+      '56fc879230b15dc1064c071e6341f6e17807d646',
+    ],
+  ])('Given a link whose target %s, recorded under the id git gives it', (_label, target, id) => {
+    describe('When isWorkingTreeDirty compares it against that id', () => {
+      it('Then the link is clean', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.symlink(target, `${WORKDIR}/link`);
+        const sut = isWorkingTreeDirty;
+
+        // Act
+        const result = await sut(ctx, `${WORKDIR}/link`, id);
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
   describe('Given a delete entry whose leading directory component is a symlink, and lstat on the resolved leaf would (on a real filesystem) succeed by following the link', () => {
     describe('When applyChangeset runs with force', () => {
       it('Then the removal is skipped without calling rm, and the symlink is left intact', async () => {

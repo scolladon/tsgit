@@ -30,6 +30,7 @@ import { isLossy } from '../../domain/git-index/index-path-key.js';
 import { type IndexPathRules, NO_PARSER_OFFSET } from '../../domain/git-index/path-validator.js';
 import type { StageZeroEntry } from '../../domain/git-index/stage-zero-rewrite.js';
 import type { StatCheck } from '../../domain/git-index/stat-check.js';
+import { encodeEscaped } from '../../domain/objects/encoding.js';
 import {
   type ExecutableBitTrust,
   indexModeFromStat,
@@ -144,8 +145,6 @@ export interface ApplyChangesetResult {
 
 const CHECKOUT_OP = 'checkout:materialize';
 
-const LINK_ENCODER = new TextEncoder();
-
 /** What the dirty probe compares through: the check-in attributes and the eol settings. */
 interface DirtyProbe {
   readonly provider: AttributeProvider;
@@ -179,7 +178,7 @@ const readWorkingBytes = async (
   try {
     const stat = await ctx.fs.lstat(absPath);
     if (stat.isSymbolicLink) {
-      return { bytes: LINK_ENCODER.encode(await ctx.fs.readlink(absPath)), isSymlink: true };
+      return { bytes: encodeEscaped(await ctx.fs.readlink(absPath)), isSymlink: true };
     }
     return { bytes: await ctx.fs.read(absPath), isSymlink: false };
   } catch (err) {
