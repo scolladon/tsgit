@@ -1,7 +1,7 @@
 # Design — loose ref files whose name is not UTF-8
 
 > Brief: on Linux a loose ref whose file name holds a byte outside UTF-8 is invisible to tsgit, and `gc` deletes the commits only it reaches (backlog 32.121).
-> Status: draft → self-reviewed ×3. Rulings: R-1533 to R-1547, each with the recommendation.
+> Status: shipped. Rulings: R-1533 to R-1547, each with the recommendation; R-1548 to R-1552 come from the review, and change what work-tree names do (requirement 4) where a file could be lost.
 
 ## Context
 
