@@ -19,6 +19,7 @@ interface WalkWorkingTreeOptions {
 type WalkIgnorePredicate = (
   path: FilePath,
   isDirectory: boolean,
+  exactPath?: FilePath,
 ) => boolean | Promise<boolean>;
 
 interface WalkWorkingTreeEntry {
@@ -36,7 +37,7 @@ interface WalkWorkingTreeEntry {
 - **`.git` is always skipped** — folded only by case (matching `core.ignorecase`). An NTFS/HFS-obscured alias on disk (`git~1`, a `.git:`-stream name, an HFS+ ignorable-codepoint spelling) is walked like any other entry, exactly as git's own directory walk treats it; the wider rejection matrix applies only at the index-write boundary, never here.
 - **Embedded clones** (directories holding a `.git` entry of any kind) and worktree-pointer files mark their parent as opaque: nothing beneath is yielded. When `isNestedRepository` is supplied it is asked about each such directory below the root, once `ignore` has kept it (the `.git` is never walked through, symlink included). `true` yields the directory as one leaf (`isDirectory: true`, counted against `maxEntries`) and walks nothing beneath it; `false` walks into it, `.git` still skipped. [`add`](../commands/add.md#embedded-repositories) uses this to stage the leaf as a `160000` gitlink and [`status`](../commands/status.md) to list it once as `<dir>/`. Unset, the walk itself materialises no gitlink.
 - **Symlinks are never followed** — a symlink to a directory is yielded as a leaf, not descended into; staged as mode `120000` upstream by `add`.
-- **Walk-time ignore pruning:** when `ignore` is supplied, ignored directories are not descended into — big perf win on `node_modules`.
+- **Walk-time ignore pruning:** when `ignore` is supplied, ignored directories are not descended into — big perf win on `node_modules`. For a name that is not UTF-8, `path` holds U+FFFD and `exactPath` the [raw byte escape](../commands/log.md#commit-text).
 - **Depth/entry caps:** `maxDepth` throws `TREE_DEPTH_EXCEEDED`; `maxEntries` throws `TREE_ENTRY_LIMIT_EXCEEDED`. `maxDepth` defaults to `core.maxTreeDepth`, read from the repository-local config only (default 2048 when unset) and honoured unclamped at any configured value.
 - **The walk refuses no path for its length.** On the node adapter the OS refuses a `readdir` past its `PATH_MAX` with `PATH_TOO_LONG`, before a one-character-per-level path reaches the default 2048 `maxDepth`. The memory adapter has no such limit, so `maxDepth` (`TREE_DEPTH_EXCEEDED`) bounds a walk there. Raising `core.maxTreeDepth` does not lift the OS limit on the node adapter — it is independent of it.
 

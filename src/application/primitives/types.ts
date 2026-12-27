@@ -259,9 +259,14 @@ export interface WalkWorkingTreeEntry {
   readonly stat: () => Promise<FileStat>;
 }
 
+/**
+ * `exactPath` comes only with an entry whose name is not UTF-8: `path` holds U+FFFD for such a
+ * byte, `exactPath` its escape.
+ */
 export type WalkIgnorePredicate = (
   path: FilePath,
   isDirectory: boolean,
+  exactPath?: FilePath,
 ) => boolean | Promise<boolean>;
 
 export interface WalkWorkingTreeOptions {
