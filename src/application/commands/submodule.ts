@@ -731,7 +731,8 @@ const cloneSubmoduleInto = async (
   await updateConfigOperations(child, [
     { kind: 'set', section: 'core', key: 'worktree', value: submoduleCoreWorktree(name, path) },
   ]);
-  await ctx.fs.writeUtf8(joinPath(workDir, `${path}/.git`), `${submoduleGitfile(name, path)}\n`);
+  const gitfile = joinPath(workDir, `${path}/.git`);
+  await writeEscapedText(ctx, gitfile, `${submoduleGitfile(name, path)}\n`);
 };
 
 /** The short branch name HEAD points at, or `''` when detached. */

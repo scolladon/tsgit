@@ -19,6 +19,7 @@ import { relativePathBetween } from '../../../domain/submodule/gitlink-path.js';
 import type { Context } from '../../../ports/context.js';
 import type { FileStat } from '../../../ports/file-system.js';
 import { checkedOutHead } from '../../primitives/compare-working-tree-entry.js';
+import { writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
 import { lstatIfReachable } from '../../primitives/internal/fs-probes.js';
 import {
   brokenCheckoutRefusal,
@@ -213,7 +214,8 @@ const connectWorkTreeAndGitDir = async (
   moduleDir: string,
 ): Promise<Context> => {
   const checkoutDir = checkoutDirOf(ctx, path);
-  await ctx.fs.writeUtf8(
+  await writeEscapedText(
+    ctx,
     `${checkoutDir}/${DOT_GIT}`,
     `gitdir: ${relativePathBetween(checkoutDir, moduleDir)}\n`,
   );

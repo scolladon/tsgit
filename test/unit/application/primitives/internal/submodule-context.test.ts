@@ -5,9 +5,13 @@ import {
   deriveGitlinkContext,
   deriveSubmoduleCloneContext,
   deriveSubmoduleContext,
+  moduleGitDir,
 } from '../../../../../src/application/primitives/internal/submodule-context.js';
 import { commonGitDir } from '../../../../../src/application/primitives/path-layout.js';
+import type { TsgitError } from '../../../../../src/domain/error.js';
 import type { FilePath } from '../../../../../src/domain/objects/index.js';
+import type { Context } from '../../../../../src/ports/context.js';
+import { withoutRawBytes } from '../fixtures.js';
 
 const seedHead = async (
   ctx: ReturnType<typeof createMemoryContext>,
@@ -316,6 +320,58 @@ describe('Given a gitlink repository reached through its own filesystem', () => 
 
       // Assert
       expect(Object.keys(child.layout)).not.toContain('commonDir');
+    });
+  });
+});
+
+describe('Given a file system whose paths hold raw bytes', () => {
+  describe('When the git directory of a submodule named by a raw byte is asked', () => {
+    it('Then its path holds the escape of that byte', () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const sut = moduleGitDir;
+
+      // Act
+      const result = sut(ctx, 's\uDCE9');
+
+      // Assert
+      expect(result).toBe(`${ctx.layout.gitDir}/modules/s\uDCE9`);
+    });
+  });
+});
+
+const NO_PATH_ROWS = [
+  { label: 'a lone surrogate that is no escape', name: '\uD800', arm: (ctx: Context) => ctx },
+  {
+    label: 'two escapes that spell one character',
+    name: '\uDCC3\uDCA9',
+    arm: (ctx: Context) => ctx,
+  },
+  { label: 'an escape no path can hold', name: 's\uDCE9', arm: withoutRawBytes },
+];
+
+describe('Given a submodule name that no path spells', () => {
+  describe('When its git directory is asked', () => {
+    it.each(NO_PATH_ROWS)('Then $label is refused', ({ name, arm }) => {
+      // Arrange
+      const ctx = arm(createMemoryContext());
+      const sut = moduleGitDir;
+
+      // Act
+      let result: unknown;
+      try {
+        sut(ctx, name);
+        expect.unreachable();
+      } catch (error) {
+        result = (error as TsgitError).data;
+      }
+
+      // Assert
+      expect(result).toEqual({
+        code: 'UNSUPPORTED_OPERATION',
+        operation: 'reach the git directory of a submodule',
+        reason: 'the submodule name holds a byte that is not UTF-8',
+      });
     });
   });
 });

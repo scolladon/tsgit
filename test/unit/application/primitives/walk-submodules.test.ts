@@ -13,7 +13,7 @@ import type { Blob, ObjectId, TreeEntry } from '../../../../src/domain/objects/i
 import { FILE_MODE, RefName } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import { type Context, createSession } from '../../../../src/ports/context.js';
-import { buildSeededContext } from './fixtures.js';
+import { buildSeededContext, withoutRawBytes } from './fixtures.js';
 
 const FAKE_COMMIT_A = '1111111111111111111111111111111111111111' as ObjectId;
 const FAKE_COMMIT_B = '2222222222222222222222222222222222222222' as ObjectId;
@@ -814,23 +814,26 @@ describe('primitives/walk-submodules', () => {
       '[submodule "caf\xe9"]\n\tpath = sub\n[submodule "caf\xea"]\n\tpath = r\xe9p\n';
 
     /** A tree of two gitlinks, the second at a raw path, both named by raw bytes. */
-    const writeRawTree = async (ctx: Context): Promise<ObjectId> => {
+    const writeRawTree = async (ctx: Context, sub = FAKE_COMMIT_A): Promise<ObjectId> => {
       const blob = await writeBlobBytes(ctx, Buffer.from(RAW_GITMODULES, 'latin1'));
       return writeTreeAt(ctx, [
         treeEntry(FILE_MODE.REGULAR, '.gitmodules', blob),
-        treeEntry(FILE_MODE.GITLINK, 'sub', FAKE_COMMIT_A),
+        treeEntry(FILE_MODE.GITLINK, 'sub', sub),
         treeEntry(FILE_MODE.GITLINK, Uint8Array.of(0x72, 0xe9, 0x70), FAKE_COMMIT_B),
       ]);
     };
 
-    /** The store a path built from the lossy name would open. */
-    const seedLossyStore = (ctx: Context) =>
-      seedSubmoduleStore(ctx, LOSSY_NAME, async (childCtx) => {
+    /** The store of the submodule `name`, whose commit records one gitlink at `nested`. */
+    const seedStore = (ctx: Context, name: string, nested: string) =>
+      seedSubmoduleStore(ctx, name, async (childCtx) => {
         const tree = await writeRootTreeWithGitmodules(childCtx, undefined, [
-          { path: 'other', id: FAKE_COMMIT_C },
+          { path: nested, id: FAKE_COMMIT_C },
         ]);
         return { head: await writeCommit(childCtx, tree) };
       });
+
+    /** The store a path built from the lossy name would open. */
+    const seedLossyStore = (ctx: Context) => seedStore(ctx, LOSSY_NAME, 'other');
 
     describe('Given two submodules named a byte apart', () => {
       describe('When walkSubmodules', () => {
@@ -852,11 +855,34 @@ describe('primitives/walk-submodules', () => {
       });
     });
 
+    describe('Given a file system whose paths hold raw bytes, beside a store of the lossy name', () => {
+      describe('When walkSubmodules recurses', () => {
+        it('Then it yields the child that the store of the raw name records', async () => {
+          // Arrange
+          const ctx = await buildSeededContext();
+          await seedLossyStore(ctx);
+          const { headCommit } = await seedStore(ctx, RAW_NAME, 'deep');
+          const ref = await writeRawTree(ctx, headCommit);
+          const sut = walkSubmodules;
+
+          // Act
+          const result = await collect(sut(ctx, { ref, recursive: true }));
+
+          // Assert
+          expect(result.map(({ path, depth }) => ({ path, depth }))).toEqual([
+            { path: 'r\uFFFDp', depth: 0 },
+            { path: 'sub', depth: 0 },
+            { path: 'sub/deep', depth: 1 },
+          ]);
+        });
+      });
+    });
+
     describe('Given one that is not checked out beside a store of its lossy name', () => {
       describe('When walkSubmodules recurses', () => {
         it('Then it yields no child, as git finds no repository there', async () => {
           // Arrange
-          const ctx = await buildSeededContext();
+          const ctx = withoutRawBytes(await buildSeededContext());
           await seedLossyStore(ctx);
           const ref = await writeRawTree(ctx);
           const sut = walkSubmodules;
@@ -874,7 +900,7 @@ describe('primitives/walk-submodules', () => {
       describe('When walkSubmodules recurses', () => {
         it('Then it refuses: its git directory has no path', async () => {
           // Arrange
-          const ctx = await buildSeededContext();
+          const ctx = withoutRawBytes(await buildSeededContext());
           await seedLossyStore(ctx);
           await ctx.fs.writeUtf8(`${ctx.layout.workDir}/sub/.git`, 'gitdir: ../.git/modules/x\n');
           const ref = await writeRawTree(ctx);
@@ -899,7 +925,7 @@ describe('primitives/walk-submodules', () => {
       describe('When walkSubmodules recurses', () => {
         it('Then it refuses, as whether one is checked out cannot be told', async () => {
           // Arrange
-          const base = await buildSeededContext();
+          const base = withoutRawBytes(await buildSeededContext());
           const ref = await writeRawTree(base);
           const { workDir: _workDir, ...layout } = base.layout;
           const sut = walkSubmodules;
