@@ -58,7 +58,7 @@ describe('Given any names that are not UTF-8, each beside a tracked and ignored 
   );
 });
 
-describe('Given any tracked names that are not UTF-8, in an ignored directory', () => {
+describe('Given any tracked names that are not UTF-8 in an ignored directory, or real files that spell them once decoded', () => {
   describe.each([...REMOVALS, MERGE])(
     'When $command is about to remove their directory, unforced',
     (removal) => {

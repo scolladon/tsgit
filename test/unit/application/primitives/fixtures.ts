@@ -3,6 +3,7 @@
  */
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
+import { lstatIfReachable } from '../../../../src/application/primitives/internal/fs-probes.js';
 import type { ObjectStore } from '../../../../src/application/primitives/object-store.js';
 import type { PackRegistry } from '../../../../src/application/primitives/pack-registry.js';
 import {
@@ -14,7 +15,7 @@ import { writeTree } from '../../../../src/application/primitives/write-tree.js'
 import { pathTooLong } from '../../../../src/domain/error.js';
 import type { GitIndex, IndexEntry } from '../../../../src/domain/git-index/index-entry.js';
 import { serializeIndex } from '../../../../src/domain/git-index/index-writer.js';
-import { bytesToHex } from '../../../../src/domain/objects/encoding.js';
+import { bytesToHex, lossyView } from '../../../../src/domain/objects/encoding.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import { serializeObject } from '../../../../src/domain/objects/git-object.js';
 import type {
@@ -349,6 +350,19 @@ export const withoutRawBytes = (base: Context): Context => ({
   ...base,
   fs: { ...base.fs, holdsRawBytes: false },
 });
+
+/** {@link withoutRawBytes}, where a raw path also reaches the file its U+FFFD spelling names, as in a browser. */
+export const readingRawAsDecoded = (base: Context): Context => {
+  const { fs, ...rest } = withoutRawBytes(base);
+  return {
+    ...rest,
+    fs: {
+      ...fs,
+      lstat: (path) => fs.lstat(lossyView(path)),
+      lstatIfReachable: (path) => lstatIfReachable(fs, lossyView(path)),
+    },
+  };
+};
 
 /**
  * Write hand-built object *content* bytes as a loose object, bypassing every

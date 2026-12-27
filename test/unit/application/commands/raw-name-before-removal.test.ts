@@ -7,9 +7,14 @@ import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { sparseCheckoutSet } from '../../../../src/application/commands/sparse-checkout.js';
 import { lstatIfReachable } from '../../../../src/application/primitives/internal/fs-probes.js';
+import { materializeTree } from '../../../../src/application/primitives/materialize-tree.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
+import { readObject } from '../../../../src/application/primitives/read-object.js';
+import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
+import type { IndexEntry } from '../../../../src/domain/git-index/index.js';
 import { escapedPathOf } from '../../../../src/domain/git-index/index-path-key.js';
+import type { FilePath, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import {
   MERGE,
@@ -142,6 +147,48 @@ describe.each(TRACKED_RAW)(
   },
 );
 
+const CHECKOUT_AND_MERGE = [...REMOVALS.filter(({ command }) => command === 'checkout'), MERGE];
+
+describe('Given a tracked raw file the index alone holds, in a directory another commit holds as a file', () => {
+  describe.each(CHECKOUT_AND_MERGE)('When $command reaches that commit', (removal) => {
+    it('Then the file replaces the directory', async () => {
+      // Arrange
+      const { ctx, directory } = await removal.seed(['b', 'f\uDCE9'], '');
+      const sut = codeOf;
+
+      // Act
+      const result = await sut(removal, ctx);
+
+      // Assert
+      expect(result).toBeUndefined();
+      expect(await ctx.fs.readUtf8(directory)).toBe('file');
+    });
+  });
+});
+
+describe.each(['keep', 'd2'])(
+  'Given a tracked raw file present in %s, beside a directory d another commit holds as a file',
+  (beside) => {
+    describe.each(CHECKOUT_AND_MERGE)('When $command reaches that commit', (removal) => {
+      it('Then the file replaces d alone', async () => {
+        // Arrange
+        const { ctx, directory } = await removal.seed(['b'], '');
+        await trackRaw(ctx, ['f\uDCE9'], beside);
+        await commit(ctx, { message: 'raw beside', author: SUBMODULE_AUTHOR });
+        await ctx.fs.writeUtf8(workPath(ctx, `${beside}/f\uDCE9`), 'edited');
+        const sut = codeOf;
+
+        // Act
+        const result = await sut(removal, ctx);
+
+        // Assert
+        expect(result).toBeUndefined();
+        expect(await ctx.fs.readUtf8(directory)).toBe('file');
+      });
+    });
+  },
+);
+
 const REAL_TWINS = [
   { given: 'a file', tracked: 'f\uDCE9', real: 'f\uFFFD' },
   { given: 'a directory', tracked: 'f\uDCE9/x', real: 'f\uFFFD/x' },
@@ -190,8 +237,30 @@ describe('Given a directory really named with U+FFFD beside a tracked raw direct
   });
 });
 
-/** `other` adds the raw file `r\uDCE9` to `main`, which is checked out. */
-const withRawFileOnOther = async (): Promise<Context> => {
+describe('Given an empty raw directory where the index tracks a file', () => {
+  describe('When a cone leaves it out', () => {
+    it('Then it stays', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await init(ctx);
+      await ctx.fs.writeUtf8(workPath(ctx, 'keep/a'), 'a');
+      await add(ctx, ['.']);
+      await trackRaw(ctx, ['f'], 'r\uDCE9');
+      await commit(ctx, { message: 'base', author: SUBMODULE_AUTHOR });
+      await ctx.fs.mkdir(workPath(ctx, 'r\uDCE9'));
+      const sut = sparseCheckoutSet;
+
+      // Act
+      await sut(ctx, { patterns: ['keep'], cone: true });
+
+      // Assert
+      expect(await ctx.fs.exists(workPath(ctx, 'r\uDCE9'))).toBe(true);
+    });
+  });
+});
+
+/** `other` adds the file `raw`, whose path is not UTF-8, to `main`, which is checked out. */
+const withRawFileOnOther = async (raw: string): Promise<Context> => {
   const ctx = createMemoryContext();
   await init(ctx);
   await ctx.fs.writeUtf8(workPath(ctx, 'a'), 'a');
@@ -199,28 +268,85 @@ const withRawFileOnOther = async (): Promise<Context> => {
   await commit(ctx, { message: 'base', author: SUBMODULE_AUTHOR });
   await branchCreate(ctx, { name: 'other' });
   await checkout(ctx, { rev: 'other' });
-  await trackRaw(ctx, ['r\uDCE9'], '');
+  await trackRaw(ctx, [raw], '');
   await commit(ctx, { message: 'raw', author: SUBMODULE_AUTHOR });
   await checkout(ctx, { rev: 'main' });
   return ctx;
 };
 
-describe('Given a staged file below a directory really named with U+FFFD', () => {
-  describe('When checkout reaches a commit that adds a raw file whose name decodes to that directory', () => {
-    it('Then the staged file stays, on disk and in the index', async () => {
+const COLLIDING_ONCE_DECODED = [
+  {
+    given: 'a staged file below a directory that a raw file name decodes to',
+    raw: 'r\uDCE9',
+    real: 'r\uFFFD/x',
+  },
+  {
+    given: 'a staged file that a raw directory name decodes to',
+    raw: 'r\uDCE9/x',
+    real: 'r\uFFFD',
+  },
+];
+
+const switchToOther = async (ctx: Context): Promise<ReadonlyArray<IndexEntry>> => {
+  await checkout(ctx, { rev: 'other' });
+  return (await readIndex(ctx)).entries;
+};
+
+const switchUnder =
+  (pattern: string) =>
+  async (ctx: Context): Promise<ReadonlyArray<IndexEntry>> => {
+    await sparseCheckoutSet(ctx, { patterns: [pattern], cone: false });
+    return switchToOther(ctx);
+  };
+
+const restorePath = async (ctx: Context, raw: string): Promise<ReadonlyArray<IndexEntry>> => {
+  const other = await readObject(ctx, await resolveRef(ctx, 'refs/heads/other' as RefName));
+  if (other.type !== 'commit') throw new Error('expected a commit');
+  const { newIndexEntries } = await materializeTree(ctx, {
+    targetTree: other.data.tree,
+    currentIndex: await readIndex(ctx),
+    paths: new Set([raw as FilePath]),
+  });
+  return newIndexEntries;
+};
+
+const ARRIVALS = [
+  { when: 'checkout reaches the commit that adds the raw one', arrive: switchToOther },
+  { when: 'checkout reaches it under the pattern /*', arrive: switchUnder('/*') },
+  { when: 'checkout reaches it under the pattern /a', arrive: switchUnder('/a') },
+  { when: 'the raw path alone is restored', arrive: restorePath },
+];
+
+describe.each(COLLIDING_ONCE_DECODED)('Given $given', ({ raw, real }) => {
+  describe.each(ARRIVALS)('When $when', ({ arrive }) => {
+    it('Then the index holds both', async () => {
       // Arrange
-      const ctx = await withRawFileOnOther();
-      await ctx.fs.writeUtf8(workPath(ctx, 'r\uFFFD/x'), 'x');
-      await add(ctx, ['r\uFFFD/x']);
+      const ctx = await withRawFileOnOther(raw);
+      await ctx.fs.writeUtf8(workPath(ctx, real), 'x');
+      await add(ctx, [real]);
+      const sut = arrive;
+
+      // Act
+      const result = await sut(ctx, raw);
+
+      // Assert
+      expect(result.map(escapedPathOf)).toStrictEqual(['a', raw, real]);
+    });
+  });
+
+  describe('When checkout reaches the commit that adds the raw one, on disk', () => {
+    it('Then the staged file stays there', async () => {
+      // Arrange
+      const ctx = await withRawFileOnOther(raw);
+      await ctx.fs.writeUtf8(workPath(ctx, real), 'x');
+      await add(ctx, [real]);
       const sut = checkout;
 
       // Act
       await sut(ctx, { rev: 'other' });
 
       // Assert
-      expect(await ctx.fs.readUtf8(workPath(ctx, 'r\uFFFD/x'))).toBe('x');
-      const { entries } = await readIndex(ctx);
-      expect(entries.map(escapedPathOf)).toStrictEqual(['a', 'r\uDCE9', 'r\uFFFD/x']);
+      expect(await ctx.fs.readUtf8(workPath(ctx, real))).toBe('x');
     });
   });
 });

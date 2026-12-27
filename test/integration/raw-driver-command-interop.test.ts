@@ -45,7 +45,11 @@ interface Row {
   readonly seed: string;
   readonly theirs: string;
   readonly ours: (repo: Repository) => Promise<unknown>;
+  /** Printed by the shell where the driver did not start. */
+  readonly left: { readonly script: string; readonly expected: string };
 }
+
+const UNFILTERED = { script: 'git cat-file blob :a', expected: 'a\n' };
 
 const FILTERED = "echo 'a filter=f' > .gitattributes && echo a > a";
 
@@ -55,12 +59,14 @@ const ROWS: ReadonlyArray<Row> = [
     seed: `git config filter.f.clean "../$raw" && ${FILTERED}`,
     theirs: 'git add a',
     ours: (repo) => repo.add(['a']),
+    left: UNFILTERED,
   },
   {
     driver: 'filter process',
     seed: `git config filter.f.process "../$raw" && ${FILTERED}`,
     theirs: 'git add a',
     ours: (repo) => repo.add(['a']),
+    left: UNFILTERED,
   },
   {
     driver: 'merge driver',
@@ -71,6 +77,7 @@ const ROWS: ReadonlyArray<Row> = [
       ' && git checkout -q main && echo ours > c && git commit -q -a -m ours',
     theirs: 'git merge -q -m merged other',
     ours: (repo) => repo.merge.run({ rev: 'other', message: 'merged' }),
+    left: { script: 'git ls-files -u | cut -f2 | sort -u && cat c', expected: 'c\nours\n' },
   },
 ];
 
@@ -82,30 +89,34 @@ afterAll(() => {
 });
 
 describe.skipIf(!GIT_AVAILABLE || !HOLDS_RAW_BYTES)('raw driver command, interop', () => {
-  describe.each(ROWS)('Given a $driver whose program is not UTF-8', ({ seed, theirs, ours }) => {
-    describe('When the driver is asked for', () => {
-      it(
-        'Then git runs it, and tsgit runs neither it nor its decoded twin',
-        async () => {
-          // Arrange
-          const [theirSite, ourSite] = [seedSite(), seedSite()];
-          for (const site of [theirSite, ourSite]) {
-            expect(shell(site, `${PROGRAMS}\n${seed}`).status).toBe(0);
-          }
-          const repo = await openRepository({ cwd: path.join(ourSite, 'repo') });
-          const sut = ours;
+  describe.each(ROWS)(
+    'Given a $driver whose program is not UTF-8',
+    ({ seed, theirs, ours, left }) => {
+      describe('When the driver is asked for', () => {
+        it(
+          'Then git runs it, and tsgit goes on without it or its decoded twin',
+          async () => {
+            // Arrange
+            const [theirSite, ourSite] = [seedSite(), seedSite()];
+            for (const site of [theirSite, ourSite]) {
+              expect(shell(site, `${PROGRAMS}\n${seed}`).status).toBe(0);
+            }
+            const repo = await openRepository({ cwd: path.join(ourSite, 'repo') });
+            const sut = ours;
 
-          // Act
-          await sut(repo);
-          await repo.dispose();
+            // Act
+            await sut(repo);
+            await repo.dispose();
 
-          // Assert
-          shell(theirSite, theirs);
-          expect(ranIn(theirSite)).toMatch(/^(?:raw\n)+$/);
-          expect(ranIn(ourSite)).toBeUndefined();
-        },
-        ROW_TIMEOUT,
-      );
-    });
-  });
+            // Assert
+            shell(theirSite, theirs);
+            expect(ranIn(theirSite)).toMatch(/^(?:raw\n)+$/);
+            expect(ranIn(ourSite)).toBeUndefined();
+            expect(shell(ourSite, left.script).stdout.toString()).toBe(left.expected);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
 });

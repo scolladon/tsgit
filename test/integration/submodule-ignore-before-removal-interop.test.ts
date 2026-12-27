@@ -56,15 +56,17 @@ const COMMANDS: ReadonlyArray<Command> = [
     theirs: 'git rm -q sub',
     ours: (repo) => repo.rm(['sub']),
   },
-  {
-    command: 'worktree.remove',
-    prepare:
-      'git pull -q ../mid main --allow-unrelated-histories --no-rebase --no-edit && git worktree add -q --detach ../w',
-    checkout: '../w',
-    theirs: 'git worktree remove ../w',
-    ours: (repo, site) => repo.worktree.remove(path.join(site, 'w')),
-  },
 ];
+
+/** git never looks at what the submodule holds here. */
+const WORKTREE: Command = {
+  command: 'worktree.remove',
+  prepare:
+    'git pull -q ../mid main --allow-unrelated-histories --no-rebase --no-edit && git worktree add -q --detach ../w',
+  checkout: '../w',
+  theirs: 'git worktree remove ../w',
+  ours: (repo, site) => repo.worktree.remove(path.join(site, 'w')),
+};
 
 const FILES = [
   { kind: 'a plain', file: 'plain' },
@@ -75,7 +77,7 @@ const ROWS = ['all', 'untracked', 'dirty'].flatMap((mode) =>
   FILES.map((row) => ({ ...row, mode })),
 );
 
-const seed = ({ prepare, checkout }: Command, mode: string, file: string): string => {
+const seed = ({ prepare, checkout }: Command, mode: string, more: string): string => {
   const site = seedSite();
   const script = [
     'set -e',
@@ -84,7 +86,7 @@ const seed = ({ prepare, checkout }: Command, mode: string, file: string): strin
     `${LOCAL} add "$(cd ../inner && pwd)" in && git config -f .gitmodules submodule.in.ignore ${mode}`,
     'git add . && git commit -q -m in && cd ../repo',
     prepare,
-    `cd ${checkout} && ${LOCAL} update --init && echo p > "in/${file}"`,
+    `cd ${checkout} && ${LOCAL} update --init && ${more}`,
   ].join('\n');
   expect(exitOf(site, script)).toBe(0);
   return site;
@@ -116,8 +118,9 @@ describe.skipIf(!GIT_AVAILABLE)('submodule ignore modes before a removal, intero
           'Then git and tsgit both refuse and keep it',
           async () => {
             // Arrange
-            const theirs = seed(command, mode, file);
-            const ours = seed(command, mode, file);
+            const added = `echo p > "in/${file}"`;
+            const theirs = seed(command, mode, added);
+            const ours = seed(command, mode, added);
             const sut = hasRefused;
 
             // Act
@@ -135,4 +138,29 @@ describe.skipIf(!GIT_AVAILABLE)('submodule ignore modes before a removal, intero
       });
     },
   );
+
+  describe('Given a worktree with a clean checked-out submodule', () => {
+    describe('When worktree.remove runs, unforced', () => {
+      it(
+        'Then git and tsgit both refuse, whatever the submodule holds',
+        async () => {
+          // Arrange
+          const theirs = seed(WORKTREE, 'all', ':');
+          const ours = seed(WORKTREE, 'all', ':');
+          const sut = hasRefused;
+
+          // Act
+          const result = await sut(ours, WORKTREE);
+
+          // Assert
+          const isKept = 'test -e ../w/in/c';
+          expect(exitOf(theirs, WORKTREE.theirs)).not.toBe(0);
+          expect(exitOf(theirs, isKept)).toBe(0);
+          expect(result).toBe(true);
+          expect(exitOf(ours, isKept)).toBe(0);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 });

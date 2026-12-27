@@ -863,16 +863,6 @@ const removeIgnoredBelow = async (
   }
 };
 
-/** An ignored directory goes whole, with the names the rules cannot be asked about. */
-const removeIgnoredAt = async (
-  ctx: Context,
-  absDir: string,
-  isIgnoredPath: IgnoredProbe,
-): Promise<void> => {
-  if (await isIgnoredPath(absDir, true)) await ctx.fs.rmRecursive(absDir);
-  else await removeIgnoredBelow(ctx, absDir, isIgnoredPath);
-};
-
 // git's remove_subtree: what stands in a directory that becomes a file goes with it.
 // Forced, that is everything; otherwise only the ignored files, as the clash check
 // already refused anything else. A gitlink leaves its directory alone, and a symlink
@@ -894,7 +884,7 @@ const clearDirectoryAt = async (
   const stat = await lstatIfReachable(ctx.fs, absPath);
   if (stat?.isDirectory !== true) return;
   if (policy === 'every') await ctx.fs.rmRecursive(absPath);
-  else if (policy === 'ignored') await removeIgnoredAt(ctx, absPath, isIgnoredPath);
+  else if (policy === 'ignored') await removeIgnoredBelow(ctx, absPath, isIgnoredPath);
 };
 
 // A regular file standing where a directory is due goes, as git's create_directories unlinks it:
