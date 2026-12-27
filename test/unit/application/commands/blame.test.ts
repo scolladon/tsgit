@@ -1482,6 +1482,25 @@ describe('Given a committed symlink whose target changed in the worktree', () =>
   });
 });
 
+describe('Given a committed file replaced by a link whose target holds a byte that is not UTF-8', () => {
+  describe('When blaming the worktree', () => {
+    it('Then the line holds the byte', async () => {
+      // Arrange
+      const ctx = await seed();
+      await commitFile(ctx, 'c1', 'link', 'old\n');
+      await ctx.fs.rm(`${ctx.layout.workDir}/link`);
+      await ctx.fs.symlink('to\uDCE9', `${ctx.layout.workDir}/link`);
+      const sut = blame;
+
+      // Act
+      const result = await sut(ctx, 'link', { worktree: true });
+
+      // Assert
+      expect(result.lines.map((line) => [...line.content])).toEqual([[0x74, 0x6f, 0xe9]]);
+    });
+  });
+});
+
 describe('Given a committed symlink whose target changed in the worktree (no-dereference audit)', () => {
   describe('When blaming the worktree, and ctx.fs.read is wired to fail on the symlink path', () => {
     it('Then it never dereferences the link', async () => {

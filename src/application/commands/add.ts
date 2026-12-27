@@ -36,6 +36,7 @@ import {
 import type { StatCheck } from '../../domain/git-index/stat-check.js';
 import { unmergedModeDonor } from '../../domain/git-index/unmerged-mode-donor.js';
 import { emptyPathspec, pathspecNoMatch } from '../../domain/index.js';
+import { encodeEscaped } from '../../domain/objects/encoding.js';
 import { type ExecutableBitTrust, indexModeFromStat } from '../../domain/objects/file-mode.js';
 import { FILE_MODE, type FileMode, type ObjectId } from '../../domain/objects/index.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
@@ -2330,7 +2331,7 @@ const readContent = async (
 ): Promise<Uint8Array> => {
   const workDir = requireWorkTree(ctx, 'add');
   if (stat.isSymbolicLink) {
-    const bytes = new TextEncoder().encode(await ctx.fs.readlink(joinPath(workDir, path)));
+    const bytes = encodeEscaped(await ctx.fs.readlink(joinPath(workDir, path)));
     // Defence against an FS adapter that mis-reports symlink target length:
     // lstat reports the target byte length as `stat.size`, but a hostile
     // adapter could return an arbitrarily long string from readlink.

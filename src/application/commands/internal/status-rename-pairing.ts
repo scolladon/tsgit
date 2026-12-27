@@ -2,6 +2,7 @@ import type { RenameDetection } from '../../../domain/config/rename-detection.js
 import type { DiffChange, TreeDiff } from '../../../domain/diff/diff-change.js';
 import type { SimilarityScore } from '../../../domain/diff/similarity.js';
 import type { IndexEntry } from '../../../domain/git-index/index-entry.js';
+import { encodeEscaped } from '../../../domain/objects/encoding.js';
 import { FILE_MODE, type FileMode } from '../../../domain/objects/file-mode.js';
 import type { FilePath, ObjectId } from '../../../domain/objects/object-id.js';
 import type { Context } from '../../../ports/context.js';
@@ -136,8 +137,6 @@ const candidatesOf = (
   return { sources, present };
 };
 
-const LINK_ENCODER = new TextEncoder();
-
 /** The bytes git hashes for a present work-tree file: a symlink's target verbatim, a file cleaned. */
 const worktreeBytes = async (
   ctx: Context,
@@ -146,7 +145,7 @@ const worktreeBytes = async (
   [path, entry, mode]: readonly [FilePath, IndexEntry, FileMode],
 ): Promise<Uint8Array> => {
   const abs = joinPath(workDir, path);
-  if (mode === FILE_MODE.SYMLINK) return LINK_ENCODER.encode(await ctx.fs.readlink(abs));
+  if (mode === FILE_MODE.SYMLINK) return encodeEscaped(await ctx.fs.readlink(abs));
   return convertedWorktreeBytes(ctx, provider, entry, await ctx.fs.read(abs), undefined);
 };
 

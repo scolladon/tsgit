@@ -27,6 +27,7 @@ import { errorDataCode } from '../../domain/error-data-code.js';
 import type { IndexEntry } from '../../domain/git-index/index-entry.js';
 import type { CommitData } from '../../domain/objects/commit.js';
 import { subjectLine } from '../../domain/objects/commit-message.js';
+import { encodeEscaped } from '../../domain/objects/encoding.js';
 import { FILE_MODE } from '../../domain/objects/file-mode.js';
 import type {
   AuthorIdentity,
@@ -64,8 +65,6 @@ import {
 } from './internal/commit-ish.js';
 import { readCommitData } from './internal/history-rewrite.js';
 import { requireWorkTree } from './internal/repo-state.js';
-
-const LINK_ENCODER = new TextEncoder();
 
 export interface BlameOptions {
   /** Commit-ish to blame as-of (default: HEAD). Mutually exclusive with `worktree`. */
@@ -318,7 +317,7 @@ const readWorkingFile = async (
   const absPath = joinPath(workDir, path);
   const stat = await ctx.fs.lstat(absPath).catch(() => undefined);
   if (stat === undefined) throw worktreeFileAbsent(path);
-  if (stat.isSymbolicLink) return LINK_ENCODER.encode(await ctx.fs.readlink(absPath));
+  if (stat.isSymbolicLink) return encodeEscaped(await ctx.fs.readlink(absPath));
   return convertWorkingBytes(ctx, path, await ctx.fs.read(absPath), indexEntries);
 };
 

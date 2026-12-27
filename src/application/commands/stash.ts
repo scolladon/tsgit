@@ -257,7 +257,7 @@ const cleanedContent = async (
   if (stat.size > MAX_WORKING_TREE_BLOB_BYTES) {
     throw workingTreeFileTooLarge(path, stat.size, MAX_WORKING_TREE_BLOB_BYTES);
   }
-  if (stat.isSymbolicLink) return { bytes: new TextEncoder().encode(await ctx.fs.readlink(abs)) };
+  if (stat.isSymbolicLink) return { bytes: encodeEscaped(await ctx.fs.readlink(abs)) };
   const conversion = await resolveConversion(ctx, scope.provider, path, scope.settings, {
     eagerSectionValidation: true,
   });
