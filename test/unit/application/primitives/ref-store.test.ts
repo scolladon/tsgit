@@ -30,7 +30,12 @@ import {
   buildReftable,
   buildReftableHeader,
 } from '../../../fixtures/refs/reftable-writers.js';
-import { buildSeededContext, instrumentedContext, writeForgedTag } from './fixtures.js';
+import {
+  buildSeededContext,
+  instrumentedContext,
+  withoutRawBytes,
+  writeForgedTag,
+} from './fixtures.js';
 import { commonReftableDir, withReftableStorage, writeReftableFiles } from './reftable-fixtures.js';
 
 afterEach(() => {
@@ -7387,6 +7392,25 @@ describe('ref-store — the walk meets a path that changed under it', () => {
   });
 });
 
+describe('Given a file system that says whether its paths hold raw bytes', () => {
+  describe('When its calls are recorded', () => {
+    it.each([
+      { label: 'one that holds them', contextOf: (base: Context) => base, expected: true },
+      { label: 'one that does not', contextOf: withoutRawBytes, expected: false },
+    ])('Then $label still says so', async ({ contextOf, expected }) => {
+      // Arrange
+      const base = contextOf(await buildSeededContext());
+      const sut = instrumentedContext;
+
+      // Act
+      const result = sut(base).ctx.fs.holdsRawBytes;
+
+      // Assert
+      expect(result).toBe(expected);
+    });
+  });
+});
+
 describe('ref-store — a name the files backend has no path for', () => {
   const RAW = 'refs/heads/caf\uDCE9' as RefName;
   const OK = 'refs/heads/ok' as RefName;
@@ -7399,6 +7423,9 @@ describe('ref-store — a name the files backend has no path for', () => {
   };
   const LOG = `${OLD} ${NEW} Ada <ada@example.com> 1716240000 +0000\tseed\n`;
   const APPEND = { oldId: OLD, newId: NEW, message: 'seed' };
+
+  const seededWithoutRawBytes = async (): Promise<Context> =>
+    withoutRawBytes(await buildSeededContext());
 
   /** The escaped spelling, and the one Node would write it as. */
   const spellings = (ctx: Context, tree: string): ReadonlyArray<string> =>
@@ -7455,7 +7482,7 @@ describe('ref-store — a name the files backend has no path for', () => {
     const OTHER = 'refs/heads/caf\uFFFD' as RefName;
 
     const seeded = async () => {
-      const base = await buildSeededContext();
+      const base = await seededWithoutRawBytes();
       const paths = [`${base.layout.gitDir}/${OTHER}`, `${base.layout.gitDir}/logs/${OTHER}`];
       await seed(base, [paths[0] as string], `${OLD}\n`);
       await seed(base, [paths[1] as string], LOG);
@@ -7528,7 +7555,7 @@ describe('ref-store — a name the files backend has no path for', () => {
         { kind: 'reflogReplace', update: { kind: 'reflogReplace', name: RAW, entries: [] } },
       ])('Then $kind is refused and neither spelling is touched', async ({ update }) => {
         // Arrange
-        const base = await buildSeededContext();
+        const base = await seededWithoutRawBytes();
         const refs = spellings(base, 'refs/heads');
         const logs = spellings(base, 'logs/refs/heads');
         await seed(base, refs, `${OLD}\n`);
@@ -7552,7 +7579,7 @@ describe('ref-store — a name the files backend has no path for', () => {
     describe('When applyRefUpdates', () => {
       it('Then the run is refused and the first ref is not written', async () => {
         // Arrange
-        const ctx = await buildSeededContext();
+        const ctx = await seededWithoutRawBytes();
         const sut = createRefStore(ctx);
 
         // Act
@@ -7574,7 +7601,7 @@ describe('ref-store — a name the files backend has no path for', () => {
     describe('When resolveDirect', () => {
       it('Then the ref is missing and nothing under refs/heads/ is read', async () => {
         // Arrange
-        const base = await buildSeededContext();
+        const base = await seededWithoutRawBytes();
         await seed(base, spellings(base, 'refs/heads'), `${OLD}\n`);
         const { ctx, calls } = instrumentedContext(base);
         const sut = createRefStore(ctx);
@@ -7593,7 +7620,7 @@ describe('ref-store — a name the files backend has no path for', () => {
     describe('When resolveDirect', () => {
       it('Then the packed id answers and the loose path is not asked about', async () => {
         // Arrange
-        const base = await buildSeededContext();
+        const base = await seededWithoutRawBytes();
         await seedPacked(base, [RAW]);
         const { ctx, calls } = instrumentedContext(base);
         const sut = createRefStore(ctx);
@@ -7611,7 +7638,7 @@ describe('ref-store — a name the files backend has no path for', () => {
         { label: 'above a directory with no path', name: 'refs/heads/dir/caf\uDCE9/x' },
       ])('Then a regular file $label hides it', async ({ name }) => {
         // Arrange
-        const base = await buildSeededContext();
+        const base = await seededWithoutRawBytes();
         await base.fs.writeUtf8(`${base.layout.gitDir}/refs/heads/dir`, `${NEW}\n`);
         await seedPacked(base, [name]);
         const { ctx, calls } = instrumentedContext(base);
@@ -7631,7 +7658,7 @@ describe('ref-store — a name the files backend has no path for', () => {
     describe('When packRefs', () => {
       it('Then the loose file is neither probed nor removed', async () => {
         // Arrange
-        const base = await buildSeededContext();
+        const base = await seededWithoutRawBytes();
         const id = await writeObject(base, {
           type: 'blob',
           id: '' as ObjectId,
@@ -7661,7 +7688,7 @@ describe('ref-store — a name the files backend has no path for', () => {
         { method: 'hasReflog', expected: false },
       ] as const)('Then $method finds none and reads no path', async ({ method, expected }) => {
         // Arrange
-        const base = await buildSeededContext();
+        const base = await seededWithoutRawBytes();
         await seed(base, spellings(base, 'logs/refs/heads'), LOG);
         const { ctx, calls } = instrumentedContext(base);
         const sut = createRefStore(ctx);
@@ -7685,7 +7712,7 @@ describe('ref-store — a name the files backend has no path for', () => {
         { method: 'copyReflog', from: OK, to: RAW },
       ] as const)('Then $method from $from to $to is refused', async ({ method, from, to }) => {
         // Arrange
-        const base = await buildSeededContext();
+        const base = await seededWithoutRawBytes();
         const logs = spellings(base, 'logs/refs/heads');
         await seed(base, [...logs, `${base.layout.gitDir}/logs/${OK}`], LOG);
         const { ctx, calls } = instrumentedContext(base);
@@ -7707,7 +7734,7 @@ describe('ref-store — a name the files backend has no path for', () => {
         'Then $method finds nothing and asks about no such path',
         async ({ method }) => {
           // Arrange
-          const base = await buildSeededContext();
+          const base = await seededWithoutRawBytes();
           const files = spellings(base, 'refs/heads').map((dir) => `${dir}/x`);
           await seed(base, files, `${OLD}\n`);
           const { ctx, calls } = instrumentedContext(base);
@@ -7728,7 +7755,7 @@ describe('ref-store — a name the files backend has no path for', () => {
     describe('When applyRefUpdates sets it', () => {
       it('Then the target is written as content, not refused', async () => {
         // Arrange
-        const ctx = await buildSeededContext();
+        const ctx = await seededWithoutRawBytes();
         const sym = 'refs/heads/sym' as RefName;
         const sut = createRefStore(ctx);
 
@@ -7922,7 +7949,7 @@ describe('ref-store — the bytes of a name outside UTF-8', () => {
     describe('When assertStorable is given a name that has no path', () => {
       it('Then it refuses', async () => {
         // Arrange
-        const sut = createRefStore(await buildSeededContext());
+        const sut = createRefStore(withoutRawBytes(await buildSeededContext()));
 
         // Act
         let result: unknown;
@@ -8126,7 +8153,7 @@ describe('ref-store — the refs of a new repository taken in one update', () =>
       it('Then no path is built from either name', async () => {
         // Arrange
         const { ctx: base, blob } = await seeded();
-        const { ctx, calls } = instrumentedContext(base);
+        const { ctx, calls } = instrumentedContext(withoutRawBytes(base));
         const sut = createRefStore(ctx);
 
         // Act

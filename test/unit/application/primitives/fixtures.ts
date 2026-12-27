@@ -344,6 +344,12 @@ export const withNameLimit = (base: Context): Context => ({
   }),
 });
 
+/** `base` on a file system whose paths cannot hold a byte that is not UTF-8, as on macOS. */
+export const withoutRawBytes = (base: Context): Context => ({
+  ...base,
+  fs: { ...base.fs, holdsRawBytes: false },
+});
+
 /**
  * Write hand-built object *content* bytes as a loose object, bypassing every
  * domain serializer (`serializeObject`/`serializeTreeContent`). Used to plant
@@ -532,6 +538,7 @@ export function instrumentedContext(base: Context): InstrumentedContext {
   };
 
   const wrappedFs: FileSystem = {
+    ...(base.fs.holdsRawBytes === undefined ? {} : { holdsRawBytes: base.fs.holdsRawBytes }),
     read: async (p) => {
       record('read', p);
       return base.fs.read(p);

@@ -4,7 +4,7 @@ import { createRefStore } from '../../../../src/application/primitives/ref-store
 import { encodeEscaped } from '../../../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/object-id.js';
 import type { Context } from '../../../../src/ports/context.js';
-import { buildSeededContext, withNameLimit } from './fixtures.js';
+import { buildSeededContext, withNameLimit, withoutRawBytes } from './fixtures.js';
 
 const ID = 'a'.repeat(40) as ObjectId;
 const LONGEST_TAIL = 30_000;
@@ -54,7 +54,7 @@ describe('Given a packed name of any depth on either side of a byte that is not 
         fc.asyncProperty(depths, async ({ above, below, isBlocked }) => {
           const parent = `refs/heads${'/d'.repeat(above)}`;
           const name = `${parent}/\uDCFF${'/a'.repeat(below)}`;
-          const ctx = await packedContext(name);
+          const ctx = withoutRawBytes(await packedContext(name));
           if (isBlocked) await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/${parent}`, `${ID}\n`);
           const sut = createRefStore(ctx);
           const result = await sut.resolveDirect(name as RefName);

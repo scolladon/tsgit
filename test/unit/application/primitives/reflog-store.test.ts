@@ -17,6 +17,7 @@ import { ZERO_OID } from '../../../../src/domain/objects/index.js';
 import type { ReflogEntry } from '../../../../src/domain/reflog/index.js';
 import { serializeReflogLine } from '../../../../src/domain/reflog/index.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { withoutRawBytes } from './fixtures.js';
 
 const OID_A = 'a'.repeat(40) as ObjectId;
 const OID_B = 'b'.repeat(40) as ObjectId;
@@ -590,7 +591,7 @@ describe('reflog-store', () => {
     const RAW = 'refs/heads/caf\uDCE9' as RefName;
     const LOG = serializeReflogLine(entry(), 40);
     const seeded = async () => {
-      const ctx = createMemoryContext();
+      const ctx = withoutRawBytes(createMemoryContext());
       const path = `${ctx.layout.gitDir}/logs/${RAW}`;
       await ctx.fs.writeUtf8(path, LOG);
       return { ctx, path };

@@ -4,7 +4,7 @@ import { pathTooLong, permissionDenied } from '../../../../src/domain/error.js';
 import { encodeEscaped } from '../../../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/object-id.js';
 import type { Context } from '../../../../src/ports/context.js';
-import { buildSeededContext, withNameLimit } from './fixtures.js';
+import { buildSeededContext, withNameLimit, withoutRawBytes } from './fixtures.js';
 import { withReftableStorage } from './reftable-fixtures.js';
 
 const ID = 'a'.repeat(40) as ObjectId;
@@ -203,7 +203,7 @@ describe('Given a packed raw name too long to read, whose lossy spelling is anot
       const { gitDir } = ctx.layout;
       await ctx.fs.writeUtf8(`${gitDir}/refs/heads/\uFFFD/moved`, `${'b'.repeat(40)}\n`);
       const sut = createRefStore(
-        losingRawBytes(refusing(ctx, `${gitDir}/refs/heads`, pathTooLong)),
+        losingRawBytes(refusing(withoutRawBytes(ctx), `${gitDir}/refs/heads`, pathTooLong)),
       );
 
       // Act
