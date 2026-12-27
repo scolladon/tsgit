@@ -42,7 +42,7 @@ Each method returns a concrete result — no discriminator to narrow on at the c
 
 ## Behaviour
 
-- **Names are bytes.** A returned name holds an escape for each byte that is not UTF-8, and you may pass it back. See [names that are not UTF-8](../primitives/resolve-ref.md#names-that-are-not-utf-8). On the files backend `create` and `delete` of such a name throw `UNSUPPORTED_OPERATION`.
+- **Names are bytes.** A returned name holds an escape for each byte that is not UTF-8, and you may pass it back. See [names that are not UTF-8](../primitives/resolve-ref.md#names-that-are-not-utf-8). On the files backend of a host whose file names cannot hold the byte (macOS, Windows, the browser), `create` and `delete` of such a name throw `UNSUPPORTED_OPERATION`.
 - **`TAG_EXISTS` is checked before the target is verified**, for lightweight and annotated tags alike: `create({ name: '<existing>', target: '<missing oid>' })` reports `TAG_EXISTS`, never `OBJECT_NOT_FOUND`. `force: true` skips that check only — the target is still verified, so a forced tag at a missing object refuses `OBJECT_NOT_FOUND`. The check asks whether the name *resolves for reading*, not merely whether a ref file sits there, so a tag name holding a dangling symbolic ref does not count as existing and the create proceeds.
 - **A lightweight tag accepts any existing object type** — blob, tree, commit or tag — because `refs/tags/*` is not branch-typed. A full oid naming an object that is not in the store refuses `OBJECT_NOT_FOUND`; a *name* that resolves to nothing refuses `REF_NOT_FOUND` earlier, while the target is being resolved. The target is **not** peeled: a lightweight tag over an annotated one records that tag object's own id, as git's `repo_get_oid` does.
 - **A symbolic ref is deleted as itself.** `delete` on a name holding a symbolic ref removes that ref and leaves its target alone (git's `--no-deref`), while a forced `create` through one moves the symref's **target** and keeps the symref in place.
@@ -63,7 +63,7 @@ await repo.tag.delete({ name: 'v1.0.0' });
 
 - `TAG_EXISTS` — `create` with an existing name and no `force`. Checked before the target is verified.
 - `INVALID_REF` — name violates git ref syntax.
-- `UNSUPPORTED_OPERATION` — on the files backend, `create` or `delete` of a name holding a raw byte escape.
+- `UNSUPPORTED_OPERATION` — on the files backend of a host whose file names cannot hold the byte, `create` or `delete` of a name holding a raw byte escape.
 - `TAG_NOT_FOUND` — `delete` on a name that does not exist.
 - `REF_NOT_FOUND` — `create` whose `target` names something that does not resolve.
 - `OBJECT_NOT_FOUND` — `create` whose `target` is a full oid naming an object the store does not hold.
