@@ -157,7 +157,7 @@ readonly holdsRawBytes?: boolean;
 | browser | absent | OPFS names are `USVString`, which turns an escape into U+FFFD; read, not run |
 | a custom adapter | absent | it is given no ref path with an escape, as today |
 
-It is a sixth `PathPolicy` flag, with an `applePolicy` for `darwin`. `wrapFsValidator` copies it: the wrapper lists its members, so a
+It is a sixth `PathPolicy` flag, with a `utf8NamesPolicy` for `darwin` and for Deno, whose `node:fs` turns a byte path back into text. `wrapFsValidator` copies it: the wrapper lists its members, so a
 forgotten flag would turn every repository opened through the facade back to refusals.
 
 The four functions of `loose-ref-name.ts` take the file system: a name has a path when it holds no escape **or** `fs.holdsRawBytes` is
@@ -319,7 +319,7 @@ Links run on Linux and macOS: `add`, `status`, `checkout`, `stash`, `blame`, `me
 | Suite | Rows |
 |---|---|
 | `fs-operations.test.ts`, new | each wrapper: a plain path reaches the call as the same string; an escaped one as its bytes; both arguments of `rename` and `symlink`; the misspelling refused; a second call only on U+FFFD, and its answer used whole |
-| `node-file-system*.test.ts` | listing in both orders; `rmRecursive`; the write guard on `applePolicy`; containment rows |
+| `node-file-system*.test.ts` | listing in both orders; `rmRecursive`; the write guard on `utf8NamesPolicy`; containment rows |
 | `path-policy.test.ts` | the flag of each platform |
 | `wrap-fs-validator.test.ts` | the flag copied when present, absent when absent |
 | `loose-ref-name.test.ts`, `ref-store`, `fetch`, `clone`, `reflog-store`, `submodule-raw-name` | both arms: the memory adapter with the flag, and without it |
