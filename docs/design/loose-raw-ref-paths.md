@@ -1,7 +1,7 @@
 # Design — loose ref files whose name is not UTF-8
 
 > Brief: on Linux a loose ref whose file name holds a byte outside UTF-8 is invisible to tsgit, and `gc` deletes the commits only it reaches (backlog 32.121).
-> Status: draft → self-reviewed ×3. Two rows wait for the owner: 9 and 13.
+> Status: draft → self-reviewed ×3. Rulings: R-1533 to R-1546, each with the recommendation.
 
 ## Context
 
@@ -265,12 +265,12 @@ goes in a `chore(size):` commit after a clean build.
 | # | Part | Commit | Lines | Needs |
 |---|---|---|---|---|
 | 1 | Path texts keep their bytes: `gitdir`, `.git`, `commondir`, both ways | `fix(worktree):` | 35 | — |
-| 2 | The seam, the listing, the flag and its copies, the write guard, `readWorkTreeDirectory`, the layout probe and default `cwd` | `fix(fs)!:` | 170 | 1 |
+| 2 | The seam, the listing, the flag and its copies, the write guard, `readWorkTreeDirectory`, the layout probe and default `cwd`, the refusal of both child-process runners | `fix(fs)!:` | 185 | 1 |
 | 3 | Refs and submodule directories ask the file system | `fix(refs):` | 45 | 2 |
 | 4 | Link targets | `fix(add):` | 25 | 2 |
 | 5 | Docs, ledger, `reports/api.json` | `docs(...)` | 70 | all |
 
-About 275 source lines (proto: 225 added, 76 removed, 34 files) and 70 of docs. No split: one mechanism, and part 4 uses the member part 2 changes.
+About 290 source lines (proto: 225 added, 76 removed, 34 files) and 70 of docs. No split: one mechanism, and part 4 uses the member part 2 changes.
 
 Part 2 is breaking (D-3): `worktree.add` and `move` to a raw path on macOS created another directory and now throw, and a path that is not
 the spelling of its bytes throws. The new port member is optional, and the lifted refusals break nobody (D-6).
@@ -291,12 +291,12 @@ reworded (row 12); "raw ref names, commands that write no ref" stays for macOS.
 | 6 | A path that is not the spelling of its bytes | **a** refuse in the adapter · **b** respell · **c** accept | a | c gives one file two cache keys and two containment checks. b hides which file is opened. Ref names are refused before; this covers paths a caller gives. Trade-off: ref-name-not-its-spelling -> refuse. Basis: PRECEDENT(R-1525), D-12. |
 | 7 | The memory adapter | **a** holds the byte · **b** refuses, as macOS | a | Its paths are map keys: it has no reason to refuse, and it is the Linux arm in the unit tests of any host. The suites of the refusal take the same adapter without the flag. It takes on the cost a plain deep name has there. Trade-off: memory-raw-path -> holds. Basis: R-1523, YAGNI (no option). |
 | 8 | The texts that hold a path, and opening inside a raw directory | **a** in this change · **b** the listing alone | a | b makes `gc` delete the admin directory of a live worktree, run above. Main already loses that worktree's commits, and acts on the parent repository when opened inside it. Trade-off: path-text-beside-the-listing -> fold. Basis: D-2, D-5, D-11. |
-| 9 | What `worktree.list` shows for a raw id or path | **a** the escape · **b** U+FFFD | a | a can be passed back to `remove` and `move`, and is text read from a stored file. b names another directory, and `remove` of it acts there. R-1523 kept only index paths and names built from commit text on the decoded view. ASK(a\|b): D-15 ends with "paths stay on the decoded view", and a worktree path is one. |
+| 9 | What `worktree.list` shows for a raw id or path | **a** the escape · **b** U+FFFD | a | a can be passed back to `remove` and `move`, and is text read from a stored file. b names another directory, and `remove` of it acts there. R-1523 kept only index paths and names built from commit text on the decoded view. Settled: a. Trade-off: raw-byte-in-listed-worktree -> escape-out. Basis: R-1541, D-16. |
 | 10 | "Raw symbolic link targets" of the ledger | **a** fold · **b** its own change · **c** stay | a | The ref store needs `readlink` with the byte, so its other callers receive the escape anyway. The rest is an encoder swap at eight reads and one write. `add` destroys the byte on macOS too. No second port member, codec or walk, so D-14 does not apply. Trade-off: met-again-ledger-row-in-edited-member -> fold. Basis: D-5, D-11, PRECEDENT(R-1522). |
 | 11 | "Raw submodule names" of the ledger | **a** fold · **b** stay | a | One predicate and two writers. Its reason to refuse is the one this change removes. git on Linux works, now measured. Trade-off: raw-submodule-name -> fold. Basis: D-11, D-2. |
 | 12 | Work-tree entry names (32.28) | **a** stay · **b** fold | a | A second mechanism: some fifteen guards on index paths, the refusal order of `checkout` on macOS, the public view of R-985, and pins for `add`, `status`, `clean`, `checkout`, `stash` and `merge`. The refs are right without it, and no answer changes. The ledger row is corrected: the port exists, and `add .` throws `FILE_NOT_FOUND` on Linux, which "treats them as absent" does not say. Trade-off: loose-raw-ref-names-split -> stays-in-ledger. Basis: R-973, R-985, D-14, owner principle (no scope inflation). |
-| 13 | A child process of a repository under a raw directory | **a** state it in the ledger · **b** the two runners refuse to start when `cwd`, the git directory or the hook's own path holds an escape, about 12 lines · **c** a shell that restores the bytes | b | With a U+FFFD directory beside it, a hook or a filter runs in a directory git never runs it in, and this change is what makes that state reachable. b answers as the case without that directory does today: exit 126. c is a new mechanism. ASK(a\|b): the brief says to state it and not to fold, and the probe found it runs in the wrong place. |
-| 14 | One change or several | **a** one · **b** links and submodules apart | a | 275 lines against a row of size L. Trade-off: loose-raw-ref-paths-split -> one-change. Basis: D-14 not met, D-5. |
+| 13 | A child process of a repository under a raw directory | **a** state it in the ledger · **b** the two runners refuse to start when `cwd`, the git directory or the hook's own path holds an escape, about 12 lines · **c** a shell that restores the bytes | b | With a U+FFFD directory beside it, a hook or a filter runs in a directory git never runs it in, and this change is what makes that state reachable. b answers as the case without that directory does today: exit 126. c is a new mechanism. Settled: b, in part 2. Trade-off: child-process-in-raw-directory -> refuse-to-start. Basis: R-1545. |
+| 14 | One change or several | **a** one · **b** links and submodules apart | a | 290 lines against a row of size L. Trade-off: loose-raw-ref-paths-split -> one-change. Basis: D-14 not met, D-5. |
 
 ## Test strategy
 
