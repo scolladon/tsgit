@@ -29,6 +29,7 @@ export const portablePosixPolicy: PathPolicy = {
   honoursNoFollow: true,
   honoursRenameKinds: true,
   honoursRmdirKinds: true,
+  holdsRawBytes: false,
   isAbsolute: (path) => path.startsWith('/'),
   resolve: (...parts) => normalizeAbsolutePosixPath(parts.join('/')),
   join: (...parts) => normalizeAbsolutePosixPath(parts.join('/')),

@@ -9,12 +9,12 @@
  *
  * Design notes:
  * - `sep` is the platform separator string, used for prefix containment.
- * - Five independent capability flags — `caseInsensitive`, `windowsSyntax`,
- *  `honoursNoFollow`, `honoursRenameKinds`, `honoursRmdirKinds` — each say
- *  exactly what they
- *  gate, so a policy that mixes capabilities (e.g. a hypothetical
- *  case-insensitive POSIX filesystem) sets each on its own merits instead
- *  of one flag standing in for all five. `caseInsensitive` drives ONLY the
+ * - Six independent capability flags — `caseInsensitive`, `windowsSyntax`,
+ *  `honoursNoFollow`, `honoursRenameKinds`, `honoursRmdirKinds`,
+ *  `holdsRawBytes` — each say exactly what they gate, so a policy that
+ *  mixes capabilities (e.g. a hypothetical case-insensitive POSIX
+ *  filesystem) sets each on its own merits instead
+ *  of one flag standing in for all six. `caseInsensitive` drives ONLY the
  *  case-fold in `normalizeForCompare`; tsgit treats macOS as case-sensitive
  *  per Git's `core.ignorecase` default and POSIX convention, so no shipped
  *  policy sets it without also being Windows today.
@@ -31,6 +31,9 @@
  * - `honoursRmdirKinds` says whether the platform's own `rmdir` enforces
  *  POSIX `rmdir(2)`'s kind rules. `false` forces `NodeFileSystem.rmdir`
  *  onto an explicit pre-removal kind check.
+ * - `holdsRawBytes` says whether a file name can hold a byte that is not
+ *  UTF-8. `false` makes every write surface refuse such a path: the file
+ *  would land under another name.
  * - `rootOf` returns the volume/drive prefix produced by `path.parse`.
  *  Examples: `/` on POSIX, `'C:\\'` on Windows, `'\\\\server\\share\\'`
  *  for UNC paths.
@@ -90,6 +93,12 @@ export interface PathPolicy {
    * forces `NodeFileSystem.rmdir` onto an explicit pre-removal kind check.
    */
   readonly honoursRmdirKinds: boolean;
+  /**
+   * Whether this platform's file names hold bytes that are not UTF-8.
+   * `false` forces write surfaces to refuse a path carrying an escaped byte,
+   * which would otherwise be written under another name.
+   */
+  readonly holdsRawBytes: boolean;
   isAbsolute(path: string): boolean;
   resolve(...parts: string[]): string;
   join(...parts: string[]): string;
@@ -187,7 +196,7 @@ const windowsRootOf = (path: string): string => {
 };
 
 /**
- * The five platform-capability flags a policy factory sets independently
+ * The six platform-capability flags a policy factory sets independently
  * of one another — see the module header's design notes for what each one
  * gates.
  */
@@ -197,6 +206,7 @@ interface PathPolicyCapabilities {
   readonly honoursNoFollow: boolean;
   readonly honoursRenameKinds: boolean;
   readonly honoursRmdirKinds: boolean;
+  readonly holdsRawBytes: boolean;
 }
 
 /**
@@ -248,24 +258,31 @@ export const posixPolicy: PathPolicy = makePolicy(nodePath.posix, {
   honoursNoFollow: true,
   honoursRenameKinds: true,
   honoursRmdirKinds: true,
+  holdsRawBytes: true,
 });
+/** macOS refuses to create a file whose name is not UTF-8. */
+export const applePolicy: PathPolicy = { ...posixPolicy, holdsRawBytes: false };
 export const windowsPolicy: PathPolicy = makePolicy(nodePath.win32, {
   caseInsensitive: true,
   windowsSyntax: true,
   honoursNoFollow: false,
   honoursRenameKinds: false,
   honoursRmdirKinds: false,
+  holdsRawBytes: false,
 });
 
 /**
  * Pick the policy that matches the given platform string. Extracted as a
- * pure helper so both arms are unit-testable on any host (the inline
+ * pure helper so every arm is unit-testable on any host (the inline
  * `process.platform` branch is otherwise only ever exercised on its native
- * arm and hides the other from coverage / mutation testing).
+ * arm and hides the others from coverage / mutation testing).
  * @internal
  */
-export const selectNativePolicy = (platform: NodeJS.Platform): PathPolicy =>
-  platform === 'win32' ? windowsPolicy : posixPolicy;
+export const selectNativePolicy = (platform: NodeJS.Platform): PathPolicy => {
+  if (platform === 'win32') return windowsPolicy;
+  if (platform === 'darwin') return applePolicy;
+  return posixPolicy;
+};
 
 /** Host-matching policy — chosen by `process.platform`. */
 export const nativePolicy: PathPolicy = selectNativePolicy(process.platform);

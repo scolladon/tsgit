@@ -16,7 +16,7 @@ import { deriveWorktreeContext } from '../../../../src/application/primitives/in
 import { readTree } from '../../../../src/application/primitives/read-tree.js';
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
-import { TsgitError } from '../../../../src/domain/error.js';
+import { permissionDenied, TsgitError } from '../../../../src/domain/error.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { buildSeededContext, seedMaxTreeDepth } from '../primitives/fixtures.js';
@@ -477,6 +477,34 @@ describe('worktreeAdd', () => {
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/worktrees/wt-fail/index.lock`)).toBe(
           false,
         );
+      });
+    });
+  });
+
+  describe('Given a worktree-scoped fs adapter that refuses the directory', () => {
+    describe('When worktreeAdd runs', () => {
+      it('Then no admin entry is left', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        const refusing: Context = {
+          ...ctx,
+          worktreeFs: () => ({
+            ...ctx.fs,
+            exists: ctx.fs.exists.bind(ctx.fs),
+            mkdir: async (path) => {
+              throw permissionDenied(path);
+            },
+          }),
+        };
+
+        // Act
+        await expectErrorData(
+          () => worktreeAdd(refusing, { path: '/repo/refused', detach: true }),
+          { code: 'PERMISSION_DENIED', path: '/repo/refused' },
+        );
+
+        // Assert
+        expect(await ctx.fs.readdir(`${ctx.layout.gitDir}/worktrees`)).toStrictEqual([]);
       });
     });
   });

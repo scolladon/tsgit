@@ -19,7 +19,11 @@ import {
   NodeFileSystem,
   realpathNearestExisting,
 } from '../../../../src/adapters/node/node-file-system.js';
-import { posixPolicy, windowsPolicy } from '../../../../src/adapters/node/path-policy.js';
+import {
+  applePolicy,
+  posixPolicy,
+  windowsPolicy,
+} from '../../../../src/adapters/node/path-policy.js';
 import type { SyncIoPolicy, TurnBudget } from '../../../../src/adapters/node/sync-io-budget.js';
 import { errorDataCode } from '../../../../src/domain/error-data-code.js';
 import { TsgitError } from '../../../../src/domain/index.js';
@@ -6719,6 +6723,174 @@ describe('NodeFileSystem.write / writeStream — open with a creation mode, stat
         // Assert
         dataFor(caught, 'PERMISSION_DENIED');
         expect(handle.close).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+});
+
+describe('NodeFileSystem — a write path holding a byte that is not UTF-8 (DI)', () => {
+  const ROOT = '/root';
+  const PLAIN = `${ROOT}/plain`;
+  const ESCAPED = `${ROOT}/w\uDCE9`;
+  const REPLACED = `${ROOT}/w\uFFFD`;
+  const BYTES = new Uint8Array([1]);
+  const REFUSAL = {
+    code: 'UNSUPPORTED_OPERATION',
+    operation: 'filesystem',
+    reason: 'the path holds a byte that is not UTF-8',
+  };
+
+  async function* chunks(): AsyncGenerator<Uint8Array> {
+    yield BYTES;
+  }
+
+  /** Every operation succeeds on a plain file and is recorded. */
+  const recordingOps = (): FsOperations =>
+    fakeFsOps({
+      realpath: vi.fn().mockImplementation(async (input: string) => input),
+      lstat: vi.fn().mockResolvedValue(entry('file', 1)),
+      open: vi.fn().mockImplementation(async () => fakeWriteHandle()),
+      appendFile: vi.fn().mockResolvedValue(undefined),
+    });
+
+  const calledOperations = (fsOps: FsOperations): ReadonlyArray<string> =>
+    Object.entries(fsOps)
+      .filter(([, operation]) => vi.mocked(operation).mock.calls.length > 0)
+      .map(([name]) => name);
+
+  interface WriteSurface {
+    readonly surface: string;
+    readonly operation: keyof FsOperations;
+    readonly run: (sut: NodeFileSystem, path: string) => Promise<unknown>;
+  }
+
+  const RENAME_TO: WriteSurface = {
+    surface: 'rename to',
+    operation: 'rename',
+    run: (sut, path) => sut.rename(PLAIN, path),
+  };
+
+  const SINGLE_PATH_SURFACES: ReadonlyArray<WriteSurface> = [
+    { surface: 'write', operation: 'open', run: (sut, path) => sut.write(path, BYTES) },
+    {
+      surface: 'writeStream',
+      operation: 'open',
+      run: (sut, path) => sut.writeStream(path, chunks()),
+    },
+    { surface: 'writeUtf8', operation: 'writeFile', run: (sut, path) => sut.writeUtf8(path, 'x') },
+    {
+      surface: 'writeExclusive',
+      operation: 'writeFile',
+      run: (sut, path) => sut.writeExclusive(path, BYTES),
+    },
+    { surface: 'append', operation: 'appendFile', run: (sut, path) => sut.append(path, BYTES) },
+    { surface: 'mkdir', operation: 'mkdir', run: (sut, path) => sut.mkdir(path) },
+    { surface: 'rename from', operation: 'rename', run: (sut, path) => sut.rename(path, PLAIN) },
+    {
+      surface: 'symlink path',
+      operation: 'symlink',
+      run: (sut, path) => sut.symlink('target', path),
+    },
+    { surface: 'chmod', operation: 'chmod', run: (sut, path) => sut.chmod(path, 0o755) },
+    { surface: 'rm', operation: 'rm', run: (sut, path) => sut.rm(path) },
+    { surface: 'rmdir', operation: 'rmdir', run: (sut, path) => sut.rmdir(path) },
+    { surface: 'rmRecursive', operation: 'rm', run: (sut, path) => sut.rmRecursive(path) },
+  ];
+
+  const SURFACES: ReadonlyArray<WriteSurface> = [...SINGLE_PATH_SURFACES, RENAME_TO];
+
+  describe('Given a host whose file names are UTF-8 only', () => {
+    describe('When a write surface takes an escaped path', () => {
+      it.each(SINGLE_PATH_SURFACES)(
+        'Then $surface refuses before any operation',
+        async ({ run }) => {
+          // Arrange
+          const fsOps = recordingOps();
+          const sut = new NodeFileSystem(ROOT, { pathPolicy: applePolicy, fsOps });
+
+          // Act
+          let caught: unknown;
+          try {
+            await run(sut, ESCAPED);
+            expect.unreachable();
+          } catch (err) {
+            caught = err;
+          }
+
+          // Assert
+          expect((caught as TsgitError).data).toStrictEqual(REFUSAL);
+          expect(calledOperations(fsOps)).toStrictEqual([]);
+        },
+      );
+    });
+
+    describe('When rename takes an escaped destination', () => {
+      it('Then it refuses after resolving the source only', async () => {
+        // Arrange
+        const fsOps = recordingOps();
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: applePolicy, fsOps });
+
+        // Act
+        let caught: unknown;
+        try {
+          await RENAME_TO.run(sut, ESCAPED);
+          expect.unreachable();
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toStrictEqual(REFUSAL);
+        expect(calledOperations(fsOps)).toStrictEqual(['realpath']);
+      });
+    });
+
+    describe('When a write surface takes a path with no escape', () => {
+      it.each(
+        SURFACES.flatMap((row) => [
+          { ...row, kind: 'a plain path', path: `${ROOT}/w` },
+          { ...row, kind: 'a real U+FFFD path', path: REPLACED },
+        ]),
+      )('Then $surface hands $kind to the operation', async ({ operation, run, path }) => {
+        // Arrange
+        const fsOps = recordingOps();
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: applePolicy, fsOps });
+
+        // Act
+        await run(sut, path);
+
+        // Assert
+        expect(vi.mocked(fsOps[operation]).mock.calls.flat()).toContain(path);
+      });
+    });
+
+    describe('When symlink takes an escaped target', () => {
+      it('Then the target reaches the operation as it is', async () => {
+        // Arrange
+        const fsOps = recordingOps();
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: applePolicy, fsOps });
+
+        // Act
+        await sut.symlink('w\uDCE9', PLAIN);
+
+        // Assert
+        expect(fsOps.symlink).toHaveBeenCalledWith('w\uDCE9', PLAIN);
+      });
+    });
+  });
+
+  describe('Given a host whose file names hold any byte', () => {
+    describe('When a write surface takes an escaped path', () => {
+      it.each(SURFACES)('Then $surface hands it to the operation', async ({ operation, run }) => {
+        // Arrange
+        const fsOps = recordingOps();
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        await run(sut, ESCAPED);
+
+        // Assert
+        expect(vi.mocked(fsOps[operation]).mock.calls.flat()).toContain(ESCAPED);
       });
     });
   });

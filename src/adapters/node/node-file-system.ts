@@ -12,6 +12,7 @@ import {
   TsgitError,
   unsupportedOperation,
 } from '../../domain/index.js';
+import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 import { createLruCache } from '../../domain/storage/lru-cache.js';
 import type {
   DirEntry,
@@ -2002,6 +2003,12 @@ export class NodeFileSystem implements FileSystem {
     return candidate;
   }
 
+  /** Node spells an escaped byte U+FFFD, so the write would land under another name. */
+  private assertPathHeld(path: string): void {
+    if (this.pathPolicy.holdsRawBytes || !hasEscapedBytes(path)) return;
+    throw unsupportedOperation('filesystem', 'the path holds a byte that is not UTF-8');
+  }
+
   /**
    * The single write guard: leading-path containment via
    * `realpathForCreation` (never the leaf itself — a dangling symlink,
@@ -2013,6 +2020,7 @@ export class NodeFileSystem implements FileSystem {
    * top of the `real` path this returns.
    */
   private async resolveWrite(path: string): Promise<string> {
+    this.assertPathHeld(path);
     // `policy.resolve` normalises embedded `..`/`.` segments AND foreign
     // separators (a `/` on Windows). The adapter is contractually allowed
     // to receive mixed-separator input; resolving here produces a

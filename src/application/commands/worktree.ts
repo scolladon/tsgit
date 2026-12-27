@@ -182,6 +182,22 @@ const writeRefDirectoryStubs = async (ctx: Context, admin: string): Promise<void
   await ctx.fs.writeUtf8(`${admin}/refs/heads`, `${REFTABLE_REFS_HEADS_STUB}\n`);
 };
 
+/**
+ * Create the shared `worktrees` directory, then the worktree's own. Both come
+ * before any admin file: a worktree directory the host refuses must leave no
+ * admin entry, which would list a worktree that does not exist.
+ */
+const createWorktreeDirectories = async (ctx: Context, worktreePath: string): Promise<void> => {
+  await ctx.fs.mkdir(`${commonGitDir(ctx)}/worktrees`);
+  await worktreeScopedFs(ctx, worktreePath).mkdir(worktreePath);
+};
+
+/** Point the worktree's `.git` at its admin dir. */
+const writeGitfile = async (ctx: Context, worktreePath: string, admin: string): Promise<void> => {
+  const gitfile = `${worktreePath}/.git`;
+  await worktreeScopedFs(ctx, worktreePath).writeUtf8(gitfile, `${worktreeGitfile(admin)}\n`);
+};
+
 /** Write the admin pointer files + the worktree `.git` gitfile. Returns the admin dir. */
 const writeAdmin = async (
   ctx: Context,
@@ -190,6 +206,7 @@ const writeAdmin = async (
   head: WorktreeHead,
   oid: ObjectId,
 ): Promise<string> => {
+  await createWorktreeDirectories(ctx, worktreePath);
   const admin = `${commonGitDir(ctx)}/worktrees/${id}`;
   await ctx.fs.writeUtf8(`${admin}/commondir`, `${WORKTREE_COMMONDIR}\n`);
   await ctx.fs.writeUtf8(`${admin}/gitdir`, `${worktreeGitdirPointer(worktreePath)}\n`);
@@ -197,10 +214,7 @@ const writeAdmin = async (
   const child = deriveWorktreeContext(ctx, id, worktreePath);
   await getRefStore(child).applyRefUpdates([adminHeadUpdate(head)]);
   await writeRootRef(child, ORIG_HEAD as RefName, oid);
-  await worktreeScopedFs(ctx, worktreePath).writeUtf8(
-    `${worktreePath}/.git`,
-    `${worktreeGitfile(admin)}\n`,
-  );
+  await writeGitfile(ctx, worktreePath, admin);
   return admin;
 };
 

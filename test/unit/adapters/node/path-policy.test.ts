@@ -2,6 +2,7 @@ import * as nodeWin32Path from 'node:path/win32';
 import { describe, expect, it } from 'vitest';
 
 import {
+  applePolicy,
   narrowSep,
   nativePolicy,
   normalizeForCompareWithCapabilities,
@@ -22,14 +23,14 @@ describe('selectNativePolicy', () => {
         },
         {
           platform: 'darwin' as const,
-          expected: posixPolicy,
-          label: '"darwin" returns posixPolicy',
+          expected: applePolicy,
+          label: '"darwin" returns applePolicy',
         },
         { platform: 'linux' as const, expected: posixPolicy, label: '"linux" returns posixPolicy' },
         {
           // `freebsd` is a valid `NodeJS.Platform` member, so no cast is needed. This row
-          // guards the default arm of the ternary against a ConditionalExpression mutant
-          // that would flip the fallback to windowsPolicy.
+          // guards the fallback against a mutant that
+          // would make it answer another policy.
           platform: 'freebsd' as const,
           expected: posixPolicy,
           label: 'any other platform falls back to posixPolicy',
@@ -361,6 +362,41 @@ describe('windowsPolicy.rootOf — parity with path.win32.parse(p).root', () => 
 });
 
 describe('policy capability flags', () => {
+  describe('Given a platform', () => {
+    describe('When the holdsRawBytes flag of its policy is read', () => {
+      it.each([
+        { platform: 'linux' as const, expected: true },
+        { platform: 'freebsd' as const, expected: true },
+        { platform: 'darwin' as const, expected: false },
+        { platform: 'win32' as const, expected: false },
+      ])('Then it is $expected on $platform', ({ platform, expected }) => {
+        // Arrange
+        const sut = selectNativePolicy;
+
+        // Act
+        const result = sut(platform).holdsRawBytes;
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given applePolicy', () => {
+    describe('When it is compared with posixPolicy', () => {
+      it('Then only holdsRawBytes differs', () => {
+        // Arrange
+        const sut = applePolicy;
+
+        // Act
+        const result = { ...sut, holdsRawBytes: true };
+
+        // Assert
+        expect(result).toStrictEqual(posixPolicy);
+      });
+    });
+  });
+
   describe('Given posixPolicy', () => {
     describe('When its capability flags are read', () => {
       it('Then caseInsensitive/windowsSyntax are false and honoursNoFollow/honoursRenameKinds/honoursRmdirKinds are true', () => {
