@@ -113,9 +113,9 @@ const DISABLED_WORKTREE =
   '[core]\n\tsparseCheckout = false\n\tsparseCheckoutCone = false\n[index]\n\tsparse = false\n';
 const CONE_SRC_FILE = '/*\n!/*/\n/src/\n';
 
-/** Count `writeUtf8` calls that target the local config file. */
+/** Count `write` calls that target the local config file. */
 const spyConfigWrites = (ctx: Context): (() => number) => {
-  const spy = vi.spyOn(ctx.fs, 'writeUtf8');
+  const spy = vi.spyOn(ctx.fs, 'write');
   return () => spy.mock.calls.filter(([path]) => path === `${ctx.layout.gitDir}/config`).length;
 };
 

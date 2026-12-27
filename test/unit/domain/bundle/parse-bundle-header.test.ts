@@ -12,6 +12,20 @@ function encode(text: string): Uint8Array {
   return new TextEncoder().encode(text);
 }
 
+/** One byte per character: the way to write a byte that is not UTF-8. */
+function latin1Bytes(text: string): Uint8Array {
+  return new Uint8Array(Buffer.from(text, 'latin1'));
+}
+
+function refusalOf(bytes: Uint8Array): unknown {
+  try {
+    parseBundleHeader(bytes, 'raw.bundle');
+  } catch (error) {
+    return (error as TsgitError).data;
+  }
+  return expect.unreachable();
+}
+
 describe('parseBundleHeader', () => {
   describe('Given a valid v2 bundle with no prerequisites, When parsed', () => {
     it('Then returns version 2, sha1, no prerequisites, and correct packOffset', () => {
@@ -548,6 +562,89 @@ describe('parseBundleHeader', () => {
       if (data.reason !== 'malformed-header') expect.unreachable();
       expect(data.line).toBe(firstLine.slice(0, 64));
       expect(data.length).toBe(64);
+    });
+  });
+
+  describe('Given a header with raw bytes in its ref names and prerequisite comment', () => {
+    describe('When parsed', () => {
+      it('Then names, comment and pack offset keep those bytes', () => {
+        // Arrange
+        const header = `# v2 git bundle\n-${OID_A} subject \xe9\n${OID_A} refs/heads/caf\xe8\n${OID_B} refs/heads/caf\xe9\n\n`;
+        const sut = parseBundleHeader;
+
+        // Act
+        const result = sut(latin1Bytes(`${header}PACK`), 'raw.bundle');
+
+        // Assert
+        expect(result.prerequisites).toEqual([{ oid: OID_A, comment: 'subject \uDCE9' }]);
+        expect(result.refs).toEqual([
+          { oid: OID_A, name: 'refs/heads/caf\uDCE8' },
+          { oid: OID_B, name: 'refs/heads/caf\uDCE9' },
+        ]);
+        expect(result.packOffset).toBe(header.length);
+      });
+    });
+  });
+
+  describe('Given a malformed line holding a raw byte', () => {
+    describe('When parsed', () => {
+      it('Then the reported length counts that byte once', () => {
+        // Arrange
+        const sut = refusalOf;
+
+        // Act
+        const result = sut(latin1Bytes('# v2 git bundle\nno-space-\xe9\n\n'));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'BUNDLE_BAD_HEADER',
+          path: 'raw.bundle',
+          reason: 'malformed-header',
+          line: 'no-space-\\xDCE9',
+          length: 10,
+        });
+      });
+    });
+  });
+
+  describe('Given a header with no blank line cut inside a character by the diagnostic cap', () => {
+    describe('When parsed', () => {
+      it('Then the reported length is the bytes read', () => {
+        // Arrange
+        const firstLine = `# v2 git bundle${'X'.repeat(48)}`;
+        const sut = refusalOf;
+
+        // Act
+        const result = sut(encode(`${firstLine}\u00e9\ntrailing junk\n`));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'BUNDLE_BAD_HEADER',
+          path: 'raw.bundle',
+          reason: 'malformed-header',
+          line: `${firstLine}\\xDCC3`,
+          length: 64,
+        });
+      });
+    });
+  });
+
+  describe('Given a byte order mark ahead of the signature', () => {
+    describe('When parsed', () => {
+      it('Then it is not a bundle', () => {
+        // Arrange
+        const sut = refusalOf;
+
+        // Act
+        const result = sut(encode(`\uFEFF# v2 git bundle\n${OID_A} refs/heads/main\n\n`));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'BUNDLE_BAD_HEADER',
+          path: 'raw.bundle',
+          reason: 'not-a-bundle',
+        });
+      });
     });
   });
 });

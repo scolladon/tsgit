@@ -37,6 +37,7 @@ import {
 import { MERGE_MSG, REBASE_HEAD } from '../../../domain/refs/state-files.js';
 import type { Context } from '../../../ports/context.js';
 import { readEscapedText, writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
+import { readEscapedUtf8 } from '../../primitives/internal/fs-probes.js';
 import { deleteRootRef, readRootRef, writeRootRef } from '../../primitives/internal/root-ref.js';
 import { resolveOidPrefix } from '../../primitives/resolve-oid-prefix.js';
 import { readOptionalOidFile } from './oid-file.js';
@@ -228,7 +229,8 @@ const writeRefsToDelete = async (
 ): Promise<void> => {
   const labels = done.filter((line) => line.action === 'label');
   if (labels.length === 0) return;
-  await ctx.fs.writeUtf8(
+  await writeEscapedText(
+    ctx,
     file(ctx, 'refs-to-delete'),
     labels.map((l) => `refs/rewritten/${l.label}\n`).join(''),
   );
@@ -448,7 +450,7 @@ const resolveEntries = async (
 
 export const readRebaseProgress = async (ctx: Context): Promise<RebaseProgress | undefined> => {
   if (!(await rebaseInProgress(ctx))) return undefined;
-  const headName = (await ctx.fs.readUtf8(file(ctx, 'head-name'))).trimEnd();
+  const headName = (await readEscapedUtf8(ctx.fs, file(ctx, 'head-name'))).trimEnd();
   const onto = (await readOptionalOidFile(ctx, file(ctx, 'onto'))) as ObjectId;
   const origHead = (await readOptionalOidFile(ctx, file(ctx, 'orig-head'))) as ObjectId;
   const started = await ctx.fs.exists(file(ctx, 'done'));

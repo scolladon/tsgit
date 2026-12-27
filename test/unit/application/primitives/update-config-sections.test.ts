@@ -10,6 +10,7 @@ import {
   removeConfigSection,
   renameConfigSection,
 } from '../../../../src/application/primitives/update-config-sections.js';
+import { encodeEscaped } from '../../../../src/domain/objects/encoding.js';
 import type { Context } from '../../../../src/ports/context.js';
 
 const configPath = (ctx: Context): string => `${ctx.layout.gitDir}/config`;
@@ -83,6 +84,41 @@ describe('primitives/update-config-sections', () => {
 
         // Assert
         expect(caught).toMatchObject({ data: { code: 'CONFIG_BAD_BOOLEAN_VALUE' } });
+      });
+    });
+  });
+});
+
+describe('section surgery on a config that holds a byte outside UTF-8', () => {
+  const HEAD_PART = '# caf\uDCE9\n[user]\n\tname = J\uDCE9\n';
+  const RAW_SECTION = '[branch "caf\uDCE9"]\n\tremote = origin\n';
+
+  describe('Given raw bytes outside the section named caf', () => {
+    describe('When the section is changed', () => {
+      it.each([
+        {
+          change: 'renamed',
+          run: (ctx: Context) =>
+            renameConfigSection({ ctx, oldName: 'branch.caf\uDCE9', newName: 'branch.other' }),
+          expected: `${HEAD_PART}[branch "other"]\n\tremote = origin\n`,
+        },
+        {
+          change: 'removed',
+          run: (ctx: Context) => removeConfigSection({ ctx, sectionName: 'branch.caf\uDCE9' }),
+          expected: HEAD_PART,
+        },
+      ])('Then the other bytes stay when it is $change', async ({ run, expected }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.write(configPath(ctx), encodeEscaped(`${HEAD_PART}${RAW_SECTION}`));
+        const sut = run;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const result = await ctx.fs.read(configPath(ctx));
+        expect(result).toEqual(encodeEscaped(expected));
       });
     });
   });

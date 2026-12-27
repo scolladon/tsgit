@@ -178094,7 +178094,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ", preserving every\nother byte verbatim.\n\n- existing section with that key ⇒ full span of the first match is replaced\n  by a single canonical "
+										"text": ", preserving every\nother byte verbatim.\n\n- existing section with that key ⇒ the first match is replaced by a single\n  canonical "
 									},
 									{
 										"kind": "code",
@@ -178110,7 +178110,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " line is\n  inserted at the end of the last matching block;\n- no such section ⇒ "
+										"text": " line is inserted\n  right after the last entry of the last matching block, or after its header;\n  what follows the header on its line goes to a line after the entry;\n- no such section ⇒ "
 									},
 									{
 										"kind": "code",
@@ -181441,7 +181441,15 @@
 									},
 									{
 										"kind": "text",
-										"text": ", multi-valued keys\nare explicitly supported: all matching spans are removed in a single\nread-modify-write pass. An emptied section block is pruned entirely\n(header + blank lines removed) unless the block contains a comment."
+										"text": ", multi-valued keys\nare explicitly supported: all matching spans are removed in a single\nread-modify-write pass. An emptied section loses its header unless a\ncomment stands near it, see "
+									},
+									{
+										"kind": "code",
+										"text": "`removeConfigEntry`"
+									},
+									{
+										"kind": "text",
+										"text": "."
 									}
 								]
 							},
@@ -181588,7 +181596,15 @@
 									},
 									{
 										"kind": "text",
-										"text": " to\nclear every occurrence). An emptied section block is pruned entirely\n(header + blank lines removed) unless the block contains a comment."
+										"text": " to\nclear every occurrence). An emptied section loses its header unless a\ncomment stands near it, see "
+									},
+									{
+										"kind": "code",
+										"text": "`removeConfigEntry`"
+									},
+									{
+										"kind": "text",
+										"text": "."
 									}
 								]
 							},

@@ -16,6 +16,7 @@ import { writeSymbolicRef } from '../../../../src/application/primitives/write-s
 import { TsgitError } from '../../../../src/domain/error.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { withNameLimit } from '../primitives/fixtures.js';
 import { withReftableStorage } from '../primitives/reftable-fixtures.js';
 
 const seed = async (ctx: Context, content?: string): Promise<void> => {
@@ -3112,6 +3113,157 @@ describe('Given fetch refspec shapes git refuses for a mismatched wildcard', () 
         code: 'REFSPEC_INVALID',
         raw: spec,
       });
+    });
+  });
+});
+
+/** Every file under the git directory, one character per byte: refs, `HEAD`, logs, config and locks. */
+const gitFilesOf = async (
+  ctx: Context,
+  dir: string = ctx.layout.gitDir,
+): Promise<Readonly<Record<string, string>>> => {
+  const files: Record<string, string> = {};
+  for (const entry of await ctx.fs.readdir(dir)) {
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory) Object.assign(files, await gitFilesOf(ctx, path));
+    else files[path] = Buffer.from(await ctx.fs.read(path)).toString('latin1');
+  }
+  return files;
+};
+
+const BRANCH_ON_ORIGIN = '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n';
+
+describe('Given a logged loose tracking ref and a packed one whose name has no path', () => {
+  describe('When remoteRename runs on the files backend', () => {
+    it('Then it is refused with only the section header of the config renamed', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${BRANCH_ON_ORIGIN}`);
+      const reflog = { oldId: ZERO_ID, newId: ORIGIN_ID, message: 'fetch', unconditional: true };
+      await getRefStore(ctx).applyRefUpdates([
+        { kind: 'set', name: ORIGIN_MAIN, id: ORIGIN_ID, reflog },
+      ]);
+      const packed = `# pack-refs with: peeled fully-peeled sorted \n${ORIGIN_ID} refs/remotes/origin/caf\xe9\n`;
+      await ctx.fs.write(`${ctx.layout.gitDir}/packed-refs`, Buffer.from(packed, 'latin1'));
+      const config = `${ctx.layout.gitDir}/config`;
+      const { [config]: configBefore, ...before } = await gitFilesOf(ctx);
+      const sut = remoteRename;
+
+      // Act
+      let result: unknown;
+      try {
+        await sut(ctx, { from: 'origin', to: 'up' });
+        expect.unreachable();
+      } catch (err) {
+        result = (err as TsgitError).data;
+      }
+
+      // Assert
+      const { [config]: configAfter, ...after } = await gitFilesOf(ctx);
+      expect(result).toEqual({
+        code: 'UNSUPPORTED_OPERATION',
+        operation: 'write a loose ref',
+        reason: 'the ref name holds a byte that is not UTF-8',
+      });
+      expect(after).toEqual(before);
+      expect(configAfter).toBe(configBefore?.replace('[remote "origin"]', '[remote "up"]'));
+    });
+  });
+});
+
+describe('Given a configured remote whose name is not UTF-8', () => {
+  describe.each([
+    { label: 'tracked', namespace: 'caf\xe9' },
+    { label: 'fetched outside its tracking namespace', namespace: 'elsewhere' },
+  ])('When remoteRename runs on the files backend, the remote $label', ({ namespace }) => {
+    it('Then it is refused before any write', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await init(ctx);
+      const config = `[remote "caf\xe9"]\n\turl = u\n\tfetch = +refs/heads/*:refs/remotes/${namespace}/*\n`;
+      await ctx.fs.write(`${ctx.layout.gitDir}/config`, Buffer.from(config, 'latin1'));
+      __resetConfigCacheForTests();
+      const before = await gitFilesOf(ctx);
+      const sut = remoteRename;
+
+      // Act
+      let result: unknown;
+      try {
+        await sut(ctx, { from: 'caf\uDCE9', to: 'up' });
+        expect.unreachable();
+      } catch (err) {
+        result = (err as TsgitError).data;
+      }
+
+      // Assert
+      expect(result).toEqual({
+        code: 'UNSUPPORTED_OPERATION',
+        operation: 'write a loose ref',
+        reason: 'the ref name holds a byte that is not UTF-8',
+      });
+      expect(await gitFilesOf(ctx)).toEqual(before);
+    });
+  });
+});
+
+describe('Given a remote whose tracking names are all UTF-8', () => {
+  describe('When remoteRename gives it a name that is not UTF-8 on the files backend', () => {
+    it.each([
+      { label: 'a symbolic HEAD alone', kind: 'symbolic' },
+      { label: 'a direct ref alone', kind: 'direct' },
+    ])('Then it is refused and every ref is kept, with $label', async ({ kind }) => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seed(ctx, ORIGIN_TRACKING_CONFIG);
+      const name = 'refs/remotes/origin/HEAD' as RefName;
+      await getRefStore(ctx).applyRefUpdates([
+        kind === 'symbolic'
+          ? { kind: 'setSymbolic', name, target: ORIGIN_MAIN }
+          : { kind: 'set', name: ORIGIN_MAIN, id: ORIGIN_ID },
+      ]);
+      const config = `${ctx.layout.gitDir}/config`;
+      const { [config]: _before, ...before } = await gitFilesOf(ctx);
+      const sut = remoteRename;
+
+      // Act
+      let result: unknown;
+      try {
+        await sut(ctx, { from: 'origin', to: 'up\uDCE9' });
+        expect.unreachable();
+      } catch (err) {
+        result = (err as TsgitError).data;
+      }
+
+      // Assert
+      const { [config]: _after, ...after } = await gitFilesOf(ctx);
+      expect(result).toMatchObject({
+        code: 'UNSUPPORTED_OPERATION',
+        operation: 'write a loose ref',
+      });
+      expect(after).toEqual(before);
+    });
+  });
+});
+
+describe('Given packed tracking refs in no directory, one of them too long for a path', () => {
+  describe('When the remote is removed', () => {
+    it('Then it refuses and keeps every ref and the config', async () => {
+      // Arrange
+      const base = createMemoryContext();
+      await seed(base, ORIGIN_TRACKING_CONFIG);
+      const { gitDir } = base.layout;
+      const packed = `${ORIGIN_ID} ${ORIGIN_MAIN}\n${STALE_ID} refs/remotes/origin/${'x'.repeat(300)}\n`;
+      await base.fs.writeUtf8(`${gitDir}/packed-refs`, packed);
+      const ctx = withNameLimit(base);
+      const sut = remoteRemove;
+
+      // Act
+      const result = await sut(ctx, { name: 'origin' }).catch((err: TsgitError) => err.data);
+
+      // Assert
+      expect(result).toMatchObject({ code: 'PATH_TOO_LONG' });
+      expect(await base.fs.readUtf8(`${gitDir}/packed-refs`)).toBe(packed);
+      expect(await base.fs.readUtf8(`${gitDir}/config`)).toBe(ORIGIN_TRACKING_CONFIG);
     });
   });
 });

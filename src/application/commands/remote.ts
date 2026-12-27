@@ -429,9 +429,12 @@ const renameTrackingRefs = async (
   // Every renamed name, in the ref order git queues the rename in.
   const renamedNames = resolved.map((entry) => renamedName(entry.name, rename));
   await assertRenamedNamesFree(ctx, renamedNames);
+  const oldNames = resolved.map((entry) => entry.name);
+  // Refused before any log moves, so no ref is left half renamed. A rename keeps what
+  // follows the remote's name, so the new names tell for the old ones.
+  getRefStore(ctx).assertStorable(renamedNames);
   await createDirectTrackingRefs(ctx, resolved.filter(isDirectEntry), rename);
   for (const renamed of symbolic) await carrySymbolicLog(ctx, renamed);
-  const oldNames = resolved.map((entry) => entry.name);
   await deleteRefs(ctx, oldNames, { noDeref: true });
   for (const renamed of symbolic) {
     await getRefStore(ctx).applyRefUpdates([symbolicCreate(ctx, renamed)]);
@@ -479,6 +482,10 @@ const renameValueOperations = (
   ),
 ];
 
+/** A backend with no path for the old name's tracking namespace refuses before the config is written. */
+const assertRemoteStorable = (ctx: Context, name: string): void =>
+  getRefStore(ctx).assertStorable([`refs/remotes/${name}` as RefName]);
+
 /**
  * The configured remote a rename moves, once git's own checks pass in git's
  * order: the source is looked up, the target checked for an existing remote,
@@ -499,6 +506,7 @@ export const remoteRename = async (
   await assertAcceptedRepository(ctx);
   const config = await readRemoteConfig(ctx);
   const fromEntry = renameSource(config, input);
+  assertRemoteStorable(ctx, input.from);
   const referrers = listBranchReferrers(config, input.from);
   // git commits the section header before it prepares the ref move, so a
   // refused rename leaves the section renamed and its values untouched.
@@ -553,7 +561,7 @@ const directTrackingValues = async (
   const store = getRefStore(ctx);
   const values = new Map<RefName, ObjectId>();
   for (const name of names) {
-    const direct = await store.resolveDirect(name);
+    const direct = await store.resolveListed(name);
     if (direct.kind === 'direct') values.set(name, direct.id);
   }
   return values;

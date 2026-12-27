@@ -1,3 +1,5 @@
+import { decodeEscapingInvalid } from '../objects/encoding.js';
+
 /** The `git describe` options a `%(describe:…)` placeholder hands to the describe run. */
 export interface DescribeArgs {
   readonly tags: boolean | undefined;
@@ -29,8 +31,8 @@ interface ArgMatch {
   readonly next: number;
 }
 
-const utf8FromByteString = (text: string): string =>
-  new TextDecoder().decode(Uint8Array.from(text, (char) => char.charCodeAt(0)));
+const textFromByteString = (text: string): string =>
+  decodeEscapingInvalid(Uint8Array.from(text, (char) => char.charCodeAt(0)));
 
 type Step = { readonly args: DescribeArgs; readonly next: number } | 'none' | 'fail';
 
@@ -84,7 +86,7 @@ const stepPattern = (
   if (!found) return 'none';
   if (!found.value) return 'fail';
   return {
-    args: { ...args, [name]: [...args[name], utf8FromByteString(found.value)] },
+    args: { ...args, [name]: [...args[name], textFromByteString(found.value)] },
     next: found.next,
   };
 };
@@ -115,7 +117,7 @@ const parseArgList = (text: string, start: number): { args: DescribeArgs; next: 
 
 /**
  * Parses `(describe[:args])` at `fmt[at]` (the `(`); `undefined` where git declines the
- * placeholder. Pattern values are read as UTF-8, as the describe run receives them.
+ * placeholder. Pattern values are read as UTF-8, a byte outside it as its escape, as ref names are.
  */
 export const parseDescribePlaceholder = (
   fmt: Uint8Array,

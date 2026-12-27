@@ -12,6 +12,7 @@
 import type { RefName } from '../objects/index.js';
 import { ObjectId as ObjectIdFactory, RefName as RefNameFactory } from '../objects/index.js';
 import { invalidPackedRefs } from './error.js';
+import { compareRefNames } from './ref-name-order.js';
 import type { PackedRefEntry, PackedRefs } from './ref-types.js';
 import { isSafeRefName } from './ref-validation.js';
 
@@ -109,10 +110,7 @@ export function serializePackedRefs(refs: PackedRefs): string {
     return '';
   }
 
-  const sorted = [...refs.entries].sort((a, b) =>
-    // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent — V8's stable sort only moves an element when the comparator returns < 0; the second ternary only ever yields 1 or 0, so its condition (>, >=, <=, true, false) never changes any final position
-    (a.name as string) < (b.name as string) ? -1 : (a.name as string) > (b.name as string) ? 1 : 0,
-  );
+  const sorted = [...refs.entries].sort((a, b) => compareRefNames(a.name, b.name));
 
   return `${[buildHeaderLine(refs), ...renderEntries(sorted)].join('\n')}\n`;
 }
@@ -138,12 +136,13 @@ function keptAfterDrops(
   entries: ReadonlyArray<PackedRefEntry>,
   names: ReadonlySet<RefName>,
 ): ReadonlyArray<PackedRefEntry> {
-  const dropping = [...names].sort();
+  const dropping = [...names].sort(compareRefNames);
   const kept: PackedRefEntry[] = [];
   let next = 0;
   for (const entry of entries) {
-    // Equivalent mutant, deliberately not suppressed — a line-level disable would also silence the detected mutants sharing this line. past the end `dropping[next]` is undefined and compares false against any name, so widening or dropping this bound still halts the walk on the same step.
-    while (next < dropping.length && (dropping[next] as string) < (entry.name as string)) next++;
+    // Equivalent mutant, deliberately not suppressed — a line-level disable would also silence the detected mutants sharing this line. Past the end `dropping[next]` is undefined and matches no entry, so widening this bound keeps the same lines.
+    while (next < dropping.length && compareRefNames(dropping[next] as string, entry.name) < 0)
+      next++;
     if (dropping[next] === entry.name) next++;
     else kept.push(entry);
   }

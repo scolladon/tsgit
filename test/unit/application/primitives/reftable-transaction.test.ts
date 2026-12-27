@@ -1335,6 +1335,60 @@ describe('reftable-transaction', () => {
     });
   });
 
+  describe('Given a stack at the escaped spelling of a worktree id', () => {
+    describe('When applyReftableUpdates writes a ref of that worktree', () => {
+      it.each([
+        { kind: 'set', id: oid(1) },
+        { kind: 'delete' },
+        { kind: 'reflogReplace', entries: [] },
+      ] as const)('Then the $kind is refused and no stack is locked', async (change) => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        await ctx.fs.writeUtf8(tablesListPath(`${ctx.layout.gitDir}/worktrees/\uDCFF`), '');
+        const writeExclusive = vi.spyOn(ctx.fs, 'writeExclusive');
+        const sut = applyReftableUpdates;
+
+        // Act
+        const refusal = await refusalOf(() =>
+          sut(ctx, [
+            { kind: 'set', name: ref('refs/heads/shared'), id: oid(1) },
+            { ...change, name: ref('worktrees/\uDCFF/refs/bisect/bad') },
+          ]),
+        );
+
+        // Assert
+        expect(refusal).toEqual({
+          code: 'UNSUPPORTED_OPERATION',
+          operation: 'write a ref of another worktree',
+          reason: 'the worktree id holds a byte that is not UTF-8',
+        });
+        expect(writeExclusive).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('Given a ref below a name that holds a byte outside UTF-8', () => {
+    describe('When applyReftableUpdates sets that name', () => {
+      it('Then it is refused for the ref below it', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const sut = applyReftableUpdates;
+        await sut(ctx, [{ kind: 'set', name: ref('refs/heads/caf\uDCE9/x'), id: oid(1) }]);
+
+        // Act
+        const refusal = await refusalOf(() =>
+          sut(ctx, [{ kind: 'set', name: ref('refs/heads/caf\uDCE9'), id: oid(1) }]),
+        );
+
+        // Assert
+        expect(refusal).toEqual({
+          code: 'FILE_EXISTS',
+          path: `${ctx.layout.gitDir}/refs/heads/caf\uDCE9/x`,
+        });
+      });
+    });
+  });
+
   describe('Given a reftable repository with no worktrees/nope admin dir', () => {
     describe('When applyReftableUpdates sets worktrees/nope/HEAD from the main Context', () => {
       it('Then it refuses FILE_NOT_FOUND on worktrees/nope/reftable and creates no worktrees/nope', async () => {
@@ -3565,6 +3619,51 @@ describe('reftable-transaction', () => {
           .map(([path]) => path as string)
           .filter((path) => path === commonLockPath || path === worktreeLockPath);
         expect(lockRemovals).toEqual([worktreeLockPath, commonLockPath]);
+      });
+    });
+  });
+
+  describe('Given two branch names whose byte order and `<` order differ', () => {
+    const wideA = ref('refs/heads/\uFF21');
+    const emoji = ref('refs/heads/\u{1F600}');
+    const setBoth = async (ctx: Context): Promise<void> => {
+      await applyReftableUpdates(ctx, [
+        { kind: 'set', name: emoji, id: oid(0x02) },
+        { kind: 'set', name: wideA, id: oid(0x01) },
+      ]);
+    };
+
+    describe('When one transaction sets both', () => {
+      it('Then the table it writes iterates them in byte order and answers each', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        const sut = setBoth;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const stack = await loadReftableStack(ctx, commonReftableDir(ctx));
+        const names = [...iterateReftableRefs(stack.tables[0]!)].map((record) => record.name);
+        const store = createReftableRefStore(ctx);
+        expect(names).toEqual([wideA, emoji]);
+        expect(await store.resolveDirect(wideA)).toEqual({ kind: 'direct', id: oid(0x01) });
+        expect(await store.resolveDirect(emoji)).toEqual({ kind: 'direct', id: oid(0x02) });
+      });
+    });
+
+    describe('When listRefNames runs on the reftable store', () => {
+      it('Then the names come in byte order', async () => {
+        // Arrange
+        const ctx = withReftableStorage(createMemoryContext());
+        await setBoth(ctx);
+        const sut = createReftableRefStore(ctx);
+
+        // Act
+        const result = await sut.listRefNames();
+
+        // Assert
+        expect(result).toEqual([wideA, emoji]);
       });
     });
   });

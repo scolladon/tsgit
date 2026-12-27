@@ -23,7 +23,7 @@ import {
   parseTypedObjectOrAbsent,
 } from '../primitives/internal/object-type-table.js';
 import { readObject } from '../primitives/read-object.js';
-import { resolveRef, resolveRefForReading } from '../primitives/resolve-ref.js';
+import { resolveListedRef, resolveRef, resolveRefForReading } from '../primitives/resolve-ref.js';
 import { assertOperationalRepository } from './internal/repo-state.js';
 import { requireReference } from './internal/require-reference.js';
 import { symmetricBases } from './internal/symmetric-bases.js';
@@ -109,14 +109,32 @@ const addRefToAccumulator = async (
   spelt: string,
   acc: Accumulator,
 ): Promise<void> => {
-  const oid = await resolveRef(ctx, ref);
-  await requireReference(ctx, acc.objectTypes, spelt, oid);
-  acc.refs.push({ name: ref, oid });
-  want(acc, oid);
+  const tip = await readListedTip(ctx, ref);
+  if (tip === undefined) return;
+  await requireReference(ctx, acc.objectTypes, spelt, tip.oid);
+  if (tip.isNamed) acc.refs.push({ name: ref, oid: tip.oid });
+  want(acc, tip.oid);
+};
+
+interface ListedTip {
+  readonly oid: ObjectId;
+  readonly isNamed: boolean;
+}
+
+/** git walks every ref it lists but a symbolic one its target leaves without a value, and names in
+ *  the bundle those it can read again: a name whose loose path is too long is walked only. */
+const readListedTip = async (ctx: Context, ref: RefName): Promise<ListedTip | undefined> => {
+  try {
+    return { oid: await resolveRef(ctx, ref), isNamed: true };
+  } catch {
+    // The read by its listed value answers, or throws the fault of the ref itself.
+    const oid = await resolveListedRef(ctx, ref);
+    return oid && { oid, isNamed: false };
+  }
 };
 
 const refsWithPrefix = (prefix: string, allRefs: ReadonlyArray<RefName>): RefName[] =>
-  allRefs.filter((r) => (r as string).startsWith(prefix)).sort() as RefName[];
+  allRefs.filter((r) => r.startsWith(prefix));
 
 /** git's `for_each_ref_in(prefix)`: each ref under `prefix`, spelt with the prefix `trimmed` off. */
 const addRefsUnder = async (

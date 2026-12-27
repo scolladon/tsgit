@@ -429,3 +429,64 @@ describe('isWorktreeScopeActive', () => {
     });
   });
 });
+
+const withoutTryReadUtf8 = ({ tryReadUtf8: _, ...fs }: FileSystem): FileSystem => fs;
+
+describe('Given a local config whose user name is not UTF-8', () => {
+  beforeEach(() => {
+    __resetConfigCacheForTests();
+    __resetSectionsCacheForTests();
+  });
+
+  describe.each([
+    { label: 'has tryReadUtf8', fileSystemOf: (fs: FileSystem) => fs },
+    { label: 'has no tryReadUtf8', fileSystemOf: withoutTryReadUtf8 },
+  ])('When the value is read on a file system that $label', ({ fileSystemOf }) => {
+    it('Then it comes back with the escape', async () => {
+      // Arrange
+      const base = createMemoryContext();
+      const ctx = { ...base, fs: fileSystemOf(base.fs) };
+      await ctx.fs.write(configPathOf(ctx), Buffer.from('[user]\n\tname = J\xe9\n', 'latin1'));
+      const sut = getConfigValue;
+
+      // Act
+      const result = await sut({ ctx, key: 'user.name', scope: 'local' });
+
+      // Assert
+      expect(result.value).toBe('J\uDCE9');
+    });
+  });
+});
+
+describe('Given no local config file', () => {
+  beforeEach(() => {
+    __resetConfigCacheForTests();
+    __resetSectionsCacheForTests();
+  });
+
+  describe('When a value is read', () => {
+    it('Then nothing is refused, after one call for the text and no byte read', async () => {
+      // Arrange
+      const base = createMemoryContext();
+      const calls: string[] = [];
+      const ctx = withFsOverride(base, {
+        tryReadUtf8: async (path) => {
+          calls.push(`tryReadUtf8 ${path}`);
+          return base.fs.tryReadUtf8?.(path);
+        },
+        read: async (path) => {
+          calls.push(`read ${path}`);
+          return base.fs.read(path);
+        },
+      });
+      const sut = getConfigValue;
+
+      // Act
+      const result = await sut({ ctx, key: 'user.name', scope: 'local' });
+
+      // Assert
+      expect(result.value).toBeUndefined();
+      expect(calls).toEqual([`tryReadUtf8 ${configPathOf(ctx)}`]);
+    });
+  });
+});

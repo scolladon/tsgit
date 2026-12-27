@@ -19,6 +19,7 @@ import {
   type TsgitError,
 } from '../../../../../src/domain/error.js';
 import { type IndexEntry, STAGE0_FLAGS } from '../../../../../src/domain/git-index/index-entry.js';
+import { encodeEscaped } from '../../../../../src/domain/objects/encoding.js';
 import { FILE_MODE } from '../../../../../src/domain/objects/file-mode.js';
 import type { FilePath, ObjectId } from '../../../../../src/domain/objects/object-id.js';
 import { treeEntry } from '../../../../../src/domain/objects/tree.js';
@@ -1662,5 +1663,111 @@ describe('buildAttributeProvider under core.ignorecase', () => {
         expect(touched.filter((p) => p.endsWith('/config'))).toEqual([]);
       });
     });
+  });
+});
+
+describe('Given a .gitattributes naming a driver by a byte that is not UTF-8', () => {
+  const RAW_RULE = Uint8Array.from('*.e filter=caf\xe9\n', (char) => char.charCodeAt(0));
+  const PATH = 'a.e' as FilePath;
+
+  const filterOf = async (ctx: Context, direction?: AttributeDirection) => {
+    const provider = await buildAttributeProvider(ctx, direction);
+    const { sources, macros } = await provider.sourcesForPath(PATH);
+    return resolveAttribute(sources, PATH, 'filter', macros);
+  };
+
+  describe('When the attribute is resolved', () => {
+    it.each([
+      { store: 'the work tree', file: (ctx: Context) => `${ctx.layout.workDir}/.gitattributes` },
+      { store: 'info/attributes', file: (ctx: Context) => `${ctx.layout.gitDir}/info/attributes` },
+    ])('Then the value from $store holds the escape of the byte', async ({ file }) => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await ctx.fs.write(file(ctx), RAW_RULE);
+      const sut = filterOf;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(result).toEqual({ set: 'caf\uDCE9' });
+    });
+
+    it('Then the value from a tree holds the escape of the byte', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const blob = await writeObject(ctx, {
+        type: 'blob',
+        id: '' as ObjectId,
+        content: RAW_RULE,
+      });
+      const tree = await writeTree(ctx, [treeEntry(FILE_MODE.REGULAR, '.gitattributes', blob)]);
+      const sut = filterOf;
+
+      // Act
+      const result = await sut(ctx, { kind: 'tree', tree });
+
+      // Assert
+      expect(result).toEqual({ set: 'caf\uDCE9' });
+    });
+  });
+});
+
+describe('Given a .gitattributes that starts with a byte order mark', () => {
+  const MARKED = encodeEscaped('\uFEFFf merge=x\ng merge=x\n# \uDCE9\n');
+  const X = { set: 'x' };
+
+  const mergesOf = async (ctx: Context, direction?: AttributeDirection) => {
+    const provider = await buildAttributeProvider(ctx, direction);
+    const merges = ['f', 'g'].map(async (path) => {
+      const { sources, macros } = await provider.sourcesForPath(path as FilePath);
+      return resolveAttribute(sources, path as FilePath, 'merge', macros);
+    });
+    return Promise.all(merges);
+  };
+
+  describe('When it is read from a file', () => {
+    it.each([
+      { store: 'the work tree', path: '/repo/.gitattributes' },
+      { store: 'info/attributes', path: '/repo/.git/info/attributes' },
+      { store: 'core.attributesFile', path: '/repo/ga' },
+    ])('Then the mark is skipped in $store', async ({ path }) => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await seed(ctx, '/repo/.git/config', '[core]\n\tattributesFile = /repo/ga\n');
+      __resetConfigCacheForTests();
+      await ctx.fs.write(path, MARKED);
+      const sut = mergesOf;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(result).toEqual([X, X]);
+    });
+  });
+
+  describe('When it is read from a blob', () => {
+    it.each(['tree', 'worktree-first', 'index-first'] as const)(
+      'Then the first rule keeps the mark, reading %s',
+      async (kind) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const blob = await writeObject(ctx, {
+          type: 'blob',
+          id: '' as ObjectId,
+          content: MARKED,
+        });
+        const tree = await putTree(ctx, [[FILE_MODE.REGULAR, '.gitattributes', blob]]);
+        const index = lookupOf({ '.gitattributes': blob });
+        const sut = mergesOf;
+
+        // Act
+        const result = await sut(ctx, kind === 'tree' ? { kind, tree } : { kind, index });
+
+        // Assert
+        expect(result).toEqual(['unspecified', X]);
+      },
+    );
   });
 });

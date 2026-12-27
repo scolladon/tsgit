@@ -1,3 +1,4 @@
+import { decodeEscapingInvalid } from '../objects/encoding.js';
 import { ObjectId } from '../objects/object-id.js';
 import { parseCapabilities } from './capabilities.js';
 import {
@@ -19,8 +20,6 @@ import {
 } from './pkt-line.js';
 import { parseSideBand } from './side-band.js';
 
-// Stryker disable next-line ObjectLiteral: equivalent — TextDecoder's `fatal` option defaults to `false` per the WHATWG Encoding spec, so `{}` behaves identically to `{ fatal: false }`.
-const TEXT_DECODER = new TextDecoder('utf-8', { fatal: false });
 const TEXT_ENCODER = new TextEncoder();
 
 const SHA_ANY_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
@@ -163,7 +162,7 @@ const validateServiceHeaderLine = (
   if (first.done || first.value.kind !== 'data') {
     throw missingServiceHeader(expectedService, '');
   }
-  const text = stripTrailingNewline(TEXT_DECODER.decode(first.value.payload));
+  const text = stripTrailingNewline(decodeEscapingInvalid(first.value.payload));
   const match = SERVICE_LINE_RE.exec(`${text}\n`);
   // The regex always captures a non-empty `service` group when it matches,
   // so `match.groups.service` is guaranteed defined here.
@@ -261,7 +260,7 @@ const collectRefs = async (
     if (acc.refs.length >= MAX_ADVERTISED_REFS) {
       throw tooManyAdvertisedRefs(acc.refs.length + 1, MAX_ADVERTISED_REFS);
     }
-    const line = stripTrailingNewline(TEXT_DECODER.decode(pkt.value.payload));
+    const line = stripTrailingNewline(decodeEscapingInvalid(pkt.value.payload));
     assertNotRemoteError(line);
     capabilities = handleRefLine(acc, capabilities, line);
     pkt = await iter.next();
@@ -420,7 +419,7 @@ export const parseShallowResponse = async (
       // Flush (or delim) ends the shallow block. Iterator is already past it.
       return { shallow: state.shallow, unshallow: state.unshallow };
     }
-    const text = TEXT_DECODER.decode(pkt.value.payload);
+    const text = decodeEscapingInvalid(pkt.value.payload);
     if (!tryConsumeShallowLine(text, state)) {
       // First non-shallow data line — return it as a buffered peek for the
       // next consumer (splitMeta). Encoded via the WeakMap on the iterator.
@@ -458,7 +457,7 @@ const splitMeta = async (iter: AsyncIterator<PktLine>): Promise<ResponseSplit> =
     if (pkt.value.kind !== 'data') {
       return { acks, nak, buffered: [pkt.value] };
     }
-    const text = TEXT_DECODER.decode(pkt.value.payload);
+    const text = decodeEscapingInvalid(pkt.value.payload);
     assertNotRemoteError(text);
     if (text.startsWith('ACK ')) {
       acks.push(parseAckLine(text));

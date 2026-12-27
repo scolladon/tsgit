@@ -24,6 +24,7 @@ import {
   rewriteStageZero,
   type StageZeroEntry,
 } from '../../domain/git-index/stage-zero-rewrite.js';
+import { encodeEscaped } from '../../domain/objects/encoding.js';
 import {
   FILE_MODE,
   type FilePath,
@@ -54,6 +55,7 @@ import type { Context } from '../../ports/context.js';
 import { type ParsedConfig, readConfig } from '../primitives/config-read.js';
 import { assertValidBooleanConfigInSection } from '../primitives/internal/boolean-config-guard.js';
 import { assertDiffConfigValid } from '../primitives/internal/diff-config-gate.js';
+import { readEscapedText, writeEscapedText } from '../primitives/internal/escaped-text-file.js';
 import { probeGitlinkCheckout } from '../primitives/internal/gitlink-head.js';
 import { indexEntryFromStat } from '../primitives/internal/index-entry-from-stat.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
@@ -127,7 +129,7 @@ const readWorktreeGitmodules = async (
   if (stat.size > MAX_GITMODULES_BYTES) {
     throw workingTreeFileTooLarge(path as FilePath, stat.size, MAX_GITMODULES_BYTES);
   }
-  return parseGitmodules(await ctx.fs.readUtf8(path));
+  return parseGitmodules(await readEscapedText(ctx, path));
 };
 
 /**
@@ -630,13 +632,13 @@ const writeGitmodulesEntry = async (
   branch: string | undefined,
 ): Promise<Uint8Array> => {
   const file = joinPath(workDir, GITMODULES_FILE);
-  const existing = (await ctx.fs.exists(file)) ? await ctx.fs.readUtf8(file) : '';
+  const existing = (await ctx.fs.exists(file)) ? await readEscapedText(ctx, file) : '';
   const ordered = [setSubmoduleOp(name, 'path', path), setSubmoduleOp(name, 'url', rawUrl)];
   if (branch !== undefined) ordered.push(setSubmoduleOp(name, 'branch', branch));
   let text = existing;
   for (const op of ordered) text = applyConfigOpInText(text, op);
-  await ctx.fs.writeUtf8(file, text);
-  return new TextEncoder().encode(text);
+  await writeEscapedText(ctx, file, text);
+  return encodeEscaped(text);
 };
 
 /**

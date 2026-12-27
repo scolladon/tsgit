@@ -17,6 +17,7 @@ import type { ObjectId } from '../../../domain/objects/index.js';
 import { isOid } from '../../../domain/objects/oid-pattern.js';
 import type { AdvertisedRef } from '../../../domain/protocol/index.js';
 import { refCandidates } from '../../../domain/refs/ref-candidates.js';
+import { compareRefNames } from '../../../domain/refs/ref-name-order.js';
 import { TAGS_PREFIX } from '../../../domain/refs/ref-prefixes.js';
 import { expandPattern, matchesNegativeRefspec } from './negative-refspec.js';
 import { type RefspecSides, splitSides } from './refspec-grammar.js';
@@ -243,9 +244,9 @@ const defaultMap = (
   };
 };
 
-/** git's byte-wise `strcmp`; advertised names are unique, so never equal. */
+/** git's byte-wise `strcmp`. */
 const byName = (left: AdvertisedRef, right: AdvertisedRef): number =>
-  left.name < right.name ? -1 : 1;
+  compareRefNames(left.name, right.name);
 
 /**
  * git's `find_non_local_tags`: the advertised tags the repository lacks whose

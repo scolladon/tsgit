@@ -92,6 +92,12 @@ export function decodePreservingBom(bytes: Uint8Array): string {
   return bomPreservingDecoder.decode(bytes);
 }
 
+const BYTE_ORDER_MARK = '\uFEFF';
+
+/** How much of a file's text comes before its content: git skips one byte order mark, at the very start only. */
+export const markLength = (text: string): number =>
+  text.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK.length : 0;
+
 // `text` must come from `decodePreservingBom(raw)`: that decoder emits U+FFFD
 // only for an invalid sequence or a literal EF BF BD, and a valid decode
 // re-encodes to the same bytes, so a view without U+FFFD is lossless without
@@ -288,6 +294,14 @@ export function encodeEscaped(text: string): Uint8Array {
   }
   size += encodeRun(text.slice(runStart), out, size);
   return out.slice(0, size);
+}
+
+/**
+ * An escaped text as a lossy decode shows its bytes. It goes through the bytes: WHATWG maps a
+ * maximal subpart to ONE U+FFFD, which a per-escape replacement would not.
+ */
+export function lossyView(text: string): string {
+  return hasEscapedBytes(text) ? decodePreservingBom(encodeEscaped(text)) : text;
 }
 
 /** A non-character, or a byte no UTF-8 sequence took; with the `u` flag a paired surrogate is neither. */

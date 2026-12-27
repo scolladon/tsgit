@@ -494,3 +494,56 @@ describe('parseLsRefsResponse — the remote error packet', () => {
     });
   });
 });
+
+describe('ls-refs names that hold a byte that is not UTF-8', () => {
+  const latin1 = (text: string): Uint8Array => Uint8Array.from(text, (c) => c.charCodeAt(0));
+
+  describe('Given a ref prefix holding an escaped byte', () => {
+    describe('When buildLsRefsRequest', () => {
+      it('Then the ref-prefix line holds that byte', async () => {
+        // Arrange
+        const sut = buildLsRefsRequest;
+
+        // Act
+        const result = await decodeAll(
+          sut({ refPrefixes: ['refs/heads/caf\uDCE9'], objectFormat: 'sha1' }),
+        );
+
+        // Assert
+        expect(result).toContainEqual({
+          kind: 'data',
+          payload: latin1('ref-prefix refs/heads/caf\xe9\n'),
+        });
+      });
+    });
+  });
+
+  describe('Given a response line with a raw name and a raw symref target', () => {
+    describe('When parseLsRefsResponse', () => {
+      it('Then both keep their bytes as escapes', async () => {
+        // Arrange
+        const source = asyncOf<PktLine>([
+          {
+            kind: 'data',
+            payload: latin1(`${OID1} HEAD symref-target:refs/heads/caf\xe9\n`),
+          },
+          { kind: 'data', payload: latin1(`${OID1} refs/heads/caf\xe8\n`) },
+          { kind: 'data', payload: latin1(`${OID2} refs/heads/caf\xe9\n`) },
+          { kind: 'flush' },
+        ]);
+        const sut = parseLsRefsResponse;
+
+        // Act
+        const result = await sut(source);
+
+        // Assert
+        expect(result.capabilities).toEqual(['symref=HEAD:refs/heads/caf\uDCE9']);
+        expect(result.refs.map((ref) => ref.name)).toEqual([
+          'HEAD',
+          'refs/heads/caf\uDCE8',
+          'refs/heads/caf\uDCE9',
+        ]);
+      });
+    });
+  });
+});

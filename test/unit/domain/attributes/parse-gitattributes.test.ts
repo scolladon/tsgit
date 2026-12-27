@@ -173,17 +173,153 @@ describe('parseGitattributes', () => {
     });
   });
 
-  describe('Given dash-only / bang-only / equals-only tokens', () => {
-    describe('When parsed', () => {
-      it('Then each malformed token is dropped', () => {
+  describe('Given a line that assigns a name git refuses', () => {
+    const REFUSED = [
+      '@x',
+      '-@x',
+      '!@x',
+      '@x=v',
+      '-',
+      '!',
+      '=v',
+      '-=v',
+      '--x',
+      '!-x',
+      '-!x',
+      '"y"',
+      '\u00E9',
+      '\uDCFF',
+      'builtin_x',
+      '-builtin_x',
+    ];
+
+    describe('When it is a rule', () => {
+      it.each(REFUSED)('Then %s drops the line and keeps the next', (token) => {
         // Arrange
-        const input = '*.x - ! =v text';
+        const sut = parseGitattributes;
 
         // Act
-        const result = parseGitattributes(input);
+        const result = sut(`f foo ${token} bar\nf next`);
 
         // Assert
-        expect(attrs(result.rules[0]!.attributes)).toEqual({ text: true });
+        expect(result.rules.map((rule) => attrs(rule.attributes))).toEqual([{ next: true }]);
+      });
+    });
+
+    describe('When it is a macro', () => {
+      it.each(REFUSED)('Then %s drops the macro and keeps the next', (token) => {
+        // Arrange
+        const sut = parseGitattributes;
+
+        // Act
+        const result = sut(`[attr]m foo ${token}\n[attr]next foo`);
+
+        // Assert
+        expect(result.rules).toEqual([]);
+        expect(result.macros.map((macro) => macro.name)).toEqual(['next']);
+      });
+    });
+  });
+
+  describe('Given names of every character git allows', () => {
+    describe('When parsed', () => {
+      it('Then each is assigned', () => {
+        // Arrange
+        const sut = parseGitattributes;
+
+        // Act
+        const result = sut('f a.b_C-9 _x .y builtin my_builtin_z 0');
+
+        // Assert
+        expect(attrs(result.rules[0]!.attributes)).toEqual({
+          'a.b_C-9': true,
+          _x: true,
+          '.y': true,
+          builtin: true,
+          my_builtin_z: true,
+          '0': true,
+        });
+      });
+    });
+  });
+
+  describe('Given a value after a name that is unset or left unspecified', () => {
+    describe('When parsed', () => {
+      it('Then the name ends at the equals sign and the value is dropped', () => {
+        // Arrange
+        const sut = parseGitattributes;
+
+        // Act
+        const result = sut('f -foo=a !bar=b=c baz=d=e');
+
+        // Assert
+        expect(attrs(result.rules[0]!.attributes)).toEqual({
+          foo: false,
+          bar: 'unspecified',
+          baz: { set: 'd=e' },
+        });
+      });
+    });
+  });
+
+  describe('Given a macro whose name git refuses', () => {
+    describe('When parsed', () => {
+      it.each([
+        '[attr]@m',
+        '[attr]-m',
+        '[attr]m=a',
+        '[attr]!m',
+        '[attr]"m"',
+        '[attr]builtin_m',
+        '"[attr] "',
+      ])('Then %s defines nothing and is no pattern', (header) => {
+        // Arrange
+        const sut = parseGitattributes;
+
+        // Act
+        const result = sut(`${header} foo`);
+
+        // Assert
+        expect(result).toEqual({ rules: [], macros: [] });
+      });
+    });
+  });
+
+  describe('Given the macro prefix inside quotes', () => {
+    describe('When parsed', () => {
+      it.each(['"[attr]m" foo', '"[attr] m" foo', '"[attr]m x" foo'])(
+        'Then %s defines the macro its first word names',
+        (input) => {
+          // Arrange
+          const sut = parseGitattributes;
+
+          // Act
+          const result = sut(input);
+
+          // Assert
+          expect(result.rules).toEqual([]);
+          expect(result.macros.map(({ name, attributes }) => [name, attrs(attributes)])).toEqual([
+            ['m', { foo: true }],
+          ]);
+        },
+      );
+    });
+  });
+
+  describe('Given the macro prefix followed by a blank', () => {
+    describe('When parsed', () => {
+      it('Then the line is a rule of that pattern', () => {
+        // Arrange
+        const sut = parseGitattributes;
+
+        // Act
+        const result = sut('[attr] m foo');
+
+        // Assert
+        expect(result.macros).toEqual([]);
+        expect(result.rules.map(({ pattern, attributes }) => [pattern, attrs(attributes)])).toEqual(
+          [['[attr]', { m: true, foo: true }]],
+        );
       });
     });
   });
@@ -336,7 +472,7 @@ describe('parseGitattributes', () => {
     });
 
     describe('When the quoted pattern ends with a dangling backslash', () => {
-      it('Then parsing stops at the backslash', () => {
+      it('Then the backslash is no attribute name and the line is dropped', () => {
         // Arrange
         const input = '"ab\\';
 
@@ -344,7 +480,7 @@ describe('parseGitattributes', () => {
         const result = parseGitattributes(input);
 
         // Assert
-        expect(result.rules[0]!.pattern).toBe('ab');
+        expect(result.rules).toEqual([]);
       });
     });
 
@@ -372,7 +508,7 @@ describe('parseGitattributes', () => {
         const result = parseGitattributes(input);
 
         // Assert
-        expect(result).toEqual({ rules: [], macros: [] });
+        expect(result.macros).toEqual([]);
       });
     });
   });
@@ -468,6 +604,56 @@ describe('parseGitattributes', () => {
         // Assert
         expect(result.rules[0]?.compiled.test('A')).toBe(false);
       });
+    });
+  });
+
+  describe('Given characters git does not count as white space', () => {
+    describe('When parsed', () => {
+      it.each([
+        { label: 'a byte order mark', text: '\uFEFFf foo\n', pattern: '\uFEFFf', names: ['foo'] },
+        { label: 'a vertical tab', text: '\vf foo\n', pattern: '\vf', names: ['foo'] },
+        { label: 'a no-break space', text: 'f foo=\u00A0x\n', pattern: 'f', names: ['foo'] },
+        { label: 'a CR and a tab', text: '\tf\tfoo\r\n', pattern: 'f', names: ['foo'] },
+        { label: 'a CR before the pattern', text: '\rf foo\n', pattern: 'f', names: ['foo'] },
+        { label: 'a CRLF blank line', text: 'f foo\r\n\r\n', pattern: 'f', names: ['foo'] },
+      ])('Then they are part of the text, unlike the others: $label', (row) => {
+        // Arrange
+        const sut = parseGitattributes;
+
+        // Act
+        const result = sut(row.text).rules.map(({ pattern, attributes }) => ({
+          pattern,
+          names: [...attributes.keys()],
+        }));
+
+        // Assert
+        expect(result).toEqual([{ pattern: row.pattern, names: row.names }]);
+      });
+    });
+  });
+
+  describe('Given escaped bytes in a pattern and in a value', () => {
+    describe('When parsed', () => {
+      it.each([
+        { form: 'bare', input: 'r\uDCE2\uDC82p filter=caf\uDCE9' },
+        { form: 'quoted', input: '"r\uDCE2\uDC82p" filter=caf\uDCE9' },
+      ])(
+        'Then a $form pattern reads as a path is shown and the value keeps its escape',
+        ({ input }) => {
+          // Arrange
+          const sut = parseGitattributes;
+
+          // Act
+          const result = sut(input);
+
+          // Assert
+          expect(result.rules[0]?.pattern).toBe('r\uFFFDp');
+          expect(result.rules[0]?.compiled.test('r\uFFFDp')).toBe(true);
+          expect(attrs(result.rules[0]?.attributes ?? new Map())).toEqual({
+            filter: { set: 'caf\uDCE9' },
+          });
+        },
+      );
     });
   });
 });

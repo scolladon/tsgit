@@ -3,7 +3,7 @@
  * recursing into each nested submodule whose absorbed gitdir is locally
  * available.
  */
-import { bytesEqual, encode } from '../../domain/objects/encoding.js';
+import { bytesEqual, decodeEscapingInvalid, encode } from '../../domain/objects/encoding.js';
 import { isObjectNotFound } from '../../domain/objects/error.js';
 import {
   FILE_MODE,
@@ -27,7 +27,6 @@ import {
 import { walkTree } from './walk-tree.js';
 
 const HEAD_REF = RefName.from('HEAD');
-const DECODER = new TextDecoder();
 
 /**
  * Yield every gitlink reachable in `ref`'s tree, joined with its `.gitmodules`
@@ -143,7 +142,7 @@ const readGitmodules = async (
   if (file === undefined) return new Map();
   if (file.mode !== FILE_MODE.REGULAR && file.mode !== FILE_MODE.EXECUTABLE) return new Map();
   const blob = await readBlob(ctx, file.id, { maxBytes: MAX_GITMODULES_BYTES });
-  const text = DECODER.decode(blob.content);
+  const text = decodeEscapingInvalid(blob.content);
   const rows = new Map<string, GitmodulesRow>();
   for (const row of parseGitmodules(text)) {
     if (row.path === undefined) continue;

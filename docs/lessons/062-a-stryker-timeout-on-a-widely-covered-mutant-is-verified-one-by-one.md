@@ -12,10 +12,11 @@ evidence:
   - test/unit/application/primitives/is-ignored.test.ts:722-744
   - src/application/primitives/internal/ignore-evaluator.ts:72
   - src/domain/objects/commit-text.ts
+  - test/unit/application/primitives/internal/read-capped-file.test.ts
 source: { run: whole-second-stat-match, phase: validation, date: 2026-11-25 }
 status: active
 supersedes: []
-last-verified: 2026-12-25
+last-verified: 2026-12-27
 ---
 # 062 — A Stryker timeout on a widely covered mutant is verified one by one
 
@@ -65,3 +66,9 @@ Refreshed 2026-12-25: `src/domain/objects/commit-text.ts`, `textsOf` — one nar
 under another session's load, reported 29 Timeout verdicts. By hand, 20 fail tests, 8 loop until
 the watchdog, and one passes every suite: the empty-string fallback for an absent signature. It
 is equivalent and marked inline; the score had counted it as detected.
+
+Refreshed 2026-12-27: `test/unit/application/primitives/internal/read-capped-file.test.ts`, "Then a file of
+exactly the limit is read too" — one bucket, 1150 mutants, 149 Timeout verdicts. By hand 132 fail a
+test, 8 loop, 2 fill the memory and 7 pass. One of the 7 was a missing row, the size limit read as
+`>=`; three sat in two conditions that changed nothing, now removed. Two of the hangs seen by
+the script were a slow start: each was killed in a second when run again alone.

@@ -23,6 +23,7 @@ import {
   updateScopedConfigEntries,
 } from '../../../../src/application/primitives/update-config.js';
 import { TsgitError } from '../../../../src/domain/error.js';
+import { encodeEscaped } from '../../../../src/domain/objects/encoding.js';
 import type { Context } from '../../../../src/ports/context.js';
 
 const configPath = (ctx: Context): string => `${ctx.layout.gitDir}/config`;
@@ -518,13 +519,13 @@ describe('primitives/update-config', () => {
       });
     });
 
-    describe('Given fs.readUtf8 rejects with a non-FILE_NOT_FOUND TsgitError', () => {
+    describe('Given fs.read rejects with a non-FILE_NOT_FOUND TsgitError', () => {
       describe('When updateCoreConfig', () => {
         it('Then the error propagates', async () => {
           // Arrange — only FILE_NOT_FOUND is swallowed; other codes must propagate.
           const ctx = createMemoryContext();
           const denied = new TsgitError({ code: 'PERMISSION_DENIED', path: '/x/config' });
-          vi.spyOn(ctx.fs, 'readUtf8').mockRejectedValue(denied);
+          vi.spyOn(ctx.fs, 'read').mockRejectedValue(denied);
 
           // Act
           let caught: unknown;
@@ -544,13 +545,13 @@ describe('primitives/update-config', () => {
       });
     });
 
-    describe('Given fs.readUtf8 rejects with a non-TsgitError', () => {
+    describe('Given fs.read rejects with a non-TsgitError', () => {
       describe('When updateCoreConfig', () => {
         it('Then the error is rethrown', async () => {
           // Arrange
           const ctx = createMemoryContext();
           const boom = new Error('disk on fire');
-          vi.spyOn(ctx.fs, 'readUtf8').mockRejectedValue(boom);
+          vi.spyOn(ctx.fs, 'read').mockRejectedValue(boom);
 
           // Act
           let caught: unknown;
@@ -2145,6 +2146,348 @@ describe('primitives/update-config', () => {
           // Assert
           expect(result).toBe(expected);
         });
+      });
+    });
+
+    describe('Given a section whose key is removed, laid out as git tells apart', () => {
+      describe('When removeConfigEntry removes it', () => {
+        it.each([
+          {
+            label: 'a comment line right before the header keeps it',
+            text: '# c\n[a]\n\tkey = v\n[b]\n',
+            expected: '# c\n[a]\n[b]\n',
+          },
+          {
+            label: 'a `;` comment before the header keeps it, a blank line between them or not',
+            text: '; c\n\n[a]\n\tkey = v\n[b]\n',
+            expected: '; c\n\n[a]\n[b]\n',
+          },
+          {
+            label: 'a comment that ends the section before keeps the header',
+            text: '[b]\n\ty = 1\n# c\n[a]\n\tkey = v\n',
+            expected: '[b]\n\ty = 1\n# c\n[a]\n',
+          },
+          {
+            label: 'a comment before the last entry of the section before does not',
+            text: '[b]\n# c\n\ty = 1\n[a]\n\tkey = v\n',
+            expected: '[b]\n# c\n\ty = 1\n',
+          },
+          {
+            label: 'a comment on the header line of the section before keeps the header',
+            text: '[b] # c\n[a]\n\tkey = v\n',
+            expected: '[b] # c\n[a]\n',
+          },
+          {
+            label: 'a comment before the header of an empty section before does not',
+            text: '# c\n[b]\n[a]\n\tkey = v\n',
+            expected: '# c\n[b]\n',
+          },
+          {
+            label: 'a comment on the line of the value does not',
+            text: '[a]\n\tkey = v # c\n[b]\n',
+            expected: '[b]\n',
+          },
+          {
+            label: 'a comment after the next header does not',
+            text: '[a]\n\tkey = v\n[b] # c\n',
+            expected: '[b] # c\n',
+          },
+          {
+            label: 'a comment after the key at the end of the file keeps the header',
+            text: '[a]\n\tkey = v\n; c',
+            expected: '[a]\n; c',
+          },
+          {
+            label: 'the blank lines between the entry before and the header go with it',
+            text: '[b]\n\ty = 1\n\n[a]\n\tkey = v\n[c]\n',
+            expected: '[b]\n\ty = 1\n[c]\n',
+          },
+          {
+            label: 'the blank lines before the first header of the file go with it',
+            text: '\n[a]\n\tkey = v\n',
+            expected: '',
+          },
+          {
+            label: 'the empty headers of the same section next to it go with it',
+            text: '[a]\n[a]\n\tkey = v\n[a]\n[b]\n',
+            expected: '[b]\n',
+          },
+          {
+            label: 'a key under a repeated header keeps every header',
+            text: '[a]\n\tkey = v\n[a]\n\ty = 1\n',
+            expected: '[a]\n[a]\n\ty = 1\n',
+          },
+          {
+            label: 'a header before it on the same line stays',
+            text: '[b][a]\n\tkey = v\n[c]\n',
+            expected: '[b]\n[c]\n',
+          },
+          {
+            label: 'a header after it on the same line stays',
+            text: '[a]\n\tkey = v\n[a][c]\n',
+            expected: '[c]\n',
+          },
+          {
+            label: 'the header kept from a shared line keeps its spelling',
+            text: '  [A]   key = v\n\ty = 1\n',
+            expected: '  [A]\n\ty = 1\n',
+          },
+          {
+            label: 'every value goes, and the header with them, but for a comment near one of them',
+            text: '# c\n[a]\n\tkey = 1\n\tkey = 2\n[b]\n[a]\n\tkey = 3\n',
+            expected: '# c\n[a]\n[b]\n',
+          },
+          {
+            label: 'a comment between two values keeps the header',
+            text: '[a]\n\tkey = 1\n# c\n\tkey = 2\n',
+            expected: '[a]\n# c\n',
+          },
+          {
+            label: 'a byte order mark stays, on a line of its own',
+            text: '\uFEFF[a]\n\tkey = v\n[b]\n',
+            expected: '\uFEFF\n[b]\n',
+          },
+          {
+            label: 'a byte order mark stays before a kept header',
+            text: '\uFEFF[a] key = v\n\ty = 1\n',
+            expected: '\uFEFF[a]\n\ty = 1\n',
+          },
+          {
+            label: 'CRLF line ends stay on every kept line',
+            text: '# c\r\n[a]\r\n\tkey = v\r\n[b]\r\n',
+            expected: '# c\r\n[a]\r\n[b]\r\n',
+          },
+          {
+            label: 'a CRLF blank line after the value keeps only its LF',
+            text: '[a]\r\n\tkey = v\r\n\r\n\ty = 1\r\n',
+            expected: '[a]\r\n\n\ty = 1\r\n',
+          },
+          {
+            label: 'a CR between the kept header and the value goes',
+            text: '[a]\rkey = v\n\ty = 1\n',
+            expected: '[a]\n\ty = 1\n',
+          },
+          {
+            label: 'the blank lines after the value stay when an entry comes before it',
+            text: '[a]\n\ty = 1\n\tkey = v\n\n\n',
+            expected: '[a]\n\ty = 1\n\n\n',
+          },
+          {
+            label: 'the blank lines between an entry and the value stay before the next header',
+            text: '[a]\n\ty = 1\n\n\n\tkey = v\n[b]\n',
+            expected: '[a]\n\ty = 1\n\n\n[b]\n',
+          },
+        ])('Then $label', ({ text, expected }) => {
+          // Arrange
+          const sut = removeConfigEntry;
+
+          // Act
+          const result = sut(text, 'a', undefined, 'key');
+
+          // Assert
+          expect(result).toBe(expected);
+        });
+      });
+    });
+  });
+
+  describe('Given a text laid out as git tells apart', () => {
+    describe('When a.key is written', () => {
+      it.each([
+        {
+          label: 'a header after it on the same line starts a line of its own',
+          text: '[a][b]\n',
+          set: '[a]\n\tkey = w\n[b]\n',
+          appended: '[a]\n\tkey = w\n[b]\n',
+        },
+        {
+          label: 'a header before it on the same line stays there',
+          text: '[b][a]\n',
+          set: '[b][a]\n\tkey = w\n',
+          appended: '[b][a]\n\tkey = w\n',
+        },
+        {
+          label: 'a comment on the header line moves after the entry',
+          text: '[a] # c\n',
+          set: '[a]\n\tkey = w\n # c\n',
+          appended: '[a]\n\tkey = w\n # c\n',
+        },
+        {
+          label: 'the white space after the header moves after the entry',
+          text: '[a]  \n[b]\n',
+          set: '[a]\n\tkey = w\n  \n[b]\n',
+          appended: '[a]\n\tkey = w\n  \n[b]\n',
+        },
+        {
+          label: 'a header with no final newline is ended',
+          text: '[a]',
+          set: '[a]\n\tkey = w\n',
+          appended: '[a]\n\tkey = w\n',
+        },
+        {
+          label: 'an entry of another key with no final newline is ended',
+          text: '[a] x = 1',
+          set: '[a] x = 1\n\tkey = w\n',
+          appended: '[a] x = 1\n\tkey = w\n',
+        },
+        {
+          label: 'a CRLF header line keeps its line end',
+          text: '[a]\r\n\r\n[b]\r\n',
+          set: '[a]\r\n\tkey = w\n\r\n[b]\r\n',
+          appended: '[a]\r\n\tkey = w\n\r\n[b]\r\n',
+        },
+        {
+          label: 'a CRLF blank line after the last entry stays before the new one',
+          text: '[a]\r\n\tx = 1\r\n\r\n[b]\r\n',
+          set: '[a]\r\n\tx = 1\r\n\r\n\tkey = w\n[b]\r\n',
+          appended: '[a]\r\n\tx = 1\r\n\r\n\tkey = w\n[b]\r\n',
+        },
+        {
+          label: 'the last header of the section takes the entry',
+          text: '[a]\n\tx = 1\n[a][b]\n',
+          set: '[a]\n\tx = 1\n[a]\n\tkey = w\n[b]\n',
+          appended: '[a]\n\tx = 1\n[a]\n\tkey = w\n[b]\n',
+        },
+        {
+          label: 'a text without the section gets it at its end',
+          text: '[b] x = 1',
+          set: '[b] x = 1\n[a]\n\tkey = w\n',
+          appended: '[b] x = 1\n[a]\n\tkey = w\n',
+        },
+        {
+          label: 'a text that holds only a byte order mark gets the section before it',
+          text: '\uFEFF',
+          set: '[a]\n\tkey = w\n\uFEFF',
+          appended: '[a]\n\tkey = w\n\uFEFF',
+        },
+        {
+          label: 'a header that shares the line of the value keeps its spelling',
+          text: '  [A]\tkey = v\n[b]\n',
+          set: '  [A]\n\tkey = w\n[b]\n',
+          appended: '  [A]\tkey = v\n\tkey = w\n[b]\n',
+        },
+        {
+          label: 'two headers that share the line of the value stay',
+          text: '[b][a] key = v # c\n',
+          set: '[b][a]\n\tkey = w\n',
+          appended: '[b][a] key = v # c\n\tkey = w\n',
+        },
+        {
+          label: 'a CRLF blank line after the value keeps only its LF',
+          text: '[a]\r\n\tkey = v\r\n\r\n[b]\r\n',
+          set: '[a]\r\n\tkey = w\n\n[b]\r\n',
+          appended: '[a]\r\n\tkey = v\r\n\r\n\tkey = w\n[b]\r\n',
+        },
+      ])('Then $label', ({ text, set, appended }) => {
+        // Arrange
+        const sut = applyConfigOpInText;
+        const entry = { section: 'a', key: 'key', value: 'w' } as const;
+
+        // Act
+        const result = [
+          sut(text, { kind: 'set', ...entry }),
+          sut(text, { kind: 'appendEntry', ...entry }),
+        ];
+
+        // Assert
+        expect(result).toEqual([set, appended]);
+      });
+    });
+  });
+
+  describe('Given a text whose section is removed or renamed', () => {
+    describe('When its lines end as git tells apart', () => {
+      it.each([
+        {
+          label: 'a last header with no final newline',
+          text: '\tk\n[a]',
+          removed: '\tk\n',
+          renamed: '\tk\n[n "w"]\n',
+        },
+        {
+          label: 'a last entry with no final newline',
+          text: '[b]\n\ty = 1\r\n[a]\n\tk = v',
+          removed: '[b]\n\ty = 1\r\n',
+          renamed: '[b]\n\ty = 1\r\n[n "w"]\n\tk = v',
+        },
+        {
+          label: 'a last section, kept, with no final newline',
+          text: '[a]\n\tk = v\n[b]',
+          removed: '[b]',
+          renamed: '[n "w"]\n\tk = v\n[b]',
+        },
+        {
+          label: 'an entry on the header line with no final newline',
+          text: '\n[a] k = v',
+          removed: '\n',
+          renamed: '\n[n "w"]\n\tk = v',
+        },
+        {
+          label: 'a CR before the header',
+          text: '\r[a]\n\tk = v\n',
+          removed: '',
+          renamed: '[n "w"]\n\tk = v\n',
+        },
+      ])('Then each kept line keeps its end: $label', ({ text, removed, renamed }) => {
+        // Arrange
+        const sut = { removeConfigSectionInText, renameConfigSectionInText };
+
+        // Act
+        const result = [
+          sut.removeConfigSectionInText(text, 'a'),
+          sut.renameConfigSectionInText(text, 'a', { section: 'n', subsection: 'w' }),
+        ];
+
+        // Assert
+        expect(result).toEqual([removed, renamed]);
+      });
+    });
+  });
+
+  describe('Given a section whose headers and values repeat many times', () => {
+    describe('When removeConfigEntry removes the values', () => {
+      it('Then the work grows with the text, not with its square', () => {
+        // Arrange
+        const pairs = 60_000;
+        const text = `${'[a]\n\tkey = v\n'.repeat(pairs)}\turl = b\n`;
+        const sut = removeConfigEntry;
+
+        // Act
+        const result = sut(text, 'a', undefined, 'key');
+
+        // Assert
+        expect(result).toBe(`${'[a]\n'.repeat(pairs)}\turl = b\n`);
+      }, 5_000);
+    });
+  });
+
+  describe('Given a file whose first header follows a byte order mark', () => {
+    describe('When its text is written', () => {
+      it.each([
+        {
+          label: 'a value replaced on the header line',
+          write: () => setConfigEntryInText('\uFEFF[a] key = v\n', 'a', undefined, 'key', 'w'),
+          expected: '\uFEFF[a]\n\tkey = w\n',
+        },
+        {
+          label: 'a key added',
+          write: () => setConfigEntryInText('\uFEFF[a]\n\tkey = v\n', 'a', undefined, 'x', 'w'),
+          expected: '\uFEFF[a]\n\tkey = v\n\tx = w\n',
+        },
+        {
+          label: 'a value appended',
+          write: () => appendConfigEntry('\uFEFF[a]\n\tkey = v\n', 'a', undefined, 'key', 'w'),
+          expected: '\uFEFF[a]\n\tkey = v\n\tkey = w\n',
+        },
+      ])('Then the mark stays first with $label', ({ write, expected }) => {
+        // Arrange
+        const sut = write;
+
+        // Act
+        const result = sut();
+
+        // Assert
+        expect(result).toBe(expected);
       });
     });
   });
@@ -3758,7 +4101,7 @@ describe('setConfigEntry (I/O)', () => {
     it('Then no I/O happens and CONFIG_KEY_INVALID is thrown', async () => {
       // Arrange
       const ctx = createMemoryContext();
-      const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+      const writeSpy = vi.spyOn(ctx.fs, 'write');
       let caught: TsgitError | undefined;
 
       // Act
@@ -3778,7 +4121,7 @@ describe('setConfigEntry (I/O)', () => {
     it('Then no I/O happens and CONFIG_VALUE_INVALID is thrown with the NUL position', async () => {
       // Arrange
       const ctx = createMemoryContext();
-      const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+      const writeSpy = vi.spyOn(ctx.fs, 'write');
       let caught: TsgitError | undefined;
 
       // Act
@@ -3818,7 +4161,7 @@ describe('setConfigEntry (I/O)', () => {
     it('Then it throws CONFIG_SCOPE_NOT_AVAILABLE and no I/O happens', async () => {
       // Arrange
       const ctx = createMemoryContext();
-      const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+      const writeSpy = vi.spyOn(ctx.fs, 'write');
       let caught: TsgitError | undefined;
 
       // Act
@@ -3887,7 +4230,7 @@ describe('unsetConfigEntry (I/O)', () => {
     it('Then no I/O happens (idempotent)', async () => {
       // Arrange
       const ctx = createMemoryContext();
-      const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+      const writeSpy = vi.spyOn(ctx.fs, 'write');
 
       // Act
       await unsetConfigEntry({ ctx, key: 'user.name' });
@@ -3926,7 +4269,7 @@ describe('unsetConfigEntry (I/O)', () => {
     it('Then it throws CONFIG_KEY_INVALID and no I/O happens', async () => {
       // Arrange
       const ctx = createMemoryContext();
-      const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+      const writeSpy = vi.spyOn(ctx.fs, 'write');
       let caught: TsgitError | undefined;
 
       // Act
@@ -3966,7 +4309,7 @@ describe('unsetAllConfigEntries (I/O)', () => {
     it('Then no I/O happens', async () => {
       // Arrange
       const ctx = createMemoryContext();
-      const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+      const writeSpy = vi.spyOn(ctx.fs, 'write');
 
       // Act
       await unsetAllConfigEntries({ ctx, key: 'user.email' });
@@ -4411,7 +4754,7 @@ describe('renameConfigSection — extended porcelain I/O', () => {
         // Arrange
         const ctx = createMemoryContext();
         await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[s]\n\tk = a\n');
-        const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+        const writeSpy = vi.spyOn(ctx.fs, 'write');
         let caught: TsgitError | undefined;
 
         // Act
@@ -4644,7 +4987,7 @@ describe('write-path refusal on malformed config files', () => {
           const ctx = createMemoryContext();
           const path = `${ctx.layout.gitDir}/config`;
           await ctx.fs.writeUtf8(path, malformedHeaderText);
-          const writeSpy = vi.spyOn(ctx.fs, 'writeUtf8');
+          const writeSpy = vi.spyOn(ctx.fs, 'write');
           let caught: TsgitError | undefined;
 
           // Act
@@ -5136,6 +5479,132 @@ describe('updateConfigFileEntries', () => {
 
         // Assert
         expect(await ctx.fs.readUtf8(path)).toBe('[core]\n\tsparseCheckout = true\n');
+      });
+    });
+  });
+});
+
+/** A raw byte in a comment, in a value and in a subsection name. */
+const RAW_CONFIG =
+  '# caf\uDCE9\n[user]\n\tname = J\uDCE9\n[branch "caf\uDCE9"]\n\tremote = origin\n';
+
+const seedBytes = async (ctx: Context, text: string): Promise<void> => {
+  await ctx.fs.write(configPath(ctx), encodeEscaped(text));
+};
+
+describe('writes of a config that holds a byte outside UTF-8', () => {
+  beforeEach(() => {
+    __resetConfigCacheForTests();
+  });
+
+  describe('Given a value holding a raw byte', () => {
+    const value = 'J\uDCE9';
+    const entry = { section: 'user', key: 'name', value };
+
+    describe('When it is written', () => {
+      it.each([
+        {
+          writer: 'updateConfigFileEntries',
+          write: (ctx: Context) => updateConfigFileEntries(ctx, configPath(ctx), [entry]),
+        },
+        {
+          writer: 'updateScopedConfigEntries',
+          write: (ctx: Context) => updateScopedConfigEntries(ctx, 'local', [entry]),
+        },
+        {
+          writer: 'updateConfigEntries',
+          write: (ctx: Context) => updateConfigEntries(ctx, [entry]),
+        },
+        {
+          writer: 'updateCoreConfig',
+          write: (ctx: Context) => updateCoreConfig(ctx, { name: value }),
+        },
+        {
+          writer: 'updateConfigOperations',
+          write: (ctx: Context) => updateConfigOperations(ctx, [{ kind: 'appendEntry', ...entry }]),
+        },
+        {
+          writer: 'setConfigEntry',
+          write: (ctx: Context) => setConfigEntry({ ctx, key: 'user.name', value }),
+        },
+      ])('Then $writer stores the byte itself', async ({ write }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = write;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const result = await ctx.fs.read(configPath(ctx));
+        expect(Buffer.from(result).toString('latin1')).toContain('\tname = J\xe9\n');
+      });
+    });
+  });
+
+  describe('Given a file with raw bytes in a comment, a value and a subsection name', () => {
+    describe('When another key is written', () => {
+      it.each([
+        {
+          writer: 'setConfigEntry',
+          write: (ctx: Context) => setConfigEntry({ ctx, key: 'core.x', value: '1' }),
+          expected: `${RAW_CONFIG}[core]\n\tx = 1\n`,
+        },
+        {
+          writer: 'updateConfigEntries',
+          write: (ctx: Context) =>
+            updateConfigEntries(ctx, [{ section: 'core', key: 'x', value: '1' }]),
+          expected: `${RAW_CONFIG}[core]\n\tx = 1\n`,
+        },
+        {
+          writer: 'updateConfigOperations',
+          write: (ctx: Context) =>
+            updateConfigOperations(ctx, [{ kind: 'set', section: 'core', key: 'x', value: '1' }]),
+          expected: `${RAW_CONFIG}[core]\n\tx = 1\n`,
+        },
+        {
+          writer: 'unsetConfigEntry',
+          write: (ctx: Context) => unsetConfigEntry({ ctx, key: 'user.name' }),
+          expected: '# caf\uDCE9\n[user]\n[branch "caf\uDCE9"]\n\tremote = origin\n',
+        },
+        {
+          writer: 'unsetAllConfigEntries',
+          write: (ctx: Context) => unsetAllConfigEntries({ ctx, key: 'user.name' }),
+          expected: '# caf\uDCE9\n[user]\n[branch "caf\uDCE9"]\n\tremote = origin\n',
+        },
+      ])('Then $writer keeps every other byte', async ({ write, expected }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedBytes(ctx, RAW_CONFIG);
+        const sut = write;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const result = await ctx.fs.read(configPath(ctx));
+        expect(result).toEqual(encodeEscaped(expected));
+      });
+    });
+  });
+
+  describe.each([
+    { content: 'a leading byte order mark', text: '\uFEFF# first\n[user]\n\tname = Ada\n' },
+    { content: 'a real U+FFFD', text: '# \uFFFD\n[user]\n\tname = Ada\n' },
+  ])('Given a file with $content', ({ text }) => {
+    describe('When a key is written', () => {
+      it('Then every byte it held stays as it was', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedBytes(ctx, text);
+        const sut = setConfigEntry;
+
+        // Act
+        await sut({ ctx, key: 'core.x', value: '1' });
+
+        // Assert
+        const result = await ctx.fs.read(configPath(ctx));
+        expect(result).toEqual(encodeEscaped(`${text}[core]\n\tx = 1\n`));
       });
     });
   });

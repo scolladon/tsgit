@@ -13,10 +13,11 @@ evidence:
   - test/integration/rebase-patch-id-interop.test.ts
   - test/unit/domain/objects/charset.test.ts
   - test/unit/domain/objects/commit-text.test.ts
+  - test/integration/ref-transaction-interop.test.ts
 source: { run: merge-conflict-over-ignored-directory, phase: validation, date: 2026-12-21 }
 status: active
 supersedes: []
-last-verified: 2026-12-25
+last-verified: 2026-12-27
 ---
 # 088 — A survivor on a git-visible choice is probed against git before its kill test
 
@@ -55,3 +56,8 @@ times, so each got a unit row. `test/unit/domain/objects/charset.test.ts`, "a la
 UTF-8 by another alias and bytes that are not UTF-8": git prints such a commit raw.
 `test/unit/domain/objects/commit-text.test.ts`, "another header before the encoding header": git
 converts wherever the header stands.
+
+Refreshed 2026-12-27: two survivors in `src/application/primitives/ref-store.ts`, and git disagreed with the
+code both times. `test/integration/ref-transaction-interop.test.ts`, "a packed-refs file claiming the
+sorted trait over two refs in the wrong order": git names the first line, the code named the smallest.
+The other one is the subject of lesson 096.

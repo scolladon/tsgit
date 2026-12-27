@@ -8,6 +8,7 @@ import { TsgitError } from '../../domain/error.js';
 import type { RefName } from '../../domain/objects/index.js';
 import type { ReflogEntry } from '../../domain/reflog/reflog-entry.js';
 import {
+  createReftableStack,
   iterateReftableLogs,
   loadReftable,
   type ReftableCheck,
@@ -15,8 +16,11 @@ import {
   type ReftableStack,
 } from '../../domain/refs/index.js';
 import { parseWorktreeRef } from '../../domain/refs/per-worktree-ref.js';
+import { compareRefNames } from '../../domain/refs/ref-name-order.js';
 import type { Context } from '../../ports/context.js';
+import { assertStorePaths, hasStorePath } from './internal/loose-ref-name.js';
 import { isDegradableReftableFault } from './internal/reftable-source.js';
+import { asOrdinary } from './internal/transaction-names.js';
 import {
   loadReftableStack,
   parseTablesList,
@@ -132,18 +136,6 @@ async function verifyStackTables(
   return findings;
 }
 
-/** Byte-wise total order over ref names, matching git's own ref ordering —
- *  the same comparator `ref-store.ts` defines for the files backend, kept
- *  local here rather than shared across a cross-backend import for one
- *  four-line function. */
-const compareRefNames = (a: RefName, b: RefName): number => {
-  // Stryker disable next-line EqualityOperator: equivalent — every array this sorts is pre-deduplicated (per-dir ownership-filtered names / a Set), so a === b never occurs and <= behaves exactly like < on the only reachable inputs.
-  if (a < b) return -1;
-  // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent — reachable only when a > b (uniqueness above rules out a === b); Array.prototype.sort orders purely off the < 0 sign from the branch above, so true/false/>=/<= here all yield the identical sorted result (verified empirically across 2000 randomized unique-key trials, sizes 3-32; re-proved for this file's own call sites, not carried over from ref-store.ts's separate copy).
-  if (a > b) return 1;
-  return 0;
-};
-
 const byName = (a: RefEntry, b: RefEntry): number => compareRefNames(a.name, b.name);
 
 /**
@@ -169,9 +161,11 @@ export function createReftableRefStore(ctx: Context): RefStore {
   }
 
   /** The stack `name` selects — git's `backend_for`, on the files backend's
-   *  classification — and the bare name its records are read by there. */
+   *  classification — and the bare name its records are read by there. A
+   *  worktree whose id has no path reads as one that does not exist. */
   async function stackFor(name: RefName): Promise<SelectedStack> {
     const target = parseWorktreeRef(name);
+    if (!hasStorePath(target)) return { stack: createReftableStack([]), bare: target.bare };
     return { stack: await stackAt(worktreeStoreDir(ctx, target)), bare: target.bare };
   }
 
@@ -387,7 +381,7 @@ export function createReftableRefStore(ctx: Context): RefStore {
   }
 
   async function applyRefUpdates(updates: readonly RefUpdate[]): Promise<void> {
-    await applyReftableUpdates(ctx, updates);
+    await applyReftableUpdates(ctx, updates.map(asOrdinary));
   }
 
   /**
@@ -408,6 +402,8 @@ export function createReftableRefStore(ctx: Context): RefStore {
 
   return {
     resolveDirect,
+    // No ref has a path of its own here, so a listed name reads as any other.
+    resolveListed: resolveDirect,
     applyRefUpdates,
     listRefs,
     listRefNames,
@@ -419,5 +415,6 @@ export function createReftableRefStore(ctx: Context): RefStore {
     hasReflog,
     listReflogs,
     packRefs,
+    assertStorable: assertStorePaths,
   };
 }

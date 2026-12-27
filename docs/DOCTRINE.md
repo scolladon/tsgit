@@ -98,12 +98,12 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 - **Trigger:** the design of a row comes out well above the row's size, and one of its parts is a second mechanism with its own port member, codec and pins; the first mechanism works without it, and leaving it out changes nothing that is right on main.
 - **Rule:** split that part into its own change, ranked right after, with a ruling that names what stays wrong until it ships; the change keeps every row the first mechanism already makes right, and compares the rest only where the text converts.
-- **Evidence:** R-1507
+- **Evidence:** R-1507, R-1527
 - **Counter-cases:** none
 
 ## D-15 — Text read from stored bytes carries a byte no charset names as an escape, out and in
 
-- **Trigger:** a reader returns text git stores as bytes (a commit message, a reflog subject, the name or email beside it), a stored byte is not UTF-8 and no charset names it, and the design asks what the returned string holds for that byte, or proposes U+FFFD in the string with the bytes in a second field.
-- **Rule:** return the escape, the lone surrogate that stands for the byte, where git prints the byte unchanged, and write a caller's text that holds one as that byte; never return U+FFFD with a byte field beside it. Paths and names keep their own rulings: they stay on the decoded view.
-- **Evidence:** R-1502, R-1514
+- **Trigger:** a reader returns text git stores as bytes (a commit message, a reflog subject, the name or email beside it, a ref name), a stored byte is not UTF-8 and no charset names it, and the design asks what the returned string holds for that byte, or proposes U+FFFD in the string with the bytes in a second field.
+- **Rule:** return the escape, the lone surrogate that stands for the byte, where git prints the byte unchanged, and write a caller's text that holds one as that byte; never return U+FFFD with a byte field beside it. Paths, and names built from commit text, keep their own rulings: they stay on the decoded view.
+- **Evidence:** R-1502, R-1514, R-1523
 - **Counter-cases:** none

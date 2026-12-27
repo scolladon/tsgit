@@ -1,4 +1,4 @@
-import { concatBytes } from '../objects/encoding.js';
+import { concatBytes, encodeEscaped } from '../objects/encoding.js';
 
 export type DecorationKind =
   'head' | 'branch' | 'remote' | 'tag' | 'stash' | 'other' | 'grafted' | 'replaced';
@@ -35,7 +35,7 @@ const shortName = (name: string): string => {
   return prefix ? name.slice(prefix.length) : name;
 };
 
-const nameBytes = (name: string): Uint8Array => encoder.encode(shortName(name));
+const nameBytes = (name: string): Uint8Array => encodeEscaped(shortName(name));
 
 /** The branch HEAD points at, when it is decorated too: git shows it as `HEAD -> branch`. */
 const foldedBranch = (decorations: ReadonlyArray<Decoration>): Decoration | undefined =>

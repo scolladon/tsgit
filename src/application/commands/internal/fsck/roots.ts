@@ -28,7 +28,7 @@ import { commonGitDir, indexPath } from '../../../primitives/path-layout.js';
 import { readIndex } from '../../../primitives/read-index.js';
 import { readObject } from '../../../primitives/read-object.js';
 import { listReflogs, readReflogLenient } from '../../../primitives/reflog-store.js';
-import { resolveRef } from '../../../primitives/resolve-ref.js';
+import { resolveListedRefForRetention, resolveRef } from '../../../primitives/resolve-ref.js';
 import { objectIsPresent } from './object-presence.js';
 import type { FsckOptions } from './types.js';
 import { hashesToItsId, type ParseCheck } from './verified-copies.js';
@@ -106,8 +106,9 @@ async function probePresence(ctx: Context, id: ObjectId): Promise<boolean | unde
  * dangling/cyclical symref, or content that never named a valid ref at all.
  * `collectRetentionRoots`'s strict mode tolerates exactly these (a ref that
  * genuinely isn't one roots nothing, same as `collectRoots`) and rethrows
- * everything else — a permission fault or an I/O error means the read never
- * happened, and a subgraph gc cannot see must never be treated as garbage.
+ * everything else — a permission fault or an I/O error, on the ref or on the
+ * target of a symbolic one, means the read never happened, and a subgraph gc
+ * cannot see must never be treated as garbage.
  */
 const GC_TOLERATED_REF_CODES: ReadonlySet<string> = new Set([
   'REF_NOT_FOUND',
@@ -171,8 +172,7 @@ async function resolveTip(
   strict?: boolean,
 ): Promise<ObjectId | undefined> {
   try {
-    // Stryker disable next-line ObjectLiteral: equivalent — peel defaults to false in resolveRef; {} and { peel: false } produce identical behavior.
-    return await resolveRef(ctx, ref, { peel: false });
+    return await resolveListedRefForRetention(ctx, ref);
   } catch (err) {
     if (strict === true && !isTolerableRefFault(err)) throw err;
     // Unresolvable ref (unborn, dangling symref, malformed content) — tolerated

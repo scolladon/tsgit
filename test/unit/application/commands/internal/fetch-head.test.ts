@@ -6,6 +6,7 @@ import {
   fetchHeadUrl,
   formatFetchHead,
   readFetchHead,
+  writeFetchHead,
 } from '../../../../../src/application/commands/internal/fetch-head.js';
 import type { MappedRef } from '../../../../../src/application/commands/internal/fetch-ref-map.js';
 import { looseObjectPath } from '../../../../../src/application/primitives/path-layout.js';
@@ -129,6 +130,43 @@ describe('readFetchHead', () => {
 
         // Assert
         expect(result).toEqual([]);
+      });
+    });
+  });
+});
+
+describe('writeFetchHead', () => {
+  describe('Given a note naming a ref with a raw byte', () => {
+    describe('When FETCH_HEAD is written', () => {
+      it('Then the file holds that byte', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = writeFetchHead;
+
+        // Act
+        await sut(ctx, `${OID_A}\t\tbranch 'caf\uDCE9' of ../peer\n`);
+
+        // Assert
+        const result = await ctx.fs.read(`${ctx.layout.gitDir}/FETCH_HEAD`);
+        const written = Buffer.from(`${OID_A}\t\tbranch 'caf\xe9' of ../peer\n`, 'latin1');
+        expect(result).toEqual(new Uint8Array(written));
+      });
+    });
+
+    describe('When it is read back', () => {
+      it('Then the description holds the escape of that byte', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await writeFetchHead(ctx, `${OID_A}\t\tbranch 'caf\uDCE9' of ../peer\n`);
+        const sut = readFetchHead;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual([
+          { id: OID_A, forMerge: true, description: "branch 'caf\uDCE9' of ../peer" },
+        ]);
       });
     });
   });

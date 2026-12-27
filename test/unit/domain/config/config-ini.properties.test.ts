@@ -7,9 +7,9 @@
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { tokenizeConfig } from '../../../../src/domain/config/config-ini.js';
+import { parseIniSections, tokenizeConfig } from '../../../../src/domain/config/config-ini.js';
 import { TsgitError } from '../../../../src/domain/error.js';
-import { arbConfigTextChar } from './arbitraries.js';
+import { arbConfigTextChar, arbWrittenValue } from './arbitraries.js';
 
 const TOTALITY_NUM_RUNS = 100;
 
@@ -40,6 +40,47 @@ describe('tokenizeConfig properties', () => {
           { numRuns: TOTALITY_NUM_RUNS },
         );
       });
+    });
+  });
+
+  describe('Given arbitrary config text behind a byte order mark', () => {
+    describe('When tokenizeConfig runs', () => {
+      it('Then the outcome is that of the text alone', () => {
+        // Arrange
+        const sut = (text: string): unknown => {
+          try {
+            return tokenizeConfig(text);
+          } catch (error) {
+            return (error as TsgitError).data;
+          }
+        };
+
+        // Act & Assert
+        fc.assert(
+          fc.property(fc.string({ unit: arbConfigTextChar(), maxLength: 200 }), (text) => {
+            expect(sut(`\uFEFF${text}`)).toEqual(sut(text));
+          }),
+          { numRuns: TOTALITY_NUM_RUNS },
+        );
+      });
+    });
+  });
+});
+
+describe('Given an unquoted value of blanks, escapes, continuations and NULs', () => {
+  describe('When its text is parsed', () => {
+    it('Then it holds what git reads, up to the end of its line', () => {
+      // Arrange
+      const sut = parseIniSections;
+
+      // Act & Assert
+      fc.assert(
+        fc.property(arbWrittenValue(), ({ raw, read }) => {
+          const result = sut(`[s]\nk = ${raw}`);
+          expect(result[0]?.entries).toEqual([{ key: 'k', value: read }]);
+        }),
+        { numRuns: 200 },
+      );
     });
   });
 });

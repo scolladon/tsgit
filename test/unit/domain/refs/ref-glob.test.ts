@@ -394,6 +394,38 @@ describe('matchRefGlob', () => {
   });
 });
 
+describe('a name holding a byte outside UTF-8', () => {
+  describe('Given a pattern that spells the name', () => {
+    describe('When matching the name itself and a name one byte away', () => {
+      it('Then only the name itself matches', () => {
+        // Arrange
+        const sut = compileRefGlob('refs/heads/caf\uDCE9');
+
+        // Act
+        const results = ['refs/heads/caf\uDCE9', 'refs/heads/caf\uDCE8'].map(sut);
+
+        // Assert
+        expect(results).toEqual([true, false]);
+      });
+    });
+  });
+
+  describe('Given a bracket range over two raw bytes', () => {
+    describe('When matching a name of each byte and one outside the range', () => {
+      it('Then both bytes of the range match and the other does not', () => {
+        // Arrange
+        const sut = compileRefGlob('caf[\uDCE8-\uDCE9]');
+
+        // Act
+        const results = ['caf\uDCE8', 'caf\uDCE9', 'caf\uDCEA'].map(sut);
+
+        // Assert
+        expect(results).toEqual([true, true, false]);
+      });
+    });
+  });
+});
+
 describe('compilePathnameGlob', () => {
   describe.each([
     ['feat*', 'feat/x', false],

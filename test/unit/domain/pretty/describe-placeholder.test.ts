@@ -88,3 +88,25 @@ describe('parseDescribePlaceholder', () => {
     });
   });
 });
+
+describe('Given a pattern holding a byte that is not UTF-8', () => {
+  describe('When parsing', () => {
+    it.each(['match', 'exclude'] as const)('Then %s holds the escape of the byte', (option) => {
+      // Arrange
+      const placeholder = `(describe:${option}=v\xe9*)`;
+      const sut = parseDescribePlaceholder;
+
+      // Act
+      const result = sut(
+        Uint8Array.from(placeholder, (char) => char.charCodeAt(0)),
+        0,
+      );
+
+      // Assert
+      expect(result).toEqual({
+        args: { ...NO_ARGS, [option]: ['v\uDCE9*'] },
+        length: placeholder.length,
+      });
+    });
+  });
+});

@@ -221,6 +221,26 @@ describe('worktreeHolding', () => {
     });
   });
 
+  describe('Given a state file naming a branch with a byte outside UTF-8', () => {
+    describe('When that branch is looked up', () => {
+      it.each([
+        { file: 'rebase-merge/head-name', body: 'refs/heads/caf\xe9\n', gate: undefined },
+        { file: 'BISECT_START', body: 'caf\xe9\n', gate: 'BISECT_LOG' },
+      ])('Then the worktree holds it, read from $file', async ({ file, body, gate }) => {
+        // Arrange
+        const ctx = await seedDetachedRepo();
+        if (gate !== undefined) await writeState(ctx, gate, 'git bisect start\n');
+        await ctx.fs.write(`${ctx.layout.gitDir}/${file}`, Buffer.from(body, 'latin1'));
+
+        // Act
+        const result = await sut(ctx, 'refs/heads/caf\uDCE9' as RefName);
+
+        // Assert
+        expect(result).toBe(ctx.layout.workDir);
+      });
+    });
+  });
+
   describe('Given a state file that cannot be read for a reason other than absence', () => {
     describe('When the branch it would name is looked up', () => {
       it('Then that refusal propagates instead of reading as no state at all', async () => {

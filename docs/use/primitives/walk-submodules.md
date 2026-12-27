@@ -18,6 +18,8 @@ interface WalkSubmodulesOptions {
 
 Same as the [`submodule.list`](../commands/submodule.md) command — same name validation, same CVE hardening, same join with `.gitmodules` — but yields one entry at a time so the consumer can stop early. One difference: `recursive: true` descends into every locally available submodule, where `submodule.list` descends, as `git submodule status --recursive` does, only into an active, checked-out one.
 
+An entry's `name`, `url` and `branch` hold a [raw byte escape](../commands/log.md#commit-text) for each byte of `.gitmodules` that is not UTF-8. `path` shows U+FFFD there.
+
 A recursive descent's local-availability skip (uninitialised, missing-commit,
 cycle-detected, and depth-capped submodules yield their own entry but no
 children) does **not** cover a hostile gitlink path: the gitlink entry's own

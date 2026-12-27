@@ -66,7 +66,7 @@ import {
   commitGraphPath,
   commonGitDir,
 } from './path-layout.js';
-import { resolveRefForReading } from './resolve-ref.js';
+import { resolveListedRefForReading } from './resolve-ref.js';
 
 export interface WriteCommitGraphResult {
   readonly commitCount: number;
@@ -103,7 +103,7 @@ export async function commitGraphRoots(ctx: Context): Promise<readonly ObjectId[
   const refNames = await enumerateRefs(ctx);
   const roots = new Set<ObjectId>();
   for (const name of refNames) {
-    const id = await resolveRefForReading(ctx, name);
+    const id = await resolveListedRefForReading(ctx, name);
     const root = id === undefined ? undefined : await peeledCommit(ctx, id);
     if (root !== undefined) roots.add(root);
   }

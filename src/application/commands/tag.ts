@@ -84,10 +84,6 @@ export const tagList = async (ctx: Context): Promise<TagListResult> => {
     if (id === undefined) continue;
     tags.push({ name: entry.name, id });
   }
-  // `listRefs` yields distinct entry names, so a.name === b.name never occurs:
-  // a binary -1/1 comparator is sufficient (no equal-case to disambiguate).
-  // Stryker disable next-line EqualityOperator: equivalent — names are distinct, so < and <= behave identically
-  tags.sort((a, b) => (a.name < b.name ? -1 : 1));
   return { tags };
 };
 

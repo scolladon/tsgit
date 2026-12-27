@@ -12,7 +12,16 @@
  *   unique:         clean requests reach a process driver in index order
  *   interopSurface: add, status
  */
-import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -20,7 +29,7 @@ import { createNodeContext } from '../../src/adapters/node/index.js';
 import { add } from '../../src/application/commands/add.js';
 import { status } from '../../src/application/commands/status.js';
 import type { Context } from '../../src/ports/context.js';
-import { GIT_AVAILABLE, runGit, runGitEnv } from './interop-helpers.js';
+import { GIT_AVAILABLE, lsStage, runGit, runGitEnv } from './interop-helpers.js';
 
 /** Logs each request's pathname; answers a clean with its input, split across packets. */
 const LOGGING_PROCESS_FILTER = `const fs = require('node:fs');
@@ -212,6 +221,52 @@ describe.skipIf(!GIT_AVAILABLE)(
         // Assert
         expect(await gitTwin.heard()).toBe('B2\nA\nC\n');
         expect(await tsgitTwin.heard()).toBe(await gitTwin.heard());
+      });
+    });
+  },
+);
+
+describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
+  'Given a clean driver called by a raw name',
+  () => {
+    let repo = '';
+
+    beforeAll(async () => {
+      repo = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-raw-clean-driver-')));
+      runGit(['init', '-q', '-b', 'main', repo]);
+      await writeFile(
+        path.join(repo, '.gitattributes'),
+        Buffer.from('*.e filter=caf\xe9\n*.f filter=caf\xea\n', 'latin1'),
+      );
+      await appendFile(
+        path.join(repo, '.git', 'config'),
+        Buffer.from('[filter "caf\xe9"]\n\tclean = LC_ALL=C tr a-z A-Z\n', 'latin1'),
+      );
+      await writeFile(path.join(repo, 'a.e'), 'hello\n');
+      await writeFile(path.join(repo, 'a.f'), 'hello\n');
+    });
+
+    afterAll(async () => {
+      await rm(repo, { recursive: true, force: true });
+    });
+
+    describe('When git and tsgit add a file under it and one under a name one byte apart', () => {
+      it('Then only the first is cleaned, as git does', async () => {
+        // Arrange
+        runGit(['-C', repo, 'add', '.']);
+        const theirs = lsStage(repo);
+        const cleaned = runGit(['-C', repo, 'cat-file', 'blob', ':a.e']);
+        const untouched = runGit(['-C', repo, 'cat-file', 'blob', ':a.f']);
+        await rm(path.join(repo, '.git', 'index'));
+        const sut = add;
+
+        // Act
+        await sut(createNodeContext({ workDir: repo }), ['.']);
+
+        // Assert
+        const result = lsStage(repo);
+        expect([cleaned, untouched]).toEqual(['HELLO\n', 'hello\n']);
+        expect(result).toBe(theirs);
       });
     });
   },

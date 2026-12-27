@@ -14,11 +14,11 @@ import {
   noReachableNames,
 } from '../../domain/commands/error.js';
 import {
-  buildNameFilter,
   type Candidate,
   compareCandidates,
   type DescribeName,
   describeName,
+  refNameFilter,
   shouldReplaceName,
 } from '../../domain/describe/index.js';
 import { TsgitError } from '../../domain/error.js';
@@ -217,19 +217,18 @@ const buildNameMap = async (
   ctx: Context,
   plan: ResolvedDescribePlan,
 ): Promise<Map<ObjectId, DescribeName>> => {
-  const refs = [...(await enumerateRefs(ctx))]
-    .filter((ref) => ref !== 'HEAD' && (plan.all || ref.startsWith(TAGS_PREFIX)))
-    .sort();
-  const filter = buildNameFilter(plan.include, plan.exclude);
+  const isKept = refNameFilter(plan.include, plan.exclude);
+  const refs = (await enumerateRefs(ctx)).filter(
+    (ref) => ref !== 'HEAD' && (plan.all || ref.startsWith(TAGS_PREFIX)) && isKept(ref),
+  );
   const store = getRefStore(ctx);
   const map = new Map<ObjectId, DescribeName>();
   for (const ref of refs) {
-    const resolved = await store.resolveDirect(ref);
+    const resolved = await store.resolveListed(ref);
     if (resolved.kind !== 'direct') continue;
     const peeled = await peelRefToCommit(ctx, resolved.id);
     if (peeled === undefined) continue;
     const shortName = describeName(ref, plan.all);
-    if (!filter.matches(shortName)) continue;
     const incoming = nameOf(ref, shortName, peeled);
     const existing = map.get(peeled.commit.id);
     if (existing === undefined || shouldReplaceName(existing, incoming)) {

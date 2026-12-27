@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import * as nodePath from 'node:path';
+import { encodeEscaped } from '../../domain/objects/encoding.js';
 import type { HookRequest, HookResult, HookRunner } from '../../ports/hook-runner.js';
 
 /** Per-stream cap on captured hook output. Bounds a runaway hook. */
@@ -26,7 +27,7 @@ interface HookReadable {
 /** Minimal writable surface — a hook's stdin. */
 interface HookWritable {
   on(event: 'error', listener: () => void): void;
-  end(data: string): void;
+  end(data: Uint8Array): void;
 }
 
 /** Minimal child-process surface `NodeHookRunner` consumes. */
@@ -174,5 +175,5 @@ const spawnHook = (
     // A hook that exits before draining stdin makes the write fail with EPIPE;
     // closing stdin early is the hook's prerogative, not an error we surface.
     child.stdin.on('error', () => {});
-    child.stdin.end(request.stdin);
+    child.stdin.end(encodeEscaped(request.stdin));
   });

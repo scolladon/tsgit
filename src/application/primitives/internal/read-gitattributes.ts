@@ -9,7 +9,7 @@ import {
 import { gitattributesFileTooLarge } from '../../../domain/commands/error.js';
 import { TsgitError } from '../../../domain/error.js';
 import type { IndexEntry } from '../../../domain/git-index/index-entry.js';
-import { decode } from '../../../domain/objects/encoding.js';
+import { decodeEscapingInvalid, markLength } from '../../../domain/objects/encoding.js';
 import { FILE_MODE, isDirectory, isRegularFileMode } from '../../../domain/objects/file-mode.js';
 import type { FilePath, ObjectId } from '../../../domain/objects/object-id.js';
 import type { Context } from '../../../ports/context.js';
@@ -23,17 +23,23 @@ import { undefinedWhenBlobAbsent } from './absent-blob.js';
 import { indexRuleEntries } from './index-rule-entries.js';
 import { joinPath } from './join-working-tree-path.js';
 import { lazily } from './lazily.js';
-import { expandUserPath, loadCappedUtf8 } from './read-capped-file.js';
+import { expandUserPath, loadCappedEscapedUtf8 } from './read-capped-file.js';
 import { findTreeEntry } from './resolve-tree-path.js';
 
-/** Load + parse one attributes file; `undefined` when absent, symlink, or a directory. */
+/** Load + parse one attributes file; `undefined` when absent, symlink, or a directory. git skips a
+ *  leading byte order mark in a file, not in a blob. */
 const loadAndParse = async (
   ctx: Context,
   path: string,
   options: ParseGitattributesOptions,
 ): Promise<ParsedAttributes | undefined> => {
-  const text = await loadCappedUtf8(ctx, path, MAX_GITATTRIBUTES_BYTES, gitattributesFileTooLarge);
-  return text === undefined ? undefined : parseGitattributes(text, options);
+  const text = await loadCappedEscapedUtf8(
+    ctx,
+    path,
+    MAX_GITATTRIBUTES_BYTES,
+    gitattributesFileTooLarge,
+  );
+  return text === undefined ? undefined : parseGitattributes(text.slice(markLength(text)), options);
 };
 
 /**
@@ -122,7 +128,7 @@ const parseBlobAttributes = async (
 ): Promise<ParsedAttributes> => {
   await assertDeclaredSizeWithinCap(ctx, id);
   const { content } = await readBlob(ctx, id);
-  return parseGitattributes(decode(content), options);
+  return parseGitattributes(decodeEscapingInvalid(content), options);
 };
 
 const treeDirReader = (tree: ObjectId): DirReader => {

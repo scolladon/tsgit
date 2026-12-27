@@ -19,7 +19,7 @@ import {
 } from '../../primitives/internal/read-commit-meta.js';
 import { checkAborted } from '../../primitives/internal/retry-after-rescan.js';
 import { readRawObject } from '../../primitives/read-object.js';
-import { resolveRefForReading } from '../../primitives/resolve-ref.js';
+import { resolveListedRefForReading } from '../../primitives/resolve-ref.js';
 
 /**
  * git's `get_oid_oneline`: walking back from `seeds` youngest first — by
@@ -87,7 +87,7 @@ const refTipCommit = async (
   table: ObjectTypeTable | undefined,
   name: RefName | 'HEAD',
 ): Promise<Commit | undefined> => {
-  const id = await resolveRefForReading(ctx, name);
+  const id = await resolveListedRefForReading(ctx, name);
   if (id === undefined) return undefined;
   let object = await parseTypedObjectOrAbsent(ctx, table, id);
   while (object?.type === 'tag') {

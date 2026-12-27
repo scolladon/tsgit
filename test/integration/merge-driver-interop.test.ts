@@ -16,7 +16,7 @@
  *   unique:         custom merge-driver resolution + invocation match git
  *   interopSurface: merge
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -1222,6 +1222,73 @@ describe.skipIf(!GIT_AVAILABLE)('merge interop — a driver that leaves no outpu
           ...leftovers(pair.peer),
         });
       });
+    });
+  });
+});
+
+/** Driver names a byte apart: the config knows the first alone. */
+const RAW_DRIVER = 'caf\xe9';
+const OTHER_RAW_DRIVER = 'caf\xea';
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('Given a merge driver called by a raw name', () => {
+  let pair: PeerPair;
+
+  beforeEach(async () => {
+    pair = await makePeerPair('merge-driver-raw');
+  });
+
+  afterEach(async () => {
+    await pair.dispose();
+  });
+
+  const diverge = (dir: string, attribute: string): void => {
+    const commit = (message: string, body: string): void => {
+      writeFileSync(path.join(dir, 'data.txt'), body);
+      git(dir, 'add', '.');
+      runGit(['-C', dir, 'commit', '-q', '-m', message], { env: COMMIT_ENV });
+    };
+    writeFileSync(
+      path.join(dir, '.gitattributes'),
+      Buffer.from(`data.txt merge=${attribute}\n`, 'latin1'),
+    );
+    commit('base', 'base\n');
+    git(dir, 'checkout', '-q', '-b', 'theirs');
+    commit('theirs', 'theirs\n');
+    git(dir, 'checkout', '-q', 'main');
+    commit('ours', 'ours\n');
+    appendFileSync(
+      path.join(dir, '.git', 'config'),
+      Buffer.from(`[merge "${RAW_DRIVER}"]\n\tdriver = echo driven > %A\n`, 'latin1'),
+    );
+  };
+
+  describe('When git and tsgit merge a file it is set on', () => {
+    it.each([
+      { attribute: RAW_DRIVER, verdict: 'the driver merges it', content: 'driven\n' },
+      {
+        attribute: OTHER_RAW_DRIVER,
+        verdict: 'a name one byte apart leaves it in conflict',
+        content: '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> theirs\n',
+      },
+    ])('Then $verdict', async ({ attribute, content }) => {
+      // Arrange
+      for (const dir of [pair.peer, pair.ours]) {
+        runGit(['init', '-q', '-b', 'main', dir]);
+        diverge(dir, attribute);
+      }
+      tryRunGit(['-C', pair.peer, 'merge', '-m', 'm', 'theirs'], { env: COMMIT_ENV });
+      const repo = await openRepository({ cwd: pair.ours });
+      const sut = repo.merge;
+
+      // Act
+      await sut.run({ rev: 'theirs', message: 'm', author: AUTHOR, committer: AUTHOR });
+      await repo.dispose();
+
+      // Assert
+      const result = readFileSync(path.join(pair.ours, 'data.txt'), 'utf8');
+      expect(result).toBe(content);
+      expect(result).toBe(readFileSync(path.join(pair.peer, 'data.txt'), 'utf8'));
+      expect(lsStage(pair.ours)).toBe(lsStage(pair.peer));
     });
   });
 });

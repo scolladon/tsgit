@@ -96,10 +96,7 @@ const nameRevOf = async (
   const target = await readTarget(ctx, rev, tags);
   if (target === undefined) return undefined;
   const filter = buildRefFilter(parseNameRevOptions(opts));
-  // Stryker disable next-line MethodExpression: equivalent — `listRefNames` already
-  // returns refs in name order, so this `.sort()` is a defensive no-op (the
-  // reverse-alphabetical tie test names the same ref with or without it).
-  const refs = [...(await enumerateRefs(ctx))].filter((ref) => filter.qualifies(ref)).sort();
+  const refs = (await enumerateRefs(ctx)).filter((ref) => filter.qualifies(ref));
   if (!target.isCommit) return exactRefMatch(ctx, refs, target.id, filter);
   return nameCommit(ctx, refs, target.id, filter);
 };
@@ -135,7 +132,7 @@ const exactRefMatch = async (
 ): Promise<NameRevResult> => {
   const store = getRefStore(ctx);
   for (const ref of refs) {
-    const resolved = await store.resolveDirect(ref);
+    const resolved = await store.resolveListed(ref);
     if (resolved.kind === 'direct' && resolved.id === target) {
       return { oid: target, ref, tagDeref: false, steps: [], abbreviated: filter.abbreviates(ref) };
     }
@@ -225,7 +222,7 @@ const seedRef = async (
   revNames: Map<ObjectId, RevName>,
   cutoff: NameRevCutoff,
 ): Promise<NameRevNode | undefined> => {
-  const resolved = await getRefStore(ctx).resolveDirect(ref);
+  const resolved = await getRefStore(ctx).resolveListed(ref);
   if (resolved.kind !== 'direct') return undefined;
   const tip = await peelNameRevTip(ctx, resolved.id);
   if (tip.commit === undefined) return undefined;

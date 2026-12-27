@@ -122,7 +122,6 @@ export const branchList = async (ctx: Context): Promise<BranchListResult> => {
     if (id === undefined) continue;
     branches.push({ name: entry.name, id, current: entry.name === currentTarget });
   }
-  branches.sort((a, b) => compareRefName(a.name, b.name));
   return { branches };
 };
 
@@ -145,20 +144,6 @@ const resolveCurrentBranchTarget = async (ctx: Context): Promise<RefName | undef
     if (errorDataCode(err) === 'REF_NOT_FOUND') return undefined;
     throw err;
   }
-};
-
-/**
- * Total order over ref names: `-1` / `0` / `1`. Exported for direct unit
- * testing of the equal-keys (`0`) case, which `branchList` cannot exercise
- * because directory entries are unique. A code-unit comparison (not
- * `localeCompare`) matches Git's byte-wise ref ordering.
- */
-export const compareRefName = (left: RefName, right: RefName): number => {
-  const lower = left < right;
-  if (lower) return -1;
-  const higher = left > right;
-  if (higher) return 1;
-  return 0;
 };
 
 /**
@@ -411,6 +396,8 @@ const areNested = (from: RefName, to: RefName): boolean =>
 const renameBranch = async (ctx: Context, request: RenameRequest, id: ObjectId): Promise<void> => {
   const { from, to, force } = request;
   const store = getRefStore(ctx);
+  // Refused before the first write: the steps below each change the disk on their own.
+  store.assertStorable([from, to]);
   if (areNested(from, to)) return renameNestedBranch(ctx, store, request, id);
   // Probed BEFORE the CAS set below makes `to` exist: git's forced rename
   // deletes the destination ref first, which drops its log; an orphan log

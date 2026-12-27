@@ -8,6 +8,7 @@
  * policy (a later part), which need to see what this view hides.
  */
 import type { RefName } from '../../objects/index.js';
+import { compareRefNames } from '../ref-name-order.js';
 import {
   iterateReftableRefs,
   iterateReftableRefsFrom,
@@ -87,16 +88,12 @@ function nextOrUndefined(iterator: Iterator<ReftableRefRecord>): ReftableRefReco
   return step.done ? undefined : step.value;
 }
 
-/** The lexicographically smallest name among the current per-table cursors,
+/** The byte-smallest name among the current per-table cursors,
  *  or `undefined` once every table is exhausted. */
 function minName(heads: readonly (ReftableRefRecord | undefined)[]): RefName | undefined {
   let min: RefName | undefined;
   for (const head of heads) {
-    // Stryker disable next-line EqualityOperator: equivalent — RefName is a
-    // branded primitive string; when head.name === min, `<` vs `<=` only
-    // changes whether `min` is reassigned to a value equal to itself, which
-    // is unobservable.
-    if (head !== undefined && (min === undefined || head.name < min)) {
+    if (head !== undefined && (min === undefined || compareRefNames(head.name, min) < 0)) {
       min = head.name;
     }
   }

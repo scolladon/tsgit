@@ -11,6 +11,7 @@ import type { RefName } from '../../domain/objects/object-id.js';
 import type { ReflogEntry } from '../../domain/reflog/reflog-entry.js';
 import { serializeReflogLine } from '../../domain/reflog/reflog-format.js';
 import type { Context } from '../../ports/context.js';
+import { hasLoosePath } from './internal/loose-ref-name.js';
 import { refReflogPath } from './path-layout.js';
 import { getRefStore } from './ref-store.js';
 
@@ -37,7 +38,7 @@ export async function readReflogLenient(
 
 /** Whether `ref` has a reflog file at all. */
 export async function reflogExists(ctx: Context, ref: RefName): Promise<boolean> {
-  return ctx.fs.exists(refReflogPath(ctx, ref));
+  return hasLoosePath(ref) && ctx.fs.exists(refReflogPath(ctx, ref));
 }
 
 /**
@@ -56,6 +57,7 @@ export async function writeReflog(
 
 /** Remove `ref`'s reflog file. A no-op when the file is already absent. */
 export async function deleteReflog(ctx: Context, ref: RefName): Promise<void> {
+  if (!hasLoosePath(ref)) return;
   const path = refReflogPath(ctx, ref);
   if (await ctx.fs.exists(path)) {
     await ctx.fs.rm(path);

@@ -585,4 +585,65 @@ describe('reflog-store', () => {
       });
     });
   });
+
+  describe('Given a name the files backend has no path for, with a log at the escaped path', () => {
+    const RAW = 'refs/heads/caf\uDCE9' as RefName;
+    const LOG = serializeReflogLine(entry(), 40);
+    const seeded = async () => {
+      const ctx = createMemoryContext();
+      const path = `${ctx.layout.gitDir}/logs/${RAW}`;
+      await ctx.fs.writeUtf8(path, LOG);
+      return { ctx, path };
+    };
+
+    describe('When appendReflog', () => {
+      it('Then it is refused and the log is unchanged', async () => {
+        // Arrange
+        const { ctx, path } = await seeded();
+        const sut = appendReflog;
+
+        // Act
+        try {
+          await sut(ctx, RAW, entry());
+          expect.unreachable();
+        } catch (err) {
+          // Assert
+          expect((err as TsgitError).data).toEqual({
+            code: 'UNSUPPORTED_OPERATION',
+            operation: 'write a loose ref',
+            reason: 'the ref name holds a byte that is not UTF-8',
+          });
+        }
+        expect(await ctx.fs.readUtf8(path)).toBe(LOG);
+      });
+    });
+
+    describe('When reflogExists', () => {
+      it('Then there is none', async () => {
+        // Arrange
+        const { ctx } = await seeded();
+        const sut = reflogExists;
+
+        // Act
+        const result = await sut(ctx, RAW);
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+
+    describe('When deleteReflog', () => {
+      it('Then the file at the escaped path stays', async () => {
+        // Arrange
+        const { ctx, path } = await seeded();
+        const sut = deleteReflog;
+
+        // Act
+        await sut(ctx, RAW);
+
+        // Assert
+        expect(await ctx.fs.exists(path)).toBe(true);
+      });
+    });
+  });
 });

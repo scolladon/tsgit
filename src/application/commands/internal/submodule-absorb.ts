@@ -29,7 +29,7 @@ import {
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
 import { realPathOf } from '../../primitives/internal/real-path.js';
 import { requireWorkTree } from '../../primitives/internal/repo-state.js';
-import { deriveGitlinkContext } from '../../primitives/internal/submodule-context.js';
+import { deriveGitlinkContext, moduleGitDir } from '../../primitives/internal/submodule-context.js';
 import {
   createLeadingPathScanner,
   type LeadingPathScanner,
@@ -185,8 +185,6 @@ const moduleNameOf = (path: FilePath, rows: ReadonlyArray<GitmodulesRow>): strin
   return row.name;
 };
 
-const moduleDirOf = (ctx: Context, name: string): string => `${ctx.layout.gitDir}/modules/${name}`;
-
 /** Whether a repository already lies inside the superproject's own git directory, where git leaves it: git's bare `starts_with` over the real paths, so a sibling spelled `.gitx` counts too. */
 const isInsideGitDir = async (ctx: Context, realGitDir: string): Promise<boolean> => {
   const common = (await realPathOf(ctx, commonGitDir(ctx))) ?? commonGitDir(ctx);
@@ -255,11 +253,11 @@ const relocateGitDir = async (
   checkout: RepositoryCheckout,
 ): Promise<Context> => {
   const name = moduleNameOf(path, rows);
+  const moduleDir = moduleGitDir(ctx, name);
   await refuseNestedModuleDir(ctx, name);
   const reached = await checkout.context();
   const realGitDir = await realRepositoryOf(ctx, path, reached);
   if (await isInsideGitDir(ctx, realGitDir)) return reached;
-  const moduleDir = moduleDirOf(ctx, name);
   await ctx.fs.mkdir(dirname(moduleDir));
   await worktreeScopedFs(ctx, realGitDir).rename(realGitDir, moduleDir);
   await removeDotGitLink(ctx, path);
@@ -273,8 +271,8 @@ const connectUnreadableCheckout = async (
   rows: ReadonlyArray<GitmodulesRow>,
 ): Promise<void> => {
   const name = moduleNameOf(path, rows);
+  const moduleDir = moduleGitDir(ctx, name);
   await refuseNestedModuleDir(ctx, name);
-  const moduleDir = moduleDirOf(ctx, name);
   await ctx.fs.mkdir(moduleDir);
   await connectWorkTreeAndGitDir(ctx, path, moduleDir);
 };

@@ -86,6 +86,7 @@ import {
   type RefNameFacts,
   refNamePrefixes,
 } from '../../domain/refs/ref-name-conflict.js';
+import { compareRefNames } from '../../domain/refs/ref-name-order.js';
 import {
   cutLogMessage,
   DEFAULT_BLOCK_SIZE,
@@ -93,6 +94,7 @@ import {
 } from '../../domain/refs/reftable/reftable-writer.js';
 import type { Context } from '../../ports/context.js';
 import { readConfig } from './config-read.js';
+import { assertStorePaths } from './internal/loose-ref-name.js';
 import { isDegradableReftableFault } from './internal/reftable-source.js';
 import {
   isCheckedWhenAbsent,
@@ -113,7 +115,7 @@ import {
   tablesListPath,
   worktreeStoreDir,
 } from './path-layout.js';
-import type { ReflogAppend, RefUpdate } from './ref-store.js';
+import type { OrdinaryUpdate, ReflogAppend, RefUpdate } from './ref-store.js';
 
 /**
  * `moveReflog`'s reftable decomposition (`renamedBranchLog:
@@ -142,9 +144,9 @@ export interface ReflogCopyUpdate {
   readonly from: RefName;
 }
 
-/** Every update `applyReftableUpdates` accepts: the public `RefUpdate`
- *  union plus reftable-only internal kinds no other backend ever sees. */
-export type ReftableInternalUpdate = RefUpdate | ReflogMergeUpdate | ReflogCopyUpdate;
+/** Every update `applyReftableUpdates` accepts: the ordinary `RefUpdate`
+ *  kinds plus reftable-only internal kinds no other backend ever sees. */
+export type ReftableInternalUpdate = OrdinaryUpdate | ReflogMergeUpdate | ReflogCopyUpdate;
 
 import { resolveReflogIdentity } from './reflog-identity.js';
 
@@ -324,22 +326,6 @@ function actualFor(record: ReturnType<ReftableStack['lookup']>): ObjectId | 'abs
     : 'absent';
 }
 
-/** Byte-wise total order over ref names, matching git's own ref ordering —
- *  the same comparator every other backend/store module in this codebase
- *  defines locally (`ref-store.ts`, `reftable-ref-store.ts`) rather than
- *  sharing across an import for one four-line function. */
-function compareRefNames(a: RefName, b: RefName): number {
-  if (a < b) return -1;
-  // Stryker disable next-line ConditionalExpression: equivalent — every call site feeds
-  // this straight into Array.prototype.sort (sortRefRecords, sortLogRecords), which only
-  // ever needs a consistent "strictly less than" signal: verified empirically (2000
-  // randomised permutations up to 12 elements, 0 mismatches) that dropping the distinct
-  // +1 here (falling through to 0) never changes sort's output — the reverse-order query
-  // already yields -1 via the branch above, which is all any comparison sort consults.
-  if (a > b) return 1;
-  return 0;
-}
-
 /** `serializeReftable`'s own contract: `refs` must already be sorted by
  *  name — this function never reorders them. `applyOneUpdate` builds `refs`
  *  in UPDATE-LIST order, not name order, so every write threads through
@@ -365,11 +351,10 @@ function sortLogRecords(logs: readonly ReftableLogRecord[]): readonly ReftableLo
     // distinction is unreachable in practice; and per the sort-comparator argument above
     // (verified empirically), even reachable it would be unobservable through `.sort()`.
     if (a.updateIndex > b.updateIndex) return -1;
-    // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent — same
-    // sort-comparator redundancy argument as `compareRefNames`'s own `>` branch above
-    // (verified empirically: 500 randomised permutations per variant, 0 mismatches):
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent —
+    // verified empirically (500 randomised permutations per variant, 0 mismatches):
     // `.sort()` only needs a consistent "strictly less than" signal, always recoverable
-    // from the reverse-order query via the branch above.
+    // from the reverse-order query via the `>` branch above.
     if (a.updateIndex < b.updateIndex) return 1;
     return 0;
   });
@@ -1431,6 +1416,7 @@ export async function applyReftableUpdates(
   ctx: Context,
   updates: readonly ReftableInternalUpdate[],
 ): Promise<void> {
+  assertStorePaths(updates.map(({ name }) => name));
   const buckets = partitionByStack(ctx, updates);
   if (buckets.length === 0) return;
   await assertForeignStacksExist(ctx, buckets);

@@ -1,5 +1,6 @@
 import { TsgitError } from '../../../domain/error.js';
 import { errorDataCode } from '../../../domain/error-data-code.js';
+import { decodeEscapingInvalid } from '../../../domain/objects/encoding.js';
 import type { FilePath, ObjectId } from '../../../domain/objects/object-id.js';
 import {
   gitfileNotARepository,
@@ -236,7 +237,7 @@ const NO_REF: HeadFile = { kind: 'file', content: '' };
 
 const fileOf = (bytes: Uint8Array): HeadFile => ({
   kind: 'file',
-  content: TEXT_DECODER.decode(bytes),
+  content: decodeEscapingInvalid(bytes),
 });
 
 /** git's `is_git_directory`: `objects` and `refs` directories beside a HEAD it can validate. */

@@ -806,6 +806,29 @@ describe('bundleCreate', () => {
     });
   });
 
+  describe('Given two tags whose string order is not their byte order', () => {
+    describe('When bundleCreate is called with all: true', () => {
+      it('Then refs name the two tags in byte order', async () => {
+        // Arrange
+        const { ctx, base } = await buildDivergentRepo();
+        await setRef(ctx, 'refs/tags/\u{1F600}', base);
+        await setRef(ctx, 'refs/tags/\uFF21', base);
+
+        // Act
+        const result = await bundleCreate(ctx, { all: true });
+
+        // Assert
+        expect(result.refs.map((r) => r.name)).toEqual([
+          'refs/heads/feature',
+          'refs/heads/main',
+          'refs/tags/\uFF21',
+          'refs/tags/\u{1F600}',
+          'HEAD',
+        ]);
+      });
+    });
+  });
+
   // ── --branches ────────────────────────────────────────────────────────────
 
   describe('Given a repository with main and feature branches and a tag', () => {

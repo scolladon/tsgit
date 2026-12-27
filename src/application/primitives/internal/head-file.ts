@@ -4,8 +4,10 @@
  * `resolveDirect('HEAD')` arm — neither constructs the other; both import
  * this module.
  */
+import { decodeEscapingInvalid } from '../../../domain/objects/encoding.js';
 import type { Context } from '../../../ports/context.js';
 import type { FileStat } from '../../../ports/file-system.js';
+import { readEscapedUtf8 } from './fs-probes.js';
 
 export type HeadFile =
   | { readonly kind: 'symlink'; readonly linkText: string }
@@ -38,8 +40,6 @@ const computeIdentity = (stat: FileStat): string | undefined =>
     ? undefined
     : `${stat.mtimeNs ?? stat.mtimeMs}:${stat.ctimeNs ?? stat.ctimeMs}:${stat.ino}:${stat.size}`;
 
-const TEXT_DECODER = new TextDecoder();
-
 /**
  * `openWithNoFollow` → `handle.stat()` → `read` → `close`: the identity
  * comes from the SAME open file the bytes were read from, so the two can
@@ -55,7 +55,7 @@ async function readViaHandle(
     const buffer = new Uint8Array(stat.size);
     const bytesRead = await handle.read(buffer, 0, stat.size, 0);
     return {
-      content: TEXT_DECODER.decode(buffer.subarray(0, bytesRead)),
+      content: decodeEscapingInvalid(buffer.subarray(0, bytesRead)),
       identity: computeIdentity(stat),
     };
   } finally {
@@ -81,7 +81,7 @@ async function readRegularContent(
   stat: FileStat,
 ): Promise<{ readonly content: string; readonly identity: string | undefined }> {
   if (stat.isDirectory || stat.ino === 0) {
-    return { content: await ctx.fs.readUtf8(path), identity: undefined };
+    return { content: await readEscapedUtf8(ctx.fs, path), identity: undefined };
   }
   return readViaHandle(ctx, path);
 }

@@ -3,6 +3,7 @@ import type { ObjectId, RefName } from '../../domain/objects/index.js';
 import { refChainTooDeep, refCycleDetected, refNotFound } from '../../domain/refs/error.js';
 import { isSafeRefName, validateRefName } from '../../domain/refs/ref-validation.js';
 import type { Context } from '../../ports/context.js';
+import { isPermissionDenied } from './internal/fs-probes.js';
 import { peelChain, tagHop } from './internal/peel-chain.js';
 import { readObject } from './read-object.js';
 import { getRefStore, type RefStore } from './ref-store.js';
@@ -97,6 +98,66 @@ export async function resolveRef(
   // `refs/heads/x → refs/heads/gone` reports `gone`, matching today.
   if (outcome.kind === 'missing') throw refNotFound(outcome.name);
   return finalizeOutcome(ctx, outcome, options);
+}
+
+/** Why the target of a symbolic ref does not read: git tells none of them from a target that is
+ *  not there. */
+const isUnreadableTarget = (err: unknown): boolean =>
+  isUnreadableRef(err) || isPermissionDenied(err);
+
+/** The value of a listed ref: `undefined` for a missing one, and for a symbolic one whose target
+ *  is missing or fails to read with a fault `isNoValue` holds. */
+async function readListedRef(
+  ctx: Context,
+  name: RefName | 'HEAD',
+  isNoValue: (err: unknown) => boolean,
+): Promise<ObjectId | undefined> {
+  validateRefName(name);
+  const store = getRefStore(ctx);
+  const listed = await store.resolveListed(name as RefName);
+  if (listed.kind === 'missing') return undefined;
+  if (listed.kind === 'direct') return listed.id;
+  try {
+    const outcome = await resolveDirectChain(store, listed.target, MAX_SYMBOLIC_REF_DEPTH - 1);
+    return outcome.kind === 'found' ? outcome.id : undefined;
+  } catch (err) {
+    if (isNoValue(err)) return undefined;
+    throw err;
+  }
+}
+
+/**
+ * The object a ref its store listed names, as git's ref iterators hand it out: the listed value,
+ * even where the loose path is too long to read. `undefined` for a symbolic ref whose chain ends
+ * on nothing readable, which git leaves out of every walk; a fault of the listed ref itself throws.
+ */
+export function resolveListedRef(
+  ctx: Context,
+  name: RefName | 'HEAD',
+): Promise<ObjectId | undefined> {
+  return readListedRef(ctx, name, isUnreadableTarget);
+}
+
+/** {@link resolveListedRef} for a caller that deletes what no ref names: a target the permissions
+ *  refuse throws, since the object it names is unknown. */
+export function resolveListedRefForRetention(
+  ctx: Context,
+  name: RefName | 'HEAD',
+): Promise<ObjectId | undefined> {
+  return readListedRef(ctx, name, isUnreadableRef);
+}
+
+/** {@link resolveListedRef}, `undefined` too for a listed ref git reads as broken. */
+export async function resolveListedRefForReading(
+  ctx: Context,
+  name: RefName | 'HEAD',
+): Promise<ObjectId | undefined> {
+  try {
+    return await resolveListedRef(ctx, name);
+  } catch (err) {
+    if (isUnreadableRef(err)) return undefined;
+    throw err;
+  }
 }
 
 /**

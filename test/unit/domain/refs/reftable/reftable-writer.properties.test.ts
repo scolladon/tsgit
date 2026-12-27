@@ -6,6 +6,7 @@ import {
   decodeEscapingInvalid,
   encodeEscaped,
 } from '../../../../../src/domain/objects/encoding.js';
+import { compareRefNames } from '../../../../../src/domain/refs/ref-name-order.js';
 import { iterateReftableRefs } from '../../../../../src/domain/refs/reftable/reftable-block.js';
 import { parseReftable } from '../../../../../src/domain/refs/reftable/reftable-format.js';
 import {
@@ -18,6 +19,7 @@ import {
   cutLogMessage,
   serializeReftable,
 } from '../../../../../src/domain/refs/reftable/reftable-writer.js';
+import { arbRawRefName } from '../arbitraries.js';
 import { arbLogRecord, arbRefRecord, arbWriteOptions, buildReftable } from './arbitraries.js';
 
 const compressor = new MemoryCompressor();
@@ -96,6 +98,36 @@ describe('reftable writer properties', () => {
             expect(actualLogs).toEqual(expectedLogs);
           }),
           { numRuns: 200 },
+        );
+      });
+    });
+  });
+
+  describe('Given records under ref names that hold any bytes', () => {
+    describe('When serializing then iterating the refs', () => {
+      it('Then the names come back unchanged and in the same order', async () => {
+        // Arrange
+        const sut = serializeReftable;
+        const arbScenario = arbWriteOptions().chain((opts) =>
+          fc.record({
+            opts: fc.constant(opts),
+            names: fc.uniqueArray(arbRawRefName(), { maxLength: 8 }),
+            record: arbRefRecord(opts.hashId),
+          }),
+        );
+
+        // Act + Assert
+        await fc.assert(
+          fc.asyncProperty(arbScenario, async ({ opts, names, record }) => {
+            const sorted = [...names].sort(compareRefNames);
+            const refs = sorted.map((name) => ({ ...record, name }));
+
+            const bytes = await sut(refs, [], opts, compressor.deflate);
+            const result = [...iterateReftableRefs(parseReftable(bytes))].map((r) => r.name);
+
+            expect(result).toEqual(sorted);
+          }),
+          { numRuns: 100, endOnFailure: true },
         );
       });
     });

@@ -5,10 +5,12 @@ import {
   bytesEqual,
   concatBytes,
   decodeEscapingInvalid,
+  decodePreservingBom,
   encode,
   encodeEscaped,
   hasEscapedBytes,
   latin1Repaired,
+  lossyView,
 } from '../../../../src/domain/objects/encoding.js';
 
 const ASCII_MAX = 0x7f;
@@ -44,6 +46,19 @@ const decodesStrictly = (text: string): string =>
 
 describe('surrogate-escape codec properties', () => {
   describe('Given arbitrary bytes', () => {
+    describe('When the escaped text is viewed as a lossy decode', () => {
+      it('Then it is the text a lossy decode gives', () => {
+        // Arrange
+        const property = fc.property(
+          arbBytes(),
+          (bytes) => lossyView(decodeEscapingInvalid(bytes)) === decodePreservingBom(bytes),
+        );
+
+        // Act & Assert
+        fc.assert(property, { numRuns: 200 });
+      });
+    });
+
     describe('When decoding with escapes then encoding back', () => {
       it('Then the original bytes come back', () => {
         // Arrange

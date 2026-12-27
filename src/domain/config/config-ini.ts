@@ -9,6 +9,7 @@
  * depends on that same scope-resolution machinery.
  */
 import { configParseError } from '../commands/error.js';
+import { markLength } from '../objects/encoding.js';
 
 /**
  * One `[section "subsection"]` block of a git-config-format INI file: the
@@ -80,7 +81,7 @@ const isKeyGap = (c: string): boolean => c === ' ' || c === '\t';
 /**
  * git's one key scanner, shared by the `=` and no-`=` paths. From column `start`
  * on `lines[lineIdx]`: the first char must be a letter, then letters/digits/dash
- * run into the key, then space/TAB is skipped. End of line (or a trailing CR)
+ * run into the key, then space/TAB is skipped. End of line (LF or CRLF)
  * yields a valueless entry (`value: null`); an `=` hands the rest to the value
  * grammar; anything else — including a mid-key `#`/`;` — refuses the whole file
  * with `CONFIG_PARSE_ERROR`, mirroring git's `bad config line N`.
@@ -102,17 +103,17 @@ const scanKey = (
   const valueless: ScannedKey = { key, value: null, nextLineIdx: lineIdx + 1 };
   if (col >= line.length) return valueless;
   const c = line[col] as string;
-  if (c === '\r' && col === line.length - 1) return valueless;
+  if (isCrlfEnd(lines, lineIdx, col)) return valueless;
   if (c !== '=') throw configParseError(lineIdx + 1, source);
   const parsed = parseConfigValue(lines, lineIdx, col + 1, source);
   return { key, value: parsed.value, nextLineIdx: parsed.nextLineIdx };
 };
 
-/** Index of the first non-space/TAB character at or after `start`, or the line length. */
-const firstNonGap = (line: string, start: number): number => {
-  let col = start;
-  while (col < line.length && isKeyGap(line[col] as string)) col += 1;
-  return col;
+/** Whether the CR at `col` belongs to a CRLF, which git reads as one LF. The last line of a text has
+ *  no LF after it, so a CR there is one more character. */
+const isCrlfEnd = (lines: ReadonlyArray<string>, lineIdx: number, col: number): boolean => {
+  const line = lines[lineIdx] as string;
+  return line[col] === '\r' && col === line.length - 1 && lineIdx < lines.length - 1;
 };
 
 /**
@@ -145,13 +146,18 @@ export const tokenizeConfigLines = (
   source?: string,
 ): ReadonlyArray<ConfigToken> => {
   const tokens: ConfigToken[] = [];
+  const first = lines[0] as string;
+  const mark = markLength(first);
+  const content = mark === 0 ? lines : [first.slice(mark), ...lines.slice(1)];
   const limit = endsWithNewline ? lines.length - 1 : lines.length;
   let lineIdx = 0;
   while (lineIdx < limit) {
-    lineIdx = tokenizeLine(tokens, lines, lineIdx, source);
+    lineIdx = tokenizeLine(tokens, content, lineIdx, source);
   }
   return tokens;
 };
+
+const isCommentStart = (c: string | undefined): boolean => c === '#' || c === ';';
 
 /** Tokenize one physical line, pushing its token(s) and returning the next line index. */
 const tokenizeLine = (
@@ -161,14 +167,13 @@ const tokenizeLine = (
   source: string | undefined,
 ): number => {
   const line = lines[lineIdx] as string;
-  const trimmed = stripInlineComment(line).trim();
-  if (trimmed === '') {
-    tokens.push(
-      line.trim() === '' ? { kind: 'blank', line: lineIdx } : { kind: 'comment', line: lineIdx },
-    );
+  const start = skipGitSpace(line, 0);
+  const isBlank = start >= line.length;
+  if (isBlank || isCommentStart(line[start])) {
+    tokens.push({ kind: isBlank ? 'blank' : 'comment', line: lineIdx });
     return lineIdx + 1;
   }
-  const header = scanHeaderPrefix(line);
+  const header = scanHeaderPrefix(line, start);
   if (header.parse.kind === 'header') {
     return emitHeaderLine(tokens, lines, lineIdx, header, source);
   }
@@ -178,17 +183,17 @@ const tokenizeLine = (
   // Not a header and not a comment: scan it as a key line. A bracket-shaped line
   // that is not a valid header (`[ core ]`, `[a b]`, `[half`) has no key character
   // at its first column, so `scanKey` refuses it — exactly as git does.
-  return emitBodyEntry(tokens, lines, lineIdx, source);
+  return emitBodyEntry(tokens, lines, lineIdx, start, source);
 };
 
-/** Scan a whole-line entry from its first non-space column. */
+/** Scan a whole-line entry from its first non-space column, `start`. */
 const emitBodyEntry = (
   tokens: ConfigToken[],
   lines: ReadonlyArray<string>,
   lineIdx: number,
+  start: number,
   source: string | undefined,
 ): number => {
-  const start = firstNonGap(lines[lineIdx] as string, 0);
   const scanned = scanKey(lines, lineIdx, start, source);
   tokens.push({
     kind: 'entry',
@@ -220,20 +225,20 @@ const emitHeaderLine = (
 ): number => {
   const line = lines[lineIdx] as string;
   let current = header;
-  let contentStart = skipGitSpace(line, current.endOffset);
-  while (line[contentStart] === '[') {
+  let restStart = skipGitSpace(line, current.endOffset);
+  while (line[restStart] === '[') {
     pushHeaderToken(tokens, current, lineIdx, false);
-    current = scanHeaderPrefix(line, contentStart);
+    current = scanHeaderPrefix(line, restStart);
     if (current.parse.kind !== 'header') {
       throw configParseError(lineIdx + 1, source, malformedPartialName(current.parse));
     }
-    contentStart = skipGitSpace(line, current.endOffset);
+    restStart = skipGitSpace(line, current.endOffset);
   }
-  const next = line[contentStart];
-  const hasComment = next === '#' || next === ';';
+  const next = line[restStart];
+  const hasComment = isCommentStart(next);
   pushHeaderToken(tokens, current, lineIdx, hasComment);
-  if (contentStart >= line.length || hasComment) return lineIdx + 1;
-  const scanned = scanKey(lines, lineIdx, contentStart, source);
+  if (restStart >= line.length || hasComment) return lineIdx + 1;
+  const scanned = scanKey(lines, lineIdx, restStart, source);
   tokens.push({
     kind: 'entry',
     key: scanned.key,
@@ -241,7 +246,7 @@ const emitHeaderLine = (
     startLine: lineIdx,
     endLine: scanned.nextLineIdx,
     sharesHeaderLine: true,
-    startCol: contentStart,
+    startCol: restStart,
   });
   return scanned.nextLineIdx;
 };
@@ -358,6 +363,9 @@ interface ParsedValue {
   readonly nextLineIdx: number;
 }
 
+/** What a continuation on the final line goes on to. */
+const PAST_LAST_LINE = '';
+
 /**
  * Parse one value starting at `lines[startLine][startCol]` (just past the `=`),
  * mirroring git's `parse_value`: GIT_SPACE handling with trailing trim, quote
@@ -375,15 +383,11 @@ const parseConfigValue = (
 ): ParsedValue => {
   const cursor: ValueCursor = { lineIdx: startLine, col: startCol };
   const state: ValueState = { out: '', trimLen: -1, inQuotes: false, inComment: false };
-  while (cursor.lineIdx < lines.length) {
-    const line = lines[cursor.lineIdx] as string;
-    if (cursor.col >= line.length) {
-      if (state.inQuotes) throw configParseError(cursor.lineIdx + 1, source);
-      return finishValue(state, cursor.lineIdx + 1);
-    }
+  while (cursor.col < (lines[cursor.lineIdx] ?? PAST_LAST_LINE).length) {
     stepValueChar(lines, cursor, state, source);
   }
-  return finishValue(state, cursor.lineIdx);
+  if (state.inQuotes) throw configParseError(cursor.lineIdx + 1, source);
+  return finishValue(state, Math.min(cursor.lineIdx + 1, lines.length));
 };
 
 /** Consume one char (or escape pair) at the cursor, updating state in place. */
@@ -401,7 +405,7 @@ const stepValueChar = (
     appendValueSpace(state, c);
     return;
   }
-  if (!state.inQuotes && (c === '#' || c === ';')) {
+  if (!state.inQuotes && isCommentStart(c)) {
     state.inComment = true;
     return;
   }
@@ -422,6 +426,7 @@ const stepValueChar = (
  * Decode the char after a backslash. A backslash at end of line is a
  * continuation: the line break is consumed and parsing resumes at column 0 of
  * the next physical line (its leading whitespace is interior to the value).
+ * Any backslash, that one too, keeps the whitespace before it.
  */
 const consumeEscape = (
   lines: ReadonlyArray<string>,
@@ -430,7 +435,8 @@ const consumeEscape = (
   source: string | undefined,
 ): void => {
   const line = lines[cursor.lineIdx] as string;
-  if (cursor.col >= line.length) {
+  state.trimLen = -1;
+  if (cursor.col >= line.length || isCrlfEnd(lines, cursor.lineIdx, cursor.col)) {
     cursor.lineIdx += 1;
     cursor.col = 0;
     return;
@@ -439,7 +445,6 @@ const consumeEscape = (
   if (decoded === undefined) throw configParseError(cursor.lineIdx + 1, source);
   cursor.col += 1;
   state.out += decoded;
-  state.trimLen = -1;
 };
 
 /**
@@ -452,39 +457,12 @@ const appendValueSpace = (state: ValueState, c: string): void => {
   state.out += c;
 };
 
-/** Apply the trailing-whitespace trim and package the parse result. */
-const finishValue = (state: ValueState, nextLineIdx: number): ParsedValue => ({
-  value: state.trimLen === -1 ? state.out : state.out.slice(0, state.trimLen),
-  nextLineIdx,
-});
-
-const stripInlineComment = (line: string): string => {
-  const hashAt = indexOfUnquoted(line, '#');
-  const semiAt = indexOfUnquoted(line, ';');
-  // Stryker disable next-line EqualityOperator: equivalent — a cut at index 0 means the whole line is a comment; whether it is truncated to '' (skipped) or kept (a '#'/';'-prefixed key that matches no consumed config key) the parsed result is identical.
-  const cuts = [hashAt, semiAt].filter((n): n is number => n >= 0);
-  // Stryker disable next-line ConditionalExpression: equivalent — with no cuts `Math.min(...[])` is `Infinity`, so `line.slice(0, Infinity)` returns the whole line, identical to the early `return line`.
-  if (cuts.length === 0) return line;
-  return line.slice(0, Math.min(...cuts));
-};
-
-const indexOfUnquoted = (line: string, ch: string): number => {
-  let inQuotes = false;
-  // Stryker disable next-line EqualityOperator: equivalent — at `i === line.length` `line[i]` is `undefined`, matching neither `'"'` nor `ch`, so the extra iteration is a no-op and the return value is unchanged.
-  for (let i = 0; i < line.length; i += 1) {
-    const c = line[i];
-    // Inside a quoted span, `\` escapes the next byte — skip it so a `\"`
-    // is not treated as the closing quote (matches canonical git's parser
-    // and lets a value like `"foo\"#bar"` survive `stripInlineComment`).
-    // Stryker disable next-line BlockStatement: equivalent — this skip fires only inside a quoted span, so an opening `"` (non-whitespace) always precedes any marker the escape would expose; the resulting cut never trims to '' (the sole observable via stripInlineComment), so emptying the block changes nothing.
-    if (inQuotes && c === '\\') {
-      i += 1;
-      continue;
-    }
-    if (c === '"') inQuotes = !inQuotes;
-    else if (!inQuotes && c === ch) return i;
-  }
-  return -1;
+/** Apply the trailing-whitespace trim, cut the value at its first NUL — git keeps it as a C
+ *  string — and package the parse result. */
+const finishValue = (state: ValueState, nextLineIdx: number): ParsedValue => {
+  const trimmed = state.trimLen === -1 ? state.out : state.out.slice(0, state.trimLen);
+  const nulAt = trimmed.indexOf('\0');
+  return { value: nulAt === -1 ? trimmed : trimmed.slice(0, nulAt), nextLineIdx };
 };
 
 /**
@@ -614,16 +592,15 @@ export interface HeaderPrefixScan {
  * Scan a header at offset `start` of a raw (untrimmed) line. It stops at the `]`
  * that closes the bracket span, so a same-line entry — or another chained header
  * — may follow it. `endOffset` is the absolute column just past that `]`, in the
- * original line. A char at `start` that is not `[` (after a leading-space skip),
+ * original line. A char at `start` that is not `[`,
  * or a malformed unquoted bracket span, reports `not-header` (the tokenizer keeps
  * its lenient skip); a malformed quoted subsection reports `malformed`. Scanning
  * from an offset (rather than a fresh slice) keeps a chain of headers linear in
  * the line length: the cursor advances over the line, never re-copying the tail.
  */
 export const scanHeaderPrefix = (line: string, start = 0): HeaderPrefixScan => {
-  const open = firstNonGap(line, start);
-  if (line[open] !== '[') return NOT_HEADER_SCAN;
-  const contentStart = open + 1;
+  if (line[start] !== '[') return NOT_HEADER_SCAN;
+  const contentStart = start + 1;
   // The first `]` bounds the span; the `"` lookup only matters before it, so a
   // chain of quote-free `[a][b]...` headers never re-scans to end-of-line.
   const closeAt = line.indexOf(']', contentStart);

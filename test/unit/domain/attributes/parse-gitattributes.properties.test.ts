@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AttributeRule, AttributeValue } from '../../../../src/domain/attributes/index.js';
 import { parseGitattributes } from '../../../../src/domain/attributes/index.js';
-import { arbAttributeLine, arbAttributesText } from './arbitraries.js';
+import { arbAttributeLine, arbAttributesText, arbRefusedToken } from './arbitraries.js';
 
 const serializeValue = (name: string, value: AttributeValue): string => {
   if (value === true) return name;
@@ -59,6 +59,25 @@ describe('parse-gitattributes properties', () => {
             for (const { name, value } of tokens) {
               expect(parsed.get(name)).toEqual(value);
             }
+          }),
+          { numRuns: 100 },
+        );
+      });
+    });
+  });
+
+  describe('Given an arbitrary assignment git refuses, among others it takes', () => {
+    describe('When the line is parsed as a rule and as a macro', () => {
+      it('Then neither is kept', () => {
+        // Arrange
+        const sut = parseGitattributes;
+
+        // Act + Assert
+        fc.assert(
+          fc.property(arbAttributeLine(), arbRefusedToken(), ({ line, tokens }, refused) => {
+            expect(sut(`${line} ${refused}`)).toEqual({ rules: [], macros: [] });
+            const assigned = [refused, ...tokens.map(({ token }) => token)].join(' ');
+            expect(sut(`[attr]m ${assigned}`)).toEqual({ rules: [], macros: [] });
           }),
           { numRuns: 100 },
         );

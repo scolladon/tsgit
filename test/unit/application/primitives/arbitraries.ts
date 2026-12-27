@@ -266,6 +266,25 @@ export const configFileWithTarget = (): fc.Arbitrary<{
     });
   });
 
+/**
+ * Arbitrary of config text whose headers may share a line with the next header or entry, and
+ * whose lines end with LF or CRLF; the last one may have no end.
+ */
+export const chainedConfigText = (): fc.Arbitrary<string> => {
+  const end = fc.constantFrom('\n', '\r\n');
+  const header = fc.constantFrom('[a]', '[A]', '[a "x"]', '[a.x]', '[b]', '[b "x"]');
+  const entry = fc
+    .tuple(fc.constantFrom('', '\t', ' '), fc.constantFrom('k', 'K', 'j'), arbChainedValue(), end)
+    .map((parts) => parts.join(''));
+  const comment = fc.tuple(fc.constantFrom('# c', '; [a]'), end).map((parts) => parts.join(''));
+  return fc
+    .array(fc.oneof(header, header, entry, entry, comment, end), { maxLength: 10 })
+    .map((pieces) => `[b]\n${pieces.join('')}`);
+};
+
+const arbChainedValue = (): fc.Arbitrary<string> =>
+  fc.constantFrom('', ' = v', '=v', ' = "q ; r"', ' = v # c', ' = v \\\n w', ' = v  ');
+
 export interface DagNodeSpec {
   readonly parents: readonly number[];
   readonly ts: number;

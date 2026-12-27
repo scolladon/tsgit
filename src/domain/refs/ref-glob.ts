@@ -13,20 +13,20 @@ import {
   tokenizeWildmatch,
   type WildmatchFlags,
 } from '../glob/wildmatch.js';
-import { encode } from '../objects/encoding.js';
+import { encodeEscaped } from '../objects/encoding.js';
 
 const compileBytesWith = (
   pattern: string,
   flags: WildmatchFlags,
 ): ((text: Uint8Array) => boolean) => {
-  const tokens = tokenizeWildmatch(encode(pattern), flags);
+  const tokens = tokenizeWildmatch(encodeEscaped(pattern), flags);
   if (tokens === undefined) return () => false;
   return (text: Uint8Array): boolean => matchWildmatch(tokens, text);
 };
 
 const compileWith = (pattern: string, flags: WildmatchFlags): ((text: string) => boolean) => {
   const matchBytes = compileBytesWith(pattern, flags);
-  return (text: string): boolean => matchBytes(encode(text));
+  return (text: string): boolean => matchBytes(encodeEscaped(text));
 };
 
 /** {@link compileRefGlob} over raw bytes: for text that is not valid UTF-8, where

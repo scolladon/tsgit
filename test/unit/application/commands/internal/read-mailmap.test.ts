@@ -501,3 +501,24 @@ describe('readMailmap', () => {
     });
   });
 });
+
+describe('Given a .mailmap whose name holds a byte that is not UTF-8', () => {
+  describe('When a user is mapped through it', () => {
+    it('Then the name reads with U+FFFD in the place of the byte', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const text = rule('N\xe9w', 'old@example.com');
+      await ctx.fs.write(
+        `${ctx.layout.workDir}/.mailmap`,
+        Uint8Array.from(text, (char) => char.charCodeAt(0)),
+      );
+      const sut = mapped;
+
+      // Act
+      const result = await sut(ctx, 'old@example.com');
+
+      // Assert
+      expect(result).toBe('N\uFFFDw');
+    });
+  });
+});

@@ -4,6 +4,7 @@ import {
   workingTreeFileTooLarge,
 } from '../../../domain/commands/error.js';
 import type { IndexEntry } from '../../../domain/git-index/index.js';
+import { decodeEscapingInvalid } from '../../../domain/objects/encoding.js';
 import { FILE_MODE, type FileMode } from '../../../domain/objects/index.js';
 import type { FilePath, ObjectId } from '../../../domain/objects/object-id.js';
 import { gitfileTooLarge } from '../../../domain/repository/error.js';
@@ -19,6 +20,7 @@ import {
   findLastSubsectionEntry,
   type LocatedConfigEntry,
 } from '../../primitives/config-read.js';
+import { readEscapedText } from '../../primitives/internal/escaped-text-file.js';
 import {
   brokenCheckoutRefusal,
   type GitlinkCheckout,
@@ -191,10 +193,10 @@ export const readRecordedGitmodules = async (
   const id = stagedGitmodulesOf(entries)?.id ?? (await headGitmodulesBlob(ctx));
   if (id === undefined) return [];
   const blob = await readBlob(ctx, id, { maxBytes: MAX_GITMODULES_BYTES });
-  return parseGitmodules(new TextDecoder().decode(blob.content));
+  return parseGitmodules(decodeEscapingInvalid(blob.content));
 };
 
-/** The working `.gitmodules` text, `undefined` without one; a file past the bound refuses before it is read. */
+/** The working `.gitmodules` text, its bytes outside UTF-8 as escapes, `undefined` without one; a file past the bound refuses before it is read. */
 export const readWorkingGitmodules = async (
   ctx: Context,
   workDir: string,
@@ -205,7 +207,7 @@ export const readWorkingGitmodules = async (
   if (size > MAX_GITMODULES_BYTES) {
     throw workingTreeFileTooLarge(path as FilePath, size, MAX_GITMODULES_BYTES);
   }
-  return ctx.fs.readUtf8(path);
+  return readEscapedText(ctx, path);
 };
 
 /**

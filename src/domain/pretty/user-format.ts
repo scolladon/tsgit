@@ -425,9 +425,7 @@ const evalSignature = (part: SignaturePart, env: FormatEnv): Uint8Array =>
   encodeEscaped(SIGNATURE_FIELDS[part](env.signature ?? UNVERIFIED));
 
 const evalDescribe = (args: DescribeArgs | undefined, env: FormatEnv): Uint8Array | undefined =>
-  args === undefined ? undefined : encodeUtf8(env.describe ?? '');
-
-const encodeUtf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
+  args === undefined ? undefined : encodeEscaped(env.describe ?? '');
 
 const evalSpec = (spec: Spec, view: CommitView, env: FormatEnv): Uint8Array | undefined => {
   switch (spec.kind) {

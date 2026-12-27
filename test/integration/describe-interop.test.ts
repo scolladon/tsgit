@@ -20,11 +20,15 @@ import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
 import {
+  type DescribeOptions,
   type DescribeResult,
   describe as describeCmd,
 } from '../../src/application/commands/describe.js';
+import type { TsgitError } from '../../src/domain/error.js';
 import type { Context } from '../../src/ports/context.js';
 import { GIT_AVAILABLE, git, runGit, runGitEnv, tryRunGit } from './interop-helpers.js';
+
+type NamePatterns = Pick<DescribeOptions, 'match' | 'exclude'>;
 
 const ABBREV = 7;
 const SETUP_TIMEOUT = 60_000;
@@ -140,6 +144,67 @@ describe.skipIf(!GIT_AVAILABLE)('describe interop', () => {
           expect(render(result)).toBe(gitDescribe(rich, ...gitArgs()));
         },
       );
+    });
+  });
+
+  describe('Given a commit named by a tag, a branch, a remote-tracking ref and a note', () => {
+    let dir = '';
+    let ctx: Context;
+
+    beforeAll(async () => {
+      dir = await makeRepo('namespaces');
+      ctx = createNodeContext({ workDir: dir });
+      await commitFile(dir, 'c');
+      git(dir, 'tag', 't');
+      git(dir, 'branch', '-m', 'main', 'b');
+      git(dir, 'update-ref', 'refs/remotes/origin/r', 'HEAD');
+      git(dir, 'update-ref', 'refs/notes/n', 'HEAD');
+    }, SETUP_TIMEOUT);
+
+    afterAll(async () => {
+      await rm(dir, { recursive: true, force: true });
+    });
+
+    const flagsOf = (patterns: NamePatterns): ReadonlyArray<string> =>
+      (['match', 'exclude'] as const).flatMap((flag) =>
+        [patterns[flag] ?? []].flat().flatMap((pattern) => [`--${flag}`, pattern]),
+      );
+
+    describe.each([
+      { scope: '--all', options: { all: true } },
+      { scope: '--tags', options: { tags: true } },
+    ])('When git and tsgit each describe it with $scope and patterns', ({ scope, options }) => {
+      it.each<NamePatterns>([
+        { match: 'b' },
+        { match: 'heads/b' },
+        { match: 'refs/heads/b' },
+        { match: 't' },
+        { match: 'tags/t' },
+        { match: 'origin/r' },
+        { match: 'remotes/origin/r' },
+        { match: 'n' },
+        { match: 'notes/n' },
+        { match: '*' },
+        { exclude: 't' },
+        { exclude: 'tags/t' },
+        { exclude: ['t', 'b'] },
+        { exclude: ['t', 'b', 'origin/r'] },
+        { exclude: ['tags/*', 'heads/*', 'remotes/*', 'notes/*'] },
+        { match: ['b', 'origin/*'], exclude: 'b' },
+      ])('Then both name it alike, or both find no name: %o', async (patterns) => {
+        // Arrange
+        const theirs = tryRunGit(['-C', dir, 'describe', scope, ...flagsOf(patterns)]);
+        const sut = describeCmd;
+
+        // Act
+        const result = await sut(ctx, undefined, { ...options, ...patterns }).then(
+          render,
+          (error: TsgitError) => error.data.code,
+        );
+
+        // Assert
+        expect(result).toBe(theirs.ok ? theirs.stdout.trim() : 'NO_NAMES');
+      });
     });
   });
 

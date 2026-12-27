@@ -6,7 +6,6 @@ import {
   branchDelete,
   branchList,
   branchRename,
-  compareRefName,
 } from '../../../../src/application/commands/branch.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
@@ -1949,39 +1948,24 @@ describe('branch', () => {
     });
   });
 
-  describe('Given two ref names to compare', () => {
-    describe('When compareRefName runs', () => {
-      it.each([
-        {
-          label: 'left lexically before right',
-          left: 'refs/heads/alpha',
-          right: 'refs/heads/beta',
-          expected: -1,
-        },
-        {
-          label: 'left lexically after right',
-          left: 'refs/heads/zeta',
-          right: 'refs/heads/main',
-          expected: 1,
-        },
-        {
-          label: 'equal ref names (unreachable via listBranches, whose dir entries are unique)',
-          left: 'refs/heads/main',
-          right: 'refs/heads/main',
-          expected: 0,
-        },
-      ])('Then $label returns exactly $expected', ({ left, right, expected }) => {
-        // Arrange — kills the `<`/`>` relational-operator mutants (`< -> >=`,
-        // `> -> <=`, `<-><=`, `>->>=`) and the `if (lower)`/`if (higher)`
-        // ConditionalExpression boolean-literal mutants on each branch.
-        const l = left as RefName;
-        const r = right as RefName;
+  describe('Given two branch names whose byte order is not their code unit order', () => {
+    describe('When branch list runs', () => {
+      it('Then they are listed in byte order', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        await branchCreate(ctx, { name: '\u{1F600}' });
+        await branchCreate(ctx, { name: '\uFF21' });
+        const sut = branchList;
 
         // Act
-        const result = compareRefName(l, r);
+        const result = await sut(ctx);
 
         // Assert
-        expect(result).toBe(expected);
+        expect(result.branches.map((branch) => branch.name)).toEqual([
+          'refs/heads/main',
+          'refs/heads/\uFF21',
+          'refs/heads/\u{1F600}',
+        ]);
       });
     });
   });
@@ -2211,6 +2195,69 @@ describe('worktree holds on a branch', () => {
           path: `${ctx.layout.workDir}/wt`,
           hold: 'checkout',
         });
+      });
+    });
+  });
+});
+
+/** Every file under the git directory, one character per byte: refs, `HEAD`, logs, config and locks. */
+const gitFilesOf = async (
+  ctx: Context,
+  dir: string = ctx.layout.gitDir,
+): Promise<Readonly<Record<string, string>>> => {
+  const files: Record<string, string> = {};
+  for (const entry of await ctx.fs.readdir(dir)) {
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory) Object.assign(files, await gitFilesOf(ctx, path));
+    else files[path] = Buffer.from(await ctx.fs.read(path)).toString('latin1');
+  }
+  return files;
+};
+
+/** Lists `caf\xE9` in `packed-refs`: a name the files backend has no loose path for. */
+const packRawBranch = async (ctx: Context, id: ObjectId): Promise<void> => {
+  const packed = `# pack-refs with: peeled fully-peeled sorted \n${id} refs/heads/caf\xe9\n`;
+  await ctx.fs.write(`${ctx.layout.gitDir}/packed-refs`, Buffer.from(packed, 'latin1'));
+};
+
+const NO_PATH_REFUSAL = {
+  code: 'UNSUPPORTED_OPERATION',
+  operation: 'write a loose ref',
+  reason: 'the ref name holds a byte that is not UTF-8',
+};
+
+describe('branch rename — a name the files backend has no path for', () => {
+  describe.each([
+    { label: 'a packed raw source', from: 'caf\uDCE9', to: 'plain', planted: undefined },
+    { label: 'a raw destination', from: 'main', to: 'm\uDCE9', planted: undefined },
+    {
+      label: 'a raw destination nested under the source',
+      from: 'q',
+      to: 'q/caf\uDCE9',
+      planted: 'q',
+    },
+  ])('Given $label', ({ from, to, planted }) => {
+    describe('When branch rename runs', () => {
+      it('Then it is refused and the git directory is unchanged', async () => {
+        // Arrange
+        const { ctx, commitId } = await seedWithCommit();
+        await packRawBranch(ctx, commitId);
+        if (planted !== undefined) await plantBranch(ctx, planted, commitId);
+        const before = await gitFilesOf(ctx);
+        const sut = branchRename;
+
+        // Act
+        let result: unknown;
+        try {
+          await sut(ctx, { from, to });
+          expect.unreachable();
+        } catch (err) {
+          result = (err as TsgitError).data;
+        }
+
+        // Assert
+        expect(result).toEqual(NO_PATH_REFUSAL);
+        expect(await gitFilesOf(ctx)).toEqual(before);
       });
     });
   });

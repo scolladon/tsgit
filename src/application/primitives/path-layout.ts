@@ -8,6 +8,7 @@ import { isPerWorktreeRef } from '../../domain/refs/index.js';
 import { parseWorktreeRef, type WorktreeRefTarget } from '../../domain/refs/per-worktree-ref.js';
 import { computeLooseObjectPath } from '../../domain/storage/loose-path.js';
 import type { Context, RepositoryLayout } from '../../ports/context.js';
+import { assertLoosePaths } from './internal/loose-ref-name.js';
 
 /**
  * Repository root. The working tree when the repository has one; the gitDir
@@ -75,6 +76,7 @@ export const refLocation = (ctx: Context, name: RefName): RefLocation => {
 
 /** The log file a ref name selects, in the same store as its loose file — git's `files_reflog_path`. */
 export const refReflogPath = (ctx: Context, name: RefName): string => {
+  assertLoosePaths([name]);
   const target = parseWorktreeRef(name);
   return reflogPath(worktreeStoreDir(ctx, target), target.bare);
 };

@@ -184,6 +184,69 @@ describe('internal/head-file', () => {
     });
   });
 
+  describe('a HEAD naming a branch whose name is not UTF-8', () => {
+    const RAW_HEAD = Uint8Array.from([
+      ...new TextEncoder().encode('ref: refs/heads/caf'),
+      0xe9,
+      0x0a,
+    ]);
+
+    describe('Given an ino !== 0 HEAD, read through its handle', () => {
+      describe('When validateHead runs', () => {
+        it('Then the raw byte comes back as its escape', async () => {
+          // Arrange
+          const base = createMemoryContext();
+          await base.fs.write(headPath(base), RAW_HEAD);
+          const { ctx } = withNodeIdentity(base, headPath(base));
+          const sut = validateHead;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result).toEqual({ kind: 'file', content: 'ref: refs/heads/caf\uDCE9\n' });
+        });
+      });
+    });
+
+    describe('Given an ino === 0 HEAD, read whole', () => {
+      describe('When validateHead runs', () => {
+        it('Then the raw byte comes back as its escape', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.write(headPath(ctx), RAW_HEAD);
+          const sut = validateHead;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result).toEqual({ kind: 'file', content: 'ref: refs/heads/caf\uDCE9\n' });
+        });
+      });
+    });
+  });
+
+  describe('a HEAD starting with a byte order mark', () => {
+    describe('Given an ino !== 0 HEAD, read through its handle', () => {
+      describe('When validateHead runs', () => {
+        it('Then the mark is kept, as git keeps it', async () => {
+          // Arrange
+          const base = createMemoryContext();
+          await seedRegularHead(base, '\uFEFFref: refs/heads/main\n');
+          const { ctx } = withNodeIdentity(base, headPath(base));
+          const sut = validateHead;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result).toEqual({ kind: 'file', content: '\uFEFFref: refs/heads/main\n' });
+        });
+      });
+    });
+  });
+
   describe('identity across two validateHead calls', () => {
     describe('Given an ino !== 0 proxied HEAD unchanged between two calls', () => {
       describe('When the second validateHead runs', () => {

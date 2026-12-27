@@ -1243,4 +1243,22 @@ describe('isIgnored', () => {
       });
     });
   });
+
+  describe('Given a .gitignore pattern holding a byte that is not UTF-8', () => {
+    describe('When isIgnored checks a path shown with U+FFFD', () => {
+      it('Then the pattern matches it, read with U+FFFD too', async () => {
+        // Arrange
+        const ctx = await seedRepo();
+        await ctx.fs.write(`${ctx.layout.workDir}/.gitignore`, Uint8Array.of(0x78, 0xe9, 0x0a));
+        const sut = isIgnored;
+
+        // Act
+        const [result] = await sut(ctx, [{ path: path('x\uFFFD') }]);
+
+        // Assert
+        expect(result?.ignored).toBe(true);
+        expect(result?.source?.pattern).toBe('x\uFFFD');
+      });
+    });
+  });
 });

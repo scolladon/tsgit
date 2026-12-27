@@ -1,10 +1,12 @@
 import { errorDataCode } from '../error-data-code.js';
+import { decodeEscapingInvalid, encodeEscaped } from '../objects/encoding.js';
 import type { RefName } from '../objects/index.js';
 import { invalidRef } from './error.js';
 
 const INVALID_REF = 'INVALID_REF';
 
 const FORBIDDEN_SIMPLE = new Set(['~', '^', ':', '?', '*', '[', '\\', ' ']);
+const SURROGATE = /[\uD800-\uDFFF]/;
 
 function throwIfBadChars(name: string): void {
   // Stryker disable next-line EqualityOperator: equivalent — at i === name.length, charCodeAt returns NaN (no guard fires) and name[i] is undefined (skipped), so the extra iteration is observably inert.
@@ -21,6 +23,13 @@ function throwIfBadChars(name: string): void {
     if ((code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) {
       throw invalidRef('ref name contains forbidden Unicode override');
     }
+  }
+}
+
+/** Two strings for one name would be two refs to every comparison, and one on disk. */
+function throwIfNotSpellingOfItsBytes(name: string): void {
+  if (SURROGATE.test(name) && decodeEscapingInvalid(encodeEscaped(name)) !== name) {
+    throw invalidRef('ref name must be the spelling of its bytes');
   }
 }
 
@@ -50,6 +59,7 @@ export function validateRefName(name: string): RefName {
     throw invalidRef('ref name must not end with .');
   }
   throwIfBadChars(name);
+  throwIfNotSpellingOfItsBytes(name);
 
   const components = name.split('/');
   for (const component of components) {

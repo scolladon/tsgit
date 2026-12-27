@@ -71,7 +71,7 @@ import {
 } from '../primitives/internal/object-type-table.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { readReflog } from '../primitives/reflog-store.js';
-import { resolveRef, resolveRefOrMissing } from '../primitives/resolve-ref.js';
+import { resolveListedRef, resolveRef, resolveRefForReading } from '../primitives/resolve-ref.js';
 import { runHook } from '../primitives/run-hook.js';
 import { resolveSigningSelector } from '../primitives/sign-payload.js';
 import { deleteRefs, updateRef } from '../primitives/update-ref.js';
@@ -522,7 +522,8 @@ const resolveAllRefspecs = async (
   };
   const located: ResolvedRefspec[] = [];
   for (const parsed of refspecs) {
-    located.push(await locateRefspec(ctx, parsed, scope));
+    const ref = await locateRefspec(ctx, parsed, scope);
+    if (ref !== undefined) located.push(ref);
   }
   const out: ResolvedRefspec[] = [];
   for (const ref of inRemoteOrder(located, adv)) {
@@ -551,15 +552,25 @@ const buildRemoteMap = (refs: ReadonlyArray<AdvertisedRef>): ReadonlyMap<string,
   return map;
 };
 
+/** The refspec with both its values, or `undefined` for a listed source that names nothing: git's
+ *  local ref list leaves it out. */
 const locateRefspec = async (
   ctx: Context,
   parsed: ParsedRefspec,
   scope: RefspecScope,
-): Promise<ResolvedRefspec> => {
-  const zero = zeroOid(ctx.hashConfig);
-  const remoteOid = scope.remoteByName.get(parsed.dst) ?? zero;
-  const localOid = parsed.isDelete ? zero : await resolveRef(ctx, parsed.src as RefName);
-  return { parsed, localOid, remoteOid };
+): Promise<ResolvedRefspec | undefined> => {
+  const remoteOid = scope.remoteByName.get(parsed.dst) ?? zeroOid(ctx.hashConfig);
+  const localOid = await readSource(ctx, parsed);
+  return localOid && { parsed, localOid, remoteOid };
+};
+
+const readSource = async (
+  ctx: Context,
+  { src, isDelete, origin }: ParsedRefspec,
+): Promise<ObjectId | undefined> => {
+  if (isDelete) return zeroOid(ctx.hashConfig);
+  if (origin === 'listed') return resolveListedRef(ctx, src as RefName);
+  return resolveRef(ctx, src as RefName);
 };
 
 const judgeRefspec = async (
@@ -620,7 +631,7 @@ const updatedSinceCheckout = async (
 ): Promise<boolean> => {
   if (scope.opts.forceWithLease !== 'auto' || scope.opts.forceIfIncludes !== true) return false;
   const trackingRef = findTrackingRef(scope.remote.trackingSpecs, parsed.dst);
-  if (trackingRef === undefined || (await resolveRefOrMissing(ctx, trackingRef)) === undefined) {
+  if (trackingRef === undefined || (await resolveRefForReading(ctx, trackingRef)) === undefined) {
     return false;
   }
   const remote = await lookupTypedCommitReferenceQuietly(ctx, scope.table, remoteOid);
@@ -701,7 +712,7 @@ const resolveLease = async (
 /**
  * git's `remote_tracking` for an automatic lease: the ref the remote's fetch
  * refspecs map the destination onto, or — when none maps it or it is
- * missing — the null id, so the lease expects the remote ref absent.
+ * missing or unreadable — the null id, so the lease expects the remote ref absent.
  */
 const trackedValue = async (
   ctx: Context,
@@ -711,7 +722,7 @@ const trackedValue = async (
   const absent = zeroOid(ctx.hashConfig);
   const trackingRef = findTrackingRef(trackingSpecs, dst);
   if (trackingRef === undefined) return absent;
-  return (await resolveRefOrMissing(ctx, trackingRef)) ?? absent;
+  return (await resolveRefForReading(ctx, trackingRef)) ?? absent;
 };
 
 // git's `need_pack_data` is false when every command sent is a delete: no pack,
@@ -1034,10 +1045,16 @@ const rewritten = (ref: UpdatedRef, report: RefStatusReport): PushedRef => ({
   ...(report.forcedUpdate === true ? { forcedUpdate: true } : {}),
 });
 
+const ABORTED = 'OPERATION_ABORTED';
+
+/** Constant: the ref name travels in the context only. */
+const TRACKING_REF_NOT_UPDATED = 'update_ref failed for a remote-tracking ref';
+
 /**
  * git's `update_one_tracking_ref`: the ref the remote's fetch refspecs map the
  * pushed ref onto follows it — deleted by a delete — and nothing is written
- * when no refspec maps it.
+ * when no refspec maps it. The remote holds the push by then, so a refused
+ * write is reported and the push succeeds.
  */
 const updateTrackingRef = async (
   ctx: Context,
@@ -1046,9 +1063,16 @@ const updateTrackingRef = async (
 ): Promise<void> => {
   const trackingRef = findTrackingRef(trackingSpecs, name);
   if (trackingRef === undefined) return;
-  if (newId === zeroOid(ctx.hashConfig)) {
-    await deleteRefs(ctx, [trackingRef], {});
-    return;
+  try {
+    await writeTrackingRef(ctx, trackingRef, newId);
+  } catch (error) {
+    const code = errorDataCode(error);
+    if (code === undefined || code === ABORTED) throw error;
+    ctx.logger?.error?.(TRACKING_REF_NOT_UPDATED, { ref: trackingRef, code });
   }
-  await updateRef(ctx, trackingRef, newId, { reflogMessage: PUSH_UPDATE });
 };
+
+const writeTrackingRef = (ctx: Context, name: RefName, id: ObjectId): Promise<unknown> =>
+  id === zeroOid(ctx.hashConfig)
+    ? deleteRefs(ctx, [name], {})
+    : updateRef(ctx, name, id, { reflogMessage: PUSH_UPDATE });

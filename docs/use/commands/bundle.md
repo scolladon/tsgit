@@ -84,6 +84,8 @@ interface BundleListHeadsResult {
 
 `create` takes each `comment` from the boundary commit's converted text, with the same raw byte escape as [`log`](log.md#commit-text); the bundle header holds the byte.
 
+Ref names work the same way: `refs[].name` holds an escape for each byte that is not UTF-8, and the header holds the byte. See [names that are not UTF-8](../primitives/resolve-ref.md#names-that-are-not-utf-8).
+
 ## Actions
 
 ### `create`
@@ -164,8 +166,8 @@ do not.
   either direction, and its embedded pack is parsed at the bundle's own
   declared algorithm regardless of the repository's.
 - **Ref ordering in `create`.** Explicit `{ tip }` / `{ range }` / `{ symmetricRange }`
-  refs appear in argument order. `--all` emits `refs/*` sorted by full refname,
-  `HEAD` last. `--branches` / `--tags` emit the matching subset sorted.
+  refs appear in argument order. `--all` emits `refs/*` sorted by full refname
+  in byte order, `HEAD` last. `--branches` / `--tags` emit the matching subset sorted.
   Annotated tags carry the tag-object oid in the ref line (unpeeled, matching git).
 - **Prerequisite ordering.** The `prerequisites` array in `BundleCreateResult` is
   sorted ascending by oid — matching the on-disk byte order.

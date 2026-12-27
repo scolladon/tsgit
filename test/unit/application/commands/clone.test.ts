@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { clone } from '../../../../src/application/commands/clone.js';
 import { readConfig } from '../../../../src/application/primitives/config-read.js';
+import { fileExists } from '../../../../src/domain/error.js';
 import { TsgitError } from '../../../../src/domain/index.js';
+import { decodeEscapingInvalid } from '../../../../src/domain/objects/encoding.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import { serializeObject } from '../../../../src/domain/objects/git-object.js';
 import type {
@@ -938,6 +940,29 @@ describe('clone', () => {
         // Direct OID (no `ref:...` prefix).
         expect(headFile.trim()).toBe(commitId);
       });
+
+      it('Then no local branch is written, not even for a peer branch called undefined', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { packBytes, commitId } = await buildPackFromSingleCommit(ctx, 'detached head\n');
+        const transport = buildCloneRemote({
+          capabilities: ['side-band-64k'],
+          refs: [
+            { name: 'HEAD', id: commitId },
+            { name: 'refs/heads/undefined', id: commitId },
+          ],
+          head: 'HEAD',
+          packBytes,
+        });
+
+        // Act
+        await clone(withTransport(ctx, transport), { url: REMOTE_URL });
+
+        // Assert
+        const { gitDir } = ctx.layout;
+        expect(await ctx.fs.exists(`${gitDir}/refs/remotes/origin/undefined`)).toBe(true);
+        expect(await ctx.fs.exists(`${gitDir}/refs/heads/undefined`)).toBe(false);
+      });
     });
   });
 
@@ -1601,6 +1626,124 @@ describe('clone — partial clone', () => {
         const parsed = await readConfig(ctx);
         expect(parsed.remote?.get('origin')?.url).toBe(REMOTE_URL);
         expect(parsed.branch).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a remote whose ref names hold a byte that is not UTF-8', () => {
+    const RAW_BRANCH = 'refs/heads/caf\uDCE9';
+    const RAW_TAG = 'refs/tags/v\uDCE9';
+    const MAIN_HEAD = 'symref=HEAD:refs/heads/main';
+
+    const cloneOf = async (symref: string, names: ReadonlyArray<string>) => {
+      const ctx = createMemoryContext();
+      const { packBytes, commitId } = await buildPackFromSingleCommit(ctx, 'raw names\n');
+      const transport = buildCloneRemote({
+        capabilities: ['side-band-64k', symref],
+        refs: names.map((name) => ({ name, id: commitId })),
+        head: 'refs/heads/main',
+        packBytes,
+      });
+      return { ctx: withTransport(ctx, transport), commitId };
+    };
+
+    const refusalOf = async (ctx: Context): Promise<unknown> => {
+      try {
+        await clone(ctx, { url: REMOTE_URL });
+      } catch (err) {
+        return (err as TsgitError).data;
+      }
+      return expect.unreachable();
+    };
+
+    const REFUSAL = {
+      code: 'UNSUPPORTED_OPERATION',
+      operation: 'write a loose ref',
+      reason: 'the ref name holds a byte that is not UTF-8',
+    };
+
+    describe('When clone with HEAD on a valid name', () => {
+      it('Then it packs the raw names and writes the others loose', async () => {
+        // Arrange
+        const { ctx, commitId } = await cloneOf(MAIN_HEAD, [
+          'refs/heads/main',
+          RAW_BRANCH,
+          RAW_TAG,
+        ]);
+        const sut = clone;
+
+        // Act
+        const result = await sut(ctx, { url: REMOTE_URL });
+
+        // Assert
+        expect(result.fetchedRefs).toEqual(
+          [
+            'refs/remotes/origin/main',
+            'refs/heads/main',
+            'refs/remotes/origin/caf\uDCE9',
+            RAW_TAG,
+          ].map((name) => ({ name, id: commitId })),
+        );
+        const packed = await ctx.fs.read(`${ctx.layout.gitDir}/packed-refs`);
+        expect(decodeEscapingInvalid(packed)).toBe(
+          '# pack-refs with: peeled fully-peeled sorted \n' +
+            `${commitId} refs/remotes/origin/caf\uDCE9\n` +
+            `${commitId} ${RAW_TAG}\n`,
+        );
+        const loose = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/refs/remotes/origin/main`);
+        expect(loose).toBe(`${commitId}\n`);
+      });
+    });
+
+    describe('When clone with HEAD on the raw name', () => {
+      it('Then it refuses and leaves no repository', async () => {
+        // Arrange
+        const { ctx } = await cloneOf(`symref=HEAD:${RAW_BRANCH}`, [RAW_BRANCH]);
+        const sut = refusalOf;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual(REFUSAL);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/HEAD`)).toBe(false);
+      });
+    });
+
+    describe('When clone with HEAD on a name that climbs out of the repository', () => {
+      it('Then no file is written there', async () => {
+        // Arrange
+        const escaping = 'refs/heads/../../../outside';
+        const { ctx } = await cloneOf(`symref=HEAD:${escaping}`, ['refs/heads/main', escaping]);
+        const sut = clone;
+
+        // Act
+        const result = await sut(ctx, { url: REMOTE_URL });
+
+        // Assert
+        expect(result.fetchedRefs.map((ref) => ref.name)).toEqual(['refs/remotes/origin/main']);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/../outside`)).toBe(false);
+      });
+    });
+
+    describe('When clone of a name and a raw name under it', () => {
+      it('Then it refuses the conflict and leaves no repository', async () => {
+        // Arrange
+        const { ctx } = await cloneOf(MAIN_HEAD, [
+          'refs/heads/main',
+          'refs/heads/a',
+          'refs/heads/a/\uDCE9',
+        ]);
+        const sut = refusalOf;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual(
+          fileExists(`${ctx.layout.gitDir}/refs/remotes/origin/a/\uDCE9`).data,
+        );
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/HEAD`)).toBe(false);
       });
     });
   });

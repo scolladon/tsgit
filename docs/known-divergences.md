@@ -193,6 +193,20 @@ A damaged object, ref, index or state file, or a file the process cannot read.
   ```
   Commenting the text without the array would close it. Not folded: out of scope.
 
+- **(gc, a target the permissions hide)** `gc` refuses with `PERMISSION_DENIED` and keeps the commit when a symbolic ref names a target the process may not read — pinned against git 2.56.1. git reads that target as absent, exits 0 and deletes the commit. The refusal is deliberate: the commit is still named. Locus: `resolveListedRefForRetention` in `src/application/primitives/resolve-ref.ts`.
+  ```
+  refs/heads/s = "ref: refs/heads/locked/x"; chmod 000 .git/refs/heads/locked
+  git gc --prune=now       -> exit 0, the commit of refs/heads/locked/x is gone
+  tsgit maintenance gc     -> PERMISSION_DENIED, the commit is kept
+  ```
+
+- **(describe, name-rev)** One loose ref file with garbage in it stops `describe({ all: true })` and `nameRev`, where git passes over it and names the commit — pre-existing, pinned against git 2.56.1. Locus: `unparseableLooseContent` in `src/application/primitives/ref-store.ts`, thrown through `resolveListed` in `src/application/commands/describe.ts` and `src/application/commands/name-rev.ts`. Not folded: out of scope.
+  ```
+  echo garbage > .git/refs/heads/bad; HEAD is tagged v1
+  git describe --all HEAD    -> tags/v1         tsgit describe -> INVALID_REF "refs/heads/bad is broken"
+  git name-rev HEAD          -> HEAD tags/v1    tsgit nameRev  -> INVALID_REF "refs/heads/bad is broken"
+  ```
+
 ## Message only
 
 Exit codes and data match git; only the wording or the named path differs.
@@ -686,7 +700,18 @@ A well-formed repository, but a configuration, layout or argument shape few call
   git: rc=0, q=x; "mine" is gone   tsgit: MERGE_STRATEGY_FAILED; q/f=mine
   ```
 
-- **(ref names)** A ref name holding a bidirectional override character (U+202A to U+202E, U+2066 to U+2069) is not valid in tsgit, where git accepts it — pinned against git 2.56.1 with U+202E; the other code points are read from the code. The check is deliberate: such a character can disguise a name when it is displayed. `merge` answers `REF_NOT_FOUND`; names with `é` or `中` resolve. Locus: `throwIfBadChars` in `src/domain/refs/ref-validation.ts:21`, reached through `src/application/primitives/resolve-ref.ts:142`. Not folded: out of scope.
+- **(raw ref names, commands that write no ref)** On the files backend, `rebase --abort` back to a packed branch whose name holds a byte that is not UTF-8, and `worktree add` of such a branch, succeed — pinned against git 2.56.1 on macOS, which cannot lock the ref file and fails. No ref is written, and the branch keeps its value. The writes tsgit refuses are in [R-1526](RULINGS.md). Not folded: git does the same as tsgit where the file system takes the name.
+  ```
+  packed-refs holds refs/heads/f\xe9
+  git worktree add ../w $'f\xe9'            -> cannot lock ref: Illegal byte sequence; no worktree
+  tsgit worktree.add on 'f\uDCE9'          -> worktree on refs/heads/f\xe9
+  ```
+
+- **(raw ref names, hook arguments)** A hook that receives a ref name holding a byte that is not UTF-8 gets U+FFFD in its arguments (`pre-rebase` and its upstream) — read from the code, not run. Node's `spawn` takes strings, so the byte cannot be passed. What a hook reads on its standard input keeps the byte. Locus: `src/adapters/node/node-hook-runner.ts`.
+
+- **(raw submodule names)** A submodule whose name holds a byte that is not UTF-8 is refused with `UNSUPPORTED_OPERATION` where its directory under `.git/modules` is needed, as no path is built from such a name. git on macOS fails there too; git on Linux was not measured. Locus: `src/application/primitives/internal/submodule-context.ts`.
+
+- **(ref names)** A ref name holding a bidirectional override character (U+202A to U+202E, U+2066 to U+2069) is not valid in tsgit, where git accepts it — pinned against git 2.56.1 with U+202E; the other code points are read from the code. The check is deliberate: such a character can disguise a name when it is displayed. `merge` answers `REF_NOT_FOUND`; names with `é` or `中` resolve. Locus: `throwIfBadChars` in `src/domain/refs/ref-validation.ts`, reached through `src/application/primitives/resolve-ref.ts`. Not folded: out of scope.
   ```
   git branch 'b-<U+202E>' side
   git merge 'b-<U+202E>'                  -> merges the branch
@@ -836,14 +861,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
   ```
   Not folded: out of scope.
 
-- **(user.name bytes)** A raw byte in `user.name` is written to the commit author as U+FFFD, where git writes its Latin-1 repair — pre-existing, pinned against git 2.56.1. It takes a repository config file saved in a charset other than UTF-8. The config reader decodes the file before the commit writer sees the name. Locus: `src/application/primitives/config-read.ts`.
-  ```
-  printf '[user]\n\tname = R\351\n' >>.git/config; commit
-    git:   author name 52 c3 a9
-    tsgit: author name 52 ef bf bd
-  ```
-  Not folded: out of scope (config text, not commit text).
-
 - **(identity, carriage return)** A carriage return inside an identity name or mail is refused with `INVALID_IDENTITY`, where git keeps it — pre-existing, pinned against git 2.56.1. git `fsck` accepts the commit. So `cherry-pick` of a commit git wrote with one refuses, and `commit` with such an author refuses. Locus: `CONTROL_CHARS` in `src/domain/objects/author-identity.ts`.
   ```
   git -c "user.name=$(printf 'a\rb')" commit --allow-empty -m x   -> author a\rb <u@x> …
@@ -928,14 +945,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
   ```
   Not folded: needs its own decision (a tag must still serialise back to its own bytes).
 
-- **(bundle prerequisite comment)** A prerequisite comment that holds a byte outside UTF-8 reads back from the header with U+FFFD, where `bundle.create` returns the escape for the same byte — read with a bundle git 2.56.1 wrote. The byte on disk is right. git `bundle verify` does not print the comment. The one decode covers ref names too, so a change must say what a raw byte in a ref name becomes. Locus: `decodeHeaderLines` in `src/domain/bundle/parse-bundle-header.ts`.
-  ```
-  prerequisite commit with the raw subject "caf\xe9"; code points of prerequisites[0].comment
-    bundle.create: U+0063 U+0061 U+0066 U+DCE9
-    bundle.verify: U+0063 U+0061 U+0066 U+FFFD
-  ```
-  Not folded: adds feature behaviour.
-
 - **(tag reflog)** The reflog entry of a created or forced tag reads `tag: <name>`, where git writes `tag: tagging <abbrev> (<what>)` — pre-existing, pinned against git 2.56.1. `<what>` is the subject and date of a commit, else the kind of object. An annotated tag names the object it tags, not the tag object. The id follows `core.abbrev`, and `GIT_REFLOG_ACTION` replaces `tag: tagging <abbrev>`. git logs a tag only with `core.logAllRefUpdates=always` or when the tag already has a log; tsgit has the same rule. Locus: `tagCreate` in `src/application/commands/tag.ts`.
   ```
   core.logAllRefUpdates=always; last field of .git/logs/refs/tags/<name>
@@ -964,6 +973,81 @@ A well-formed repository, but a configuration, layout or argument shape few call
     git: 512    tsgit: 2048
   ```
   Not folded: out of scope.
+
+- **(fetch)** A fetch with `prune: true` logs the action without the flag, where git copies its command line — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the raw-ref-name-bytes run. git's text depends on how each flag was typed, which structured options do not hold. With `fetch.prune=true` both log `fetch origin`. Locus: `fetchArgvAction` in `src/application/commands/fetch.ts`. Not folded: needs its own decision.
+  ```
+  git reflog show refs/remotes/origin/main -1, after the remote moved
+  git fetch --prune origin                          fetch --prune origin: fast-forward
+  git fetch -q --prune origin                       fetch -q --prune origin: fast-forward
+  tsgit fetch, remote "origin", prune true          fetch origin: fast-forward
+  ```
+
+- **(config writes over several values)** `remote.setUrl`, `remote.rename`, `submodule.sync` and `branch.create` with tracking replace the first value of a key that holds several, where git refuses, or warns and keeps them all — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the raw-ref-name-bytes run. `setUrl` then returns the last value, not the one it wrote. Locus: `setConfigEntryInText` in `src/application/primitives/update-config.ts`. Not folded: out of scope.
+  ```
+  remote.o.url = u1, u2, u3
+  git remote set-url o new      exit 128 "could not set 'remote.o.url' to 'new'"; u1, u2, u3
+  tsgit remote.setUrl           ok, returns "u3"; new, u2, u3
+
+  the same, and branch.main.remote = o, o
+  git remote rename o n         exit 128 "could not set 'branch.main.remote' to 'n'"; section renamed; o, o
+  tsgit remote.rename           ok; section renamed; n, o
+
+  submodule m, remote.origin.url = sub, u2, .gitmodules moved
+  git submodule sync            exit 128 "failed to update remote for submodule 'm'"; sub, u2
+  tsgit submodule.sync          ok; moved, u2
+
+  branch.t.remote = r1, r2
+  git branch -t t up            exit 0, warning "branch.t.remote has multiple values"; r1, r2
+  tsgit branch.create, track    ok; ., r2
+  ```
+
+- **(ref names too long for a path)** `clone`, `packRefs` and `push` throw `PATH_TOO_LONG` on a valid ref name the file system cannot hold, where git keeps it in `packed-refs` and pushes it — pre-existing, pinned against git 2.56.1 (macOS). It takes a component of about 255 bytes, on a reftable remote or already packed. `clone` leaves no repository; `packRefs` packs nothing. git's push fails to write the tracking ref, says so, and exits 0. Locus: `applyRefUpdates` and `packRefs` in `src/application/primitives/ref-store.ts`, where `importPacked` does what git's clone does for raw names; `src/application/commands/push.ts`. Not folded: out of scope.
+  ```
+  L = refs/heads/ followed by 300 x
+  L on a reftable remote:       git clone --ref-format=files   exit 0, the tracking ref is packed
+                                tsgit clone                    PATH_TOO_LONG, no repository
+  L packed, one loose branch:   git pack-refs --all --prune    exit 0, the loose branch is packed
+                                tsgit packRefs                 PATH_TOO_LONG, the loose branch stays
+  L packed only:                git push o L:L                 exit 0, the remote holds L
+                                tsgit push                     PATH_TOO_LONG, the remote holds nothing
+  ```
+
+- **(describe, name-rev, symbolic refs)** `describe({ all: true })` and `nameRev` skip symbolic refs, where git names a commit by one — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the raw-ref-name-bytes run. A clone whose local branch is behind `origin/main` is enough. Locus: the checks for a direct ref in `src/application/commands/describe.ts` and `src/application/commands/name-rev.ts`. Not folded: out of scope.
+  ```
+  git clone; one more commit on the remote; git fetch; asked for origin/main
+  git describe --all    remotes/origin/HEAD                tsgit describe    remotes/origin/main
+  git name-rev          origin/main remotes/origin/HEAD    tsgit nameRev     refs/remotes/origin/main
+  ```
+
+- **(.gitattributes quoting)** A quoted pattern with an octal escape, a quoted pattern git finds malformed, and a line of more than 2,048 bytes are read otherwise than git — pre-existing, pinned against git 2.56.1. The octal form is how git prints a name that is not ASCII, so a pattern copied from its output matches nothing. For a malformed quote git takes the first word as it stands, quote included; tsgit takes what it could unquote. Locus: `parseQuoted` and `unescapeQuotedChar` in `src/domain/attributes/parse-gitattributes.ts`. Not folded: out of scope.
+  ```
+  .gitattributes line            git check-attr -a                 tsgit rule
+  "\146" foo                     f: foo: set                       pattern 146, no match on f
+  "caf\303\251" foo              the accented name: foo: set       pattern caf303251, no match on it
+  "a\qb" foo                     aqb: nothing                      pattern aqb, matches aqb
+  "f foo       (no close)        the file named "f: foo: set       pattern 'f foo', no attribute
+  f foo aaa…   (2,060 bytes)     nothing, warns on the length      pattern f, foo and aaa… set
+  ```
+
+- **(ref transactions, held lock)** When the lock of a ref to delete is held, the refs to set are already written, where git writes none — pre-existing, pinned against git 2.56.1. A batch that mixes both is internal: no command sends one. `remote.rename` is the public form: it creates the new tracking refs, then deletes the old ones in a second transaction, so a held lock leaves both sets and loses nothing. At the filing bar, over the net-zero cap (R-1170) of the raw-ref-name-bytes run. Locus: `applyRefUpdates` in `src/application/primitives/ref-store.ts`; `renameTrackingRefs` in `src/application/commands/remote.ts`. Not folded: out of scope.
+  ```
+  refs/remotes/o/b.lock held; rename the remote o to n
+  git remote rename       exit 128 "cannot lock ref 'refs/remotes/o/b'"    o/a, o/b
+  tsgit remote.rename     REF_LOCKED refs/remotes/o/b                      n/a, n/b, o/a, o/b
+
+  refs/heads/x/y.lock held; set refs/tags/z/a, delete refs/heads/x/y
+  git update-ref --stdin  exit 128 "cannot lock ref 'refs/heads/x/y'"      refs/tags/z/a at its old id
+  tsgit applyRefUpdates   REF_LOCKED refs/heads/x/y                        refs/tags/z/a at the new id
+  ```
+
+- **(raw symbolic link targets)** `add` stores a link target holding a byte that is not UTF-8 as U+FFFD, on Linux and on macOS — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the raw-ref-name-bytes run. On Linux, `status` also reports a clean link as modified, and `checkout` writes the damaged target. Locus: `readlink` and `symlink` in `src/ports/file-system.ts`, which take and return strings. It needs the byte-path port 32.28 describes, which [32.121](BACKLOG.md) brings. Not folded: out of scope.
+  ```
+  ln -s $'tgt\351' link
+  blob after git add link          74 67 74 e9
+  blob after tsgit add .           74 67 74 ef bf bd     (Linux and macOS)
+  Linux, link committed by git:    git status clean      tsgit status: link modified
+  Linux, tsgit checkout -f main    link written as 74 67 74 ef bf bd
+  ```
 
 ## Performance off the hot path
 
@@ -1105,3 +1189,11 @@ git supports a form that tsgit does not offer, and no caller has asked for it.
   :(optional)<d>/allowed       # Good "git" signature for t@x …    # Good "git" signature with …  # No principal matched.
   ```
   Not folded: adds feature behaviour.
+
+- **(clone, refs/remotes/origin/HEAD)** `clone` does not write `refs/remotes/origin/HEAD`, where git does — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the raw-ref-name-bytes run. Until the first `fetch`, which writes it, the name `origin` alone does not resolve. Locus: `writeFetchedRefs` in `src/application/commands/clone.ts`; `followRemoteHead` in `src/application/commands/internal/fetch-remote-head.ts` is what `fetch` uses. Not folded: adds feature behaviour.
+  ```
+  git for-each-ref refs/remotes; git rev-parse --verify origin
+    git clone                   origin/HEAD -> origin/main, origin/main    the commit of main
+    tsgit clone                 origin/main                                exit 128 "Needed a single revision"
+    tsgit clone, tsgit fetch    the same as git
+  ```

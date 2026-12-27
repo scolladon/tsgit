@@ -54,6 +54,7 @@ const openTrackedRepository = trackedRepositories();
 const createTrackedNodeContext = trackedContexts(createNodeContext);
 
 const ROW_TIMEOUT = 30_000;
+const UNPRIVILEGED = process.platform !== 'win32' && process.getuid?.() !== 0;
 const LOCAL_COMMIT_COUNT = 1;
 const DONOR_COMMIT_COUNT = 3;
 const YEAR_2001_SECONDS = 978_307_200;
@@ -2390,10 +2391,62 @@ const UNOPENABLE_SPOILS = [
   },
 ] as const;
 
+const LOCKED_TARGETS = [
+  {
+    label: 'in a directory the permissions refuse',
+    target: 'refs/heads/locked/x',
+    locked: 'refs/heads/locked',
+  },
+  { label: 'a file the permissions refuse', target: 'KEEP_HEAD', locked: 'KEEP_HEAD' },
+] as const;
+
 const PRUNING_GIT_COMMANDS = [
   { label: 'git gc --prune=now', args: ['gc', '-q', '--prune=now'] },
   { label: 'git prune --expire=now', args: ['prune', '--expire=now'] },
 ] as const;
+
+describe.skipIf(!GIT_AVAILABLE || !UNPRIVILEGED)('gc interop — a target gc cannot read', () => {
+  describe.each(LOCKED_TARGETS)(
+    'Given a commit only a symbolic ref names, its target being $label',
+    ({ target, locked }) => {
+      describe('When git gc --prune=now and tsgit gc run', () => {
+        it(
+          'Then tsgit refuses and keeps the commit git deletes',
+          async () => {
+            // Arrange
+            const seed = path.join(root, `locked-target-${path.basename(locked)}`);
+            runGit(['init', '-q', '-b', 'main', seed]);
+            configure(seed);
+            commitFile(seed, 'f', 'base');
+            const side = runGit(['-C', seed, 'commit-tree', '-m', 'side', 'HEAD^{tree}']).trim();
+            const inGitDir = (dir: string, name: string): string => path.join(dir, '.git', name);
+            mkdirSync(path.dirname(inGitDir(seed, target)), { recursive: true });
+            writeFileSync(inGitDir(seed, target), `${side}\n`);
+            writeFileSync(inGitDir(seed, 'refs/heads/s'), `ref: ${target}\n`);
+            const { gitSide, tsgitSide } = twinsOf(seed);
+            chmodSync(inGitDir(gitSide, locked), 0o000);
+            chmodSync(inGitDir(tsgitSide, locked), 0o000);
+            const git = tryRunGitWithExit(['-C', gitSide, 'gc', '-q', '--prune=now']);
+            const repo = await openTrackedRepository({ cwd: tsgitSide });
+            const sut = repo.maintenance;
+
+            // Act
+            const result = await sut({ tasks: ['gc'] });
+
+            // Assert
+            restoreMode(inGitDir(gitSide, locked));
+            restoreMode(inGitDir(tsgitSide, locked));
+            expect(result.tasksFailed).toMatchObject([{ task: 'gc', code: 'PERMISSION_DENIED' }]);
+            expect(holdsObject(tsgitSide, side)).toBe(true);
+            expect(git.exitCode).toBe(0);
+            expect(holdsObject(gitSide, side)).toBe(false);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+});
 
 describe.skipIf(!GIT_AVAILABLE)('gc interop — reads git treats as absent', () => {
   describe.each(UNOPENABLE_SPOILS)(

@@ -25,7 +25,7 @@ import {
   createObjectTypeTable,
   type ObjectTypeTable,
 } from '../primitives/internal/object-type-table.js';
-import { readRefCandidate } from '../primitives/resolve-ref.js';
+import { isUnreadableRef, readRefCandidate, resolveListedRef } from '../primitives/resolve-ref.js';
 import { worktreeContexts } from './internal/fsck/roots.js';
 import { assertOperationalRepository } from './internal/repo-state.js';
 import { requireReference } from './internal/require-reference.js';
@@ -117,11 +117,18 @@ const readAllRefTip = async (
   table: ObjectTypeTable,
   name: RefName,
 ): Promise<ObjectId | undefined> => {
-  const outcome = await readRefCandidate(ctx, name);
-  if (outcome.kind === 'broken') throw objectNotFound(name as string as ObjectId);
-  if (outcome.kind !== 'found') return undefined;
-  await requireReference(ctx, table, name, outcome.id);
-  return outcome.id;
+  const id = await readListedTip(ctx, name);
+  if (id !== undefined) await requireReference(ctx, table, name, id);
+  return id;
+};
+
+const readListedTip = async (ctx: Context, name: RefName): Promise<ObjectId | undefined> => {
+  try {
+    return await resolveListedRef(ctx, name);
+  } catch (err) {
+    if (isUnreadableRef(err)) throw objectNotFound(name as string as ObjectId);
+    throw err;
+  }
 };
 
 /**

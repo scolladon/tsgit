@@ -156,6 +156,25 @@ describe('describe', () => {
     });
   });
 
+  describe('Given two tied lightweight tags whose string order is not their byte order', () => {
+    describe('When describe runs with tags', () => {
+      it('Then it names HEAD by the byte-first tag', async () => {
+        // Arrange
+        const ctx = await seed();
+        const c1 = await commitFile(ctx, 'c1');
+        await tagCreate(ctx, { name: '\u{1F600}', target: c1 });
+        await tagCreate(ctx, { name: '\uFF21', target: c1 });
+        await commitFile(ctx, 'c2');
+
+        // Act
+        const result = await describeCmd(ctx, 'HEAD', { tags: true });
+
+        // Assert
+        expect(result.tag).toBe(RefName.from('refs/tags/\uFF21'));
+      });
+    });
+  });
+
   describe('Given an annotated tag two commits behind HEAD', () => {
     describe('When describe runs', () => {
       it('Then the distance counts the commits between tag and HEAD', async () => {

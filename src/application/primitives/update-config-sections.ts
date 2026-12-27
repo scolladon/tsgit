@@ -20,6 +20,7 @@ import {
   rejectSubsection,
   renderSectionHeader,
 } from './internal/config-write-shared.js';
+import { readEscapedText, writeEscapedText } from './internal/escaped-text-file.js';
 
 /**
  * Join a section identity into the dotted name git's section ops match on:
@@ -60,29 +61,13 @@ interface RecognizedHeader {
  * bytes, and the leniency the read path lacks is kept here.
  */
 const recognizeHeader = (line: string): RecognizedHeader | undefined => {
-  const scan = scanHeaderPrefix(line);
+  const scan = scanHeaderPrefix(line, skipGitSpace(line, 0));
   if (scan.parse.kind !== 'header') return undefined;
   return { rawName: scan.parse.rawName, endOffset: scan.endOffset };
 };
 
-/**
- * When `originalLines` ended with `''` (trailing `\n`) and `out` does not,
- * push `''` to restore the trailing newline. Used by remove-section.
- */
-const withTrailingNewlineRestored = (
-  originalLines: ReadonlyArray<string>,
-  out: ReadonlyArray<string>,
-): ReadonlyArray<string> => {
-  if (
-    originalLines[originalLines.length - 1] === '' &&
-    // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent — the array is always .join('\n')-ed at the sole call site; dropping this guard only turns an empty out into [''], and [''].join('\n') === [].join('\n') === '', so output is byte-identical.
-    out.length > 0 &&
-    out[out.length - 1] !== ''
-  ) {
-    return [...out, ''];
-  }
-  return out;
-};
+/** The lines of `text`, each with its LF: an edit then keeps the end of every line it keeps. */
+const endedLines = (text: string): ReadonlyArray<string> => text.split(/(?<=\n)/);
 
 /**
  * Index of the first header line whose raw dotted name equals `oldName`
@@ -123,15 +108,13 @@ export interface NewSectionName {
  * the canonical `[a "b"]` header reduce to the same raw name, so a lookup
  * against `'a.b'` removes both blocks — exactly what canonical git does.
  *
- * Trailing blank line cleanup: the final `\n` separator that introduced
- * the dropped section is also dropped so a removed section at the end
- * of the file does not leave a stray trailing newline.
+ * Each line goes or stays with its line end, so the last kept line stays ended
+ * where the section after it goes.
  */
 export const removeConfigSectionInText = (text: string, oldName: string): string => {
-  const lines = text.split('\n');
   const out: string[] = [];
   let skipping = false;
-  for (const line of lines) {
+  for (const line of endedLines(text)) {
     const header = recognizeHeader(line);
     if (header !== undefined) {
       skipping = header.rawName === oldName;
@@ -140,12 +123,12 @@ export const removeConfigSectionInText = (text: string, oldName: string): string
     }
     if (!skipping) out.push(line);
   }
-  return withTrailingNewlineRestored(lines, out).join('\n');
+  return out.join('');
 };
 
 /**
  * Re-emit a matched header. A plain header (`[a]`, no same-line content) becomes
- * the rendered `[to]` alone. A same-line header (`[a] key = v`) splits: the
+ * the rendered `[to]` alone, always ended. A same-line header (`[a] key = v`) splits: the
  * rendered header on its own line, then a tab line carrying the original entry
  * tail copied **raw** from the first non-space char after the bracket — only the
  * `]`-to-key gap normalises to `⏎⇥`, the tail itself (`key=v`, a trailing
@@ -154,9 +137,9 @@ export const removeConfigSectionInText = (text: string, oldName: string): string
  */
 const renderRenamedHeaderLine = (line: string, endOffset: number, to: NewSectionName): string => {
   const renderedHeader = renderSectionHeader(to.section, to.subsection);
-  const tailStart = skipGitSpace(line, endOffset);
-  if (tailStart >= line.length) return renderedHeader;
-  return `${renderedHeader}\n\t${line.slice(tailStart)}`;
+  const tail = line.slice(skipGitSpace(line, endOffset));
+  if (tail === '' || tail === '\n') return `${renderedHeader}\n`;
+  return `${renderedHeader}\n\t${tail}`;
 };
 
 /**
@@ -180,13 +163,12 @@ export const renameConfigSectionInText = (
   rejectSection(to.section);
   rejectEmptyPlainSection(to.section, to.subsection);
   if (to.subsection !== undefined) rejectSubsection(to.subsection);
-  const lines = text.split('\n');
-  const renamed = lines.map((line) => {
+  const renamed = endedLines(text).map((line) => {
     const header = recognizeHeader(line);
     if (header === undefined || header.rawName !== oldName) return line;
     return renderRenamedHeaderLine(line, header.endOffset, to);
   });
-  return renamed.join('\n');
+  return renamed.join('');
 };
 
 /**
@@ -220,7 +202,7 @@ export const parseNewSectionName = (name: string): NewSectionName => {
  */
 export const readConfigText = async (ctx: Context, path: string): Promise<string> => {
   try {
-    return await ctx.fs.readUtf8(path);
+    return await readEscapedText(ctx, path);
   } catch (err) {
     if (err instanceof TsgitError && err.data.code === 'FILE_NOT_FOUND') return '';
     throw err;
@@ -257,7 +239,7 @@ export const renameConfigSection = async ({
     throw configSectionNotFound(oldName, targetScope);
   }
   const after = renameConfigSectionInText(text, oldName, to);
-  await ctx.fs.writeUtf8(path, after);
+  await writeEscapedText(ctx, path, after);
   invalidateConfigCache(ctx);
   invalidateScopedConfigCache(ctx);
 };
@@ -288,7 +270,7 @@ export const removeConfigSection = async ({
     throw configSectionNotFound(sectionName, targetScope);
   }
   const after = removeConfigSectionInText(text, sectionName);
-  await ctx.fs.writeUtf8(path, after);
+  await writeEscapedText(ctx, path, after);
   invalidateConfigCache(ctx);
   invalidateScopedConfigCache(ctx);
 };

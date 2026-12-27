@@ -32,6 +32,7 @@ import type { ReflogExpiryConfigEntry } from '../../domain/reflog/expire-policy.
 import { parseSubmoduleIgnore } from '../../domain/submodule/ignore-mode.js';
 import type { Context } from '../../ports/context.js';
 import { invalidateScopedConfigCache } from './config-scoped-read.js';
+import { readEscapedUtf8 } from './internal/fs-probes.js';
 import { layoutFailsTrustGate } from './internal/layout-verdict.js';
 import { commonGitDir } from './path-layout.js';
 
@@ -49,7 +50,6 @@ export {
   parseIniSections,
   scanHeaderPrefix,
   skipGitSpace,
-  tokenizeConfigLines,
 } from '../../domain/config/config-ini.js';
 export { parseGitBoolean, parseGitInt, tokenizeConfig };
 
@@ -735,7 +735,7 @@ const loadConfigEntry = async (ctx: Context): Promise<ConfigCacheEntry> => {
 
 const readRawConfig = async (ctx: Context, path: string): Promise<string | undefined> => {
   try {
-    return await ctx.fs.readUtf8(path);
+    return await readEscapedUtf8(ctx.fs, path);
   } catch (err) {
     if (err instanceof TsgitError && err.data.code === 'FILE_NOT_FOUND') return undefined;
     throw err;
@@ -830,7 +830,7 @@ export const findFirstValuelessEntryAt = async (
   subsection: string | undefined,
   keys: ReadonlyArray<string>,
 ): Promise<ValuelessEntry | undefined> => {
-  const raw = await ctx.fs.readUtf8(path);
+  const raw = await readEscapedUtf8(ctx.fs, path);
   return firstValuelessInTokens(tokenizeConfig(raw, path), path, section, subsection, keys);
 };
 
@@ -2698,7 +2698,7 @@ const findFirstRejectedBooleanAt = async (
   path: string,
   target: BooleanWalkTarget,
 ): Promise<InvalidBooleanEntry | undefined> =>
-  firstRejectedInTokens(tokenizeConfig(await ctx.fs.readUtf8(path), path), path, target);
+  firstRejectedInTokens(tokenizeConfig(await readEscapedUtf8(ctx.fs, path), path), path, target);
 
 const firstRejectedInTokens = (
   tokens: ReadonlyArray<ConfigToken>,

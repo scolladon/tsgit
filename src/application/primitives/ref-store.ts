@@ -10,7 +10,12 @@ import {
   TsgitError,
 } from '../../domain/error.js';
 import { errorDataCode } from '../../domain/error-data-code.js';
-import { concatBytes } from '../../domain/objects/encoding.js';
+import {
+  concatBytes,
+  decodeEscapingInvalid,
+  encodeEscaped,
+  hasEscapedBytes,
+} from '../../domain/objects/encoding.js';
 import { unexpectedObjectType } from '../../domain/objects/error.js';
 import type { ObjectId, RefName } from '../../domain/objects/index.js';
 import { invalidReflogEntry } from '../../domain/reflog/error.js';
@@ -56,6 +61,7 @@ import {
   refNamePrefixes,
   type TransactionNames,
 } from '../../domain/refs/ref-name-conflict.js';
+import { compareRefNames } from '../../domain/refs/ref-name-order.js';
 import {
   isBranchReferent,
   isOutsideRefsNamespace,
@@ -70,11 +76,19 @@ import { atomicWriteFile, atomicWriteRef, withLockFile } from './atomic-write.js
 import type { RealpathOutcome } from './internal/alternate-chain.js';
 import { boundedMapFor } from './internal/concurrency.js';
 import { removeEmptyDirectory, removeEmptyDirectoryTree } from './internal/empty-directories.js';
-import { lstatIfPresent, lstatIfReachable } from './internal/fs-probes.js';
+import {
+  isAbsent,
+  isPathTooLong,
+  lstatIfPresent,
+  lstatIfReachable,
+  readEscapedUtf8,
+} from './internal/fs-probes.js';
 import { invalidateHeadSlot, readHeadFile } from './internal/head-file.js';
 import { linkedWorktreeAdmins } from './internal/linked-worktrees.js';
+import { assertLoosePaths, hasLoosePath } from './internal/loose-ref-name.js';
 import { realPathOutcomeOf } from './internal/real-path.js';
 import {
+  asOrdinary,
   isCheckedWhenAbsent,
   isRefChanging,
   NO_TRANSACTION_NAMES,
@@ -101,9 +115,6 @@ import {
 import { createReftableRefStore } from './reftable-ref-store.js';
 import { MAX_REFLOG_BYTES } from './types.js';
 
-const TEXT_ENCODER = new TextEncoder();
-const TEXT_DECODER = new TextDecoder();
-
 export interface RefStore {
   /**
    * Resolve a ref name to its direct ObjectId target, without following symbolic refs.
@@ -113,6 +124,12 @@ export interface RefStore {
    * reads through it, so it sees the loose file the write will touch.
    */
   resolveDirect(name: RefName): Promise<ResolveDirectResult>;
+  /**
+   * {@link resolveDirect} for a name this backend listed. git's ref iterators hand out the
+   * value they listed, where a read of the same name ends at a loose path the file system
+   * refuses as too long: only a caller that walks every ref still gets the packed value.
+   */
+  resolveListed(name: RefName): Promise<ResolveDirectResult>;
   /**
    * Apply every update in `updates`, in order, as one call. Each `set` /
    * `setSymbolic` writes atomically through the ref lock; each `delete`
@@ -230,6 +247,8 @@ export interface RefStore {
    * `tables.list` no longer names.
    */
   packRefs(): Promise<PackRefsOutcome>;
+  /** Refuses the names this backend cannot store: on the files backend, those that have no path. */
+  readonly assertStorable: (names: ReadonlyArray<RefName>) => void;
 }
 
 /** Backend-neutral counts {@link RefStore.packRefs} reports. Never a table
@@ -326,7 +345,9 @@ export interface ReflogAppend {
  * is the files backend's only way to express dropping/filtering existing
  * entries (`reflog delete`/`expire`, stash drop); the reftable backend must
  * decompose it into one log tombstone per REMOVED entry, each carrying that
- * entry's own `update_index`, not the new one.
+ * entry's own `update_index`, not the new one. `import` is for the refs a new
+ * repository receives: the files backend keeps a name with no loose path in
+ * `packed-refs`, without a log.
  */
 export type RefUpdate =
   | {
@@ -349,6 +370,12 @@ export type RefUpdate =
       readonly expected?: ObjectId | 'absent';
     }
   | {
+      readonly kind: 'import';
+      readonly name: RefName;
+      readonly id: ObjectId;
+      readonly reflog?: ReflogAppend;
+    }
+  | {
       readonly kind: 'reflogOnly';
       readonly name: RefName;
       readonly reflog: ReflogAppend;
@@ -358,6 +385,15 @@ export type RefUpdate =
       readonly name: RefName;
       readonly entries: readonly ReflogEntry[];
     };
+
+/** Every update but an import, which only a new repository receives. */
+export type OrdinaryUpdate = Exclude<RefUpdate, { kind: 'import' }>;
+
+type ImportUpdate = Extract<RefUpdate, { kind: 'import' }>;
+
+/** An import that only `packed-refs` can hold. */
+const isPackedImport = (update: RefUpdate): update is ImportUpdate =>
+  update.kind === 'import' && !hasLoosePath(update.name);
 
 /**
  * Store cache, keyed on `Context` object identity — deliberately NOT on
@@ -513,7 +549,7 @@ const PLAIN_READER_CODES: ReadonlySet<string> = new Set([
 
 /** The byte-smaller of two optional names. */
 const smallerName = (a: RefName | undefined, b: RefName | undefined): RefName | undefined =>
-  a === undefined || (b !== undefined && b < a) ? b : a;
+  a === undefined || (b !== undefined && compareRefNames(b, a) < 0) ? b : a;
 
 /** One packable ref's surviving loose file, and what kind of leaf it is. */
 interface LooseDuplicate {
@@ -524,12 +560,9 @@ interface LooseDuplicate {
   readonly kind: 'file' | 'link';
 }
 
-/** git's pruning order — descending full ref name, across every namespace.
- *  Names are distinct, so no equal case can arise and `<` and `<=` agree; the
- *  proof cannot be a `next-line` directive, because the comparison shares its
- *  line with the `>=` flip, which existing tests do detect. */
+/** git's pruning order — descending full ref name, across every namespace. */
 const byDescendingName = (a: LooseDuplicate, b: LooseDuplicate): number =>
-  a.name < b.name ? 1 : -1;
+  compareRefNames(b.name, a.name);
 
 /** One delete's loose-file footprint, resolved before any lock is taken. */
 interface DeleteTarget {
@@ -537,12 +570,11 @@ interface DeleteTarget {
   readonly dir: string;
   readonly loose: string;
   readonly reflog: string;
-  /** Whether the loose file's parent is a directory: the loose lock is
-   *  taken, and the refs tree pruned, only then. */
+  /** Whether the loose file's parent was a directory before its lock. */
   readonly looseDirExists: boolean;
 }
 
-type DeleteUpdate = Extract<RefUpdate, { kind: 'delete' }>;
+type DeleteUpdate = Extract<OrdinaryUpdate, { kind: 'delete' }>;
 
 /** One absent name a transaction would create or delete, with what storage
  *  holds around it and whether git checks it while taking its lock. */
@@ -559,10 +591,10 @@ interface NameCheck {
  *  one transaction, or any other single update. */
 type UpdateRun =
   | { readonly kind: 'deletes'; readonly updates: readonly DeleteUpdate[] }
-  | { readonly kind: 'one'; readonly update: Exclude<RefUpdate, DeleteUpdate> };
+  | { readonly kind: 'one'; readonly update: Exclude<OrdinaryUpdate, DeleteUpdate> };
 
 /** Splits `updates` into {@link UpdateRun}s, preserving their order. */
-function toUpdateRuns(updates: readonly RefUpdate[]): readonly UpdateRun[] {
+function toUpdateRuns(updates: readonly OrdinaryUpdate[]): readonly UpdateRun[] {
   const runs: UpdateRun[] = [];
   let deletes: DeleteUpdate[] = [];
   for (const update of updates) {
@@ -594,7 +626,7 @@ function assertNoDuplicateNames(updates: readonly DeleteUpdate[]): void {
 /** git's `ref_update_reject_duplicates` runs at the head of the prepare, ahead
  *  of every lock and compare-and-swap — so each delete run is screened for a
  *  repeated name before any update contributes a refusal of its own. */
-function assertNoRunRepeatsAName(updates: readonly RefUpdate[]): void {
+function assertNoRunRepeatsAName(updates: readonly OrdinaryUpdate[]): void {
   for (const run of toUpdateRuns(updates)) {
     if (run.kind === 'deletes') assertNoDuplicateNames(run.updates);
   }
@@ -605,7 +637,8 @@ function smallestDuplicateName(updates: readonly DeleteUpdate[]): RefName | unde
   const seen = new Set<RefName>();
   let smallest: RefName | undefined;
   for (const { name } of updates) {
-    if (seen.has(name) && (smallest === undefined || name < smallest)) smallest = name;
+    if (seen.has(name) && (smallest === undefined || compareRefNames(name, smallest) < 0))
+      smallest = name;
     seen.add(name);
   }
   return smallest;
@@ -626,6 +659,12 @@ const logsTreeParent = (target: DeleteTarget): readonly [string, string] => [
 
 const holdsAnyName = (index: PackedNameIndex, names: ReadonlySet<RefName>): boolean =>
   [...names].some((name) => index.has(name));
+
+/** The nearest directory above `loose` whose path holds no escape. */
+const deepestPath = (loose: string): string => {
+  const parts = loose.split('/');
+  return parts.slice(0, parts.findIndex(hasEscapedBytes)).join('/');
+};
 
 const packedCacheKey = (stat: FileStat): string => `${stat.mtimeMs}:${stat.size}`;
 /** The smallest run whose updates can be left half-applied, and so the
@@ -683,15 +722,6 @@ const fromFollowedContent = (
   content: string,
   hexLength: 40 | 64,
 ): ResolveDirectResult => fromNamedContent(name, content, hexLength, unparseableFollowedContent);
-
-/** Byte-wise total order over ref names, matching git's own ref ordering (never `localeCompare`). */
-const compareRefNames = (a: RefName, b: RefName): number => {
-  // Stryker disable next-line EqualityOperator: equivalent — every array this sorts is pre-deduplicated (a Set), so a === b never occurs and <= behaves exactly like < on the only reachable inputs.
-  if (a < b) return -1;
-  // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent — reachable only when a > b (uniqueness above rules out a === b); Array.prototype.sort orders purely off the < 0 sign from the branch above, so true/false/>=/<= here all yield the identical sorted result (verified empirically across 2000 randomized unique-key trials, sizes 3-32).
-  if (a > b) return 1;
-  return 0;
-};
 
 const byName = (a: RefEntry, b: RefEntry): number => compareRefNames(a.name, b.name);
 
@@ -780,7 +810,7 @@ function packedNameIndex(entries: readonly PackedRefEntry[]): PackedNameIndex {
       const mid = (low + high) >> 1;
       const entry = entries[mid] as PackedRefEntry;
       if (entry.name === name) return entry;
-      if (entry.name < name) low = mid + 1;
+      if (compareRefNames(entry.name, name) < 0) low = mid + 1;
       else high = mid;
     }
     return undefined;
@@ -801,17 +831,17 @@ interface LoadedPackedRefs {
   readonly entries: readonly PackedRefEntry[];
   readonly byName: () => PackedNameIndex;
   /** Each name that is an ancestor directory of a packed ref, keyed to the
-   *  byte-smallest packed ref under it — built lazily, once per snapshot. */
+   *  first packed ref under it — built lazily, once per snapshot. */
   readonly smallestUnder: () => ReadonlyMap<string, RefName>;
 }
 
-/** Every ancestor prefix of every packed name, keyed to the smallest name under it. */
+/** Every ancestor prefix of every packed name, keyed to the first name under it: the smallest,
+ *  unless the file claims an order it lacks, which git takes at its word. */
 function buildSmallestUnderIndex(entries: readonly PackedRefEntry[]): ReadonlyMap<string, RefName> {
   const index = new Map<string, RefName>();
   for (const { name } of entries) {
     for (const prefix of refNamePrefixes(name)) {
-      const known = index.get(prefix);
-      if (known === undefined || name < known) index.set(prefix, name);
+      if (!index.has(prefix)) index.set(prefix, name);
     }
   }
   return index;
@@ -875,7 +905,7 @@ function createFilesRefStore(ctx: Context): RefStore {
     if (packedCache !== undefined && packedCache.mtimeKey === key) {
       return packedCache.loaded;
     }
-    const content = await ctx.fs.readUtf8(path);
+    const content = await readEscapedUtf8(ctx.fs, path);
     const parsed = parsePackedRefs(content);
     // git's `create_snapshot`: a file that does not claim the `sorted` trait
     // is sorted here, once, before anything looks a name up in it; one that
@@ -888,7 +918,7 @@ function createFilesRefStore(ctx: Context): RefStore {
 
   async function readLooseContentAt(path: string): Promise<string | undefined> {
     try {
-      return await ctx.fs.readUtf8(path);
+      return await readEscapedUtf8(ctx.fs, path);
     } catch (err) {
       if (await readsAsNoLooseRef(path, err)) return undefined;
       throw err;
@@ -947,7 +977,8 @@ function createFilesRefStore(ctx: Context): RefStore {
   async function resolveFollowed(name: RefName, path: string): Promise<ResolveDirectResult> {
     try {
       if ((await ctx.fs.stat(path)).isDirectory) return MISSING;
-      return fromFollowedContent(name, await ctx.fs.readUtf8(path), ctx.hashConfig.hexLength);
+      const content = await readEscapedUtf8(ctx.fs, path);
+      return fromFollowedContent(name, content, ctx.hashConfig.hexLength);
     } catch (err) {
       if (isFileNotFound(err)) return MISSING;
       throw err;
@@ -963,7 +994,7 @@ function createFilesRefStore(ctx: Context): RefStore {
       if (stat.isDirectory) return NO_LEAF;
       const buffer = new Uint8Array(stat.size);
       const length = await handle.read(buffer, 0, stat.size, 0);
-      return { kind: 'content', content: TEXT_DECODER.decode(buffer.subarray(0, length)) };
+      return { kind: 'content', content: decodeEscapingInvalid(buffer.subarray(0, length)) };
     } finally {
       await handle.close();
     }
@@ -1068,6 +1099,18 @@ function createFilesRefStore(ctx: Context): RefStore {
     return { kind: 'direct', id: entry.id };
   }
 
+  /** `packed-refs`' answer for a name that has no loose path. A regular file above the name
+   *  still hides it, so the deepest directory that has a path is asked about. */
+  async function resolveWithoutPath(
+    name: RefName,
+    dir: string,
+    loose: string,
+  ): Promise<ResolveDirectResult> {
+    const packed = await resolvePacked(name);
+    if (packed.kind === 'missing') return MISSING;
+    return (await isBlockedAt(deepestPath(loose), dir)) ? MISSING : packed;
+  }
+
   /**
    * Where every read and write route looks: the loose file and its lock in the
    * store the name selects, while the packed fallback keeps the full name, as
@@ -1077,6 +1120,8 @@ function createFilesRefStore(ctx: Context): RefStore {
 
   /** The log file every reflog route reads and writes, in the store `location` picks. */
   const reflogOf = (name: RefName): string => refReflogPath(ctx, name);
+
+  const assertStorable = assertLoosePaths;
 
   /** Whether `loose` is this worktree's `HEAD` file, whichever name reached it. */
   const isHeadFile = (loose: string): boolean => loose === `${ctx.layout.gitDir}/HEAD`;
@@ -1088,6 +1133,7 @@ function createFilesRefStore(ctx: Context): RefStore {
     name: RefName,
     { dir, loose }: RefLocation,
   ): Promise<ResolveDirectResult> {
+    if (!hasLoosePath(name)) return resolveWithoutPath(name, dir, loose);
     if (await isLooseMiss(loose)) return resolveAfterLooseMiss(name, dir, loose);
     const leaf = await readLooseLeaf(loose);
     if (leaf.kind === 'symlink') {
@@ -1103,6 +1149,42 @@ function createFilesRefStore(ctx: Context): RefStore {
     }
     if (leaf.kind === 'blocked') return MISSING;
     return resolvePacked(name);
+  }
+
+  async function resolveListed(name: RefName): Promise<ResolveDirectResult> {
+    try {
+      return await resolveDirect(name);
+    } catch (err) {
+      if (await isSymrefToNoName(name, err)) return MISSING;
+      if (!isPathTooLong(err) || (await isLooseFileListed(name))) throw err;
+      const packed = await resolvePacked(name);
+      if (packed.kind === 'missing') throw err;
+      return packed;
+    }
+  }
+
+  /** Whether `err` refused a loose symbolic ref for its target, which is no ref name. git keeps
+   *  that ref symbolic, so its iterators leave it out where a broken one stops them. A link is
+   *  followed, as the read that threw did. */
+  async function isSymrefToNoName(name: RefName, err: unknown): Promise<boolean> {
+    if (errorDataCode(err) !== 'INVALID_REF') return false;
+    const content = await readEscapedUtf8(ctx.fs, location(name).loose);
+    return readLooseBody(content, ctx.hashConfig.hexLength).kind === 'symbolic';
+  }
+
+  /** Whether the directory of a loose file too long to read shows that file: its value is the
+   *  ref's, and the packed one is stale. */
+  async function isLooseFileListed(name: RefName): Promise<boolean> {
+    if (!hasLoosePath(name)) return false;
+    const { loose } = location(name);
+    const dir = dirname(loose);
+    try {
+      const leaf = loose.slice(dir.length + 1);
+      return (await ctx.fs.readdir(dir)).some((entry) => entry.name === leaf);
+    } catch (err) {
+      if (isAbsent(err) || isPathTooLong(err)) return false;
+      throw err;
+    }
   }
 
   /** git's loose iterator takes a symbolic link entry's followed type: a
@@ -1159,8 +1241,8 @@ function createFilesRefStore(ctx: Context): RefStore {
    * before a `startsWith` filter is still needed — the directory whose
    * children are exactly `matchesPrefix`'s search space, one whole path
    * segment at a time. `undefined` when `prefix` diverges from `refs/`
-   * before consuming it (nothing under `refs/**` can ever match), skipping
-   * the walk entirely; never deeper than `refs/` itself, since `prefix` may
+   * before consuming it (nothing under `refs/**` can ever match) or names a
+   * directory that has no path, skipping the walk entirely; never deeper than `refs/` itself, since `prefix` may
    * end mid-segment (`refs/heads/fea`) or shorter than the tree
    * (`undefined`, or a prefix of `'refs'` itself) — both of which still need
    * every sibling `matchesPrefix` alone was already filtering.
@@ -1173,7 +1255,8 @@ function createFilesRefStore(ctx: Context): RefStore {
     const afterRefs = prefix.slice(REFS_DIR.length + 1);
     const lastSlash = afterRefs.lastIndexOf('/');
     const completeSegments = lastSlash === -1 ? '' : afterRefs.slice(0, lastSlash);
-    return { relative: completeSegments === '' ? REFS_DIR : `${REFS_DIR}/${completeSegments}` };
+    const relative = completeSegments === '' ? REFS_DIR : `${REFS_DIR}/${completeSegments}`;
+    return hasLoosePath(relative as RefName) ? { relative } : undefined;
   }
 
   /** `HEAD` itself, when it both matches `prefix` and actually exists — the
@@ -1567,7 +1650,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    *  denied directory above it. */
   async function readLooseContentOrRefusal(name: RefName, path: string): Promise<LooseReadOutcome> {
     try {
-      return { kind: 'read', raw: await ctx.fs.readUtf8(path) };
+      return { kind: 'read', raw: await readEscapedUtf8(ctx.fs, path) };
     } catch (err) {
       const code = errorCodeOf(err);
       if (code === NOT_A_DIRECTORY_CODE) return statRefusalOf(path, code);
@@ -1806,6 +1889,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    *  enforced exactly once regardless of which parse strictness the caller
    *  wants. */
   async function readReflogBytes(name: RefName): Promise<Uint8Array | undefined> {
+    if (!hasLoosePath(name)) return undefined;
     const path = reflogOf(name);
     // One stat instead of an exists probe (itself a stat) + stat: absent is
     // the common miss, and a DIRECTORY at the path — the D/F shape a sibling
@@ -1861,6 +1945,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    * being renamed wholesale.
    */
   async function moveReflog(from: RefName, to: RefName): Promise<void> {
+    assertLoosePaths([from, to]);
     if (!(await hasReflog(from))) return;
     await ctx.fs.rename(reflogOf(from), reflogOf(to));
   }
@@ -1871,6 +1956,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    * does, minus the deletion. `from` having no reflog is a pure no-op.
    */
   async function copyReflog(from: RefName, to: RefName): Promise<void> {
+    assertLoosePaths([from, to]);
     if (!(await hasReflog(from))) return;
     const bytes = await ctx.fs.read(reflogOf(from));
     await ctx.fs.write(reflogOf(to), bytes);
@@ -1885,6 +1971,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    *  regular file (`S_ISREG`) and reports absent for that same directory
    *  shape. */
   async function hasReflog(name: RefName): Promise<boolean> {
+    if (!hasLoosePath(name)) return false;
     const path = reflogOf(name);
     try {
       return (await ctx.fs.stat(path)).isFile;
@@ -1955,7 +2042,7 @@ function createFilesRefStore(ctx: Context): RefStore {
 
   async function applySet(update: Extract<RefUpdate, { kind: 'set' }>): Promise<void> {
     await checkExpected(update.name, update.expected);
-    const content = TEXT_ENCODER.encode(serializeDirectRef(update.id));
+    const content = encodeEscaped(serializeDirectRef(update.id));
     await applyRefWrite(update.name, content, update.reflog);
   }
 
@@ -1963,7 +2050,7 @@ function createFilesRefStore(ctx: Context): RefStore {
     update: Extract<RefUpdate, { kind: 'setSymbolic' }>,
   ): Promise<void> {
     await checkExpected(update.name, update.expected);
-    const content = TEXT_ENCODER.encode(serializeSymbolicRef(update.target));
+    const content = encodeEscaped(serializeSymbolicRef(update.target));
     await applyRefWrite(update.name, content, update.reflog);
   }
 
@@ -2169,25 +2256,23 @@ function createFilesRefStore(ctx: Context): RefStore {
     await refuseRefsUnder(name);
   }
 
-  /** Takes every lockable target's `<loose>.lock`, in order, for `body` —
-   *  a target is lockable only when its loose parent is a directory: a lock
-   *  file cannot exist without it, so contention there is unobservable, and
-   *  taking the lock would create a directory git leaves absent (a nested
-   *  absent delete must leave no `refs/heads/deep/` behind). A held lock
-   *  refuses `REF_LOCKED { name }` before the packed-refs lock is ever
-   *  attempted; every lock already taken is released on the way out. */
+  /** Takes every target's `<loose>.lock`, in order, for `body`, creating the
+   *  directory it lives in, as git does: a path the file system refuses is
+   *  then known before `packed-refs` changes. A held lock refuses
+   *  `REF_LOCKED { name }` before the packed-refs lock is ever attempted;
+   *  every lock already taken is released on the way out. */
   async function withLooseRefLocks(
-    lockable: readonly DeleteTarget[],
+    targets: readonly DeleteTarget[],
     index: number,
     body: () => Promise<void>,
   ): Promise<void> {
-    const target = lockable[index];
+    const target = targets[index];
     if (target === undefined) return body();
     await withLockFile(
       ctx,
       target.loose,
       () => refLocked(target.name),
-      () => withLooseRefLocks(lockable, index + 1, body),
+      () => withLooseRefLocks(targets, index + 1, body),
     );
   }
 
@@ -2235,7 +2320,7 @@ function createFilesRefStore(ctx: Context): RefStore {
   ): Promise<void> {
     if (!holdsAnyName(packed.byName(), names)) return;
     const rewrite = packedRefsWithout(packed.entries, names);
-    await commitPacked(TEXT_ENCODER.encode(rewrite.content));
+    await commitPacked(encodeEscaped(rewrite.content));
     await reseedPackedCache(rewrite.entries);
   }
 
@@ -2287,18 +2372,21 @@ function createFilesRefStore(ctx: Context): RefStore {
     return { name: update.name, dir, loose, reflog: reflogOf(update.name), looseDirExists };
   }
 
-  /** Both trees' empty-parent pruning, each distinct parent once, for the
-   *  names nested under `refs/` — a bare pseudo-ref like `HEAD` has no such
-   *  directory. The refs tree is pruned only where the loose parent was a
-   *  directory; the logs tree whether or not a ref had a log, as git's own
-   *  unlink-then-prune treats an absent log. */
+  /** The refs tree's empty-parent pruning, each distinct parent once. */
+  async function pruneLooseParents(targets: readonly DeleteTarget[]): Promise<void> {
+    for (const [dir, root] of new Map(targets.map(refsTreeParent))) {
+      await pruneEmptyParents(dir, root);
+    }
+  }
+
+  /** Both trees' empty-parent pruning for the names nested under `refs/` — a
+   *  bare pseudo-ref like `HEAD` has no such directory. The logs tree is
+   *  pruned whether or not a ref had a log, as git's own unlink-then-prune
+   *  treats an absent log. */
   async function pruneDeletedParents(targets: readonly DeleteTarget[]): Promise<void> {
     // Stryker disable next-line StringLiteral: equivalent — a bare pseudo-ref admitted by an empty prefix sits directly in the git dir, whose parent is never below either prune root, so both climbs return before touching anything.
     const nested = targets.filter((target) => target.name.startsWith(`${REFS_DIR}/`));
-    const lockable = nested.filter((target) => target.looseDirExists);
-    for (const [dir, root] of new Map(lockable.map(refsTreeParent))) {
-      await pruneEmptyParents(dir, root);
-    }
+    await pruneLooseParents(nested);
     for (const [dir, root] of new Map(nested.map(logsTreeParent))) {
       await pruneEmptyParentsIfDirectory(dir, root);
     }
@@ -2306,10 +2394,10 @@ function createFilesRefStore(ctx: Context): RefStore {
 
   /**
    * Deletes a run of refs as ONE git files-backend transaction: every
-   * compare-and-swap is checked first, then each loose ref is locked (when
-   * its directory exists) and `packed-refs` is locked once, the names are
-   * dropped from `packed-refs` in one rewrite, and each loose file and log is
-   * removed. Every lock is taken even for an absent ref — the delete's no-op
+   * compare-and-swap is checked first, then each loose ref is locked and
+   * `packed-refs` is locked once, the names are dropped from `packed-refs` in
+   * one rewrite, and each loose file and log is removed. A refused lock leaves
+   * no directory it created. Every lock is taken even for an absent ref — the delete's no-op
    * is proven by nothing changing, not by a refusal. Empty-parent pruning
    * runs AFTER the locks are released — a lock file lives in the directory
    * being pruned — matching git's unlock-then-`try_remove_empty_parents`.
@@ -2317,16 +2405,20 @@ function createFilesRefStore(ctx: Context): RefStore {
   async function applyDeletes(updates: readonly DeleteUpdate[]): Promise<void> {
     for (const update of updates) await checkExpected(update.name, update.expected);
     const targets = await boundedMapFor(ctx, 'ioBound', updates, deleteTargetFor);
-    const lockable = targets.filter((target) => target.looseDirExists);
-    await withLooseRefLocks(lockable, 0, () =>
-      withLockFile(ctx, packedRefsPath(commonGitDir(ctx)), packedRefsLocked, (commit) =>
-        removeEverywhere(targets, commit),
-      ),
-    );
+    try {
+      await withLooseRefLocks(targets, 0, () =>
+        withLockFile(ctx, packedRefsPath(commonGitDir(ctx)), packedRefsLocked, (commit) =>
+          removeEverywhere(targets, commit),
+        ),
+      );
+    } catch (err) {
+      await pruneLooseParents(targets.filter((target) => !target.looseDirExists));
+      throw err;
+    }
     await pruneDeletedParents(targets);
   }
 
-  async function applyOne(update: Exclude<RefUpdate, DeleteUpdate>): Promise<void> {
+  async function applyOne(update: Exclude<OrdinaryUpdate, DeleteUpdate>): Promise<void> {
     switch (update.kind) {
       case 'set':
         return applySet(update);
@@ -2345,8 +2437,13 @@ function createFilesRefStore(ctx: Context): RefStore {
     return (await resolveDirect(name)).kind !== 'missing';
   }
 
+  /** What sits at `name`'s loose path — `absent` for a name that has none. */
+  async function loosePathKind(name: RefName): Promise<PathKind> {
+    return hasLoosePath(name) ? pathKind(location(name).loose) : 'absent';
+  }
+
   async function looseFileAt(name: RefName): Promise<boolean> {
-    return (await pathKind(location(name).loose)) === 'file';
+    return (await loosePathKind(name)) === 'file';
   }
 
   /**
@@ -2405,7 +2502,7 @@ function createFilesRefStore(ctx: Context): RefStore {
     const prefixes = refNamePrefixes(name);
     // One `pathKind` answers both questions the lock would ask at this path.
     const { loose } = location(name);
-    const looseDirectory = (await pathKind(loose)) === 'directory';
+    const looseDirectory = (await loosePathKind(name)) === 'directory';
     const looseUnder = looseDirectory ? await smallestLooseRefIn(loose, name) : undefined;
     const smallestExistingUnder = smallerName(await smallestPackedRefUnder(name), looseUnder);
     const checkedUnderLock =
@@ -2458,7 +2555,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    * required value — skipped entirely by a lone update, which has nothing to
    * be atomic with and raises the same refusals at its own turn.
    */
-  async function assertTransactionPrepares(updates: readonly RefUpdate[]): Promise<void> {
+  async function assertTransactionPrepares(updates: readonly OrdinaryUpdate[]): Promise<void> {
     if (updates.length < MIN_TRANSACTION_SIZE) return;
     assertNoRunRepeatsAName(updates);
     const transaction = prefixRelatedTransactionNames(updates) ?? NO_TRANSACTION_NAMES;
@@ -2489,12 +2586,32 @@ function createFilesRefStore(ctx: Context): RefStore {
     await clearDirectory(check.name, location(check.name).loose);
   }
 
+  /** Merges `imports` into `packed-refs` in one rewrite, with no log: a clone's refs whose name
+   *  has no path, as git's clone writes every ref it fetched. */
+  async function importPacked(imports: readonly ImportUpdate[]): Promise<void> {
+    if (imports.length === 0) return;
+    const added = await boundedMapFor(ctx, 'ioBound', imports, ({ name, id }) =>
+      buildPackedEntry({ name, value: { kind: 'direct', id } }),
+    );
+    const names = new Set(imports.map(({ name }) => name));
+    await withLockFile(ctx, packedRefsPath(commonGitDir(ctx)), packedRefsLocked, async (commit) => {
+      const kept = (await loadPackedRefs()).entries.filter(({ name }) => !names.has(name));
+      const entries = [...kept, ...added];
+      await commit(encodeEscaped(serializePackedRefs({ entries, peeling: 'fully', sorted: true })));
+    });
+    packedCache = undefined;
+  }
+
   /** Applies `updates` in order, each consecutive run of deletes as one
    *  transaction ({@link applyDeletes}), once every refusal git's own prepare
-   *  would raise has been given its turn. */
+   *  would raise has been given its turn. Imports that only `packed-refs` can
+   *  hold go first, so a held lock leaves no loose ref. */
   async function applyRefUpdates(updates: readonly RefUpdate[]): Promise<void> {
-    await assertTransactionPrepares(updates);
-    for (const run of toUpdateRuns(updates)) {
+    const others = updates.filter((update) => !isPackedImport(update)).map(asOrdinary);
+    assertStorable(others.map(({ name }) => name));
+    await assertTransactionPrepares(updates.map(asOrdinary));
+    await importPacked(updates.filter(isPackedImport));
+    for (const run of toUpdateRuns(others)) {
       await (run.kind === 'deletes' ? applyDeletes(run.updates) : applyOne(run.update));
     }
   }
@@ -2569,7 +2686,9 @@ function createFilesRefStore(ctx: Context): RefStore {
     // Pooled through the same `ioBound` bucket `buildPackedEntry` uses — each
     // probe is an independent read, and `boundedMapFor`'s input-order result
     // keeps the duplicates in packable (ascending name) order.
-    const located = packable.map((entry) => ({ entry, loose: location(entry.name).loose }));
+    const located = packable
+      .filter((entry) => hasLoosePath(entry.name))
+      .map((entry) => ({ entry, loose: location(entry.name).loose }));
     const kinds = await boundedMapFor(ctx, 'ioBound', located, ({ loose }) => looseLeafKind(loose));
     return located.flatMap(({ entry, loose }, index) => {
       const kind = kinds[index];
@@ -2632,7 +2751,7 @@ function createFilesRefStore(ctx: Context): RefStore {
     const duplicates = await looseDuplicates(packable);
     const entries = await boundedMapFor(ctx, 'ioBound', packable, buildPackedEntry);
     const content = serializePackedRefs({ entries, peeling: 'fully', sorted: true });
-    await ctx.fs.writeUtf8(packedRefsPath(commonGitDir(ctx)), content);
+    await ctx.fs.write(packedRefsPath(commonGitDir(ctx)), encodeEscaped(content));
     packedCache = undefined;
     const pruned = await prunePackedDuplicates(duplicates);
     await prunePackedLooseParents(pruned);
@@ -2645,6 +2764,7 @@ function createFilesRefStore(ctx: Context): RefStore {
 
   return {
     resolveDirect,
+    resolveListed,
     applyRefUpdates,
     listRefs,
     listRefNames,
@@ -2656,5 +2776,6 @@ function createFilesRefStore(ctx: Context): RefStore {
     hasReflog,
     listReflogs,
     packRefs,
+    assertStorable,
   };
 }

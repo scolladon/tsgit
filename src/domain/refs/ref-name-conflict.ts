@@ -4,6 +4,7 @@
  * the same transaction, nor above one.
  */
 import type { RefName } from '../objects/object-id.js';
+import { compareRefNames } from './ref-name-order.js';
 
 /** A created name's collision: a ref at one of its proper prefixes (`above`)
  *  or a ref under it (`below`), named by `blocking`. */
@@ -51,7 +52,7 @@ export const smallestNameUnder = (
   let high = sorted.length;
   while (low < high) {
     const middle = (low + high) >>> 1;
-    if ((sorted[middle] as RefName) < floor) low = middle + 1;
+    if (compareRefNames(sorted[middle] as RefName, floor) < 0) low = middle + 1;
     else high = middle;
   }
   const candidate = sorted[low];
@@ -64,7 +65,7 @@ export const hasPrefixRelatedNames = (names: ReadonlySet<RefName>): boolean =>
 
 export const transactionNamesOf = (names: readonly RefName[]): TransactionNames => {
   const distinct = new Set(names);
-  return { names: distinct, sorted: [...distinct].sort((a, b) => (a < b ? -1 : 1)) };
+  return { names: distinct, sorted: [...distinct].sort(compareRefNames) };
 };
 
 /**

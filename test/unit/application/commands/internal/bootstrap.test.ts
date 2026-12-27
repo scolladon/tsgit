@@ -49,6 +49,23 @@ describe('internal/bootstrap', () => {
     });
   });
 
+  describe('Given an initialBranch holding a byte that is not UTF-8', () => {
+    describe('When bootstrapRepository', () => {
+      it('Then HEAD names the branch with that byte', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const sut = bootstrapRepository;
+
+        // Act
+        await sut(ctx, { initialBranch: 'caf\uDCE9', bare: false });
+
+        // Assert
+        const head = await ctx.fs.read(`${ctx.layout.gitDir}/HEAD`);
+        expect(Buffer.from(head).toString('latin1')).toBe('ref: refs/heads/caf\xe9\n');
+      });
+    });
+  });
+
   describe('Given bare=false', () => {
     describe('When bootstrapRepository', () => {
       it('Then config contains core.bare = false', async () => {
@@ -126,7 +143,7 @@ describe('internal/bootstrap', () => {
   describe('Given a partial-creation failure (write fails mid-bootstrap)', () => {
     describe('When bootstrapRepository', () => {
       it('Then rmRecursive cleans up the .git tree', async () => {
-        // Arrange — make the second writeUtf8 (HEAD) fail.
+        // Arrange — make the second writeUtf8 fail, after HEAD is written.
         const ctx = createMemoryContext();
         const realWriteUtf8 = ctx.fs.writeUtf8.bind(ctx.fs);
         let calls = 0;

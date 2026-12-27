@@ -9,10 +9,12 @@ evidence:
   - test/unit/domain/refs/reftable/reftable-writer.test.ts
   - src/domain/reflog/reflog-format.ts
   - test/unit/domain/reflog/reflog-format.test.ts
+  - src/application/commands/internal/fsck/roots.ts
+  - test/integration/alternates-gc-fsck-interop.test.ts
 source: { run: raw-reflog-subjects, phase: review, date: 2026-12-25 }
 status: active
 supersedes: []
-last-verified: 2026-12-25
+last-verified: 2026-12-27
 ---
 # 095 — A fix that loosens a guard is tested on what the guard refused
 
@@ -44,3 +46,8 @@ number from 0 to 2^53 - 1": the refusal that replaced the bound of the shift.
 `src/domain/reflog/reflog-format.ts`, `messageTab`, and
 `test/unit/domain/reflog/reflog-format.test.ts`, "a line with no bracket in its identity, and two
 pairs in its message": the corrupt line that parsed.
+
+Refreshed 2026-12-27: `src/application/commands/internal/fsck/roots.ts`, `resolveTip` — a review fix let a
+symbolic ref with an unreadable target count as no value, for every reader of a listed ref. gc is one
+of them, and it would have deleted the commits behind a target the permissions hide.
+`test/integration/alternates-gc-fsck-interop.test.ts` holds the row that pins the refusal.
