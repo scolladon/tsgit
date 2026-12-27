@@ -14,6 +14,7 @@ import { fileNotFound, notADirectory, permissionDenied } from '../../../../../sr
 import type { Context } from '../../../../../src/ports/context.js';
 import type { FileStat } from '../../../../../src/ports/file-system.js';
 import type { AlternatePathProbe } from '../../../../../src/ports/object-source-access.js';
+import { withoutRawBytes } from '../fixtures.js';
 
 const PRIMARY = '/repo/.git/objects';
 const CWD = '/repo';
@@ -31,6 +32,14 @@ const contextWith = (lists: Readonly<Record<string, string>>): Context =>
     files: Object.fromEntries(
       Object.entries(lists).map(([dir, text]) => [listFile(dir), encode(text)]),
     ),
+  });
+
+/** The primary lists `entry`, a Latin-1 string: one byte per character. */
+const contextWithRawEntry = (entry: string): Context =>
+  createMemoryContext({
+    files: {
+      [listFile(PRIMARY)]: Uint8Array.from(`${entry}\n`, (char) => char.charCodeAt(0)),
+    },
   });
 
 const dirsOf = async (ctx: Context) =>
@@ -911,20 +920,64 @@ describe('resolveObjectSources', () => {
     });
   });
 
-  describe('Given an entry that is not valid UTF-8', () => {
+  describe('Given a store whose path holds a byte that is not UTF-8', () => {
     describe('When the chain is resolved', () => {
-      it('Then it is unresolvable', async () => {
+      it.each([
+        { form: 'an absolute entry', entry: '/repo/p\xe9/objects' },
+        { form: 'a relative entry', entry: '../../p\xe9/objects' },
+        { form: 'a quoted absolute entry', entry: '"/repo/p\\351/objects"' },
+        { form: 'a quoted relative entry', entry: '"../../p\\351/objects"' },
+      ])('Then $form links the store at that path, without a diagnostic', async ({ entry }) => {
         // Arrange
-        const ctx = createMemoryContext({
-          files: { [listFile(PRIMARY)]: new Uint8Array([0x2f, 0x72, 0xff, 0x0a]) },
-        });
+        const ctx = contextWithRawEntry(entry);
+        await ctx.fs.mkdir('/repo/p\uDCE9/objects');
 
         // Act
         const result = await resolveObjectSources(ctx, ioOf(ctx));
 
         // Assert
-        expect(result.diagnostics.map((d) => d.reason)).toEqual(['unresolvable']);
-        expect(result.sources).toHaveLength(1);
+        expect(result.sources.map((s) => s.objectsDir)).toEqual([PRIMARY, '/repo/p\uDCE9/objects']);
+        expect(result.diagnostics).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a file system whose paths hold only UTF-8, and a real directory at the replaced path', () => {
+    describe('When the chain is resolved', () => {
+      it.each([
+        { form: 'an absolute entry', entry: '/repo/p\xe9/objects', path: '/repo/p\uFFFD/objects' },
+        { form: 'a relative entry', entry: '../../p\xe9/objects', path: '../../p\uFFFD/objects' },
+      ])(
+        'Then $form that is not UTF-8 is unresolvable and that directory is not linked',
+        async ({ entry, path }) => {
+          // Arrange
+          const ctx = withoutRawBytes(contextWithRawEntry(entry));
+          await ctx.fs.mkdir('/repo/p\uFFFD/objects');
+
+          // Act
+          const result = await resolveObjectSources(ctx, ioOf(ctx));
+
+          // Assert
+          expect(result.diagnostics).toEqual([{ reason: 'unresolvable', path, listedIn: PRIMARY }]);
+          expect(result.sources).toEqual([{ objectsDir: PRIMARY, local: true, depth: -1 }]);
+        },
+      );
+    });
+  });
+
+  describe('Given an entry that opens with a byte order mark', () => {
+    describe('When the chain is resolved', () => {
+      it('Then the mark is part of the name', async () => {
+        // Arrange
+        const ctx = contextWith({ [PRIMARY]: '\uFEFFstore\n' });
+        await ctx.fs.mkdir(`${PRIMARY}/store`);
+        await ctx.fs.mkdir(`${PRIMARY}/\uFEFFstore`);
+
+        // Act
+        const result = await dirsOf(ctx);
+
+        // Assert
+        expect(result).toEqual([PRIMARY, `${PRIMARY}/\uFEFFstore`]);
       });
     });
   });

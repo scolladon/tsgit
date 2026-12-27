@@ -1,4 +1,5 @@
 import { errorDataCode } from '../../../domain/error-data-code.js';
+import { decodeEscapingInvalid, lossyView } from '../../../domain/objects/encoding.js';
 import { asciiLower } from '../../../domain/pretty/ascii.js';
 import { parseAlternatesFile } from '../../../domain/storage/alternates.js';
 import { type Context, isUsableHopLimit } from '../../../ports/context.js';
@@ -9,6 +10,7 @@ import type {
 import { readConfig } from '../config-read.js';
 import { commonGitDir } from '../path-layout.js';
 import type { GitPathSyntax } from './git-path-syntax.js';
+import { hasPath } from './loose-ref-name.js';
 
 /**
  * git's nested-symlink limit is the platform header's symlink-limit macro — glibc and musl say 20, git
@@ -238,8 +240,6 @@ export type SourceReports = ReadonlyMap<string, ReadonlyArray<AlternateDiagnosti
 /** git trims an entry's trailing slashes, so the POSIX root becomes the empty path `stat` rejects. */
 const TRAILING_SLASHES = /\/+$/;
 const TRIMMED_ROOT = '';
-const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
-const lossyUtf8 = new TextDecoder();
 
 const readIgnoreCase = async (ctx: Context): Promise<boolean> =>
   (await readConfig(ctx)).core?.ignoreCase === true;
@@ -272,28 +272,16 @@ const readList = async (
   }
 };
 
-const decodeEntry = (entry: Uint8Array): string | undefined => {
-  try {
-    return strictUtf8.decode(entry);
-  } catch {
-    return undefined;
-  }
-};
-
 const normalise = async (
   resolution: Resolution,
   entry: Uint8Array,
   holder: string,
 ): Promise<string | undefined> => {
-  const text = decodeEntry(entry);
-  const { pathSyntax } = resolution.io;
-  const joined =
-    text === undefined
-      ? lossyUtf8.decode(entry)
-      : pathSyntax.isAbsolute(text)
-        ? text
-        : `${holder}/${text}`;
-  if (text === undefined) return void report(resolution, unresolvableAt(joined, holder));
+  const text = decodeEscapingInvalid(entry);
+  if (!hasPath(resolution.ctx.fs, text)) {
+    return void report(resolution, unresolvableAt(lossyView(text), holder));
+  }
+  const joined = resolution.io.pathSyntax.isAbsolute(text) ? text : `${holder}/${text}`;
   return realEntryPath(resolution, joined, holder);
 };
 
