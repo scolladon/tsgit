@@ -39,6 +39,7 @@ interface SubmoduleEntry {
 ```
 
 - **Source of truth = the tree.** Every gitlink (mode `160000`) at any depth becomes one entry; joined with `submodule.<name>.{path,url,branch}` from the tree's `.gitmodules` blob.
+- **Bytes of `.gitmodules`.** `name`, `url` and `branch` hold a [raw byte escape](log.md#commit-text) for each byte that is not UTF-8; `path` shows U+FFFD there, as index and tree paths do. The verbs that rewrite `.gitmodules` or `.git/config` keep those bytes.
 - **Network is never touched.** `url` is opaque data carried through from `.gitmodules`.
 - **Nested recursion** descends only when the submodule is active and its absorbed gitdir (`<gitDir>/modules/<name>`) is locally available. Inactive, uninitialised, unpopulated, missing-commit, cycle-detected, and depth-capped submodules yield their own entry but no children — git-faithful with `git submodule status --recursive`.
 - **A hostile gitlink path refuses instead of being silently skipped.** The

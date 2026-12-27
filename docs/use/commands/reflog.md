@@ -69,6 +69,7 @@ interface ReflogEntry {
 - **`expire` rewrites unconditionally**, on every call that has a target, even when nothing expires — the only way a malformed line is purged from disk when nothing else changed. A single-ref `expire` whose argument reaches no log refuses `REFLOG_NOT_FOUND` (see the target-resolution rule above); with `all: true`, a ref with no reflog is simply skipped.
 - **Rewrite byte form.** `delete` and `expire` re-emit git's REWRITE encoding: the message TAB is always present — the append writer omits it only for an empty message — and non-UTF-8 bytes already stored in identities or messages round-trip verbatim.
 - **Bytes that are not UTF-8.** `message`, `name` and `email` hold such a byte as its raw byte escape, on both backends. [`log`'s commit text](log.md#commit-text) explains the escape and shows how to encode it. An entry read from a files log also carries `raw`.
+- **Ref names that are not UTF-8.** `ref` may hold escapes; see [names that are not UTF-8](../primitives/resolve-ref.md#names-that-are-not-utf-8). On the files backend such a ref has no log: `exists` answers `false`.
 - **HEAD dual logging:** when a branch update advances HEAD (no detach), both `.git/logs/HEAD` and `.git/logs/refs/heads/<branch>` receive entries.
 - **Identity:** the writer reads `user.name` / `user.email` from `.git/config` and falls back to a portable identity when absent.
 

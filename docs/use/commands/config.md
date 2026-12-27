@@ -60,6 +60,7 @@ const everything = await repo.config.list();
 ## Behaviour notes
 
 - **Scope default:** writes target `local` unless `scope` is set. Reads merge across all active scopes when `scope` is omitted.
+- **Bytes that are not UTF-8.** `get`, `getAll`, `getRegexp` and `list` return a [raw byte escape](log.md#commit-text) for each such byte, in values and in subsection names such as a branch name. A write keeps every raw byte of the file, and writes an escape you give as its byte.
 - **Multi-valued keys:** `get` and `set` throw `CONFIG_MULTIPLE_VALUES` when the key has more than one entry in the active scope set. Use `getAll` / `unsetAll` for multi-valued keys.
 - **Idempotent `unset`:** a missing key produces `{ removed: false }`, not an error (diverges from `git config --unset` exit-5).
 - **Regex flavour:** `getRegexp` uses native JavaScript `RegExp`; not POSIX-ERE (R-185).

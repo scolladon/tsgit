@@ -29,6 +29,22 @@ linked worktree `wt`'s. A name under those prefixes whose rest is not per-worktr
 (`main-worktree/refs/heads/main`), or that names a worktree that does not exist, does not resolve.
 See [`updateRef`](update-ref.md) for writes through these names.
 
+## Names that are not UTF-8
+
+A ref name is bytes. A `RefName` tsgit returns holds a [raw byte escape](../commands/log.md#commit-text) for each byte that is not UTF-8. This holds in every command and on both backends.
+
+```
+bytes in the repository    refs/heads/caf\xe9
+RefName                    'refs/heads/caf\uDCE9'
+```
+
+- **Pass it back.** An escape in a name you give means its byte. Two names one byte apart stay two names.
+- **One string per name.** A name that is not the spelling of its bytes throws `INVALID_REF`: two escapes that spell one valid character, or a lone surrogate that stands for no byte.
+- **Files backend reads.** A name holding an escape has no file path there. It is read from `packed-refs` only, and it has no reflog.
+- **Files backend writes.** Creating, updating or deleting such a ref, or writing its log, throws `UNSUPPORTED_OPERATION`. No ref of the same run is written. A command that writes objects or the work tree first, such as a commit on such a branch, stops at the ref write.
+- **Reftable** stores these names. A `worktrees/<id>/` name whose `<id>` holds an escape is refused on both backends.
+- **Loose files.** A loose ref file whose name holds such a byte, as git on Linux writes it, is not listed and is not written. `gc` can delete the commits that only such a branch reaches.
+
 ## Unreadable refs
 
 A loose ref the file system refuses as too long (`PATH_TOO_LONG`) reads as an

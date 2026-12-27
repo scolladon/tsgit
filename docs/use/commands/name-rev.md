@@ -36,6 +36,7 @@ interface NameRevResult {
 
 ## Behaviour
 
+- **Ref names are bytes.** `ref` holds an escape for each byte that is not UTF-8, and you can pass it back as `rev`. Globs match the bytes. See [names that are not UTF-8](../primitives/resolve-ref.md#names-that-are-not-utf-8).
 - **All refs by default:** every ref under `refs/` (branches, remotes, tags) is a
   naming source; `HEAD` is never used. `tags: true` restricts to `refs/tags/*`;
   `refs`/`exclude` filter by refname glob (git's `name-rev --refs`/`--exclude`),

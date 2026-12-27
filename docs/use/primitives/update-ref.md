@@ -161,6 +161,10 @@ hop of the symbolic walk read the file the write lands on.
   [raw byte escape](../commands/log.md#commit-text) is written as its byte. On the reftable
   backend the message is cut at 2,048 bytes, which may split a character.
 
+### Names that are not UTF-8
+
+`name` may hold raw byte escapes. On the files backend such a write or delete throws `UNSUPPORTED_OPERATION` before any ref of the run is written; reftable stores it. See [names that are not UTF-8](resolve-ref.md#names-that-are-not-utf-8).
+
 ### Deletes
 
 - **The null id and `delete: true` are one transaction shape**, not two: compare-and-swap
