@@ -60,6 +60,8 @@ interface WalkContext {
 }
 
 export class MemoryFileSystem implements FileSystem {
+  readonly holdsRawBytes = true;
+
   private readonly files = new Map<string, Uint8Array>();
   private readonly directories = new Set<string>();
   private readonly symlinks = new Map<string, string>();

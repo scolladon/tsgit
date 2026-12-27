@@ -2522,6 +2522,23 @@ describe('MemoryFileSystem config-path capabilities', () => {
   });
 });
 
+describe('MemoryFileSystem holdsRawBytes', () => {
+  describe('Given a memory file system', () => {
+    describe('When holdsRawBytes is read', () => {
+      it('Then it is true', () => {
+        // Arrange
+        const sut = new MemoryFileSystem({ rootDir: '/repo' });
+
+        // Act
+        const result = sut.holdsRawBytes;
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+});
+
 describe('MemoryFileSystem lstatIfReachable', () => {
   describe('Given a path outside the root', () => {
     describe('When lstatIfReachable probes it', () => {

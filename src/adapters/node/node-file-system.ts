@@ -916,6 +916,8 @@ export interface NodeFileSystemOptions {
 }
 
 export class NodeFileSystem implements FileSystem {
+  readonly holdsRawBytes: boolean;
+
   /**
    * Every containment root this adapter admits. A path is contained when it
    * is inside ANY of them — the set is the repository layout's own roots
@@ -1038,6 +1040,7 @@ export class NodeFileSystem implements FileSystem {
     this.rootDirs = roots;
     this.rootDir = primary;
     this.pathPolicy = pathPolicy;
+    this.holdsRawBytes = pathPolicy.holdsRawBytes;
     this.fsOps = fsOps;
     this.syncIo = syncIo;
     if (syncIo !== undefined) this.lstatReachableSync = (path) => this.reachableSync(syncIo, path);

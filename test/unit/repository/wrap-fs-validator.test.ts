@@ -1315,6 +1315,41 @@ describe('wrapFsValidator — the optional tryReadUtf8 probe', () => {
   });
 });
 
+describe('wrapFsValidator — the optional holdsRawBytes flag', () => {
+  describe.each([{ holdsRawBytes: true }, { holdsRawBytes: false }])(
+    'Given an inner adapter whose holdsRawBytes is $holdsRawBytes',
+    ({ holdsRawBytes }) => {
+      describe('When it is wrapped', () => {
+        it('Then the wrapper answers the same value', () => {
+          // Arrange
+          const fs: FileSystem = { ...stubFs(), holdsRawBytes };
+
+          // Act
+          const sut = wrapFsValidator(fs, '/repo');
+
+          // Assert
+          expect(sut.holdsRawBytes).toBe(holdsRawBytes);
+        });
+      });
+    },
+  );
+
+  describe('Given an inner adapter without holdsRawBytes', () => {
+    describe('When it is wrapped', () => {
+      it('Then the wrapper has no such key', () => {
+        // Arrange
+        const fs = stubFs();
+
+        // Act
+        const sut = wrapFsValidator(fs, '/repo');
+
+        // Assert
+        expect('holdsRawBytes' in sut).toBe(false);
+      });
+    });
+  });
+});
+
 describe('wrapFsValidator — write creation options', () => {
   const innerStat = { size: 7 } as unknown as FileStat;
 

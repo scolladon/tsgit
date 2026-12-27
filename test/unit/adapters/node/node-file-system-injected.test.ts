@@ -6729,6 +6729,27 @@ describe('NodeFileSystem.write / writeStream — open with a creation mode, stat
   });
 });
 
+describe('NodeFileSystem — holdsRawBytes follows the path policy (DI)', () => {
+  describe.each([
+    { platform: 'POSIX', pathPolicy: posixPolicy, rootDir: '/root', expected: true },
+    { platform: 'Apple', pathPolicy: applePolicy, rootDir: '/root', expected: false },
+    { platform: 'Windows', pathPolicy: windowsPolicy, rootDir: 'C:\\root', expected: false },
+  ])('Given the $platform path policy', ({ pathPolicy, rootDir, expected }) => {
+    describe('When holdsRawBytes is read', () => {
+      it(`Then it is ${expected}`, () => {
+        // Arrange
+        const sut = new NodeFileSystem(rootDir, { pathPolicy, fsOps: fakeFsOps() });
+
+        // Act
+        const result = sut.holdsRawBytes;
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+});
+
 describe('NodeFileSystem — a write path holding a byte that is not UTF-8 (DI)', () => {
   const ROOT = '/root';
   const PLAIN = `${ROOT}/plain`;
