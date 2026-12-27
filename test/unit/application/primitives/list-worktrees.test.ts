@@ -7,6 +7,7 @@ import {
   reftableDir,
 } from '../../../../src/application/primitives/path-layout.js';
 import { TsgitError } from '../../../../src/domain/error.js';
+import { encodeEscaped } from '../../../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import {
@@ -618,6 +619,70 @@ describe('listWorktrees', () => {
         // Assert
         expect(result[1]?.path).toBe('/repo/wts/abs');
         expect(result[1]?.prunable).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a live linked worktree whose gitdir pointer holds a byte that is not UTF-8', () => {
+    describe('When listWorktrees runs', () => {
+      it('Then its path keeps that byte and it is not prunable', async () => {
+        // Arrange
+        const ctx = await buildSeededContext({
+          refs: [{ name: 'refs/heads/main' as RefName, id: OID_MAIN }],
+        });
+        await seedMainHead(ctx);
+        const path = '/repo/w\uDCE9/sub';
+        await seedAdmin(ctx, { id: 'sub', path, head: OID_WT });
+        await ctx.fs.write(
+          `${ctx.layout.gitDir}/worktrees/sub/gitdir`,
+          encodeEscaped(`${path}/.git\n`),
+        );
+        const sut = listWorktrees;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result[1]).toEqual({
+          id: 'sub',
+          path,
+          head: OID_WT,
+          detached: true,
+          bare: false,
+          main: false,
+        });
+      });
+    });
+  });
+
+  describe('Given a live linked worktree whose gitdir pointer holds a real U+FFFD', () => {
+    describe('When listWorktrees runs', () => {
+      it('Then its path keeps that character and it is not prunable', async () => {
+        // Arrange
+        const ctx = await buildSeededContext({
+          refs: [{ name: 'refs/heads/main' as RefName, id: OID_MAIN }],
+        });
+        await seedMainHead(ctx);
+        const path = '/repo/w\uFFFD/sub';
+        await seedAdmin(ctx, { id: 'sub', path, head: OID_WT });
+        await ctx.fs.write(
+          `${ctx.layout.gitDir}/worktrees/sub/gitdir`,
+          encodeEscaped(`${path}/.git\n`),
+        );
+        const sut = listWorktrees;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result[1]).toEqual({
+          id: 'sub',
+          path,
+          head: OID_WT,
+          detached: true,
+          bare: false,
+          main: false,
+        });
       });
     });
   });

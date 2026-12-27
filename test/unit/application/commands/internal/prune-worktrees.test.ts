@@ -4,6 +4,7 @@ import { init } from '../../../../../src/application/commands/init.js';
 import { pruneWorktrees } from '../../../../../src/application/commands/internal/prune-worktrees.js';
 import { commonGitDir } from '../../../../../src/application/primitives/path-layout.js';
 import { permissionDenied } from '../../../../../src/domain/error.js';
+import { encodeEscaped } from '../../../../../src/domain/objects/encoding.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
 const NOW_SECONDS = 2_000_000_000;
@@ -32,6 +33,12 @@ const writeAdmin = async (ctx: Context, id: string, pointer: string): Promise<vo
 const writeLive = async (ctx: Context, id: string, worktree: string): Promise<void> => {
   await ctx.fs.writeUtf8(`${worktree}/.git`, `gitdir: ${adminOf(ctx, id)}\n`);
   await writeAdmin(ctx, id, `${worktree}/.git\n`);
+};
+
+/** {@link writeLive}, the pointer holding each escape of `worktree` as its byte. */
+const writeRawLive = async (ctx: Context, id: string, worktree: string): Promise<void> => {
+  await writeLive(ctx, id, worktree);
+  await ctx.fs.write(`${adminOf(ctx, id)}/gitdir`, encodeEscaped(`${worktree}/.git\n`));
 };
 
 /** Every `stat` of `path` reports `mtimeSeconds`. */
@@ -608,6 +615,58 @@ describe('pruneWorktrees', () => {
 
         // Assert
         expect(await entriesOf(ctx)).toEqual(['live']);
+      });
+    });
+  });
+
+  describe('Given a live worktree below a directory whose name is not UTF-8', () => {
+    describe('When worktrees are pruned', () => {
+      it('Then the admin dir is kept past every cutoff', async () => {
+        // Arrange
+        const ctx = await seed();
+        await writeRawLive(ctx, 'sub', '/repo/w\uDCE9/sub');
+        const sut = pruneWorktrees;
+
+        // Act
+        await sut(ctx, { cutoff: PRUNE_EVERYTHING, ignoreCase: false });
+
+        // Assert
+        expect(await entriesOf(ctx)).toEqual(['sub']);
+      });
+    });
+  });
+
+  describe('Given two live worktrees whose paths differ only by a byte that is not UTF-8', () => {
+    describe('When worktrees are pruned', () => {
+      it('Then neither is removed as a duplicate of the other', async () => {
+        // Arrange
+        const ctx = await seed();
+        await writeRawLive(ctx, 'a', '/repo/w\uDCE8/sub');
+        await writeRawLive(ctx, 'b', '/repo/w\uDCE9/sub');
+        const sut = pruneWorktrees;
+
+        // Act
+        await sut(ctx, { cutoff: KEEP_EVERYTHING, ignoreCase: false });
+
+        // Assert
+        expect(await entriesOf(ctx)).toEqual(['a', 'b']);
+      });
+    });
+  });
+
+  describe('Given a live worktree below a directory whose name holds a real U+FFFD', () => {
+    describe('When worktrees are pruned', () => {
+      it('Then the admin dir is kept past every cutoff', async () => {
+        // Arrange
+        const ctx = await seed();
+        await writeRawLive(ctx, 'sub', '/repo/w\uFFFD/sub');
+        const sut = pruneWorktrees;
+
+        // Act
+        await sut(ctx, { cutoff: PRUNE_EVERYTHING, ignoreCase: false });
+
+        // Assert
+        expect(await entriesOf(ctx)).toEqual(['sub']);
       });
     });
   });

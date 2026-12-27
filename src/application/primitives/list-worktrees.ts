@@ -13,6 +13,7 @@ import type { Context } from '../../ports/context.js';
 import { readConfig } from './config-read.js';
 import { deriveContext } from './derive-context.js';
 import { boundedMapFor } from './internal/concurrency.js';
+import { readEscapedUtf8 } from './internal/fs-probes.js';
 import { deriveWorktreeContext, worktreeScopedFs } from './internal/worktree-context.js';
 import { commonGitDir } from './path-layout.js';
 import { getRefStore } from './ref-store.js';
@@ -155,7 +156,7 @@ const linkedEntry = async (
   // value is still subject to the same worktree-scoped fs containment.
   const gitdirPointer = resolveWorktreePath(
     adminDir,
-    (await ctx.fs.readUtf8(`${adminDir}/gitdir`)).trim(),
+    (await readEscapedUtf8(ctx.fs, `${adminDir}/gitdir`)).trim(),
   );
   const path = stripGitSuffix(gitdirPointer) as FilePath;
   // Verdict: foreign-worktree — each linked worktree owns its own HEAD;

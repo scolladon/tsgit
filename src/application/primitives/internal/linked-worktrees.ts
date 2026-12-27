@@ -1,6 +1,7 @@
 import { errorDataCode } from '../../../domain/error-data-code.js';
 import type { Context } from '../../../ports/context.js';
 import { commonGitDir } from '../path-layout.js';
+import { readEscapedUtf8 } from './fs-probes.js';
 
 /**
  * The open failures git's reflog and `gitdir` reads stop at without a word:
@@ -46,7 +47,7 @@ const readAdmin = async (
 ): Promise<LinkedWorktreeAdmin | undefined> => {
   const adminDir = `${root}/${id}`;
   try {
-    const gitdirPointer = await ctx.fs.readUtf8(`${adminDir}/gitdir`);
+    const gitdirPointer = await readEscapedUtf8(ctx.fs, `${adminDir}/gitdir`);
     // git skips only a zero-byte file; one holding just whitespace still lists the worktree.
     return gitdirPointer === '' ? undefined : { id, adminDir, gitdirPointer };
   } catch (err) {

@@ -26,6 +26,7 @@ import { resolveWorktreePath } from '../../../domain/worktree/resolve-path.js';
 import type { Context } from '../../../ports/context.js';
 import type { DirEntry, FileStat } from '../../../ports/file-system.js';
 import { realpathAllowingMissingLeaf } from '../../primitives/internal/alternate-chain.js';
+import { readEscapedUtf8 } from '../../primitives/internal/fs-probes.js';
 import { gitPathSyntaxOf } from '../../primitives/internal/git-path-syntax.js';
 import { isUnopenableFile } from '../../primitives/internal/linked-worktrees.js';
 import { worktreeScopedFs } from '../../primitives/internal/worktree-context.js';
@@ -58,7 +59,7 @@ const MS_PER_SECOND = 1000;
 /** The `gitdir` pointer without trailing line ends, or `undefined` when git cannot open it. */
 const readGitdirPointer = async (ctx: Context, adminDir: string): Promise<string | undefined> => {
   try {
-    return (await ctx.fs.readUtf8(`${adminDir}/gitdir`)).replace(TRAILING_LINE_ENDS, '');
+    return (await readEscapedUtf8(ctx.fs, `${adminDir}/gitdir`)).replace(TRAILING_LINE_ENDS, '');
   } catch (err) {
     if (isUnopenableFile(err)) return undefined;
     throw err;

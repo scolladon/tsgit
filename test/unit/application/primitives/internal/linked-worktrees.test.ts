@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { linkedWorktreeAdmins } from '../../../../../src/application/primitives/internal/linked-worktrees.js';
 import { fileNotFound, permissionDenied } from '../../../../../src/domain/error.js';
+import { encodeEscaped } from '../../../../../src/domain/objects/encoding.js';
 import type { Context } from '../../../../../src/ports/context.js';
 
 afterEach(() => {
@@ -64,6 +65,42 @@ describe('linkedWorktreeAdmins', () => {
 
         // Assert
         expect(result).toEqual([admin(ctx, 'wt1'), admin(ctx, 'wt2')]);
+      });
+    });
+  });
+
+  describe('Given a worktree whose gitdir file holds a byte that is not UTF-8', () => {
+    describe('When the admins are listed', () => {
+      it('Then the pointer keeps that byte', async () => {
+        // Arrange
+        const ctx = await repoWithWorktrees(['wt1']);
+        const pointer = '/w\uDCE9/sub/.git\n';
+        await ctx.fs.write(`${adminDirOf(ctx, 'wt1')}/gitdir`, encodeEscaped(pointer));
+        const sut = linkedWorktreeAdmins;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual([admin(ctx, 'wt1', pointer)]);
+      });
+    });
+  });
+
+  describe('Given a worktree whose gitdir file holds a real U+FFFD', () => {
+    describe('When the admins are listed', () => {
+      it('Then the pointer keeps that character', async () => {
+        // Arrange
+        const ctx = await repoWithWorktrees(['wt1']);
+        const pointer = '/w\uFFFD/sub/.git\n';
+        await ctx.fs.write(`${adminDirOf(ctx, 'wt1')}/gitdir`, encodeEscaped(pointer));
+        const sut = linkedWorktreeAdmins;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual([admin(ctx, 'wt1', pointer)]);
       });
     });
   });
