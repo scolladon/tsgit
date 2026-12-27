@@ -104,7 +104,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 ## D-15 — Text read from stored bytes carries a byte no charset names as an escape, out and in
 
 - **Trigger:** a reader returns text git stores as bytes (a commit message, a reflog subject, the name or email beside it, a ref name), a stored byte is not UTF-8 and no charset names it, and the design asks what the returned string holds for that byte, or proposes U+FFFD in the string with the bytes in a second field.
-- **Rule:** return the escape, the lone surrogate that stands for the byte, where git prints the byte unchanged, and write a caller's text that holds one as that byte; never return U+FFFD with a byte field beside it. Paths, and names built from commit text, keep their own rulings: they stay on the decoded view.
+- **Rule:** return the escape, the lone surrogate that stands for the byte, where git prints the byte unchanged, and write a caller's text that holds one as that byte; never return U+FFFD with a byte field beside it. Work-tree entry names, and names built from commit text, keep their own rulings: they stay on the decoded view.
 - **Evidence:** R-1502, R-1514, R-1523
 - **Counter-cases:** none
 
