@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { applySparseCheckout } from '../../../../../src/application/commands/internal/apply-sparse-checkout.js';
 import { invalidateConfigCache } from '../../../../../src/application/primitives/config-read.js';
+import * as ignoreEvaluatorMod from '../../../../../src/application/primitives/internal/ignore-evaluator.js';
 import * as gitattributesMod from '../../../../../src/application/primitives/internal/read-gitattributes.js';
 import { readIndex, readRawIndex } from '../../../../../src/application/primitives/read-index.js';
 import { writeObject } from '../../../../../src/application/primitives/write-object.js';
@@ -1458,6 +1459,32 @@ describe('commands/internal/apply-sparse-checkout cone directory cleanup', () =>
     });
   });
 
+  describe('Given an untracked file outside the cone whose name holds a byte that is not UTF-8', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then the ignore rules are asked about the name read with U+FFFD', async () => {
+        // Arrange
+        const asked: string[] = [];
+        const createSession = ignoreEvaluatorMod.createIgnoreSession;
+        vi.spyOn(ignoreEvaluatorMod, 'createIgnoreSession').mockImplementation(async (...args) => {
+          const session = await createSession(...args);
+          return {
+            match: (path, isDirectory) => {
+              asked.push(path);
+              return session.match(path, isDirectory);
+            },
+          };
+        });
+        const sut = narrowAfter;
+
+        // Act
+        await sut(async (ctx) => seedWorkFile(ctx, 'docs/f\uDCE9', 'u'));
+
+        // Assert
+        expect(asked).toEqual(['docs/f\uFFFD']);
+      });
+    });
+  });
+
   describe('Given an untracked file two directories down outside the cone', () => {
     describe('When applySparseCheckout narrows with inConeDirectory', () => {
       it('Then the top directory stays and is reported', async () => {
@@ -1724,6 +1751,25 @@ describe('commands/internal/apply-sparse-checkout cone directory cleanup', () =>
         expect(await existsAt(ctx, 'store/sub')).toBe(false);
         expect(await existsAt(ctx, 'store/h')).toBe(false);
         expect(result.untrackedDirectories).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given the directory outside the cone is a link to a directory whose file name holds a byte that is not UTF-8', () => {
+    describe('When applySparseCheckout narrows with inConeDirectory', () => {
+      it('Then that file goes', async () => {
+        // Arrange
+        const sut = narrowAfter;
+
+        // Act
+        const { ctx } = await sut(async (seeded) => {
+          await seeded.fs.rmRecursive(`${seeded.layout.workDir}/docs`);
+          await seedWorkFile(seeded, 'store/h\uDCE9', 'h');
+          await seeded.fs.symlink('store', `${seeded.layout.workDir}/docs`);
+        });
+
+        // Assert
+        expect(await ctx.fs.readdir(`${ctx.layout.workDir}/store`)).toEqual([]);
       });
     });
   });

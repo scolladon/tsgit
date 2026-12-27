@@ -8,6 +8,7 @@ import type { Context } from '../../ports/context.js';
 import type { DirEntry, FileStat } from '../../ports/file-system.js';
 import { joinPathSegment } from './internal/join-path-segment.js';
 import { joinPath } from './internal/join-working-tree-path.js';
+import { readWorkTreeDirectory } from './internal/read-work-tree-directory.js';
 import { requireWorkTree } from './internal/repo-state.js';
 import { resolveMaxTreeDepth } from './internal/resolve-max-tree-depth.js';
 import type { WalkIgnorePredicate, WalkWorkingTreeEntry, WalkWorkingTreeOptions } from './types.js';
@@ -56,7 +57,7 @@ async function readDirectoryFrame(
   depth: number,
 ): Promise<WalkFrame> {
   if (depth > config.maxDepth) throw treeDepthExceeded(depth);
-  const entries = await config.ctx.fs.readdir(directoryPath(config, prefix));
+  const entries = await readWorkTreeDirectory(config.ctx.fs, directoryPath(config, prefix));
   return { entries, index: 0, prefix, depth };
 }
 

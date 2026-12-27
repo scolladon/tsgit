@@ -5456,6 +5456,38 @@ describe('applyChangeset leaving occupants its pre-flight does not judge', () =>
     });
   });
 
+  describe('Given an unmerged update at a directory holding a file whose name holds a byte that is not UTF-8', () => {
+    describe('When applyChangeset runs without force', () => {
+      it('Then the clash check and the clearing both ask the ignore rules about the name read with U+FFFD', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const newId = await writeBlob(ctx, enc('new'));
+        await ctx.fs.write(`${WORKDIR}/d/f\uDCE9`, enc('o'));
+        const askedByProbe: string[][] = [];
+        vi.spyOn(ignoreEvaluatorMod, 'buildRepoIgnorePredicate').mockImplementation(async () => {
+          const asked: string[] = [];
+          askedByProbe.push(asked);
+          return async (path) => {
+            asked.push(path);
+            return true;
+          };
+        });
+        const sut = applyChangeset;
+
+        // Act
+        await sut(ctx, {
+          changeset: makeChangeset([unmergedUpdate('d', newId)]),
+          force: false,
+          unmergedPaths: 'reset',
+          workdir: WORKDIR,
+        });
+
+        // Assert
+        expect(askedByProbe).toEqual([['d/f\uFFFD'], ['d/f\uFFFD']]);
+      });
+    });
+  });
+
   describe('Given an unmerged update at a directory holding an ignored file', () => {
     describe('When applyChangeset runs without force and with ignoredOccupants protect', () => {
       it('Then the ignored file is not removed on its own', async () => {

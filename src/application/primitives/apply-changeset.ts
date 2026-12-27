@@ -80,6 +80,7 @@ import {
   buildAttributeProvider,
   buildCheckinAttributeProvider,
 } from './internal/read-gitattributes.js';
+import { readWorkTreeDirectory } from './internal/read-work-tree-directory.js';
 import { serializeAndHash } from './internal/serialize-and-hash.js';
 import { isHiddenByPatterns } from './internal/sparse-entry-kinds.js';
 import {
@@ -843,7 +844,7 @@ const removeIgnoredBelow = async (
   absDir: string,
   isIgnoredPath: IgnoredProbe,
 ): Promise<void> => {
-  for (const child of await ctx.fs.readdir(absDir)) {
+  for (const child of await readWorkTreeDirectory(ctx.fs, absDir)) {
     const absChild = joinPath(absDir, child.name);
     if (await isIgnoredPath(absChild, child.isDirectory)) await ctx.fs.rmRecursive(absChild);
     else if (child.isDirectory) {

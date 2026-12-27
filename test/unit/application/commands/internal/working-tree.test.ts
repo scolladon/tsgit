@@ -834,6 +834,26 @@ describe('internal/working-tree', () => {
       });
     });
 
+    describe('Given an adapter without renameDirectory and a file whose name holds a byte that is not UTF-8', () => {
+      describe('When renameInWorkingTree moves its directory', () => {
+        it('Then the file arrives with its exact name', async () => {
+          // Arrange
+          const base = createMemoryContext();
+          const root = base.layout.workDir;
+          await base.fs.writeUtf8(`${root}/old/f\uDCE9`, 'data');
+          const ctx: Context = { ...base, fs: withoutDirectoryRename(base.fs) };
+          const sut = renameInWorkingTree;
+
+          // Act
+          await sut(ctx, 'old', 'new');
+
+          // Assert
+          const result = (await base.fs.readdir(`${root}/new`)).map((entry) => entry.name);
+          expect(result).toEqual(['f\uDCE9']);
+        });
+      });
+    });
+
     describe('Given an adapter without renameDirectory and a two-level directory', () => {
       describe('When renameInWorkingTree moves it', () => {
         it('Then the whole subtree is read before the first rename, every directory is made and nothing is removed recursively', async () => {

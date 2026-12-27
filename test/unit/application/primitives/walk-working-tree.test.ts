@@ -62,6 +62,22 @@ describe('walkWorkingTree', () => {
     });
   });
 
+  describe('Given a file whose name holds a byte that is not UTF-8', () => {
+    describe('When walked', () => {
+      it('Then the path yielded reads that byte as U+FFFD', async () => {
+        // Arrange
+        const ctx = await seedFs({ 'f\uDCE9': 'a' });
+        const sut = walkWorkingTree;
+
+        // Act
+        const result = await collect(sut(ctx));
+
+        // Assert
+        expect(result).toEqual(['f\uFFFD']);
+      });
+    });
+  });
+
   describe('Given two files at the root', () => {
     describe('When walked', () => {
       it('Then yields both', async () => {

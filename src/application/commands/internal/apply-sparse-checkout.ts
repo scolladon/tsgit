@@ -42,6 +42,7 @@ import {
   type SurvivingDirectories,
 } from '../../primitives/internal/prune-emptied-directories.js';
 import { attributeBlobLookup } from '../../primitives/internal/read-gitattributes.js';
+import { readWorkTreeDirectory } from '../../primitives/internal/read-work-tree-directory.js';
 import { requireWorkTree } from '../../primitives/internal/repo-state.js';
 import { withEntryKinds } from '../../primitives/internal/sparse-entry-kinds.js';
 import {
@@ -395,7 +396,7 @@ const holdsUntracked = async (
   isIgnored: IgnoredCheck,
   tracked: ReadonlySet<string>,
 ): Promise<boolean> => {
-  for (const child of await ctx.fs.readdir(joinPath(workdir, directory))) {
+  for (const child of await readWorkTreeDirectory(ctx.fs, joinPath(workdir, directory))) {
     const path = `${directory}/${child.name}`;
     if (!child.isDirectory && tracked.has(path)) continue;
     if (await isIgnored(path, child.isDirectory)) continue;
