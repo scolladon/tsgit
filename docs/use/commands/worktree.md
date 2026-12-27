@@ -63,7 +63,8 @@ interface WorktreeRemoveResult { readonly path: FilePath; readonly id: string; }
   per-worktree index are materialised, the admin pointer files
   (`HEAD`/`commondir`/`gitdir`/`ORIG_HEAD`/`logs/HEAD`) and the worktree `.git`
   gitfile are written byte-for-byte to git's format.
-- **`list`** — the main worktree first, then linked worktrees sorted by path.
+- **`list`** — the main worktree first, then linked worktrees sorted by
+  the bytes of their path, ASCII case folded when `core.ignoreCase` is true.
   The main entry's path is always derived from the common dir (a trailing
   `/.git` stripped), so `list` run from inside a linked worktree still reports
   the *main* worktree first with its own path — never the linked worktree the
@@ -91,7 +92,7 @@ interface WorktreeRemoveResult { readonly path: FilePath; readonly id: string; }
 - **Paths that are not UTF-8.** A returned `path` or `id` holds a [raw byte
   escape](log.md#commit-text) for each byte that is not UTF-8. You may pass such
   a path back to `move` and `remove`. On a host whose file names cannot hold the
-  byte (macOS, Windows, the browser), `add` and `move` to such a path throw
+  byte (macOS, Windows, Deno, the browser), `add` and `move` to such a path throw
   `UNSUPPORTED_OPERATION`. On macOS a refused call leaves what git leaves: `add`
   with `branch` has already created the branch.
 - **No child process in such a worktree.** Node cannot start one in a directory

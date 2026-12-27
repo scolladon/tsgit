@@ -48,7 +48,7 @@ On the files backend a ref name is a file path, so the host decides:
 | Node on Linux and other POSIX hosts, except macOS | yes |
 | The memory adapter | yes |
 | A custom adapter with `holdsRawBytes: true` | yes |
-| Node on macOS and Windows, the browser | no |
+| Node on macOS and Windows, [Deno](../../get-started/deno.md#names-that-are-not-utf-8) on every host, the browser | no |
 | A custom adapter without `holdsRawBytes` | no |
 
 - **Where it can,** such a ref is stored, listed and logged as any other.
