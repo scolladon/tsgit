@@ -143,19 +143,18 @@ const invocationOf = (
     : { file: request.command, args: request.args, env };
 };
 
-/** The paths `request` starts from; a shell command line is text, not a path. */
-const startPathsOf = ({ cwd, env, command, args }: CommandRequest): ReadonlyArray<string> => [
-  cwd,
-  env.GIT_DIR ?? '',
-  ...(args === undefined ? [] : [command]),
-];
+const namesRawGitDir = ([name, value]: readonly [string, string]): boolean =>
+  name === 'GIT_DIR' && hasEscapedBytes(value);
 
 /**
- * Node spells an escaped byte U+FFFD when it spawns, so the command would start in, or from,
- * another directory when one has that name.
+ * Node spells an escaped byte U+FFFD when it spawns, so the command would start in, from or with
+ * another path when one has that name. A shell command line is text, not a path: the labels of a
+ * merge travel in it.
  */
-const spawnWouldChangePath = (request: CommandRequest): boolean =>
-  startPathsOf(request).some((path) => hasEscapedBytes(path));
+const spawnWouldChangePath = ({ cwd, env, command, args }: CommandRequest): boolean =>
+  hasEscapedBytes(cwd) ||
+  Object.entries(env).some(namesRawGitDir) ||
+  (args !== undefined && [command, ...args].some(hasEscapedBytes));
 
 /**
  * Spawns `request` directly when it names its arguments, else through the

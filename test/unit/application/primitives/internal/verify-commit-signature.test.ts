@@ -665,6 +665,51 @@ describe('verifyCommitSignature', () => {
     });
   });
 
+  describe.each([
+    {
+      label: 'searches the allowed signers',
+      gpg: { ssh: { allowedSignersFile: '/w\uDCE9/allowed' } },
+      steps: ['find-principals'],
+    },
+    {
+      label: 'reads the revocation file',
+      gpg: { ssh: { allowedSignersFile: '/allowed', revocationFile: '/w\uDCE9/revoked' } },
+      steps: ['find-principals', 'verify'],
+    },
+  ])('Given a good ssh signature and a verifier that cannot start where it $label', (row) => {
+    describe('When the signature is verified', () => {
+      it('Then it never reads as good, and no other check stands in', async () => {
+        // Arrange
+        const rig = harness((request) => {
+          if (request.args?.some((arg) => arg.includes('\uDCE9'))) return { exitCode: 127 };
+          return commandLine(request).includes('find-principals')
+            ? { stdout: 'a@b.c\n' }
+            : { stdout: `Good "git" signature with ED25519 key ${FPR}\n` };
+        });
+        const sut = verifyCommitSignature;
+
+        // Act
+        const result = await sut(rig.ctx, {
+          payload: PAYLOAD,
+          signature: SSH_SIG,
+          gpg: row.gpg,
+        });
+
+        // Assert
+        expect(result).toStrictEqual({
+          result: 'B',
+          trust: 'never',
+          signer: '',
+          key: '',
+          fingerprint: '',
+          primaryKeyFingerprint: '',
+          output: '',
+        });
+        expect(rig.requests.map((request) => request.args?.[1])).toStrictEqual(row.steps);
+      });
+    });
+  });
+
   describe('Given the ssh verifier cannot be executed', () => {
     describe('When an ssh signature is verified', () => {
       it('Then the result is B with the never trust and empty output', async () => {

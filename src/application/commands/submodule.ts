@@ -14,6 +14,7 @@ import {
   pathspecNoMatch,
   workingTreeFileTooLarge,
 } from '../../domain/commands/error.js';
+import { unsupportedOperation } from '../../domain/error.js';
 import {
   type IndexPathKey,
   indexPathKey,
@@ -24,7 +25,7 @@ import {
   rewriteStageZero,
   type StageZeroEntry,
 } from '../../domain/git-index/stage-zero-rewrite.js';
-import { encodeEscaped } from '../../domain/objects/encoding.js';
+import { encodeEscaped, hasEscapedBytes } from '../../domain/objects/encoding.js';
 import {
   FILE_MODE,
   type FilePath,
@@ -598,6 +599,9 @@ export type SubmoduleAddResult = SubmoduleAddEntry;
 const assertAddInputs = (name: string, path: string, url: string): void => {
   if (url === '') throw invalidOption('submodule.add', 'url must not be empty');
   if (path === '') throw invalidOption('submodule.add', 'path must not be empty');
+  // The index names it with U+FFFD, so the checkout would stand under another name than the entry.
+  if (hasEscapedBytes(path))
+    throw unsupportedOperation('submodule.add', 'the path holds a byte that is not UTF-8');
   if (isUnsafeSubmoduleName(name))
     throw invalidOption('submodule.add.name', `unsafe name '${name}'`);
   if (isUnsafeSubmoduleName(path))

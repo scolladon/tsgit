@@ -254,11 +254,12 @@ describe('NodeCommandRunner', () => {
     });
   });
 
-  describe('Given a request with one path holding a byte that is not UTF-8', () => {
+  describe('Given a request whose start would change a byte that is not UTF-8', () => {
     const changedPaths = [
       { label: 'working directory', over: { cwd: '/w\uDCE9' } },
       { label: 'git directory', over: { env: { GIT_DIR: '/w\uDCE9/.git' } } },
       { label: 'program', over: { command: '/w\uDCE9/signer', args: [] } },
+      { label: 'argument', over: { command: 'signer', args: ['-f', '/w\uDCE9/signers'] } },
     ];
 
     describe('When run', () => {
@@ -307,11 +308,10 @@ describe('NodeCommandRunner', () => {
     });
   });
 
-  describe('Given a byte that is not UTF-8 outside the paths a request starts from', () => {
+  describe('Given a byte that is not UTF-8 in the text a request carries', () => {
     describe('When run', () => {
       it.each([
         { label: 'a shell command line', over: { command: 'merge caf\uDCE9' } },
-        { label: 'an argument', over: { command: 'signer', args: ['caf\uDCE9'] } },
         {
           label: 'another variable',
           over: { env: { GIT_DIR: '/repo/.git', GIT_REFLOG_ACTION: 'caf\uDCE9' } },

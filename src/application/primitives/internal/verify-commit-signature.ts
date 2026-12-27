@@ -361,6 +361,8 @@ const verifyWithSsh = async (
   if (allowed === undefined) return NOT_VERIFIED;
   const program = gpg?.program ?? DEFAULT_SSH_PROGRAM;
   const found = await run(program, ['-Y', 'find-principals', '-f', allowed, '-s', sigPath]);
+  // A search that never ran says nothing of the signer, which the check without one would read as good.
+  if (found === CANNOT_EXEC) return BAD_SSH;
   if (found.exitCode !== 0 && found.stderr.includes(SSH_USAGE_MARKER)) return NOT_VERIFIED;
   const principals = found.exitCode === 0 ? found.stdout.split('\n').filter((p) => p !== '') : [];
   if (principals.length === 0) {

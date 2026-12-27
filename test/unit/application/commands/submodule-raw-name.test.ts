@@ -69,6 +69,9 @@ const refusalOf = async (run: Promise<unknown>): Promise<unknown> => {
   return expect.unreachable('the raw name must be refused');
 };
 
+const workTreeNames = async (ctx: Context): Promise<ReadonlyArray<string>> =>
+  (await ctx.fs.readdir(ctx.layout.workDir as string)).map((entry) => entry.name);
+
 const lossyModuleExists = (ctx: Context): Promise<boolean> =>
   ctx.fs.exists(`${ctx.layout.gitDir}/modules/${LOSSY_NAME}`);
 
@@ -427,6 +430,36 @@ describe('Given a .gitmodules holding raw bytes and a submodule to add', () => {
         `\xef\xbb\xbf${SECTIONS}[submodule "lib"]\n\tpath = lib\n\turl = ${SUB_URL}\n`,
       );
       expect(await stagedModules(ctx)).toBe(result);
+    });
+  });
+
+  describe.each([
+    { host: 'names the byte', arm: asItIs },
+    { host: 'cannot name the byte', arm: withoutRawBytes },
+  ])('When its path holds such a byte, on a host that $host', ({ arm }) => {
+    it.each([
+      { label: 'with a plain name', name: 'lib' },
+      { label: 'named after it', name: undefined },
+    ])('Then the path $label is refused before anything is written', async ({ name }) => {
+      // Arrange
+      const { ctx: base } = await withSubmodule('sub', 'sub');
+      const ctx = arm(base);
+      const namesBefore = await workTreeNames(ctx);
+      const sut = submoduleAdd;
+
+      // Act
+      const result = await refusalOf(
+        sut(ctx, { url: SUB_URL, path: RAW_NAME, ...(name !== undefined && { name }) }),
+      );
+
+      // Assert
+      expect(result).toEqual({
+        code: 'UNSUPPORTED_OPERATION',
+        operation: 'submodule.add',
+        reason: 'the path holds a byte that is not UTF-8',
+      });
+      expect(await workTreeNames(ctx)).toEqual(namesBefore);
+      expect(await ctx.fs.exists(`${ctx.layout.gitDir}/modules/lib`)).toBe(false);
     });
   });
 
