@@ -681,10 +681,10 @@ done
 # 1 677 426 B, 114 B over the old cap, attributable to the lossless commit parser, the charset
 # reader, the writer repair, the signature start rule and the signed tag payload rule — runtime
 # code in every distribution form, none removable without dropping the behaviour.
-# Raised 1639 -> 1663 KiB ahead of the work that keeps the bytes of a ref name: the measured pack
-# stood at 1 678 275 B, 61 B under the old cap, and that work adds runtime code in every
-# distribution form for the order, the escapes and the refusals of names outside UTF-8.
-SIZE_CAP=$((1663 * 1024))
+# Raised 1639 -> 1646 KiB for the bytes of a ref name: the measured pack stands at 1 683 557 B,
+# 5 221 B over the old cap, attributable to the order, the escapes and the refusals of names
+# outside UTF-8 and to the config editor by offset — runtime code in every distribution form.
+SIZE_CAP=$((1646 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders

@@ -56,7 +56,7 @@
   {
     "name": "Browser bundle (no-build)",
     "path": "dist/browser/tsgit.js",
-    "limit": "407 kB",
+    "limit": "404.5 kB",
     "gzip": true
   },
   {
@@ -380,7 +380,7 @@
   {
     "name": "Chunks: domain",
     "path": "dist/esm/chunks/domain-*.js",
-    "limit": "144 kB",
+    "limit": "141.5 kB",
     "gzip": true
   },
   {
