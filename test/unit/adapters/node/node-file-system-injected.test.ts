@@ -7112,6 +7112,23 @@ describe('NodeFileSystem — a listing that may have lost the bytes of a name (D
       });
     });
 
+    describe('When a file has taken its place since', () => {
+      it('Then the listing answers that it is absent', async () => {
+        // Arrange
+        const fsOps = directoryOps({
+          ...failingListings('ENOENT', 'ENOENT'),
+          stat: vi.fn().mockResolvedValue(entry('file', 1)),
+        });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await dataOf(() => sut.readdir(DIR));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'FILE_NOT_FOUND' });
+      });
+    });
+
     describe('When its path holds a byte that is not UTF-8', () => {
       it('Then its one listing does not answer that it is absent', async () => {
         // Arrange
