@@ -37,7 +37,7 @@ src/
 ## Key Commands
 
 ```bash
-npm run validate      # Full quality gate — run before committing
+npm run validate      # Full quality gate — run before committing (craft sub-agents: see Development Workflow)
 npm run check         # Biome lint + format
 npm run check:types   # TypeScript strict check
 npm run test:unit     # Unit tests
@@ -145,6 +145,9 @@ committed artifacts.
 plugin hooks): never commit on a red `npm run validate`; never `--no-verify`; never use
 ignore directives (`@ts-ignore` / `v8 ignore` / `stryker-disable` / `biome-ignore`); never
 include phase/ruling refs inside source or test code; be git-faithful unless a ruling diverges.
+One exception to the first: a commit of a craft sub-agent (a part, a fix or a fold) lands on the
+targeted gate, `gates.part`, and never waits on `validate`. The session runs `validate` after the
+last part and once per review round. It stays mandatory, and green, before any push or PR.
 Escalate blockers as `{ unit, reason, ≤3 options }` — never spin, never silently abandon.
 
 
