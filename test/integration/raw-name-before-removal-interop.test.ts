@@ -131,6 +131,8 @@ interface Content {
   /** Run in `d` before the base commit, then in the directory about to be removed. */
   readonly tracked: string;
   readonly added: string;
+  /** The file at stake, seen from that directory. */
+  readonly file: string;
 }
 
 const seed = ({ prepare, directory }: Command, { tracked, added }: Content): string => {
@@ -147,8 +149,8 @@ const seed = ({ prepare, directory }: Command, { tracked, added }: Content): str
   return site;
 };
 
-const holdsRaw = (site: string, { directory }: Command): boolean =>
-  exitOf(site, `test -e "${directory}/$raw" -o -e "${directory}/node_modules/$raw"`) === 0;
+const holdsFile = (site: string, { directory }: Command, { file }: Content): boolean =>
+  exitOf(site, `test -e "${directory}/${file}"`) === 0;
 
 /** Every name beside and in the work trees by its bytes, the index and the status, as git reads them. */
 const stateOf = (site: string) => ({
@@ -163,14 +165,19 @@ interface Outcome {
   readonly state: ReturnType<typeof stateOf>;
 }
 
-const outcomeOf = (site: string, command: Command, refused: boolean): Outcome => ({
+const outcomeOf = (
+  site: string,
+  command: Command,
+  content: Content,
+  refused: boolean,
+): Outcome => ({
   refused,
-  kept: holdsRaw(site, command),
+  kept: holdsFile(site, command, content),
   state: stateOf(site),
 });
 
-const gitOutcome = (site: string, command: Command): Outcome =>
-  outcomeOf(site, command, exitOf(site, command.theirs) !== 0);
+const gitOutcome = (site: string, command: Command, content: Content): Outcome =>
+  outcomeOf(site, command, content, exitOf(site, command.theirs) !== 0);
 
 const hasRefused = async (site: string, command: Command): Promise<boolean> => {
   const repo = await openRepository({ cwd: path.join(site, 'repo') });
@@ -185,24 +192,51 @@ const hasRefused = async (site: string, command: Command): Promise<boolean> => {
   }
 };
 
-const tsgitOutcome = async (site: string, command: Command): Promise<Outcome> =>
-  outcomeOf(site, command, await hasRefused(site, command));
+const tsgitOutcome = async (site: string, command: Command, content: Content): Promise<Outcome> =>
+  outcomeOf(site, command, content, await hasRefused(site, command));
 
 const KEPT_BY_BOTH = [
   {
     given: 'an untracked raw file beside its tracked U+FFFD twin',
     tracked: 'echo t > "$twin"',
     added: 'echo p > "$raw"',
+    file: '$raw',
   },
   {
     given: 'an untracked raw file whose U+FFFD spelling is ignored',
     tracked: 'echo "$twin" > .gitignore',
     added: 'echo p > "$raw"',
+    file: '$raw',
   },
   {
     given: 'a tracked raw file that was edited',
     tracked: 'echo t > "$raw"',
     added: 'echo longer > "$raw"',
+    file: '$raw',
+  },
+  {
+    given: 'an edited tracked raw file in a directory that goes and is itself ignored',
+    tracked: 'echo /d/ > ../.gitignore && echo t > "$raw"',
+    added: 'echo longer > "$raw"',
+    file: '$raw',
+  },
+  {
+    given: 'an edited tracked raw file below a directory that goes and is itself ignored',
+    tracked: 'echo /d/ > ../.gitignore && mkdir n && echo t > "n/$raw"',
+    added: 'echo longer > "n/$raw"',
+    file: 'n/$raw',
+  },
+  {
+    given: 'an edited tracked raw file in an ignored directory below the one that goes',
+    tracked: 'echo n/ > .gitignore && mkdir n && echo t > "n/$raw"',
+    added: 'echo longer > "n/$raw"',
+    file: 'n/$raw',
+  },
+  {
+    given: 'an untracked file with the U+FFFD spelling of a tracked raw one',
+    tracked: 'echo t > "$raw"',
+    added: 'rm "$raw" && echo p > "$twin"',
+    file: '$twin',
   },
 ];
 
@@ -211,23 +245,32 @@ const REMOVED_BY_BOTH = [
     given: 'a raw file in an ignored directory below the one that goes',
     tracked: 'echo node_modules/ > .gitignore',
     added: 'mkdir node_modules && echo p > "node_modules/$raw"',
+    file: 'node_modules/$raw',
   },
   {
     given: 'a raw file in a directory that goes and is itself ignored',
     tracked: 'echo /d/ > ../.gitignore',
     added: 'echo p > "$raw"',
+    file: '$raw',
   },
 ];
 
 /** Work-tree entry names that are not UTF-8 are not modelled, so tsgit cannot tell these are safe to lose. */
 const KEPT_BY_TSGIT = [
-  { given: 'a tracked raw file, unchanged', tracked: 'echo t > "$raw"', added: ':' },
+  { given: 'a tracked raw file, unchanged', tracked: 'echo t > "$raw"', added: ':', file: '$raw' },
   {
     given: 'a raw file its own bytes ignore',
     tracked: 'echo "$raw" > .gitignore',
     added: 'echo p > "$raw"',
+    file: '$raw',
   },
-  { given: 'an empty raw directory', tracked: ':', added: 'mkdir "$raw"' },
+  {
+    given: 'a tracked raw file, unchanged, in an ignored directory',
+    tracked: 'echo n/ > .gitignore && mkdir n && echo t > "n/$raw"',
+    added: ':',
+    file: 'n/$raw',
+  },
+  { given: 'an empty raw directory', tracked: ':', added: 'mkdir "$raw"', file: '$raw' },
 ];
 
 afterAll(() => {
@@ -248,10 +291,10 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
             const sut = tsgitOutcome;
 
             // Act
-            const result = await sut(ours, command);
+            const result = await sut(ours, command, content);
 
             // Assert
-            expect(result).toStrictEqual(gitOutcome(theirs, command));
+            expect(result).toStrictEqual(gitOutcome(theirs, command, content));
             expect(result).toMatchObject({ refused: command.refuses, kept: true });
           },
           ROW_TIMEOUT,
@@ -270,10 +313,10 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
             const sut = tsgitOutcome;
 
             // Act
-            const result = await sut(ours, command);
+            const result = await sut(ours, command, content);
 
             // Assert
-            expect(result).toStrictEqual(gitOutcome(theirs, command));
+            expect(result).toStrictEqual(gitOutcome(theirs, command, content));
             expect(result).toMatchObject({ refused: false, kept: false });
           },
           ROW_TIMEOUT,
@@ -292,10 +335,13 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
             const sut = tsgitOutcome;
 
             // Act
-            const result = await sut(ours, command);
+            const result = await sut(ours, command, content);
 
             // Assert
-            expect(gitOutcome(theirs, command)).toMatchObject({ refused: false, kept: false });
+            expect(gitOutcome(theirs, command, content)).toMatchObject({
+              refused: false,
+              kept: false,
+            });
             expect(result).toMatchObject({ refused: command.refuses, kept: true });
           },
           ROW_TIMEOUT,

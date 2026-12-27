@@ -1,6 +1,7 @@
 import { gitignoreFileTooLarge } from '../../../domain/commands/error.js';
 import { TsgitError } from '../../../domain/error.js';
 import type { IndexEntry } from '../../../domain/git-index/index-entry.js';
+import { escapedPathOf } from '../../../domain/git-index/index-path-key.js';
 import { type IgnoreRuleset, parseGitignore } from '../../../domain/ignore/index.js';
 import { decode } from '../../../domain/objects/encoding.js';
 import { FILE_MODE } from '../../../domain/objects/file-mode.js';
@@ -84,7 +85,7 @@ const INDEX_MISSING_CODES = new Set([
 const isGitignorePath = (path: string): boolean =>
   path === GITIGNORE_FILE || path.endsWith(`/${GITIGNORE_FILE}`);
 
-/** The ids of the stage-0 .gitignore entries that carry the skip-worktree bit, by path. */
+/** The ids of the stage-0 .gitignore entries that carry the skip-worktree bit, by exact path. */
 export const skippedGitignoreIds = (
   entries: ReadonlyArray<IndexEntry>,
 ): ReadonlyMap<string, ObjectId> =>
@@ -97,7 +98,7 @@ export const skippedGitignoreIds = (
           e.mode !== FILE_MODE.GITLINK &&
           isGitignorePath(e.path),
       )
-      .map((e) => [e.path, e.id]),
+      .map((e) => [escapedPathOf(e), e.id]),
   );
 
 /** The same, from the index on disk; no index yet gives none. */

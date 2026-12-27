@@ -25,6 +25,7 @@ import {
   rewriteStageZero,
   type StageZeroEntry,
 } from '../../../domain/git-index/stage-zero-rewrite.js';
+import { hasEscapedBytes } from '../../../domain/objects/encoding.js';
 import { FILE_MODE } from '../../../domain/objects/index.js';
 import { FilePath } from '../../../domain/objects/object-id.js';
 import type { SparseMatcher } from '../../../domain/sparse/index.js';
@@ -49,6 +50,10 @@ import {
   createLeadingPathScanner,
   type LeadingPathScanner,
 } from '../../primitives/internal/symlinked-leading-path.js';
+import {
+  createTrackedRawProbe,
+  type TrackedRawProbe,
+} from '../../primitives/internal/tracked-raw-names.js';
 import { createUptodateJudge } from '../../primitives/internal/verify-uptodate.js';
 import { readIndex, readRawIndex } from '../../primitives/read-index.js';
 import type { SparseConfig } from '../../primitives/read-sparse-config.js';
@@ -369,8 +374,9 @@ const candidateDirectories = (
 ): ReadonlyArray<string> => {
   const allFlagged = new Map<string, boolean>();
   for (const entry of entries) {
-    const directory = highestOutsideCone(entry.path, inCone);
-    if (directory === undefined) continue;
+    const directory = highestOutsideCone(escapedPathOf(entry), inCone);
+    // Never written to disk; its decoded spelling is another directory.
+    if (directory === undefined || hasEscapedBytes(directory)) continue;
     allFlagged.set(directory, (allFlagged.get(directory) ?? true) && entry.flags.skipWorktree);
   }
   const flagged = [...allFlagged].filter(([, all]) => all).map(([directory]) => directory);
@@ -417,6 +423,7 @@ interface CleanEnv {
   readonly scanner: LeadingPathScanner;
   readonly ignoredCheck: () => Promise<IgnoredCheck>;
   readonly tracked: () => ReadonlySet<string>;
+  readonly holdsTrackedRaw: TrackedRawProbe;
 }
 
 const lazily = <T>(make: () => Promise<T>): (() => Promise<T>) => {
@@ -454,6 +461,10 @@ const emptyBehindLink = async (env: CleanEnv, directory: string): Promise<void> 
   }
 };
 
+const holdsContentToKeep = async (env: CleanEnv, directory: string): Promise<boolean> =>
+  (await env.holdsTrackedRaw(joinPath(env.workdir, directory))) ||
+  holdsUntracked(env.ctx, env.workdir, directory, await env.ignoredCheck(), env.tracked());
+
 /**
  * Removes `directory` unless it holds untracked content, and answers whether it kept it. git's walk
  * lists nothing untracked behind a link, so a directory reached through one is always removed.
@@ -466,11 +477,7 @@ const cleanDirectory = async (env: CleanEnv, directory: string): Promise<boolean
   }
   if (stat?.isDirectory !== true) return false;
   const behindLink = await env.scanner.hasSymlinkedLeadingPath(FilePath.from(directory));
-  if (
-    !behindLink &&
-    (await holdsUntracked(env.ctx, env.workdir, directory, await env.ignoredCheck(), env.tracked()))
-  )
-    return true;
+  if (!behindLink && (await holdsContentToKeep(env, directory))) return true;
   await env.ctx.fs.rmRecursive(joinPath(env.workdir, directory));
   return false;
 };
@@ -488,7 +495,8 @@ const cleanSparseDirectories = async (
     workdir,
     scanner: createLeadingPathScanner(ctx),
     ignoredCheck: lazily(() => ignoredCheckOf(ctx, entries)),
-    tracked: memoized(() => new Set<string>(entries.map((entry) => entry.path))),
+    holdsTrackedRaw: createTrackedRawProbe(ctx, workdir, async () => entries),
+    tracked: memoized(() => new Set<string>(entries.map(escapedPathOf))),
   };
   const kept: FilePath[] = [];
   for (const directory of candidateDirectories(entries, inCone)) {

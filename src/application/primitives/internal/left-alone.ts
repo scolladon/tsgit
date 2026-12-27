@@ -19,6 +19,7 @@ import { type ClashScope, classifyOccupant, createIgnoredProbe } from './occupan
 import { requireWorkTree } from './repo-state.js';
 import { serializeAndHash } from './serialize-and-hash.js';
 import { createLeadingPathScanner } from './symlinked-leading-path.js';
+import { createTrackedRawProbe } from './tracked-raw-names.js';
 
 /** A merged blob is named without being written: writing it would probe the object store. */
 const idOfFile = async (ctx: Context, file: ConflictFile): Promise<ObjectId> => {
@@ -107,14 +108,18 @@ const newlyHiddenPaths = (
         .map(escapedPathOf)
         .filter((path) => !sparse(path));
 
-const occupantScopeOf = (ctx: Context): ClashScope => ({
+const occupantScopeOf = (ctx: Context, entries: ReadonlyArray<IndexEntry>): ClashScope => {
   // Stryker disable next-line StringLiteral: equivalent — a merge refuses a repository with no work tree before any write, so the operation name is never rendered.
-  workdir: requireWorkTree(ctx, 'merge'),
-  removed: new Set(),
-  isIgnoredPath: createIgnoredProbe(ctx),
-  scanner: createLeadingPathScanner(ctx),
-  tracked: async () => undefined,
-});
+  const workdir = requireWorkTree(ctx, 'merge');
+  return {
+    workdir,
+    removed: new Set(),
+    isIgnoredPath: createIgnoredProbe(ctx),
+    scanner: createLeadingPathScanner(ctx),
+    holdsTrackedRaw: createTrackedRawProbe(ctx, workdir, async () => entries),
+    tracked: async () => undefined,
+  };
+};
 
 /** Nothing stands at the path, or a directory holding nothing but ignored files. */
 const isVacant = async (
@@ -152,7 +157,7 @@ export const pathsLeftAlone = async (
 ): Promise<ReadonlySet<FilePath>> => {
   if (stop.kept.size === 0 && stop.sparse === undefined) return stop.kept;
   const entries = await filedEntries(stop);
-  const scope = occupantScopeOf(ctx);
+  const scope = occupantScopeOf(ctx, entries);
   const leftAlone = new Set([...stop.kept, ...newlyHiddenPaths(entries, stop)]);
   for (const entry of keptSkipWorktree(entries, stop)) {
     if (await isCheckedOut(ctx, scope, entry, stop.sparse)) leftAlone.delete(escapedPathOf(entry));

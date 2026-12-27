@@ -209,9 +209,13 @@ export interface DirtyCheckStatusOptions extends StatusOptions {
   readonly pairing?: StagedPairing;
 }
 
-/** The check that lets a command remove a checkout: only whether it is clean is read. */
+/**
+ * The check that lets a command remove a checkout: only whether it is clean is read. As git runs it,
+ * no configured mode hides a change of a submodule that would go with it.
+ */
 export const BEFORE_REMOVAL = {
   untrackedFiles: 'before-removal',
+  submoduleIgnore: 'none',
   pairing: NO_PAIRING,
 } as const satisfies DirtyCheckStatusOptions;
 

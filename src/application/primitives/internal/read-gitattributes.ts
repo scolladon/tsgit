@@ -9,6 +9,7 @@ import {
 import { gitattributesFileTooLarge } from '../../../domain/commands/error.js';
 import { TsgitError } from '../../../domain/error.js';
 import type { IndexEntry } from '../../../domain/git-index/index-entry.js';
+import { escapedPathOf, type IndexPath } from '../../../domain/git-index/index-path-key.js';
 import { decodeEscapingInvalid, markLength } from '../../../domain/objects/encoding.js';
 import { FILE_MODE, isDirectory, isRegularFileMode } from '../../../domain/objects/file-mode.js';
 import type { FilePath, ObjectId } from '../../../domain/objects/object-id.js';
@@ -322,8 +323,7 @@ const INDEX_MISSING_CODES = new Set([
 export const isAttributesPath = (path: string): boolean =>
   path === GITATTRIBUTES_FILE || path.endsWith(`/${GITATTRIBUTES_FILE}`);
 
-type AttributeBlobEntry = {
-  readonly path: string;
+type AttributeBlobEntry = IndexPath & {
   readonly id: ObjectId;
   readonly mode?: string;
 };
@@ -334,7 +334,7 @@ const attributeBlobMap = (
   new Map(
     entries
       .filter((entry) => isAttributesPath(entry.path) && entry.mode !== FILE_MODE.GITLINK)
-      .map((entry) => [entry.path, entry.id]),
+      .map((entry) => [escapedPathOf(entry), entry.id]),
   );
 
 const readIndexAttributeBlobs = async (ctx: Context): Promise<ReadonlyMap<string, ObjectId>> => {

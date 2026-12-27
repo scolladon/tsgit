@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import { indexRuleEntries } from '../../../../../src/application/primitives/internal/index-rule-entries.js';
+import { indexPathOfEscaped } from '../../../../../src/domain/git-index/index-path-key.js';
+import type { FilePath } from '../../../../../src/domain/objects/object-id.js';
 
 type Stage = 0 | 1 | 2 | 3;
 
-const entry = (path: string, stage: Stage) => ({ path, flags: { stage } });
+const entry = (path: string, stage: Stage) => ({
+  ...indexPathOfEscaped(path as FilePath),
+  flags: { stage },
+});
 
 describe('indexRuleEntries', () => {
   describe.each([
@@ -54,6 +59,22 @@ describe('indexRuleEntries', () => {
 
         // Assert
         expect(result.map((kept) => kept.path)).toEqual(['a', 'b']);
+      });
+    });
+  });
+
+  describe('Given a raw path and the real U+FFFD path it decodes to', () => {
+    describe('When selecting the index rule entries', () => {
+      it('Then each keeps an entry of its own', () => {
+        // Arrange
+        const both = [entry('f\uDCE9', 0), entry('f\uFFFD', 0)];
+        const sut = indexRuleEntries;
+
+        // Act
+        const result = sut(both);
+
+        // Assert
+        expect(result).toStrictEqual(both);
       });
     });
   });

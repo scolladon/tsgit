@@ -163,6 +163,7 @@ import {
   untrackedMessage,
   wipMessage,
 } from './internal/stash-message.js';
+import { refuseReplacedRaw, refuseUntrackedRaw } from './internal/stash-raw-names.js';
 import { rejectUnmergedIndex } from './internal/unmerged-index.js';
 import { unstageChangesUnlessNew } from './internal/unstage-changes-unless-new.js';
 
@@ -624,6 +625,8 @@ interface LocalChanges {
   /** Whether the index differs from the base tree anywhere but at gitlinks, which stash ignores. */
   readonly stagedBeyondGitlinks: boolean;
   readonly indexEntries: ReadonlyArray<IndexEntry>;
+  /** HEAD's paths, `undefined` when the index tree is HEAD's. */
+  readonly head: EscapedFlatTree | undefined;
   /** Where the index differs from the base tree, gitlinks included: git rebuilds those directories. */
   readonly stagedPaths: ReadonlyArray<FilePath>;
   readonly scope: ConversionScope;
@@ -657,21 +660,10 @@ const changedPathOf = (change: DiffChange): FilePath => {
   return 'newPath' in change ? change.newPath : change.path;
 };
 
-const untrackedChanges = async (
-  ctx: Context,
-  opts: StashPushInput,
-  index: GitIndex,
-): Promise<Pick<LocalChanges, 'untrackedFiles' | 'untrackedEmptyDirectories'>> => {
-  const { files, emptyDirectories } = opts.includeUntracked
-    ? await listUntracked(ctx, index)
-    : NO_UNTRACKED;
-  return { untrackedFiles: files, untrackedEmptyDirectories: emptyDirectories };
-};
-
 const findLocalChanges = async (
   ctx: Context,
-  opts: StashPushInput,
   base: BaseState,
+  untracked: UntrackedListing = NO_UNTRACKED,
 ): Promise<LocalChanges> => {
   const index = await readIndex(ctx);
   const scope = await buildConversionScope(ctx);
@@ -679,16 +671,17 @@ const findLocalChanges = async (
   const head = iTree === base.bTree ? undefined : await flattenEscapedTree(ctx, base.bTree);
   const tracked = await classifyTracked(ctx, index, scope, head);
   const staged = stagedChangesOf(index, head);
-  const untracked = await untrackedChanges(ctx, opts, index);
   return {
     iTree,
     index,
     stagedBeyondGitlinks: staged.some(countsAsLocalChange),
     indexEntries: index.entries,
+    head,
     stagedPaths: staged.map(changedPathOf),
     scope,
     tracked,
-    ...untracked,
+    untrackedFiles: untracked.files,
+    untrackedEmptyDirectories: untracked.emptyDirectories,
   };
 };
 
@@ -724,19 +717,30 @@ const gitlinkPrunedIgnore = (
     (isDirectory && gitlinks.has(fold(keyOfPath(path)))) || repoIgnore(path, isDirectory);
 };
 
-const listUntracked = async (ctx: Context, index: GitIndex): Promise<UntrackedListing> => {
+/** Refuses a name the stash cannot hold, so it runs before anything is written. */
+const listUntracked = async (
+  ctx: Context,
+  workDir: string,
+  index: GitIndex,
+): Promise<UntrackedListing> => {
   const tracked = new Set(index.entries.map(indexPathKey));
   const fold = (await readConfig(ctx)).core?.ignoreCase === true ? asciiLower : sameCase;
   const ignore = gitlinkPrunedIgnore(index, await buildRepoIgnorePredicate(ctx, index), fold);
   const files: UntrackedFile[] = [];
   const emptyDirectories: FilePath[] = [];
+  const rawPaths: FilePath[] = [];
   const reportEmpty = (directory: FilePath): void => {
     if (!tracked.has(keyOfPath(directory))) emptyDirectories.push(directory);
   };
-  for await (const { path, stat } of walkWorkingTreeReporting(ctx, { ignore }, reportEmpty)) {
+  const reportRaw = (path: FilePath): void => {
+    rawPaths.push(path);
+  };
+  const walk = walkWorkingTreeReporting(ctx, { ignore }, reportEmpty, reportRaw);
+  for await (const { path, stat } of walk) {
     if (tracked.has(keyOfPath(path))) continue;
     files.push({ path, stat: await stat() });
   }
+  await refuseUntrackedRaw(ctx, workDir, rawPaths, tracked);
   return { files, emptyDirectories };
 };
 
@@ -773,10 +777,18 @@ export const stashPush = async (
   opts: StashPushInput = {},
 ): Promise<StashPushResult> => {
   const workDir = await gateStash(ctx, 'stash');
+  const untracked =
+    opts.includeUntracked === true
+      ? await listUntracked(ctx, workDir, await readIndex(ctx))
+      : NO_UNTRACKED;
   await refreshAndWriteIndex(ctx);
-  const saved = await stashAndReset(ctx, workDir, opts, {
-    record: (w) => pushStashRef(ctx, w.stash, w.message),
-  });
+  const saved = await stashAndReset(
+    ctx,
+    { workDir, opts, untracked },
+    {
+      record: (w) => pushStashRef(ctx, w.stash, w.message),
+    },
+  );
   if (saved.kind === 'saved') await finishStashReset(ctx, opts);
   return saved;
 };
@@ -800,7 +812,11 @@ export const createAutostash = async (
   beforeSnapshot: () => Promise<void> = NO_OP,
 ): Promise<ObjectId | undefined> => {
   const workDir = requireWorkTree(ctx, 'rebase');
-  const result = await stashAndReset(ctx, workDir, { message: AUTOSTASH }, { beforeSnapshot });
+  const result = await stashAndReset(
+    ctx,
+    { workDir, opts: { message: AUTOSTASH }, untracked: NO_UNTRACKED },
+    { beforeSnapshot },
+  );
   return result.kind === 'saved' ? result.stash : undefined;
 };
 
@@ -818,14 +834,13 @@ interface SnapshotHooks {
 /** Snapshot the local changes into stash commits, `record` them, then reset the tree. */
 const stashAndReset = async (
   ctx: Context,
-  workDir: string,
-  opts: StashPushInput,
+  inputs: Omit<SnapshotInputs, 'base'>,
   hooks: SnapshotHooks,
 ): Promise<StashPushResult> => {
   const base = await resolveBase(ctx, await readHeadRaw(ctx));
   const lock = await acquireIndexLock(ctx);
   try {
-    return await snapshotAndReset(ctx, lock, { workDir, opts, base }, hooks);
+    return await snapshotAndReset(ctx, lock, { ...inputs, base }, hooks);
   } finally {
     await lock.release();
   }
@@ -835,16 +850,18 @@ interface SnapshotInputs {
   readonly workDir: string;
   readonly opts: StashPushInput;
   readonly base: BaseState;
+  readonly untracked: UntrackedListing;
 }
 
 const snapshotAndReset = async (
   ctx: Context,
   lock: IndexLock,
-  { workDir, opts, base }: SnapshotInputs,
+  { workDir, opts, base, untracked: listed }: SnapshotInputs,
   { beforeSnapshot = NO_OP, record = NO_OP }: SnapshotHooks,
 ): Promise<StashPushResult> => {
-  const found = await findLocalChanges(ctx, opts, base);
+  const found = await findLocalChanges(ctx, base, listed);
   if (!hasLocalChanges(found)) return { kind: 'no-local-changes' };
+  await refuseReplacedRaw(ctx, workDir, found.indexEntries, found.head);
   await beforeSnapshot();
   const w = await createStashCommits(ctx, workDir, { base, found, opts });
   const { untracked, working } = w;
@@ -889,7 +906,7 @@ export const snapshotLocalChanges = async (
   const base = await resolveBase(ctx, await readHeadRaw(ctx));
   const lock = await acquireIndexLock(ctx);
   try {
-    const found = await findLocalChanges(ctx, {}, base);
+    const found = await findLocalChanges(ctx, base);
     const stash = hasLocalChanges(found)
       ? (await createStashCommits(ctx, workDir, { base, found, opts: {}, identities })).stash
       : undefined;
@@ -1128,7 +1145,7 @@ const cleanStashedUntracked = async (
     ctx,
     workDir,
     [...untracked.paths.map(parentDirectory), ...emptyDirectories],
-    survivingDirectoriesOf(currentIndex.entries.map((entry) => entry.path)),
+    survivingDirectoriesOf(currentIndex.entries.map(escapedPathOf)),
   );
 };
 

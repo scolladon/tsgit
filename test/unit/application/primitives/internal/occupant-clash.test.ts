@@ -43,6 +43,7 @@ const scopeOf = (ctx: Context, options: ScopeOptions = {}): ClashScope => {
     removed: new Set((options.removed ?? []).map((p) => `${workdir}/${p}`)),
     isIgnoredPath,
     scanner: createLeadingPathScanner(ctx),
+    holdsTrackedRaw: async () => false,
     tracked: options.tracked ?? (async () => undefined),
   };
 };

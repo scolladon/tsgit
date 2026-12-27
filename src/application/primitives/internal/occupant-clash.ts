@@ -26,6 +26,7 @@ import { lazily } from './lazily.js';
 import { readDirectoryForRemoval } from './read-work-tree-directory.js';
 import { requireWorkTree } from './repo-state.js';
 import type { LeadingPathScanner } from './symlinked-leading-path.js';
+import type { TrackedRawProbe } from './tracked-raw-names.js';
 
 export type IgnoredProbe = (absPath: string, isDirectory: boolean) => Promise<boolean>;
 
@@ -39,6 +40,8 @@ export interface ClashScope {
   readonly removed: ReadonlySet<string>;
   readonly isIgnoredPath: IgnoredProbe;
   readonly scanner: LeadingPathScanner;
+  // What no `delete` entry stands for: the clash check compares no raw name with its entry.
+  readonly holdsTrackedRaw: TrackedRawProbe;
   // The index entry whose cached stat judges a path reached through a symlinked directory.
   readonly tracked: TrackedLookup;
   // The patterns a sparse checkout runs under; a skip-worktree entry they leave out is exempt from the stale-stat rule.
@@ -94,6 +97,7 @@ export const holdsSurvivor = async (
   absDir: string,
   scope: ClashScope,
 ): Promise<boolean> => {
+  if (await scope.holdsTrackedRaw(absDir)) return true;
   const { entries, raw } = await readDirectoryForRemoval(ctx.fs, absDir);
   // Only the directory is asked about: the rules hold the decoded view of a raw name.
   if (raw.length > 0 && !(await scope.isIgnoredPath(absDir, true))) return true;

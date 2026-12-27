@@ -227,8 +227,10 @@ const preserveOutOfScope = (
   target: ReadonlyArray<TargetEntry>,
 ): IndexEntry[] => {
   if (scopedPaths === undefined) return [];
-  const targetPaths = new Set<string>(target.map((t) => t.path));
-  const targetDirectories = new Set<string>(target.flatMap((t) => leadingDirectoriesOf(t.path)));
+  const targetPaths = new Set<string>(target.map(escapedPathOf));
+  const targetDirectories = new Set<string>(
+    target.flatMap((t) => leadingDirectoriesOf(escapedPathOf(t))),
+  );
   return currentIndex.entries.filter((e) => {
     const path = escapedPathOf(e);
     return !scopedPaths.has(path) && !collidesWithTarget(path, targetPaths, targetDirectories);
@@ -604,10 +606,10 @@ const displacedByTarget = async (
   kept: ReadonlyArray<IndexEntry>,
   written: ReadonlyArray<TargetEntry>,
 ): Promise<Displaced> => {
-  const dirs = new Set<string>(written.flatMap((t) => leadingDirectoriesOf(t.path)));
+  const dirs = new Set<string>(written.flatMap((t) => leadingDirectoriesOf(escapedPathOf(t))));
   const over = kept.filter((e) => dirs.has(escapedPathOf(e)));
   const going = await clearedObstructions(ctx, workdir, index, over);
-  const beneath = written.flatMap((t) => entriesBeneath(kept, t.path));
+  const beneath = written.flatMap((t) => entriesBeneath(kept, escapedPathOf(t)));
   return {
     deletions: keysOf([...beneath, ...going]),
     dropped: keysOf(over.filter((e) => !going.includes(e))),
@@ -645,7 +647,7 @@ interface IndexSides {
 
 /** The index files a target path stands beneath. */
 const indexFilesAbove = (keys: ReadonlySet<IndexPathKey>, target: TargetEntry): IndexPathKey[] =>
-  leadingDirectoriesOf(target.path)
+  leadingDirectoriesOf(escapedPathOf(target))
     .map((dir) => keyOfPath(dir as FilePath))
     .filter((key) => keys.has(key));
 
@@ -663,10 +665,11 @@ const contributionOf = (
   target: TargetEntry,
 ): TargetContribution => {
   const inPattern = sparse(target.path);
-  const moversBelow = entriesBeneath(sides.movers, target.path);
+  const path = escapedPathOf(target);
+  const moversBelow = entriesBeneath(sides.movers, path);
   const indexFiles = indexFilesAbove(keys, target);
   return {
-    isTargetFile: moversBelow.length + entriesBeneath(sides.kept, target.path).length > 0,
+    isTargetFile: moversBelow.length + entriesBeneath(sides.kept, path).length > 0,
     surfaced: inPattern ? keysOf(moversBelow.filter((e) => sparse(e.path))) : [],
     indexFiles,
     replaced: inPattern ? indexFiles : [],

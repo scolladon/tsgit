@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { IgnorePredicate } from '../../../../../src/application/commands/internal/add-ignore.js';
 import { pruneGitlinkDirectories } from '../../../../../src/application/commands/internal/prune-gitlink-directories.js';
 import { type IndexEntry, STAGE0_FLAGS } from '../../../../../src/domain/git-index/index.js';
+import { indexPathOfEscaped } from '../../../../../src/domain/git-index/index-path-key.js';
 import { FILE_MODE, type FileMode } from '../../../../../src/domain/objects/index.js';
 import type { FilePath } from '../../../../../src/domain/objects/object-id.js';
 
@@ -103,6 +104,26 @@ describe('pruneGitlinkDirectories', () => {
 
         // Act
         const verdict = await ignore('sub' as FilePath, true);
+
+        // Assert
+        expect(verdict).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a raw gitlink and the real U+FFFD directory it decodes to', () => {
+    describe('When the walk asks about that directory', () => {
+      it('Then the wrapped predicate decides', async () => {
+        // Arrange
+        const raw = {
+          ...entry('s', FILE_MODE.GITLINK),
+          ...indexPathOfEscaped('s\uDCE9' as FilePath),
+        };
+        const sut = pruneGitlinkDirectories;
+        const ignore = sut(keepEverything, [raw]);
+
+        // Act
+        const verdict = await ignore('s\uFFFD' as FilePath, true);
 
         // Assert
         expect(verdict).toBe(false);

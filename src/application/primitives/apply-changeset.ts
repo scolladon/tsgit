@@ -21,12 +21,13 @@
  * guard is the one whole-changeset exception, matching git's own two-phase
  * split between index-build validation and the write phase.
  */
+
 import { checkoutOverwriteDirty, type WouldOverwriteClasses } from '../../domain/commands/error.js';
 import { comparePaths } from '../../domain/diff/index.js';
 import type { EolSettings } from '../../domain/eol/crlf-action.js';
 import { TsgitError } from '../../domain/error.js';
-import type { IndexEntry } from '../../domain/git-index/index.js';
-import { isLossy } from '../../domain/git-index/index-path-key.js';
+import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
+import { escapedPathOf, isLossy } from '../../domain/git-index/index-path-key.js';
 import { type IndexPathRules, NO_PARSER_OFFSET } from '../../domain/git-index/path-validator.js';
 import type { StageZeroEntry } from '../../domain/git-index/stage-zero-rewrite.js';
 import type { StatCheck } from '../../domain/git-index/stat-check.js';
@@ -90,6 +91,7 @@ import {
   type LeadingPathScanner,
 } from './internal/symlinked-leading-path.js';
 import { stage0Entry } from './internal/synthetic-index-entry.js';
+import { createTrackedRawProbe } from './internal/tracked-raw-names.js';
 import {
   createWorkingTreeWriter,
   type WorkingTreeWriter,
@@ -438,11 +440,13 @@ const deletedPaths = (
   );
 
 // The index is read only when a path is reached through a symlinked directory.
-const trackedLookupOf = (ctx: Context): TrackedLookup => {
+const trackedLookupOf = (readIndexOnce: () => Promise<GitIndex>): TrackedLookup => {
   const byPath = lazily(async () => {
-    const index = await readRawIndex(ctx);
+    const index = await readIndexOnce();
     const entries = new Map<FilePath, IndexEntry>();
-    for (const entry of index.entries) if (entry.flags.stage === 0) entries.set(entry.path, entry);
+    for (const entry of index.entries) {
+      if (entry.flags.stage === 0) entries.set(escapedPathOf(entry), entry);
+    }
     return { entries, indexMtime: index.indexMtime };
   });
   return async (path) => {
@@ -469,12 +473,18 @@ const checkDirty = async (
   // entry needs no dirty probe at all, so skipping it here avoids both a
   // wasted pool slot and an oversized `boundedMap` allocation.
   const probe = lazily(() => buildDirtyProbe(ctx));
+  const readIndexOnce = lazily(() => readRawIndex(ctx));
   const scope: ClashScope = {
     removed: deletedPaths(workdir, entries),
     workdir,
     isIgnoredPath: ignoredOccupants === 'protect' ? NEVER_IGNORED : createIgnoredProbe(ctx),
     scanner: createLeadingPathScanner(ctx),
-    tracked: trackedLookupOf(ctx),
+    tracked: trackedLookupOf(readIndexOnce),
+    holdsTrackedRaw: createTrackedRawProbe(
+      ctx,
+      workdir,
+      async () => (await readIndexOnce()).entries,
+    ),
     ...(sparse && { sparse }),
   };
   const offending = await boundedMapFor(ctx, 'ioBound', entries, (entry) =>

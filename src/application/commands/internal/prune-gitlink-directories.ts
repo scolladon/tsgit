@@ -1,4 +1,5 @@
 import type { IndexEntry } from '../../../domain/git-index/index.js';
+import { escapedPathOf } from '../../../domain/git-index/index-path-key.js';
 import { FILE_MODE, type FilePath } from '../../../domain/objects/index.js';
 import type { IgnorePredicate } from './add-ignore.js';
 
@@ -13,8 +14,10 @@ export const pruneGitlinkDirectories = (
   entries: Iterable<IndexEntry>,
 ): IgnorePredicate => {
   const gitlinks = new Set<FilePath>();
-  for (const { mode, path, flags } of entries) {
-    if (mode === FILE_MODE.GITLINK && flags.stage === 0) gitlinks.add(path);
+  for (const entry of entries) {
+    if (entry.mode === FILE_MODE.GITLINK && entry.flags.stage === 0) {
+      gitlinks.add(escapedPathOf(entry));
+    }
   }
   return (path, isDirectory) => (isDirectory && gitlinks.has(path)) || ignore(path, isDirectory);
 };

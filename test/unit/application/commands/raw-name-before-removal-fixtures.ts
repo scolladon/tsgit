@@ -8,8 +8,23 @@ import { init } from '../../../../src/application/commands/init.js';
 import { mergeRun } from '../../../../src/application/commands/merge.js';
 import { rm } from '../../../../src/application/commands/rm.js';
 import { sparseCheckoutSet } from '../../../../src/application/commands/sparse-checkout.js';
+import { stashList, stashPush } from '../../../../src/application/commands/stash.js';
 import { submoduleDeinit } from '../../../../src/application/commands/submodule.js';
 import { worktreeAdd, worktreeRemove } from '../../../../src/application/commands/worktree.js';
+import { flattenEscapedTree } from '../../../../src/application/primitives/flatten-tree.js';
+import { hashBlob } from '../../../../src/application/primitives/hash-blob.js';
+import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
+import { stage0Entry } from '../../../../src/application/primitives/internal/synthetic-index-entry.js';
+import { readIndex } from '../../../../src/application/primitives/read-index.js';
+import { readObject } from '../../../../src/application/primitives/read-object.js';
+import type { IndexEntry } from '../../../../src/domain/git-index/index.js';
+import {
+  indexPathOfEscaped,
+  pathBytesOf,
+} from '../../../../src/domain/git-index/index-path-key.js';
+import { compareBytes, encode, hasEscapedBytes } from '../../../../src/domain/objects/encoding.js';
+import { FILE_MODE } from '../../../../src/domain/objects/index.js';
+import type { FilePath } from '../../../../src/domain/objects/object-id.js';
 import type { Context } from '../../../../src/ports/context.js';
 import {
   SUBMODULE_AUTHOR as AUTHOR,
@@ -26,7 +41,7 @@ export interface Site {
 
 export interface Removal {
   readonly command: string;
-  /** Tracks `files` and `.gitignore`, clean, in the directory. */
+  /** Tracks `files` and `.gitignore` in the directory, clean, one whose name is not UTF-8 in the index alone. */
   readonly seed: (files: ReadonlyArray<string>, ignore: string) => Promise<Site>;
   readonly run: (ctx: Context) => Promise<unknown>;
   /** The code it refuses untracked content with; one that keeps the directory refuses nothing. */
@@ -38,7 +53,37 @@ const writeAll = async (
   directory: string,
   files: ReadonlyArray<string>,
 ): Promise<void> => {
-  for (const file of files) await ctx.fs.writeUtf8(`${directory}/${file}`, 'tracked');
+  for (const file of files) {
+    if (!hasEscapedBytes(file)) await ctx.fs.writeUtf8(`${directory}/${file}`, 'tracked');
+  }
+};
+
+/** Writes an index holding `entries` alone. */
+export const replaceIndexEntries = async (
+  ctx: Context,
+  entries: ReadonlyArray<IndexEntry>,
+): Promise<void> => {
+  const lock = await acquireIndexLock(ctx);
+  const sorted = [...entries].sort((a, b) => compareBytes(pathBytesOf(a), pathBytesOf(b)));
+  await lock.commit(sorted, 'update');
+};
+
+/** Tracks the files of `directory` whose paths are not UTF-8, as git would: `add` cannot name them. */
+export const trackRaw = async (
+  ctx: Context,
+  files: ReadonlyArray<string>,
+  directory = 'd',
+): Promise<void> => {
+  const paths = files.map((file) => (directory === '' ? file : `${directory}/${file}`) as FilePath);
+  const id = await hashBlob(ctx, encode('tracked'), { write: true });
+  const { entries } = await readIndex(ctx);
+  const raw = paths.filter(hasEscapedBytes).map(
+    (path): IndexEntry => ({
+      ...stage0Entry(path, id, FILE_MODE.REGULAR),
+      ...indexPathOfEscaped(path),
+    }),
+  );
+  if (raw.length > 0) await replaceIndexEntries(ctx, [...entries, ...raw]);
 };
 
 const commitTracked = async (files: ReadonlyArray<string>, ignore: string): Promise<Context> => {
@@ -48,6 +93,7 @@ const commitTracked = async (files: ReadonlyArray<string>, ignore: string): Prom
   await ctx.fs.writeUtf8(`${ctx.layout.workDir}/keep/a`, 'a');
   await writeAll(ctx, `${ctx.layout.workDir}/d`, files);
   await add(ctx, ['.'], { force: true });
+  await trackRaw(ctx, files);
   await commit(ctx, { message: 'base', author: AUTHOR });
   return ctx;
 };
@@ -60,6 +106,7 @@ const withTrackingSubmodule = async (
   await ctx.fs.writeUtf8(workPath(ctx, 'sub/.gitignore'), ignore);
   await writeAll(ctx, workPath(ctx, 'sub/d'), files);
   await add(child, ['.'], { force: true });
+  await trackRaw(child, files);
   const { id } = await commit(child, { message: 'more', author: AUTHOR });
   await recordGitlink(ctx, 'sub', id);
   await ctx.fs.writeUtf8(
@@ -78,6 +125,11 @@ const withDirectoryAsFileOnOther = async (
   await branchCreate(ctx, { name: 'other' });
   await checkout(ctx, { rev: 'other' });
   await rm(ctx, ['d'], { recursive: true });
+  const { entries } = await readIndex(ctx);
+  await replaceIndexEntries(
+    ctx,
+    entries.filter((entry) => !entry.path.startsWith('d/')),
+  );
   await ctx.fs.writeUtf8(`${ctx.layout.workDir}/d`, 'file');
   await add(ctx, ['d'], { force: true });
   await commit(ctx, { message: 'd is a file', author: AUTHOR });
@@ -138,3 +190,31 @@ export const REMOVALS: ReadonlyArray<Removal> = [
     refusal: 'RM_LOCAL_MODIFICATIONS',
   },
 ];
+
+/** A repository on `main` that tracks `keep/a` and the files of `d`. */
+export const seedStash = (files: ReadonlyArray<string>, ignore = ''): Promise<Context> =>
+  commitTracked(files, ignore);
+
+export const STASH: Pick<Removal, 'run'> = {
+  run: (ctx) => stashPush(ctx, { includeUntracked: true }),
+};
+
+export const onDiskIn = async (ctx: Context, directory: string): Promise<ReadonlyArray<string>> =>
+  (await ctx.fs.exists(workPath(ctx, directory)))
+    ? (await ctx.fs.readdir(workPath(ctx, directory))).map(({ name }) => name)
+    : [];
+
+/** The names in `d` of the untracked files the newest stash holds. */
+export const stashedUntracked = async (ctx: Context): Promise<ReadonlyArray<string>> => {
+  const { entries } = await stashList(ctx);
+  const newest = entries[0];
+  if (newest === undefined) return [];
+  const stash = await readObject(ctx, newest.stash);
+  if (stash.type !== 'commit') throw new Error('expected a commit');
+  const parent = stash.data.parents[2];
+  if (parent === undefined) return [];
+  const untracked = await readObject(ctx, parent);
+  if (untracked.type !== 'commit') throw new Error('expected a commit');
+  const { entries: files } = await flattenEscapedTree(ctx, untracked.data.tree);
+  return [...files.keys()].map((path) => path.slice('d/'.length));
+};

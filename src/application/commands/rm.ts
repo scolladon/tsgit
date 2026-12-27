@@ -405,9 +405,7 @@ const valveDepsOf = async (
   indexMtime: GitIndex['indexMtime'],
 ): Promise<ValveDeps> => {
   const provider = await buildCheckinAttributeProvider(ctx);
-  // git runs the checkout's status with `--ignore-submodules=none -uall`.
-  const childStatus: ChildStatus = (child) =>
-    statusForDirtyCheck(child, { ...BEFORE_REMOVAL, submoduleIgnore: 'none' });
+  const childStatus: ChildStatus = (child) => statusForDirtyCheck(child, BEFORE_REMOVAL);
   const executableBit = await readExecutableBitTrust(ctx);
   const statCheck = await readStatCheck(ctx);
   return { scanner, provider, indexMtime, childStatus, executableBit, statCheck };

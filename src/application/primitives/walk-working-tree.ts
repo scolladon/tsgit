@@ -213,15 +213,20 @@ export function walkWorkingTree(
 
 /**
  * {@link walkWorkingTree} that also reports every entered directory holding
- * nothing, which the leaf-only walk cannot surface. A plain wrapper over the
+ * nothing, which the leaf-only walk cannot surface, and, asked for, the names that are not UTF-8
+ * as {@link walkWorkingTreeForRemoval} does. A plain wrapper over the
  * shared generator, so the unreported walk pays no per-entry delegation hop.
  */
 export function walkWorkingTreeReporting(
   ctx: Context,
   options: WalkWorkingTreeOptions | undefined,
   onEmptyDirectory: EmptyDirectoryReport,
+  onRawName?: RawNameReport,
 ): AsyncIterable<WalkWorkingTreeEntry> {
-  return walkEntries(ctx, options, { emptyDirectory: onEmptyDirectory });
+  return walkEntries(ctx, options, {
+    emptyDirectory: onEmptyDirectory,
+    ...(onRawName !== undefined && { rawName: onRawName }),
+  });
 }
 
 /**

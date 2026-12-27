@@ -1,5 +1,6 @@
-interface StagedEntry {
-  readonly path: string;
+import { escapedPathOf, type IndexPath } from '../../../domain/git-index/index-path-key.js';
+
+interface StagedEntry extends IndexPath {
   readonly flags: { readonly stage: 0 | 1 | 2 | 3 };
 }
 
@@ -15,9 +16,10 @@ export const indexRuleEntries = <E extends StagedEntry>(entries: Iterable<E>): R
   const chosen = new Map<string, E>();
   for (const entry of entries) {
     const { stage } = entry.flags;
-    const held = chosen.get(entry.path);
+    const path = escapedPathOf(entry);
+    const held = chosen.get(path);
     if (stage === MERGED_STAGE || (stage === OURS_STAGE && held?.flags.stage !== MERGED_STAGE)) {
-      chosen.set(entry.path, entry);
+      chosen.set(path, entry);
     }
   }
   return [...chosen.values()];
