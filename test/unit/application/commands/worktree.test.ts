@@ -444,6 +444,18 @@ describe('worktreeAdd', () => {
 
   describe('Given a files repository', () => {
     describe('When worktreeAdd lays down the admin dir', () => {
+      it('Then it makes an empty refs directory', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        const sut = worktreeAdd;
+
+        // Act
+        const result = await sut(ctx, { path: 'wt-files' });
+
+        // Assert
+        expect(await ctx.fs.readdir(adminFile(ctx, result.id, 'refs'))).toStrictEqual([]);
+      });
+
       it('Then it writes no refs/heads stub', async () => {
         // Arrange
         const { ctx } = await seedWithCommit();

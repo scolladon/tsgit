@@ -176,9 +176,9 @@ const adminHeadUpdate = (head: WorktreeHead): RefUpdate =>
     ? { kind: 'setSymbolic', name: HEAD_REF, target: head.ref }
     : { kind: 'set', name: HEAD_REF, id: head.oid };
 
-/** A reftable admin dir carries git's ref-directory stubs, or git refuses it as a repository. */
-const writeRefDirectoryStubs = async (ctx: Context, admin: string): Promise<void> => {
-  if (ctx.layout.refStorage !== 'reftable') return;
+/** An admin dir holds an empty `refs`; a reftable one holds git's stubs there, or git refuses it as a repository. */
+const writeRefDirectory = async (ctx: Context, admin: string): Promise<void> => {
+  if (ctx.layout.refStorage !== 'reftable') return ctx.fs.mkdir(`${admin}/refs`);
   await ctx.fs.writeUtf8(`${admin}/HEAD`, `${PLACEHOLDER_HEAD_STUB}\n`);
   await ctx.fs.writeUtf8(`${admin}/refs/heads`, `${REFTABLE_REFS_HEADS_STUB}\n`);
 };
@@ -220,7 +220,7 @@ const writeAdmin = async (
   const admin = `${commonGitDir(ctx)}/worktrees/${id}`;
   await ctx.fs.writeUtf8(`${admin}/commondir`, `${WORKTREE_COMMONDIR}\n`);
   await writeGitdir(ctx, admin, worktreePath);
-  await writeRefDirectoryStubs(ctx, admin);
+  await writeRefDirectory(ctx, admin);
   const child = deriveWorktreeContext(ctx, id, worktreePath);
   await getRefStore(child).applyRefUpdates([adminHeadUpdate(head)]);
   await writeRootRef(child, ORIG_HEAD as RefName, oid);

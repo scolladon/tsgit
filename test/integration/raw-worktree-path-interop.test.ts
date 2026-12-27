@@ -246,12 +246,10 @@ const treeOf = (site: string, below = Buffer.alloc(0)): ReadonlyArray<readonly [
   });
 
 const ADMIN = 'repo/.git/worktrees/';
-/** Only git makes the empty `refs` of an admin directory, on a plain name too. */
-const ADMIN_REFS = /^repo\/\.git\/worktrees\/[^/]*\/refs\/$/;
 
-/** The tree less what differs on a plain name too: the `refs` above, and an empty `worktrees`, which only git removes. */
+/** The tree less an empty `worktrees`, which only git removes, on a plain name too. */
 const comparedTreeOf = (site: string): Readonly<Record<string, string>> => {
-  const entries = treeOf(site).filter(([name]) => !ADMIN_REFS.test(name));
+  const entries = treeOf(site);
   const holdsAdmin = entries.some(([name]) => name !== ADMIN && name.startsWith(ADMIN));
   return Object.fromEntries(entries.filter(([name]) => holdsAdmin || name !== ADMIN));
 };
