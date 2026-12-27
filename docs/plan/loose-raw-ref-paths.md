@@ -1,6 +1,6 @@
 # Plan — loose ref files whose name is not UTF-8
 
-> Source: design doc `docs/design/loose-raw-ref-paths.md` · Rulings R-1533 to R-1546 · Doctrine D-15, D-16
+> Source: design doc `docs/design/loose-raw-ref-paths.md` · Rulings R-1533 to R-1547 · Doctrine D-15, D-16
 > The plan is the implementation script AND the knowledge handoff. Part agents start
 > with zero context: whatever a part block omits is paid later as agent rediscovery.
 
@@ -45,7 +45,7 @@ the target as it is. It is the Linux arm of the unit tests on every host.
  7 seam + worktree writers, in one commit (see below)
  8 public flag        no consumer
  9 10 refusal suites  move to an adapter without the flag, still green
-11 files refs  12 reftable ids  13 submodules  14 15 links  16 17 18 docs
+11 files refs  12 reftable ids  13 submodules  14 15 links  16 alternates  17 18 19 docs
 ```
 
 - **The writers of `worktree.ts` go with the seam, not before it.** Before the seam `worktree.add` to an escaped path makes
@@ -888,11 +888,54 @@ bash <linux-test> test/integration/raw-link-target-interop.test.ts
 
 `fix(add): stage the bytes of a symbolic link target that is not UTF-8`
 
-## Part 16 — Docs: ref commands
+## Part 16 — An alternates entry keeps the bytes of its path
 
 ### Context
 
-Docs only. Each page states the refusal for the files backend on every host. The new rule, stated once in resolve-ref.md (part 17) and linked:
+git writes the raw path in `objects/info/alternates` (`git clone -s` of a repository under `p\xE9`). tsgit decodes the entry strictly, calls it
+`unresolvable`, and every object of the alternate is `OBJECT_NOT_FOUND`.
+
+- `src/application/primitives/internal/alternate-chain.ts`: `decodeEntry(entry: Uint8Array): string | undefined` (strict decoder, `undefined` on a bad
+  byte) is called by `normalise(resolution, entry, holder)` only. Where `resolution.ctx.fs.holdsRawBytes === true`, decode with
+  `decodeEscapingInvalid(entry)`; elsewhere keep today's answer, the `unresolvable` diagnostic with the decoded view. The strict decoder drops a
+  leading BOM and the codec keeps it: keep today's answer on a valid entry, or pin git's answer first and match it.
+  The reader stays confined to each alternate's own directory; nothing else moves.
+- `test/unit/application/primitives/internal/alternate-chain.test.ts`: its neighbours build the chain on the memory adapter; `withoutRawBytes` is in
+  test/unit/application/primitives/fixtures.ts (part 9).
+- New file test/integration/raw-alternates-interop.test.ts, Linux only. Model: the header and helpers of test/integration/alternates-stream-interop.test.ts.
+
+### TDD steps
+
+1. RED unit, memory adapter: an absolute entry, and a relative one, holding the byte `E9` each link the source at the escaped path, with no diagnostic.
+   Fails: `unresolvable`. GREEN.
+2. GUARD unit, `withoutRawBytes`: the same entry stays `unresolvable`, its `path` the decoded view, with a real U+FFFD directory present that is never
+   linked. Passes before and after.
+3. RED Linux interop: `git clone -s` of a repository under `p\xE9`, with a real `p` + U+FFFD repository beside it that holds other objects: `log` and
+   `catFile` of the shared commit equal git's, and an object only the U+FFFD repository holds is not found by either tool. The same through a nested
+   alternate. Fails: `OBJECT_NOT_FOUND`.
+4. RED Linux: `gc` in the shared clone keeps what git keeps, and `fsck` agrees with git's on the clone. If either already passes, keep it as a GUARD.
+
+### Gate
+
+```bash
+set -eo pipefail
+npx vitest run test/unit/application/primitives/internal/alternate-chain.test.ts test/unit/application/primitives/internal/alternate-chain.properties.test.ts test/integration/raw-alternates-interop.test.ts
+npm run check:types
+./node_modules/.bin/biome check src/application/primitives/internal/alternate-chain.ts test/unit/application/primitives/internal/alternate-chain.test.ts test/integration/raw-alternates-interop.test.ts
+npm run check:spelling
+npm run check:test-pyramid
+bash <linux-test> test/integration/raw-alternates-interop.test.ts
+```
+
+### Commit
+
+`fix(objects): find the objects of an alternate whose path is not UTF-8`
+
+## Part 17 — Docs: ref commands
+
+### Context
+
+Docs only. Each page states the refusal for the files backend on every host. The new rule, stated once in resolve-ref.md (part 18) and linked:
 
 > Where a file name can hold the byte (Linux and other POSIX hosts, the memory adapter) such a ref is stored, listed and logged as any other. Where it cannot (macOS, Windows, the
 > browser, a custom adapter without `holdsRawBytes`), a write throws `UNSUPPORTED_OPERATION` before any ref of the run is written.
@@ -922,11 +965,11 @@ npm run check:spelling
 
 `docs(refs): say on which hosts a command stores a ref name that is not UTF-8`
 
-## Part 17 — Docs: ref primitives, remote, reflog, errors
+## Part 18 — Docs: ref primitives, remote, reflog, errors
 
 ### Context
 
-Docs only. The same rule as part 16.
+Docs only. The same rule as part 17.
 
 - `docs/use/primitives/resolve-ref.md` 32–44: the home of the rule; the section anchor `names-that-are-not-utf-8` stays.
 - `docs/use/primitives/update-ref.md` 164–166
@@ -952,7 +995,7 @@ npm run check:spelling
 
 `docs(primitives): say where a ref name that is not UTF-8 has a path`
 
-## Part 18 — Docs: worktrees, submodules, links, the ledger and the API report
+## Part 19 — Docs: worktrees, submodules, links, the ledger and the API report
 
 ### Context
 
@@ -983,7 +1026,7 @@ npm run check:spelling
 
 `docs(worktree): say what a raw byte does in a worktree path, a submodule name and a link`
 
-## Size caps — after part 18, by the orchestrator
+## Size caps — after part 19, by the orchestrator
 
 From the worktree root, clean build (`rm -rf ./dist ./.wireit`, those two paths and nothing else), then `npm run check:size` and `npm run check:tarball`.
 Used before this change: domain chunk 140.8 of 141.5 kB, browser bundle 403.9 of 404.5 kB; the tarball cap is 1646 KiB. A cap that is exceeded is raised to just above the
@@ -1006,6 +1049,7 @@ Mutation, one narrowed bucket at concurrency 1:
 | src/application/commands/worktree.ts | changed lines |
 | src/adapters/node/node-hook-runner.ts, node-command-runner.ts | the refusals (not in the design's list: they came with the ruling) |
 | src/application/primitives/internal/submodule-context.ts | `hasModulePath` |
+| src/application/primitives/internal/alternate-chain.ts | the entry decoder |
 
 Replay every timeout by hand and require a failed-test count. A survivor on a git-visible choice is probed against git before its kill test.
 
