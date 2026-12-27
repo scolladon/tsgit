@@ -6817,6 +6817,12 @@ describe('NodeFileSystem — a write path holding a byte that is not UTF-8 (DI)'
     { surface: 'rm', operation: 'rm', run: (sut, path) => sut.rm(path) },
     { surface: 'rmdir', operation: 'rmdir', run: (sut, path) => sut.rmdir(path) },
     { surface: 'rmRecursive', operation: 'rm', run: (sut, path) => sut.rmRecursive(path) },
+    { surface: 'utimeNow', operation: 'lutimes', run: (sut, path) => sut.utimeNow(path) },
+    {
+      surface: 'openWithNoFollow to write',
+      operation: 'open',
+      run: (sut, path) => sut.openWithNoFollow(path, 'write'),
+    },
   ];
 
   const SURFACES: ReadonlyArray<WriteSurface> = [...SINGLE_PATH_SURFACES, RENAME_TO];

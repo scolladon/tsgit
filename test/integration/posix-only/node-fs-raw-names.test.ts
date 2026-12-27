@@ -209,19 +209,29 @@ describe.skipIf(process.platform !== 'linux')('NodeFileSystem — names that are
     });
 
     describe('When the root itself is below a raw directory', () => {
-      it('Then a write inside it lands there, and one beside it is refused', async () => {
+      it('Then a write inside it lands there', async () => {
         // Arrange
         await fsPromises.mkdir(rawIn('p\xE9', 'in'), { recursive: true });
         const inside = `${rootDir}/p\uDCE9/in`;
-        const beside = `${rootDir}/p\uDCE9/x`;
         const sut = new NodeFileSystem(inside);
 
         // Act
         await sut.write(`${inside}/x`, CONTENT);
-        const result = await refusalOf(sut, beside);
 
         // Assert
         expect(await namesIn('p\xE9', 'in')).toStrictEqual(['x']);
+      });
+
+      it('Then a write beside it is refused and nothing is created there', async () => {
+        // Arrange
+        await fsPromises.mkdir(rawIn('p\xE9', 'in'), { recursive: true });
+        const beside = `${rootDir}/p\uDCE9/x`;
+        const sut = new NodeFileSystem(`${rootDir}/p\uDCE9/in`);
+
+        // Act
+        const result = await refusalOf(sut, beside);
+
+        // Assert
         expect(result).toStrictEqual({ code: 'PERMISSION_DENIED', path: beside });
         expect(await namesIn('p\xE9')).toStrictEqual(['in']);
       });

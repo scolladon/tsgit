@@ -244,9 +244,10 @@ describe('worktreeAdd', () => {
       it('Then the gitdir file and the .git file hold the byte', async () => {
         // Arrange
         const { ctx } = await seedWithCommit();
+        const sut = worktreeAdd;
 
         // Act
-        const result = await worktreeAdd(ctx, { path: 'w\uDCE9', detach: true });
+        const result = await sut(ctx, { path: 'w\uDCE9', detach: true });
 
         // Assert
         expect(await latin1Of(ctx, adminFile(ctx, result.id, 'gitdir'))).toBe('/repo/w\xE9/.git\n');
@@ -640,9 +641,10 @@ describe('worktreeMove', () => {
         // Arrange
         const { ctx } = await seedWithCommit();
         const added = await worktreeAdd(ctx, { path: 'wm', detach: true });
+        const sut = worktreeMove;
 
         // Act
-        await worktreeMove(ctx, 'wm', 'w\uDCE9');
+        await sut(ctx, 'wm', 'w\uDCE9');
 
         // Assert
         expect(await latin1Of(ctx, adminFile(ctx, added.id, 'gitdir'))).toBe('/repo/w\xE9/.git\n');

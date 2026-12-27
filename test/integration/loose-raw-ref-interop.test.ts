@@ -20,12 +20,12 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { getRefStore } from '../../src/application/primitives/ref-store.js';
-import type { TsgitError } from '../../src/domain/error.js';
+import type { TsgitError, TsgitErrorData } from '../../src/domain/error.js';
 import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
-import { GIT_AVAILABLE, runGit, runGitBytes } from './interop-helpers.js';
+import { GIT_AVAILABLE, GIT_SPAWN_TIMEOUT_MS, runGit, runGitBytes } from './interop-helpers.js';
 import { commitAll, DATED_ENV, git, write } from './rebase-patch-fixtures.js';
 
 const POSIX = process.platform !== 'win32';
@@ -55,7 +55,11 @@ const latin1 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('latin
 
 /** git's exit code for `script`, run in `dir`. */
 const exitOf = (dir: string, script: string): number | null =>
-  spawnSync('sh', ['-c', `${NAMES}; ${script}`], { cwd: dir, env: DATED_ENV }).status;
+  spawnSync('sh', ['-c', `${NAMES}; ${script}`], {
+    cwd: dir,
+    env: DATED_ENV,
+    timeout: GIT_SPAWN_TIMEOUT_MS,
+  }).status;
 
 /** `script`, run in `dir`; it must succeed. */
 const shell = (dir: string, script: string): void => {
@@ -381,7 +385,8 @@ const ROWS_BY_NEIGHBOUR = NEIGHBOURS.flatMap((neighbour) =>
 );
 
 interface Refusal extends Row {
-  readonly code: string;
+  /** What tsgit throws in the repository at `dir`. */
+  readonly data: (dir: string) => TsgitErrorData;
 }
 
 const REFUSALS: ReadonlyArray<Refusal> = [
@@ -389,39 +394,44 @@ const REFUSALS: ReadonlyArray<Refusal> = [
     label: 'a branch created below it',
     theirs: 'git branch "$e/x"',
     ours: (repo) => repo.branch.create({ name: `${RAW}/x` }),
-    code: 'NOT_A_DIRECTORY',
+    data: (dir) => ({ code: 'NOT_A_DIRECTORY', path: `${dir}/.git/refs/heads/${RAW}` }),
   },
   {
     label: 'a branch created where a directory of refs stands',
     seed: 'git branch "$d/x"',
     theirs: 'git branch "$d"',
     ours: (repo) => repo.branch.create({ name: 'd\uDCE9' }),
-    code: 'FILE_EXISTS',
+    data: (dir) => ({ code: 'FILE_EXISTS', path: `${dir}/.git/refs/heads/d\uDCE9/x` }),
   },
   {
     label: 'an update of it while it is locked',
     seed: ': > ".git/refs/heads/$e.lock"',
     theirs: 'git update-ref "refs/heads/$e" main~1',
     ours: updates(refNamed(RAW)),
-    code: 'REF_LOCKED',
+    data: () => ({ code: 'REF_LOCKED', name: refNamed(RAW) }),
   },
   {
     label: 'an update of it from a wrong old value',
     theirs: 'git update-ref "refs/heads/$e" main~1 main~1',
     ours: updates(refNamed(RAW), (dir) => idOf(dir, 'main~1')),
-    code: 'REF_UPDATE_CONFLICT',
+    data: (dir) => ({
+      code: 'REF_UPDATE_CONFLICT',
+      name: refNamed(RAW),
+      expected: idOf(dir, 'main~1'),
+      actual: idOf(dir, 'main'),
+    }),
   },
 ];
 
-/** The code of what `use` throws. */
+/** The data of what `use` throws. */
 const refusalOf = async (
   dir: string,
   use: (repo: Repository) => Promise<unknown>,
-): Promise<string> => {
+): Promise<TsgitErrorData> => {
   try {
     await withRepository(dir, use);
   } catch (err) {
-    return (err as TsgitError).data.code;
+    return (err as TsgitError).data;
   }
   return expect.unreachable();
 };
@@ -505,7 +515,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
 
     describe.each(REFUSALS)(
       'Given loose raw branches',
-      ({ label, seed = ':', theirs: script, ours: act, code }) => {
+      ({ label, seed = ':', theirs: script, ours: act, data }) => {
         describe(`When git and tsgit each run ${label}`, () => {
           it(
             'Then both refuse and leave the same state',
@@ -521,7 +531,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
 
               // Assert
               expect(gitExit).toBe(128);
-              expect(result).toBe(code);
+              expect(result).toStrictEqual(data(ours));
               expect(stateOf(ours)).toEqual(stateOf(theirs));
             },
             ROW_TIMEOUT,
@@ -633,7 +643,10 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
           async () => {
             // Arrange
             const dir = seedBranches('echo garbage > ".git/refs/heads/$e"');
-            const { status, stderr } = spawnSync('git', ['-C', dir, 'fsck'], { env: DATED_ENV });
+            const { status, stderr } = spawnSync('git', ['-C', dir, 'fsck'], {
+              env: DATED_ENV,
+              timeout: GIT_SPAWN_TIMEOUT_MS,
+            });
             const sut = withRepository;
 
             // Act
@@ -671,7 +684,10 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('misspelled raw ref interop', () => {
           const result = await sut(dir, (repo) => repo.branch.delete({ name: '\uDCC3\uDCA9' }));
 
           // Assert
-          expect(result).toBe('INVALID_REF');
+          expect(result).toStrictEqual({
+            code: 'INVALID_REF',
+            reason: 'ref name must be the spelling of its bytes',
+          });
           expect(idOf(dir, 'refs/heads/\u00E9')).toBe(idOf(dir, 'main'));
         },
         ROW_TIMEOUT,

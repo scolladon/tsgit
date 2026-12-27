@@ -31,7 +31,12 @@ import { encodeEscaped } from '../../src/domain/objects/encoding.js';
 import type { ObjectId } from '../../src/domain/objects/index.js';
 import { unquoteCStyle } from '../../src/domain/storage/alternates.js';
 import type { Repository } from '../../src/repository.js';
-import { GIT_AVAILABLE, runGit, tryRunGitWithExit } from './interop-helpers.js';
+import {
+  GIT_AVAILABLE,
+  GIT_SPAWN_TIMEOUT_MS,
+  runGit,
+  tryRunGitWithExit,
+} from './interop-helpers.js';
 import { commitAll, DATED_ENV, git, text, write } from './rebase-patch-fixtures.js';
 import { trackedRepositories } from './repository-lifecycle.js';
 
@@ -55,7 +60,12 @@ afterAll(() => {
 
 /** Runs `script` in the site: the directory that holds the donors and their borrowers. */
 const shell = (script: string): string => {
-  const result = spawnSync('sh', ['-ec', script], { cwd: root, env: DATED_ENV, encoding: 'utf8' });
+  const result = spawnSync('sh', ['-ec', script], {
+    cwd: root,
+    env: DATED_ENV,
+    encoding: 'utf8',
+    timeout: GIT_SPAWN_TIMEOUT_MS,
+  });
   expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
   return result.stdout.trim();
 };
