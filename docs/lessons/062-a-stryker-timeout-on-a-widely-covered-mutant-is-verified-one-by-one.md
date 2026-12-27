@@ -6,10 +6,10 @@ phases: [validation]
 kind: gotcha
 trigger: a Stryker report lists Timeout verdicts on mutants that hundreds of tests cover
 evidence:
-  - src/application/primitives/compare-working-tree-entry.ts:354
+  - src/application/primitives/compare-working-tree-entry.ts:350
   - src/application/primitives/internal/is-entry-stat-clean.ts:74
   - stryker.config.mjs:65
-  - test/unit/application/primitives/is-ignored.test.ts:722-744
+  - test/unit/application/primitives/is-ignored.test.ts:736-758
   - src/application/primitives/internal/ignore-evaluator.ts:72
   - src/domain/objects/commit-text.ts
   - test/unit/application/primitives/internal/read-capped-file.test.ts
@@ -49,14 +49,14 @@ End the watchdog's whole process group: a vitest killed alone leaves its workers
 
 ## Evidence
 
-`src/application/primitives/compare-working-tree-entry.ts:354` — `isResolved`: the mutant that
+`src/application/primitives/compare-working-tree-entry.ts:350` — `isResolved`: the mutant that
 makes it always false was reported Timeout and passes every unit test.
 `src/application/primitives/internal/is-entry-stat-clean.ts:74` — `matchesStatData`: 22 of its
 mutants timed out; each fails tests within seconds by hand.
 `stryker.config.mjs:65` — `timeoutMS: 60000` and `timeoutFactor: 2`, the budget those runs
 exceeded.
 
-Refreshed 2026-11-26: `test/unit/application/primitives/is-ignored.test.ts:722-744` — a row over a
+Refreshed 2026-11-26: `test/unit/application/primitives/is-ignored.test.ts:736-758` — a row over a
 path 20 000 directories deep. With it in the covering set, nine mutants that never exclude or
 always load (for one, `src/application/primitives/internal/ignore-evaluator.ts:72` forced true)
 read 20 000 rule files and were reported Timeout. Applied by hand with that row set aside, seven

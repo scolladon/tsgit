@@ -9,12 +9,12 @@ trigger: a fix widens the set of entries a slow path handles, such as the racily
 evidence:
   - test/bench/status-racy-window.bench.ts
   - src/application/primitives/internal/smudge-racily-clean.ts:63
-  - src/application/commands/add.ts:785
+  - src/application/commands/add.ts:811
   - docs/design/whole-second-stat-match.md
 source: { run: whole-second-stat-match, phase: review, date: 2026-11-25 }
 status: active
 supersedes: []
-last-verified: 2026-11-25
+last-verified: 2026-12-27
 ---
 # 061 — A fix that widens the racy set is timed with every entry racy
 
@@ -47,7 +47,7 @@ Gate what a ratio can separate (lesson 056) and record the rest, with its measur
 `src/application/primitives/internal/smudge-racily-clean.ts:63` — `carriedOver` keys only the
 racy entries; `filterConcurrently` runs the pass through the I/O bound (14 to 17 s and under
 310 MiB on the same tree).
-`src/application/commands/add.ts:785` — `restagedIn`: the paths `add` staged are not read again
+`src/application/commands/add.ts:811` — `restagedIn`: the paths `add` staged are not read again
 by the index write.
 `docs/design/whole-second-stat-match.md` — "Performance" and "What review changed": the
 measurements of each round.
