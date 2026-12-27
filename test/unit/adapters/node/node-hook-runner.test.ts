@@ -396,6 +396,74 @@ describe('adapters/node NodeHookRunner — spawn wiring', () => {
   });
 });
 
+describe('adapters/node NodeHookRunner — paths a spawn would change', () => {
+  describe('Given a runnable hook and one path holding a byte that is not UTF-8', () => {
+    describe('When run', () => {
+      it.each([
+        { label: 'work directory', over: { workDir: '/w\uDCE9' } },
+        { label: 'git directory', over: { gitDir: '/w\uDCE9/.git' } },
+        { label: 'hooks directory', over: { hooksDir: '/w\uDCE9/hooks' } },
+      ])('Then the hook does not start for the $label', async ({ over }) => {
+        // Arrange
+        const { runner: sut, child, calls } = makeHarness();
+
+        // Act
+        const result = await runWithChild(sut, child, baseRequest('pre-commit', over), (c) => {
+          c.emit('close', 0);
+        });
+
+        // Assert
+        expect(result).toEqual({
+          kind: 'ran',
+          exitCode: 126,
+          stdout: '',
+          stderr: 'cannot run the hook: a path holds a byte that is not UTF-8',
+        });
+        expect(calls).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given no runnable hook and a work directory holding a byte that is not UTF-8', () => {
+    describe('When run', () => {
+      it('Then the hook is skipped', async () => {
+        // Arrange
+        const { runner: sut } = makeHarness({ stat: () => Promise.reject(new Error('ENOENT')) });
+
+        // Act
+        const result = await sut.run(baseRequest('pre-commit', { workDir: '/w\uDCE9' }));
+
+        // Assert
+        expect(result).toEqual({ kind: 'skipped' });
+      });
+    });
+  });
+
+  describe('Given a runnable hook whose paths a spawn keeps', () => {
+    describe('When run', () => {
+      it.each([
+        {
+          label: 'an argument holds a byte that is not UTF-8',
+          over: { args: ['refs/heads/caf\uDCE9'] },
+        },
+        { label: 'the work directory holds a real U+FFFD', over: { workDir: '/w\uFFFD' } },
+      ])('Then the hook starts when $label', async ({ over }) => {
+        // Arrange
+        const { runner: sut, child, calls } = makeHarness();
+
+        // Act
+        const result = await runWithChild(sut, child, baseRequest('pre-commit', over), (c) => {
+          c.emit('close', 0);
+        });
+
+        // Assert
+        expect(ran(result).exitCode).toBe(0);
+        expect(calls).toHaveLength(1);
+      });
+    });
+  });
+});
+
 describe('adapters/node NodeHookRunner — abort handling', () => {
   describe('Given a signal already aborted', () => {
     describe('When run', () => {

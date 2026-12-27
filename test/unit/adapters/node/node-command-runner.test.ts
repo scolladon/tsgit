@@ -254,6 +254,85 @@ describe('NodeCommandRunner', () => {
     });
   });
 
+  describe('Given a request with one path holding a byte that is not UTF-8', () => {
+    const changedPaths = [
+      { label: 'working directory', over: { cwd: '/w\uDCE9' } },
+      { label: 'git directory', over: { env: { GIT_DIR: '/w\uDCE9/.git' } } },
+      { label: 'program', over: { command: '/w\uDCE9/signer', args: [] } },
+    ];
+
+    describe('When run', () => {
+      it.each(changedPaths)('Then the command does not start for the $label', async ({ over }) => {
+        // Arrange
+        const { runner, child, calls } = makeHarness();
+        const sut = runner.run.bind(runner);
+
+        // Act
+        const pending = sut(baseRequest(over));
+        child.emit('close', 0);
+        const result = await pending;
+
+        // Assert
+        expect(result).toEqual({ exitCode: 127 });
+        expect(calls).toEqual([]);
+      });
+    });
+
+    describe('When spawned for a conversation', () => {
+      it.each(changedPaths)(
+        'Then the conversation is one that never started for the $label',
+        async ({ over }) => {
+          // Arrange
+          const { runner, child, calls } = makeHarness();
+          const sut = runner.spawn;
+
+          // Act
+          const conversation = sut(baseRequest(over));
+          child.emit('close', 0);
+          const written = await conversation
+            .write(new Uint8Array([1]))
+            .catch((error: unknown) => error);
+          const output = await collect(conversation.output);
+          const exit = await conversation.close();
+
+          // Assert
+          expect(written).toEqual(
+            new Error('cannot run the command: a path holds a byte that is not UTF-8'),
+          );
+          expect(output).toEqual([]);
+          expect(exit).toEqual({ exitCode: 127 });
+          expect(calls).toEqual([]);
+        },
+      );
+    });
+  });
+
+  describe('Given a byte that is not UTF-8 outside the paths a request starts from', () => {
+    describe('When run', () => {
+      it.each([
+        { label: 'a shell command line', over: { command: 'merge caf\uDCE9' } },
+        { label: 'an argument', over: { command: 'signer', args: ['caf\uDCE9'] } },
+        {
+          label: 'another variable',
+          over: { env: { GIT_DIR: '/repo/.git', GIT_REFLOG_ACTION: 'caf\uDCE9' } },
+        },
+      ])('Then the command starts with it in $label', async ({ over }) => {
+        // Arrange
+        const { runner, child, calls } = makeHarness();
+        const sut = runner.run.bind(runner);
+
+        // Act
+        const pending = sut(baseRequest(over));
+        child.emit('close', 0);
+        const result = await pending;
+
+        // Assert
+        expect(result).toEqual({ exitCode: 0 });
+        expect(calls).toHaveLength(1);
+      });
+    });
+  });
+
   describe('Given the win32 platform', () => {
     describe('When run', () => {
       it('Then spawns via the absolute ComSpec interpreter with `/c`', async () => {

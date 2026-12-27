@@ -1,13 +1,14 @@
 import { spawn } from 'node:child_process';
-import { stat } from 'node:fs/promises';
 import * as nodePath from 'node:path';
-import { encodeEscaped } from '../../domain/objects/encoding.js';
+import { encodeEscaped, hasEscapedBytes } from '../../domain/objects/encoding.js';
 import type { HookRequest, HookResult, HookRunner } from '../../ports/hook-runner.js';
+import { realFsOps } from './fs-operations.js';
 
 /** Per-stream cap on captured hook output. Bounds a runaway hook. */
 const MAX_HOOK_OUTPUT_BYTES = 1024 * 1024;
 /** Conventional exit code for "command found but not executable". */
 const NOT_EXECUTABLE_EXIT = 126;
+const CHANGED_PATH_MESSAGE = 'cannot run the hook: a path holds a byte that is not UTF-8';
 /** Exit code reported for a hook killed by a signal (e.g. an abort). */
 const SIGNAL_KILLED_EXIT = 128;
 /** `mode` bits marking a file executable by owner, group, or other. */
@@ -54,8 +55,8 @@ export interface HookRunnerOps {
   ) => HookChild;
 }
 
-/** Production ops: the real `node:fs/promises` stat and `node:child_process` spawn. */
-export const realHookRunnerOps: HookRunnerOps = { stat, spawn };
+/** Production ops: the file system adapter's stat and the real `node:child_process` spawn. */
+export const realHookRunnerOps: HookRunnerOps = { stat: realFsOps.stat, spawn };
 
 /** Length-bounded accumulator for a child process's stdout / stderr. */
 class BoundedBuffer {
@@ -97,6 +98,7 @@ export class NodeHookRunner implements HookRunner {
   async run(request: HookRequest): Promise<HookResult> {
     const scriptPath = scriptPathOf(request);
     if (!(await this.isRunnable(scriptPath))) return { kind: 'skipped' };
+    if (spawnWouldChangePath(scriptPath, request)) return notStarted(CHANGED_PATH_MESSAGE);
     return spawnHook(this.ops.spawn, scriptPath, request);
   }
 
@@ -126,6 +128,20 @@ export class NodeHookRunner implements HookRunner {
 
 const scriptPathOf = (lookup: Pick<HookRequest, 'name' | 'hooksDir'>): string =>
   nodePath.join(lookup.hooksDir, lookup.name);
+
+/**
+ * Node spells an escaped byte U+FFFD when it spawns, so the hook would start in, or from,
+ * another directory when one has that name.
+ */
+const spawnWouldChangePath = (scriptPath: string, { workDir, gitDir }: HookRequest): boolean =>
+  [scriptPath, workDir, gitDir].some((path) => hasEscapedBytes(path));
+
+const notStarted = (stderr: string): HookResult => ({
+  kind: 'ran',
+  exitCode: NOT_EXECUTABLE_EXIT,
+  stdout: '',
+  stderr,
+});
 
 const spawnHook = (
   spawnFn: HookRunnerOps['spawn'],
@@ -162,7 +178,7 @@ const spawnHook = (
       resolve(result);
     };
     child.on('error', (err) => {
-      finish({ kind: 'ran', exitCode: NOT_EXECUTABLE_EXIT, stdout: '', stderr: String(err) });
+      finish(notStarted(String(err)));
     });
     child.on('close', (code) => {
       finish({
