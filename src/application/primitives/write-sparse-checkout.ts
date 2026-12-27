@@ -8,6 +8,7 @@
  *   kind:    byte-identical
  *   format:  git-sparse-checkout
  */
+import { encodeEscaped } from '../../domain/objects/encoding.js';
 import type { Context } from '../../ports/context.js';
 import { sparseCheckoutPath } from './path-layout.js';
 
@@ -19,5 +20,5 @@ import { sparseCheckoutPath } from './path-layout.js';
  */
 export const writeSparsePatternText = async (ctx: Context, text: string): Promise<void> => {
   await ctx.fs.mkdir(`${ctx.layout.gitDir}/info`);
-  await ctx.fs.writeUtf8(sparseCheckoutPath(ctx.layout.gitDir), text);
+  await ctx.fs.write(sparseCheckoutPath(ctx.layout.gitDir), encodeEscaped(text));
 };

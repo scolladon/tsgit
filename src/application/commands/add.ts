@@ -1706,8 +1706,8 @@ const collectIgnored = (
   const reached = (path: FilePath): boolean =>
     prefixes.some((prefix) => prefix === path || prefix.startsWith(path + SEPARATOR));
   const recorded = new Set<FilePath>();
-  const ignore: IgnorePredicate = async (path, isDirectory) => {
-    const verdict = await repoIgnore(path, isDirectory);
+  const ignore: IgnorePredicate = async (path, isDirectory, exactPath) => {
+    const verdict = await repoIgnore(path, isDirectory, exactPath);
     if (verdict && !existing.has(keyOfPath(path)) && reached(path)) recorded.add(path);
     return verdict;
   };
@@ -1724,8 +1724,8 @@ const withPathspec =
     matcher: ResolvedPathspec['matcher'],
     unmergedStages: ReadonlyMap<IndexPathKey, ReadonlyArray<IndexEntry>>,
   ): IgnorePredicate =>
-  async (path, isDirectory) => {
-    if (await ignore(path, isDirectory)) return true;
+  async (path, isDirectory, exactPath) => {
+    if (await ignore(path, isDirectory, exactPath)) return true;
     if (isDirectory || matchesPathspec(matcher, path)) return false;
     const stages = unmergedStages.get(keyOfPath(path));
     return stages === undefined || !matchesUnmergedPath(matcher, path, stages.length);

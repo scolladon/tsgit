@@ -3,7 +3,7 @@ import { TsgitError } from '../../../domain/error.js';
 import type { IndexEntry } from '../../../domain/git-index/index-entry.js';
 import { escapedPathOf } from '../../../domain/git-index/index-path-key.js';
 import { type IgnoreRuleset, parseGitignore } from '../../../domain/ignore/index.js';
-import { decode } from '../../../domain/objects/encoding.js';
+import { decodeEscapingInvalid, markLength } from '../../../domain/objects/encoding.js';
 import { FILE_MODE } from '../../../domain/objects/file-mode.js';
 import type { FilePath, ObjectId } from '../../../domain/objects/object-id.js';
 import type { Context } from '../../../ports/context.js';
@@ -15,7 +15,7 @@ import { readDeclaredObjectHeader } from '../read-object.js';
 import { MAX_GITIGNORE_BYTES } from '../types.js';
 import { undefinedWhenBlobAbsent } from './absent-blob.js';
 import { joinPath } from './join-working-tree-path.js';
-import { expandUserPath, loadCappedUtf8, sanitizedErrorPath } from './read-capped-file.js';
+import { expandUserPath, loadCappedEscapedUtf8, sanitizedErrorPath } from './read-capped-file.js';
 import { requireWorkTree } from './repo-state.js';
 
 export type IgnoreParseOptions = { readonly caseFold?: boolean };
@@ -67,13 +67,17 @@ export const readGlobalExcludes = async (
   return loadAndParse(ctx, resolved, options);
 };
 
+/** A byte that is not UTF-8 stays its escape: decoded, a pattern would name another file. */
+const parseEscaped = (text: string, options: IgnoreParseOptions): IgnoreRuleset =>
+  parseGitignore(text.slice(markLength(text)), options);
+
 const loadAndParse = async (
   ctx: Context,
   path: string,
   options: IgnoreParseOptions,
 ): Promise<IgnoreRuleset | undefined> => {
-  const text = await loadCappedUtf8(ctx, path, MAX_GITIGNORE_BYTES, gitignoreFileTooLarge);
-  return text === undefined ? undefined : parseGitignore(text, options);
+  const text = await loadCappedEscapedUtf8(ctx, path, MAX_GITIGNORE_BYTES, gitignoreFileTooLarge);
+  return text === undefined ? undefined : parseEscaped(text, options);
 };
 
 const INDEX_MISSING_CODES = new Set([
@@ -128,5 +132,5 @@ export const readGitignoreBlob = (
         MAX_GITIGNORE_BYTES,
       );
     }
-    return parseGitignore(decode((await readBlob(ctx, id)).content), options);
+    return parseEscaped(decodeEscapingInvalid((await readBlob(ctx, id)).content), options);
   });

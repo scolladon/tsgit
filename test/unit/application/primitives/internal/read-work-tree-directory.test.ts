@@ -22,7 +22,7 @@ describe('readWorkTreeDirectory', () => {
     ['a symbolic link', LINK],
   ])('Given %s whose name holds a byte that is not UTF-8', (_label, kind) => {
     describe('When its directory is listed', () => {
-      it('Then the byte reads as U+FFFD and the kind is kept', async () => {
+      it('Then the byte reads as U+FFFD, and the exact name and the kind are kept', async () => {
         // Arrange
         const sut = readWorkTreeDirectory;
         const fs = listing([{ name: 'f\uDCE9', ...kind }]);
@@ -31,7 +31,7 @@ describe('readWorkTreeDirectory', () => {
         const result = await sut(fs, '/repo');
 
         // Assert
-        expect(result).toEqual([{ name: 'f\uFFFD', ...kind }]);
+        expect(result).toEqual([{ name: 'f\uFFFD', exactName: 'f\uDCE9', ...kind }]);
       });
     });
   });

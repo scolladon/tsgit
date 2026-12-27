@@ -238,6 +238,18 @@ const KEPT_BY_BOTH = [
     added: 'rm "$raw" && echo p > "$twin"',
     file: '$twin',
   },
+  {
+    given: 'an untracked file with the U+FFFD spelling of a raw ignore pattern',
+    tracked: 'echo "$raw" > .gitignore',
+    added: 'echo p > "$twin"',
+    file: '$twin',
+  },
+  {
+    given: 'a file in a directory with the U+FFFD spelling of a raw ignore pattern',
+    tracked: 'echo "$raw/" > .gitignore',
+    added: 'mkdir "$twin" && echo p > "$twin/x"',
+    file: '$twin/x',
+  },
 ];
 
 const REMOVED_BY_BOTH = [
@@ -271,6 +283,15 @@ const KEPT_BY_TSGIT = [
     file: 'n/$raw',
   },
   { given: 'an empty raw directory', tracked: ':', added: 'mkdir "$raw"', file: '$raw' },
+];
+
+const RM_REFUSED = [
+  {
+    given: 'staged content that is neither on disk nor in HEAD',
+    change: 'echo staged > "$raw" && git add "$raw" && echo later > "$raw"',
+  },
+  { given: 'staged content', change: 'echo staged > "$raw" && git add "$raw"' },
+  { given: 'an edit', change: 'echo edited > "$raw"' },
 ];
 
 afterAll(() => {
@@ -318,6 +339,98 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
             // Assert
             expect(result).toStrictEqual(gitOutcome(theirs, command, content));
             expect(result).toMatchObject({ refused: false, kept: false });
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    });
+
+    describe.each(RM_REFUSED)('Given a tracked raw file with $given', ({ change }) => {
+      describe('When the tree is removed by rm, unforced', () => {
+        it(
+          'Then git and tsgit both refuse and keep the index',
+          async () => {
+            // Arrange
+            const site = seedSite();
+            const script = `echo t > "$raw" && git add . && git commit -q -m t && ${change}`;
+            expect(exitOf(site, script)).toBe(0);
+            const before = printed(site, 'git ls-files -s');
+            const removeAll = {
+              ...RM,
+              ours: (repo: Repository) => repo.rm(['.'], { recursive: true }),
+            };
+            const sut = hasRefused;
+
+            // Act
+            const result = await sut(site, removeAll);
+
+            // Assert
+            expect(result).toBe(true);
+            expect(exitOf(site, 'git rm -q -r .')).toBe(1);
+            expect(printed(site, 'git ls-files -s')).toBe(before);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    });
+
+    describe('Given staged raw content where a directory stands', () => {
+      describe('When the tree is removed by rm, unforced', () => {
+        it(
+          'Then git and tsgit both empty the index and keep the directory',
+          async () => {
+            // Arrange
+            const script = 'echo s > "$raw" && git add "$raw" && rm "$raw" && mkdir "$raw"';
+            const [theirs, ours] = [seedSite(), seedSite()];
+            for (const site of [theirs, ours]) {
+              expect(exitOf(site, `${script} && echo u > "$raw/u"`)).toBe(0);
+            }
+            const removeAll = {
+              ...RM,
+              ours: (repo: Repository) => repo.rm(['.'], { recursive: true }),
+            };
+            const sut = hasRefused;
+
+            // Act
+            const result = await sut(ours, removeAll);
+
+            // Assert
+            expect(result).toBe(false);
+            expect(exitOf(theirs, 'git rm -q -r .')).toBe(0);
+            for (const site of [theirs, ours]) {
+              expect(printed(site, 'git ls-files -s; cat "$raw/u"')).toBe('u\n');
+            }
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    });
+
+    describe('Given a sparse pattern that leaves out a raw file, and a tracked file with its U+FFFD spelling', () => {
+      describe('When the patterns are reapplied', () => {
+        it(
+          'Then git and tsgit both keep that file, and tsgit alone keeps the raw one',
+          async () => {
+            // Arrange
+            const script =
+              'echo r > "$raw" && echo p > "$twin" && git add . && git commit -q -m t' +
+              ' && git config core.sparseCheckout true && git config core.sparseCheckoutCone false' +
+              ' && mkdir -p .git/info && printf \'/*\\n!%s\\n\' "$raw" > .git/info/sparse-checkout';
+            const [theirs, ours] = [seedSite(), seedSite()];
+            for (const site of [theirs, ours]) expect(exitOf(site, script)).toBe(0);
+            const sut = hasRefused;
+
+            // Act
+            const result = await sut(ours, REAPPLY);
+
+            // Assert
+            expect(result).toBe(false);
+            expect(exitOf(theirs, REAPPLY.theirs)).toBe(0);
+            const state = 'cat "$twin" && git ls-files -t "$twin"';
+            expect(printed(ours, state)).toBe('p\nH "f\\357\\277\\275"\n');
+            expect(printed(theirs, state)).toBe(printed(ours, state));
+            expect(exitOf(ours, 'test -f "$raw"')).toBe(0);
+            expect(exitOf(theirs, 'test -f "$raw"')).toBe(1);
           },
           ROW_TIMEOUT,
         );

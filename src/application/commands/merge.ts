@@ -154,6 +154,7 @@ import {
   applyMergeAutostash,
   createAutostash,
   restoreSnapshot,
+  returningAutostash,
   snapshotLocalChanges,
 } from './stash.js';
 
@@ -622,8 +623,11 @@ const STASH_POP_HINT = 'When finished, apply stashed changes with `git stash pop
 const stashForMerge = async (ctx: Context): Promise<void> => {
   const stash = await createAutostash(ctx);
   if (stash === undefined) return;
-  await writeMergeAutostash(ctx, stash);
-  ctx.logger?.info?.(`Created autostash: ${await abbreviateObjectId(ctx, stash)}`);
+  await returningAutostash(ctx, stash, async () => {
+    const name = await abbreviateObjectId(ctx, stash);
+    await writeMergeAutostash(ctx, stash);
+    ctx.logger?.info?.(`Created autostash: ${name}`);
+  });
 };
 
 /** git's `merge -`: a lone `-` names the previous branch, `@{-1}`. */

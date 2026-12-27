@@ -12,7 +12,7 @@ import {
 } from '../../../../src/application/primitives/path-layout.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
-import { pathTooLong } from '../../../../src/domain/error.js';
+import { pathTooLong, permissionDenied } from '../../../../src/domain/error.js';
 import type { GitIndex, IndexEntry } from '../../../../src/domain/git-index/index-entry.js';
 import { serializeIndex } from '../../../../src/domain/git-index/index-writer.js';
 import { bytesToHex, lossyView } from '../../../../src/domain/objects/encoding.js';
@@ -349,6 +349,18 @@ export const withNameLimit = (base: Context): Context => ({
 export const withoutRawBytes = (base: Context): Context => ({
   ...base,
   fs: { ...base.fs, holdsRawBytes: false },
+});
+
+/** A context whose text writes to the paths ending in `suffix` are denied. */
+export const refusingWrite = (base: Context, suffix: string): Context => ({
+  ...base,
+  fs: {
+    ...base.fs,
+    writeUtf8: async (path, content) => {
+      if (path.endsWith(suffix)) throw permissionDenied(path);
+      return base.fs.writeUtf8(path, content);
+    },
+  },
 });
 
 /** {@link withoutRawBytes}, where a raw path also reaches the file its U+FFFD spelling names, as in a browser. */

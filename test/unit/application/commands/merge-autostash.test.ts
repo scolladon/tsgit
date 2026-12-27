@@ -16,6 +16,7 @@ import type { TsgitError } from '../../../../src/domain/error.js';
 import { encode } from '../../../../src/domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { refusingWrite } from '../primitives/fixtures.js';
 
 const AUTHOR = { name: 'Ada', email: 'a@x', timestamp: 100, timezoneOffset: '+0000' };
 
@@ -372,6 +373,29 @@ describe('mergeRun with autostash', () => {
         expect(await readWork(ctx, 'f')).toBe('LOCAL\n');
         const flagged = (await readIndex(ctx)).entries.find((e) => e.path === 'f');
         expect(flagged?.flags.skipWorktree).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a MERGE_AUTOSTASH that cannot be written', () => {
+    describe('When merged with autostash', () => {
+      it('Then the same error comes out and the stashed edit is back on disk', async () => {
+        // Arrange
+        const { ctx } = await seed('clean');
+        const refusing = refusingWrite(ctx, 'MERGE_AUTOSTASH');
+        const sut = mergeRun;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut(refusing, { rev: 'side', autostash: true });
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data.code).toBe('PERMISSION_DENIED');
+        expect(await readWork(ctx, 'u')).toBe('dirty\n');
       });
     });
   });

@@ -300,9 +300,15 @@ A well-formed repository, but a configuration, layout or argument shape few call
   f\xe9 tracked and unchanged:    git status is clean         tsgit status: f<U+FFFD> deleted, and untracked
   checkout of a tree that has it: git writes f\xe9            tsgit writes nothing; a file already there stays as it was
   ```
-  An unforced removal keeps such a name, for tsgit cannot tell it is tracked and unchanged, or ignored. `worktree.remove`, `submodule.deinit`, `rm` of a submodule and a `checkout` that turns the directory into a file refuse, as for untracked content. A narrowing cone keeps the directory and lists it in `untrackedDirectories`. git removes three of them: a tracked raw file that is unchanged, a raw file that an ignore pattern with the same bytes covers, and an empty raw directory. An untracked one inside an ignored directory goes with it, as in git; a tracked one there is kept, for tsgit does not compare it with its entry. Pinned by `test/integration/raw-name-before-removal-interop.test.ts` (Linux).
+  An unforced removal keeps such a name, for tsgit does not pair it with its index entry, and asks no ignore rule about it. `worktree.remove`, `submodule.deinit`, `rm` of a submodule and a `checkout` that turns the directory into a file refuse, as for untracked content. A narrowing cone keeps the directory and lists it in `untrackedDirectories`. A sparse pattern that leaves out a raw file on disk leaves the file there, and its entry without the skip-worktree bit. git removes three of them: a tracked raw file that is unchanged, a raw file that an ignore pattern with the same bytes covers, and an empty raw directory. An untracked one inside an ignored directory goes with it, as in git; a tracked one there is kept, for tsgit does not compare it with its entry. Pinned by `test/integration/raw-name-before-removal-interop.test.ts` (Linux).
 
-  `stash.push` cannot hold such a name, where git saves it. With `includeUntracked` it refuses with `UNSUPPORTED_OPERATION`, before any write, when an untracked raw name outside the ignored directories would have to be saved. One that an ignore pattern with the same bytes covers is refused too, where git leaves it alone. With or without that option it refuses when its reset would put a file over a directory that holds a tracked raw file. Pinned by `test/integration/stash-raw-name-interop.test.ts` (Linux).
+  `rm` of a tracked raw path refuses what git refuses, for staged or edited content. Where git removes the file too, tsgit drops the index entry and leaves the file. It compares bytes and mode as they are, so it also refuses an unchanged file that differs from its entry only by a clean filter, an end-of-line conversion or `core.fileMode = false`, where git accepts.
+
+  Ignore files and the sparse pattern file are read by their bytes: a raw pattern covers the raw name git covers, never the U+FFFD one. `status` and `add` leave out a raw entry that a pattern covers. Pinned by `test/integration/raw-ignore-pattern-interop.test.ts` (Linux).
+
+  `stash.push` cannot hold such a name, where git saves it. With `includeUntracked` it refuses with `UNSUPPORTED_OPERATION`, before any write, when an untracked raw name outside the ignored directories would have to be saved. One that an ignore pattern with the same bytes covers is refused too, where git leaves it alone. With or without that option it refuses when its reset would put a file over a directory that holds a tracked raw file.
+
+  A stash that git made can hold such a name. `stash.apply` leaves it out without saying so, and keeps the entry: the untracked raw files, and the raw files the stash changed. `stash.pop` refuses with `UNSUPPORTED_OPERATION`, before any write, when dropping the entry would lose one: an untracked raw file, or a raw file that a part of the stash changed and that does not stand on disk with that content. With `restoreIndex`, one that the index part alone holds goes back to the index. An autostash that holds one is kept in the stash list, not applied. Pinned by `test/integration/stash-raw-name-interop.test.ts` (Linux).
 
 - **32.33** Literal `add` under an unreadable directory reports `PERMISSION_DENIED` where git reports the missing pathspec — `add(['missing','p/f'])` with `p` at mode 600: git 2.55 dies "pathspec 'missing' did not match" (exit 128) in both orders; tsgit throws `PERMISSION_DENIED` (pinned before and after the pooled literal stats). Not folded: out of scope (pre-existing refusal order). Refusal-mismatch.
 
@@ -430,14 +436,13 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit mergeRun    -> idx M lib/f x3, H sub, S top; disk lib lib/f
   ```
 
-- **(isIgnored)** An ignore pattern holding bytes that are not valid UTF-8 never matches the path holding those bytes, and matches a path holding U+FFFD where git does not — pre-existing, pinned against git 2.56.1, both `core.ignorecase` values. `.gitignore` = `a\x80*`: `git check-ignore --no-index` reports `a\x80b` ignored (exit 0) and `a`, U+FFFD, `b` not ignored (exit 1). tsgit's `loadCappedUtf8` (`src/application/primitives/internal/read-capped-file.ts`) reads the file with `readUtf8`, so the pattern becomes `a`, U+FFFD, `*`, and `isIgnored` answers the opposite of git on both paths. Fixing it needs ignore files parsed and matched as bytes and a byte-path query, the same gap as the work-tree entry names of 32.28.
+- **(isIgnored)** `isIgnored` answers for a raw path as git does, and a removal does not ask it — pinned against git 2.56.1, both `core.ignorecase` values, for `.gitignore`, `info/exclude`, `core.excludesFile` and a skip-worktree `.gitignore` of the index. An ignore pattern keeps its bytes: it covers the path that holds them, never the one with U+FFFD. What is left is the caller: an unforced removal and `stash.push` keep, or refuse on, a raw name that such a pattern covers, where git removes it or leaves it alone (32.28).
   ```
-  printf 'a\x80*\n' > .gitignore            (core.ignorecase true and false identical)
-  git check-ignore -q --no-index 'a\x80b'        -> exit 0
-  git check-ignore -q --no-index 'a<U+FFFD>b'    -> exit 1
-  tsgit isIgnored a\uDC80b / a<U+FFFD>b / axb    -> [false, true, false]   (base f77dbbaa: same)
+  .gitignore = f\xe9; f\xe9 untracked in d, a directory that `git worktree remove` takes away
+  git   check-ignore f\xe9 -> exit 0; worktree remove -> removed
+  tsgit isIgnored    f\xe9 -> true;   worktree.remove -> WORKTREE_DIRTY, f\xe9 kept
   ```
-  Not folded: out of scope — the file is decoded before the glob compiler sees a pattern.
+  Pinned by `test/integration/raw-ignore-pattern-interop.test.ts` and `test/integration/raw-name-before-removal-interop.test.ts` (Linux).
 
 - **(checkout)** Under `core.ignorecase = true`, a switch to a tree that adds `F` beside the tracked `f` is refused, where git switches — pre-existing, pinned against git 2.56.1 on a case-insensitive file system (macOS). Base commit `f`=`one`; `other` carries both `f` and `F`=`cap`; the work tree is clean. git `checkout other` exits 0 and the disk holds one file, `F` with `cap`. tsgit `checkout(ctx, { rev: 'other' })` throws `CHECKOUT_OVERWRITE_DIRTY` with `untracked: ['F']`: the case-only occupant of the added path is read as an untracked file (`classifyAddedPath`, `src/application/primitives/internal/occupant-clash.ts`). With `core.ignorecase = false`, or once `f` is dirty, both refuse. Sibling of 32.76.
   ```

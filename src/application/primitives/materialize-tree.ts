@@ -412,7 +412,7 @@ const planMaterialize = (
     const target: TargetEntry[] = [];
     const excluded: TargetEntry[] = [];
     for (const entry of allTarget) {
-      (sparse(entry.path) ? target : excluded).push(entry);
+      (sparse(escapedPathOf(entry)) ? target : excluded).push(entry);
     }
     return {
       target,
@@ -473,7 +473,7 @@ const sparseMovers = (
   index: ReadonlyArray<IndexEntry>,
 ): Set<IndexPathKey> => {
   if (sparse === undefined) return new Set();
-  const outside = index.filter((e) => !sparse(e.path));
+  const outside = index.filter((e) => !sparse(escapedPathOf(e)));
   const hidden = index.filter((e) => e.flags.skipWorktree);
   return new Set([...outside, ...hidden].map(indexPathKey));
 };
@@ -664,13 +664,13 @@ const contributionOf = (
   keys: ReadonlySet<IndexPathKey>,
   target: TargetEntry,
 ): TargetContribution => {
-  const inPattern = sparse(target.path);
   const path = escapedPathOf(target);
+  const inPattern = sparse(path);
   const moversBelow = entriesBeneath(sides.movers, path);
   const indexFiles = indexFilesAbove(keys, target);
   return {
     isTargetFile: moversBelow.length + entriesBeneath(sides.kept, path).length > 0,
-    surfaced: inPattern ? keysOf(moversBelow.filter((e) => sparse(e.path))) : [],
+    surfaced: inPattern ? keysOf(moversBelow.filter((e) => sparse(escapedPathOf(e)))) : [],
     indexFiles,
     replaced: inPattern ? indexFiles : [],
   };

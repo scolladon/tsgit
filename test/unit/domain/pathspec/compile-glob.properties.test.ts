@@ -1,6 +1,10 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { encode } from '../../../../src/domain/objects/encoding.js';
+import {
+  decodeEscapingInvalid,
+  encode,
+  encodeEscaped,
+} from '../../../../src/domain/objects/encoding.js';
 import { compileGlob } from '../../../../src/domain/pathspec/compile-glob.js';
 import { arbCaseMask, flipAsciiCase } from '../path/arbitraries.js';
 import {
@@ -31,10 +35,18 @@ const SET_NEIGHBOUR = fc.constantFrom('a', 'b', 'c', 'd', 'A', 'B', '0', '5', '9
 // pattern against the whole path under WM_PATHNAME; the oracle mirrors that.
 const referenceVerdict = (pattern: string, path: string, caseFold: boolean): boolean => {
   const anchored = pattern.includes('/');
-  const text = encode(path);
+  const text = encodeEscaped(path);
   const subject = anchored ? text : text.subarray(text.lastIndexOf(SLASH) + 1);
-  return referenceWildmatch(encode(pattern), subject, { pathname: anchored, caseFold });
+  return referenceWildmatch(encodeEscaped(pattern), subject, { pathname: anchored, caseFold });
 };
+/** Text over few bytes, so patterns and paths meet: a two-byte letter, its halves alone, and a byte UTF-8 never holds. */
+const arbRawText = (ascii: ReadonlyArray<string>): fc.Arbitrary<string> =>
+  fc
+    .array(fc.constantFrom(...ascii.map((c) => c.charCodeAt(0)), 0xc3, 0xa9, 0xff), {
+      minLength: 1,
+      maxLength: 8,
+    })
+    .map((bytes) => decodeEscapingInvalid(Uint8Array.from(bytes)));
 const PRINTABLE_ASCII_NO_NUL = fc.string({
   unit: fc.integer({ min: 0x20, max: 0x7e }).map((c) => String.fromCharCode(c)),
   maxLength: 16,
@@ -365,5 +377,32 @@ describe('compileGlob properties', () => {
         });
       });
     });
+  });
+
+  describe('Given an arbitrary pattern and path of any bytes', () => {
+    describe.each([false, true])(
+      'When the compiled matcher tests the path, folding %s',
+      (caseFold) => {
+        it('Then it agrees with the recursive reference on the bytes', () => {
+          fc.assert(
+            fc.property(
+              arbRawText(['a', 'A', '*', '?', '[', ']', '/']),
+              arbRawText(['a', 'A', '/']),
+              (pattern, path) => {
+                // Arrange
+                const sut = compileGlob(pattern, { anchored: pattern.includes('/'), caseFold });
+
+                // Act
+                const result = sut.test(path);
+
+                // Assert
+                expect(result).toBe(referenceVerdict(pattern, path, caseFold));
+              },
+            ),
+            { numRuns: 2000 },
+          );
+        });
+      },
+    );
   });
 });

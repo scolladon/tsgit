@@ -22,7 +22,7 @@ import {
   tokenizeWildmatch,
   type WildmatchToken,
 } from '../glob/wildmatch.js';
-import { encode, encodeEscaped } from '../objects/encoding.js';
+import { encodeEscaped, hasEscapedBytes } from '../objects/encoding.js';
 import { asciiLower } from '../pretty/ascii.js';
 
 export interface CompileGlobOptions {
@@ -82,6 +82,8 @@ const isEndsWith = (pattern: string, anchored: boolean): boolean =>
   !anchored && pattern[0] === STAR && simpleLength(pattern.slice(1)) === pattern.length - 1;
 
 const shortcutOf = (pattern: string, anchored: boolean, caseFold: boolean): Shortcut => {
+  // A lone byte can be one of a character the path spells whole, which no text comparison sees.
+  if (hasEscapedBytes(pattern)) return UNDECIDED;
   const text = caseFold ? asciiLower(pattern) : pattern;
   const plain = simpleLength(text);
   if (plain === text.length) return literalShortcut(text, anchored);
@@ -147,7 +149,7 @@ const endsWithTail = (tail: ReadonlyArray<FixedToken>, bytes: Uint8Array): boole
 
 export const compileGlob = (pattern: string, options: CompileGlobOptions): GlobMatcher => {
   const caseFold = options.caseFold === true;
-  const tokens = tokenizeWildmatch(encode(pattern), { pathname: true, caseFold });
+  const tokens = tokenizeWildmatch(encodeEscaped(pattern), { pathname: true, caseFold });
   if (tokens === undefined) return NEVER;
   const program = options.anchored ? tokens : [LEADING_DIRECTORIES, ...tokens];
   const shortcut = shortcutOf(pattern, options.anchored, caseFold);

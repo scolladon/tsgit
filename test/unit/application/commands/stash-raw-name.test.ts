@@ -164,6 +164,23 @@ describe('stashPush over names that are not UTF-8', () => {
     });
   });
 
+  describe('Given an untracked file really named with U+FFFD, which an ignore pattern that is not UTF-8 decodes to', () => {
+    describe('When push saves the untracked files', () => {
+      it('Then the stash holds the file', async () => {
+        // Arrange
+        const ctx = await seedStash(['b'], `${RAW}\n`);
+        await ctx.fs.writeUtf8(workPath(ctx, 'd/f\uFFFD'), 'precious');
+        const sut = stashPush;
+
+        // Act
+        await sut(ctx, { includeUntracked: true });
+
+        // Assert
+        expect(await stashedUntracked(ctx)).toStrictEqual(['f\uFFFD']);
+      });
+    });
+  });
+
   describe('Given an edited raw file the index tracks below a directory that HEAD holds as a file', () => {
     const seedReplacedFile = async (): Promise<Context> => {
       const ctx = await seedStash(['b']);

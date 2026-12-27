@@ -81,6 +81,41 @@ describe.each(RAW_NAMES)('Given $given', ({ tracked, ignore, raw }) => {
   });
 });
 
+const RAW_PATTERNS = [
+  { given: 'a file really named with U+FFFD', ignore: 'f\uDCE9\n', real: 'f\uFFFD' },
+  {
+    given: 'a file in a directory really named with U+FFFD',
+    ignore: 'n\uDCE9/\n',
+    real: 'n\uFFFD/x',
+  },
+  { given: 'such a file under an anchored pattern', ignore: '/d/f\uDCE9\n', real: 'f\uFFFD' },
+  { given: 'such a file under a pattern with a star', ignore: '\uDCE9*\n', real: '\uFFFDb' },
+];
+
+describe.each(RAW_PATTERNS)(
+  'Given $given, which an ignore pattern that is not UTF-8 decodes to',
+  ({ ignore, real }) => {
+    describe.each([...REMOVALS, MERGE])(
+      'When $command is about to remove its directory, unforced',
+      (removal) => {
+        it('Then it counts as content to keep', async () => {
+          // Arrange
+          const { ctx, directory } = await removal.seed(['b'], ignore);
+          await ctx.fs.writeUtf8(`${directory}/${real}`, 'precious');
+          const sut = codeOf;
+
+          // Act
+          const result = await sut(removal, ctx);
+
+          // Assert
+          expect(result).toBe(removal.refusal);
+          expect(await ctx.fs.readUtf8(`${directory}/${real}`)).toBe('precious');
+        });
+      },
+    );
+  },
+);
+
 describe('Given a file whose name is not UTF-8 in an ignored directory', () => {
   describe.each(REMOVALS)('When $command is about to remove what holds it, unforced', (removal) => {
     it('Then it goes with that directory', async () => {

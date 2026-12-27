@@ -11,5 +11,12 @@ import type { FilePath } from '../../../domain/objects/object-id.js';
  *
  * The predicate is consulted by `walkWorkingTree` on directories BEFORE
  * descent (to prune subtrees) and on leaves BEFORE yielding.
+ *
+ * `exactPath` comes with an entry whose name is not UTF-8, which `path` holds decoded: the
+ * rules are matched on it.
  */
-export type IgnorePredicate = (path: FilePath, isDirectory: boolean) => boolean | Promise<boolean>;
+export type IgnorePredicate = (
+  path: FilePath,
+  isDirectory: boolean,
+  exactPath?: FilePath,
+) => boolean | Promise<boolean>;

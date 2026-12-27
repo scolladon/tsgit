@@ -768,6 +768,39 @@ describe('walkWorkingTree', () => {
     });
   });
 
+  describe('Given a name that is not UTF-8 beside a plain one, in a directory', () => {
+    describe('When a predicate is asked about each entry', () => {
+      it('Then it gets the exact path of the raw name alone', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/d/f\uDCE9`, 'raw');
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/d/plain`, 'plain');
+        const asked: unknown[][] = [];
+        const sut = walkWorkingTree;
+
+        // Act
+        await collect(
+          sut(ctx, {
+            ignore: (...given) => {
+              asked.push(given);
+              return false;
+            },
+          }),
+        );
+
+        // Assert
+        expect(asked).toHaveLength(3);
+        expect(asked).toEqual(
+          expect.arrayContaining([
+            ['d', true],
+            ['d/f\uFFFD', false, 'd/f\uDCE9'],
+            ['d/plain', false],
+          ]),
+        );
+      });
+    });
+  });
+
   describe('Given an ignore predicate that prunes a directory', () => {
     describe('When walked', () => {
       it('Then NO leaf under it is yielded AND no lstat is invoked for those leaves', async () => {

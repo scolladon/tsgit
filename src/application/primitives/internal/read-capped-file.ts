@@ -50,8 +50,7 @@ const isReadableWithin = async (
 };
 
 /**
- * Bounded read of a per-directory / config-driven text file (`.gitignore`,
- * `.mailmap`, their `info/` and global variants). Returns `undefined`
+ * Bounded read of a config-driven text file (`.mailmap`). Returns `undefined`
  * when the file is absent (or sits beneath a regular file, as git reads
  * it), a symlink, or not a regular file; throws the
  * caller's `tooLarge` error when it exceeds `limit`. The caller parses the

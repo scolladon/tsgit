@@ -163,7 +163,11 @@ import {
   untrackedMessage,
   wipMessage,
 } from './internal/stash-message.js';
-import { refuseReplacedRaw, refuseUntrackedRaw } from './internal/stash-raw-names.js';
+import {
+  refuseDroppedRaw,
+  refuseReplacedRaw,
+  refuseUntrackedRaw,
+} from './internal/stash-raw-names.js';
 import { rejectUnmergedIndex } from './internal/unmerged-index.js';
 import { unstageChangesUnlessNew } from './internal/unstage-changes-unless-new.js';
 
@@ -1442,13 +1446,37 @@ export const stashApply = async (
   return applyStashCommit(ctx, workDir, stash, input);
 };
 
+/** Refuses a stash whose raw names the apply would leave out: nothing would name them once it is gone. */
+const assertRestorable = async (
+  ctx: Context,
+  workDir: string,
+  w: ObjectId,
+  { restoreIndex }: StashApplyInput,
+): Promise<void> => {
+  const { base, indexParent, untrackedParent, wTree } = await parseStashCommit(ctx, w);
+  await refuseDroppedRaw(ctx, workDir, {
+    base: await commitTreeOf(ctx, base),
+    parts: restoreIndex === true ? [wTree] : [wTree, await commitTreeOf(ctx, indexParent)],
+    untracked: untrackedParent && (await commitTreeOf(ctx, untrackedParent)),
+  });
+};
+
+const applyWhole = async (
+  ctx: Context,
+  workDir: string,
+  w: ObjectId,
+): Promise<StashApplyResult> => {
+  await assertRestorable(ctx, workDir, w, {});
+  return applyStashCommit(ctx, workDir, w, {});
+};
+
 /**
  * git's `apply_autostash`: re-apply the autostash; on a conflict keep the
  * conflicted tree and store the stash in `refs/stash` (`autostash`).
  */
 export const applyAutostash = async (ctx: Context, w: ObjectId): Promise<void> => {
   const workDir = requireWorkTree(ctx, 'rebase');
-  const result = await applyStashCommit(ctx, workDir, w, {}).catch((err: unknown) => {
+  const result = await applyWhole(ctx, workDir, w).catch((err: unknown) => {
     if (!(err instanceof TsgitError)) throw err;
     return err;
   });
@@ -1459,6 +1487,20 @@ export const applyAutostash = async (ctx: Context, w: ObjectId): Promise<void> =
   await pushStashRef(ctx, w, AUTOSTASH);
   const refusal = result instanceof TsgitError ? { code: result.data.code } : undefined;
   ctx.logger?.warn?.(AUTOSTASH_CONFLICT, refusal);
+};
+
+/** Runs what comes before a state file names the autostash: until then a refusal leaves nobody to give it back. */
+export const returningAutostash = async <T>(
+  ctx: Context,
+  stash: ObjectId | undefined,
+  run: () => Promise<T>,
+): Promise<T> => {
+  try {
+    return await run();
+  } catch (error) {
+    if (stash !== undefined) await applyAutostash(ctx, stash);
+    throw error;
+  }
 };
 
 /** git's `apply_autostash_ref(MERGE_AUTOSTASH)`: re-apply a merge's autostash, if any. */
@@ -1697,7 +1739,8 @@ export const stashPop = async (
 ): Promise<StashPopResult> => {
   // Gated here, ahead of the `stashApply` delegation below, so a work-tree
   // refusal names 'stash pop' rather than the delegate's own 'stash apply'.
-  await gateStash(ctx, 'stash pop');
+  const workDir = await gateStash(ctx, 'stash pop');
+  await assertRestorable(ctx, workDir, await resolveStashEntry(ctx, input.index ?? 0), input);
   const applied = await stashApply(ctx, input);
   if (applied.kind === 'conflict') return applied;
   const dropped = await stashDrop(ctx, { index: input.index ?? 0 });

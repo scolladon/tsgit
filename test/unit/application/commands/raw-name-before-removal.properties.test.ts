@@ -85,6 +85,33 @@ describe('Given any tracked names that are not UTF-8 in an ignored directory, or
   );
 });
 
+describe('Given any names that are not UTF-8 as ignore patterns, and untracked files that really have their decoded spelling', () => {
+  describe.each([...REMOVALS, MERGE])(
+    'When $command is about to remove their directory, unforced',
+    (removal) => {
+      it('Then every one of them stays', async () => {
+        await fc.assert(
+          fc.asyncProperty(rawNames, async (names) => {
+            // Arrange
+            const { ctx, directory } = await removal.seed(['b'], `${names.join('\n')}\n`);
+            const files = names.map(lossyView);
+            for (const file of files) await ctx.fs.writeUtf8(`${directory}/${file}`, 'precious');
+            const sut = attempt;
+
+            // Act
+            await sut(removal, ctx);
+
+            // Assert
+            const left = (await ctx.fs.readdir(directory)).map((entry) => entry.name);
+            expect(left).toEqual(expect.arrayContaining(files));
+          }),
+          { numRuns: 50 },
+        );
+      });
+    },
+  );
+});
+
 describe('Given any mix of untracked raw names and of real files that spell a tracked raw name', () => {
   describe('When stash.push saves the untracked files', () => {
     it('Then each one is on disk or in the stash', async () => {

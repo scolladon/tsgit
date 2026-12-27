@@ -22,7 +22,12 @@ import {
   indexPathOfEscaped,
   pathBytesOf,
 } from '../../../../src/domain/git-index/index-path-key.js';
-import { compareBytes, encode, hasEscapedBytes } from '../../../../src/domain/objects/encoding.js';
+import {
+  compareBytes,
+  encode,
+  encodeEscaped,
+  hasEscapedBytes,
+} from '../../../../src/domain/objects/encoding.js';
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 import type { FilePath } from '../../../../src/domain/objects/object-id.js';
 import type { Context } from '../../../../src/ports/context.js';
@@ -89,7 +94,7 @@ export const trackRaw = async (
 const commitTracked = async (files: ReadonlyArray<string>, ignore: string): Promise<Context> => {
   const ctx = createMemoryContext();
   await init(ctx);
-  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitignore`, ignore);
+  await ctx.fs.write(`${ctx.layout.workDir}/.gitignore`, encodeEscaped(ignore));
   await ctx.fs.writeUtf8(`${ctx.layout.workDir}/keep/a`, 'a');
   await writeAll(ctx, `${ctx.layout.workDir}/d`, files);
   await add(ctx, ['.'], { force: true });
@@ -103,7 +108,7 @@ const withTrackingSubmodule = async (
   ignore: string,
 ): Promise<Site> => {
   const { ctx, child } = await withSubmodule();
-  await ctx.fs.writeUtf8(workPath(ctx, 'sub/.gitignore'), ignore);
+  await ctx.fs.write(workPath(ctx, 'sub/.gitignore'), encodeEscaped(ignore));
   await writeAll(ctx, workPath(ctx, 'sub/d'), files);
   await add(child, ['.'], { force: true });
   await trackRaw(child, files);

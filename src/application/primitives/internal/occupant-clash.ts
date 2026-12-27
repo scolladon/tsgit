@@ -99,7 +99,7 @@ export const holdsSurvivor = async (
 ): Promise<boolean> => {
   if (await scope.holdsTrackedRaw(absDir)) return true;
   const { entries, raw } = await readDirectoryForRemoval(ctx.fs, absDir);
-  // Only the directory is asked about: the rules hold the decoded view of a raw name.
+  // A raw name is kept whatever a rule says of it, so only the directory is asked about.
   if (raw.length > 0 && !(await scope.isIgnoredPath(absDir, true))) return true;
   for (const child of entries) {
     if (await childSurvives(ctx, absDir, child, scope)) return true;

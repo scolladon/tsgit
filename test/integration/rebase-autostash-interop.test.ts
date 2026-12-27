@@ -21,6 +21,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import * as os from 'node:os';
@@ -256,6 +257,36 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --autostash interop', () => {
 
       // Assert
       expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+    });
+  });
+
+  describe('Given a dirty tree the clean check refuses even once it is stashed', () => {
+    describe('When both tools rebase with autostash', () => {
+      it('Then both refuse, and keep the autostash in refs/stash', async () => {
+        // Arrange
+        const dirs = setUp('autostash-still-dirty', 'u1');
+        for (const dir of [dirs.ours, dirs.theirs]) {
+          writeFileSync(path.join(dir, 'f'), 'f\n');
+          commitFile(dir, 'crlf', 'a\r\n');
+          commitFile(dir, '.gitattributes', 'crlf text\n');
+          writeFileSync(path.join(dir, 'f'), 'dirty\n');
+          utimesSync(path.join(dir, 'crlf'), EPOCH, EPOCH);
+        }
+        const sut = rebaseRun;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(tsgitAt(dirs.ours), { upstream: 'main', autostash: true }),
+        );
+
+        // Assert
+        const theirs = tryRunGitWithExit(['-C', dirs.theirs, 'rebase', '--autostash', 'main'], {
+          env: DATED_ENV,
+        });
+        expect(theirs.exitCode).toBe(1);
+        expect(result).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
     });
   });
 

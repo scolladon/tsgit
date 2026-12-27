@@ -44,20 +44,18 @@ describe('primitives/write-sparse-checkout', () => {
   describe('Given a fresh repository', () => {
     describe('When writeSparsePatternText', () => {
       it('Then .git/info is mkdir-ed before the write', async () => {
-        // Arrange — the defensive mkdir must run before the writeUtf8.
+        // Arrange — the defensive mkdir must run before the write.
         const { ctx, calls } = instrumentedContext(createMemoryContext());
 
         // Act
         await writeSparsePatternText(ctx, '/src/\n');
 
-        // Assert — mkdir of info/ precedes the writeUtf8 of the pattern file.
+        // Assert — mkdir of info/ precedes the write of the pattern file.
         const ops = calls();
         const mkdirIndex = ops.findIndex(
           (c) => c.method === 'mkdir' && c.path === `${ctx.layout.gitDir}/info`,
         );
-        const writeIndex = ops.findIndex(
-          (c) => c.method === 'writeUtf8' && c.path === sparsePath(ctx),
-        );
+        const writeIndex = ops.findIndex((c) => c.method === 'write' && c.path === sparsePath(ctx));
         expect(mkdirIndex).toBeGreaterThanOrEqual(0);
         expect(writeIndex).toBeGreaterThan(mkdirIndex);
       });

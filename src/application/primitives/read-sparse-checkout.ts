@@ -5,6 +5,7 @@
  */
 import { sparsePatternFileTooLarge } from '../../domain/commands/error.js';
 import { TsgitError } from '../../domain/error.js';
+import { decodeEscapingInvalid, markLength } from '../../domain/objects/encoding.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
 import {
   buildSparseMatcher,
@@ -24,10 +25,8 @@ import { readSparseConfig } from './read-sparse-config.js';
  */
 export const MAX_SPARSE_PATTERN_FILE_BYTES = 1_048_576;
 
-const DECODER = new TextDecoder();
-
 /**
- * Read `.git/info/sparse-checkout` as UTF-8 text. An absent file yields
+ * Read `.git/info/sparse-checkout` as text, a byte outside UTF-8 kept as its escape. An absent file yields
  * `undefined`; a file whose byte length exceeds
  * `MAX_SPARSE_PATTERN_FILE_BYTES` throws `SPARSE_PATTERN_FILE_TOO_LARGE`
  * (checked before decode so an over-cap file never reaches the decoder).
@@ -48,7 +47,8 @@ export const readSparsePatternText = async (ctx: Context): Promise<string | unde
       MAX_SPARSE_PATTERN_FILE_BYTES,
     );
   }
-  return DECODER.decode(bytes);
+  const text = decodeEscapingInvalid(bytes);
+  return text.slice(markLength(text));
 };
 
 /** How the patterns compare paths: `core.ignorecase` folds ASCII case, as git's path comparison does. */

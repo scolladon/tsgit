@@ -23,5 +23,6 @@ export const pruneGitlinkDirectories = (
       gitlinks.add(spellingOf(entry));
     }
   }
-  return (path, isDirectory) => (isDirectory && gitlinks.has(path)) || ignore(path, isDirectory);
+  return (path, isDirectory, exactPath) =>
+    (isDirectory && gitlinks.has(path)) || ignore(path, isDirectory, exactPath);
 };
