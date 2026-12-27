@@ -39,6 +39,11 @@ const REFUSED: ReadonlyArray<{
 }> = [
   { given: 'an untracked raw file', tracked: ['b'], parts: { untracked: { [RAW]: 'p' } } },
   {
+    given: 'an untracked raw file and an untracked plain one',
+    tracked: ['b'],
+    parts: { untracked: { [RAW]: 'p', 'd/new': 'p' } },
+  },
+  {
     given: 'an untracked file below a raw directory',
     tracked: ['b'],
     parts: { untracked: { 'n\uDCE9/x': 'p' } },
@@ -137,6 +142,44 @@ describe('stashPop over names that are not UTF-8', () => {
 
         // Assert
         expect(result).toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
+      });
+    });
+  });
+
+  describe('Given a stash that turns a raw file into a link to its own content', () => {
+    describe('When it is popped', () => {
+      it('Then it refuses, for the link would be lost', async () => {
+        // Arrange
+        const ctx = await seedStash(['b', 'f\uDCE9']);
+        await storeStash(ctx, { working: { [RAW]: '->tracked' } });
+        const sut = stashPop;
+
+        // Act
+        const result = await refusalOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
+      });
+    });
+  });
+
+  describe('Given a stash that edits a plain file beside a raw file of its base', () => {
+    describe('When it is popped after the raw file changed', () => {
+      it('Then the plain edit comes back, for the stash does not alone hold the raw file', async () => {
+        // Arrange
+        const ctx = await seedStash(['b', 'f\uDCE9']);
+        await storeStash(ctx, { working: { 'd/b': 'edited' } });
+        await ctx.fs.writeUtf8(workPath(ctx, RAW), 'later');
+        const sut = stashPop;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('applied');
+        expect(await ctx.fs.readUtf8(workPath(ctx, 'd/b'))).toBe('edited');
+        expect(await ctx.fs.readUtf8(workPath(ctx, RAW))).toBe('later');
+        expect(await stashedIn(ctx)).toEqual([]);
       });
     });
   });

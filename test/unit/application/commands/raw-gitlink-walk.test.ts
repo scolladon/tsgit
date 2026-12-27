@@ -2,7 +2,11 @@
 import { describe, expect, it } from 'vitest';
 import { add } from '../../../../src/application/commands/add.js';
 import { commit } from '../../../../src/application/commands/commit.js';
-import { status } from '../../../../src/application/commands/status.js';
+import {
+  BEFORE_REMOVAL,
+  status,
+  statusForDirtyCheck,
+} from '../../../../src/application/commands/status.js';
 import { worktreeAdd, worktreeRemove } from '../../../../src/application/commands/worktree.js';
 import { stage0Entry } from '../../../../src/application/primitives/internal/synthetic-index-entry.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
@@ -112,6 +116,21 @@ describe('Given a tracked file whose name is not UTF-8, which an ignore pattern 
 });
 
 describe('Given a directory really named with U+FFFD beside a tracked submodule that decodes to it', () => {
+  describe('When the status that lets a checkout be removed runs', () => {
+    it('Then what the directory holds is listed as untracked', async () => {
+      // Arrange
+      const ctx = await withRawGitlink();
+      await ctx.fs.writeUtf8(workPath(ctx, 's\uFFFD/p'), 'precious');
+      const sut = statusForDirtyCheck;
+
+      // Act
+      const result = await sut(ctx, BEFORE_REMOVAL);
+
+      // Assert
+      expect(result.untracked).toContain('s\uFFFD/p');
+    });
+  });
+
   describe('When worktree.remove runs, unforced', () => {
     it('Then what the directory holds counts as untracked content', async () => {
       // Arrange

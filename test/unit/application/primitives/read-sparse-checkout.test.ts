@@ -49,6 +49,23 @@ describe('primitives/read-sparse-checkout', () => {
       });
     });
 
+    describe('Given a sparse-checkout file that starts with a byte order mark', () => {
+      describe('When readSparsePatternText', () => {
+        it('Then the mark is no part of the first pattern', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seedPatternFile(ctx, '\uFEFF/src/\n');
+          const sut = readSparsePatternText;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result).toBe('/src/\n');
+        });
+      });
+    });
+
     describe('Given a sparse-checkout file', () => {
       describe('When readSparsePatternText', () => {
         it('Then returns its UTF-8 text', async () => {

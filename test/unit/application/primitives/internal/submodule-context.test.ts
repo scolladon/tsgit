@@ -340,6 +340,22 @@ describe('Given a file system whose paths hold raw bytes', () => {
   });
 });
 
+describe('Given a file system that holds no raw bytes', () => {
+  describe('When the git directory of a submodule with a plain name is asked', () => {
+    it('Then its path holds the name', () => {
+      // Arrange
+      const ctx = withoutRawBytes(createMemoryContext());
+      const sut = moduleGitDir;
+
+      // Act
+      const result = sut(ctx, 'caf\u00E9');
+
+      // Assert
+      expect(result).toBe(`${ctx.layout.gitDir}/modules/caf\u00E9`);
+    });
+  });
+});
+
 const NO_PATH_ROWS = [
   { label: 'a lone surrogate that is no escape', name: '\uD800', arm: (ctx: Context) => ctx },
   {
