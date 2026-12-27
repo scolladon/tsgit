@@ -12,7 +12,7 @@ import {
   TsgitError,
   unsupportedOperation,
 } from '../../domain/index.js';
-import { decodeEscapingInvalid, hasEscapedBytes } from '../../domain/objects/encoding.js';
+import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 import { createLruCache } from '../../domain/storage/lru-cache.js';
 import type {
   DirEntry,
@@ -22,7 +22,7 @@ import type {
   WriteOptions,
 } from '../../ports/file-system.js';
 import type { FsOperations, SyncFsOperations } from './fs-operations.js';
-import { mayHaveLostBytes, realFsOps } from './fs-operations.js';
+import { exactText, mayHaveLostBytes, realFsOps } from './fs-operations.js';
 import type { PathPolicy } from './path-policy.js';
 import { nativePolicy } from './path-policy.js';
 import type { SyncIoPolicy, TurnBudget } from './sync-io-budget.js';
@@ -461,12 +461,17 @@ async function runSyncAbsent(
   return runWithinBudget(budget, () => disambiguateMiss(ops, parent, path));
 }
 
-const toDirEntry = (entry: fs.Dirent | fs.Dirent<Buffer>): DirEntry => ({
-  name: typeof entry.name === 'string' ? entry.name : decodeEscapingInvalid(entry.name),
-  isFile: entry.isFile(),
-  isDirectory: entry.isDirectory(),
-  isSymbolicLink: entry.isSymbolicLink(),
+type EntryKind = Pick<fs.Dirent, 'isFile' | 'isDirectory' | 'isSymbolicLink'>;
+
+const namedEntry = (name: string, kind: EntryKind): DirEntry => ({
+  name,
+  isFile: kind.isFile(),
+  isDirectory: kind.isDirectory(),
+  isSymbolicLink: kind.isSymbolicLink(),
 });
+
+const toDirEntry = (entry: fs.Dirent | fs.Dirent<Buffer>): DirEntry =>
+  namedEntry(exactText(entry.name), entry);
 
 /** What Node's own look-up of a name it spelt U+FFFD fails with. */
 const LOST_NAME_ERRNOS: ReadonlySet<string | undefined> = new Set(['ENOENT', 'ENAMETOOLONG']);
@@ -517,22 +522,56 @@ const listExactly = async (
   return listStanding(ops, real, asBytes);
 };
 
+/** Bun answers a byte listing with bare names, so the kind of each is asked for. */
+const typedEntry = async (ops: FsOperations, dir: string, bareName: Buffer): Promise<DirEntry> => {
+  const name = exactText(bareName);
+  return namedEntry(name, await ops.lstat(`${dir}/${name}`));
+};
+
+const listNamedByBytes = async (
+  ops: FsOperations,
+  real: string,
+): Promise<ReadonlyArray<DirEntry>> => {
+  const listed: ReadonlyArray<fs.Dirent<Buffer> | Buffer> = await ops.readdir(real, {
+    withFileTypes: true,
+    encoding: 'buffer',
+  });
+  return Promise.all(
+    listed.map((entry) =>
+      Buffer.isBuffer(entry) ? typedEntry(ops, real, entry) : toDirEntry(entry),
+    ),
+  );
+};
+
 const listEntries = (ops: FsOperations, real: string): Promise<ReadonlyArray<DirEntry>> =>
   listExactly(
     ops,
     real,
     async () => (await ops.readdir(real, { withFileTypes: true })).map(toDirEntry),
-    async () =>
-      (await ops.readdir(real, { withFileTypes: true, encoding: 'buffer' })).map(toDirEntry),
+    () => listNamedByBytes(ops, real),
   );
 
-/** A directory stream takes 'buffer' and then names its entries by bytes; Node's types leave it out. */
-const STREAM_NAMES_AS_BYTES = { encoding: 'buffer' as BufferEncoding };
+/**
+ * A directory stream takes 'buffer' and then names its entries by bytes; Node's types leave it out.
+ * The size is Node's default: Deno refuses options that hold none.
+ */
+const STREAM_NAMES_AS_BYTES = { encoding: 'buffer' as BufferEncoding, bufferSize: 32 };
 
-const collectEntries = async (dir: fs.Dir): Promise<ReadonlyArray<DirEntry>> => {
-  const entries: DirEntry[] = [];
-  for await (const entry of dir) entries.push(toDirEntry(entry));
+const collectStream = async (dir: fs.Dir): Promise<ReadonlyArray<fs.Dirent>> => {
+  const entries: fs.Dirent[] = [];
+  for await (const entry of dir) entries.push(entry);
   return entries;
+};
+
+/** Deno's stream answers text and Bun's bare names: there the exact names matter more than the order. */
+const streamNamedByBytes = async (
+  ops: FsOperations,
+  real: string,
+): Promise<ReadonlyArray<DirEntry>> => {
+  const streamed = await collectStream(await ops.opendir(real, STREAM_NAMES_AS_BYTES));
+  return streamed.every(({ name }) => Buffer.isBuffer(name))
+    ? streamed.map(toDirEntry)
+    : listNamedByBytes(ops, real);
 };
 
 /** `listEntries` through the directory stream both times: `readdir` would sort the second listing. */
@@ -540,8 +579,8 @@ const listEntriesInOsOrder = (ops: FsOperations, real: string): Promise<Readonly
   listExactly(
     ops,
     real,
-    async () => collectEntries(await ops.opendir(real)),
-    async () => collectEntries(await ops.opendir(real, STREAM_NAMES_AS_BYTES)),
+    async () => (await collectStream(await ops.opendir(real))).map(toDirEntry),
+    () => streamNamedByBytes(ops, real),
   );
 
 /** The sync arm of `tryLstat`: a miss answers `undefined`, every other refusal throws. */

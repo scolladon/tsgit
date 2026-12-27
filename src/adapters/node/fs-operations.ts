@@ -101,15 +101,19 @@ export const takesTwoSystemPaths = <F extends Operation>(operation: F): F => {
     call(systemPath(first), systemPath(second), ...rest)) as unknown as F;
 };
 
+/** A name or a path given as bytes, or as text by a runtime that ignores the encoding asked for. */
+export const exactText = (answer: string | Buffer): string =>
+  typeof answer === 'string' ? answer : decodeEscapingInvalid(answer);
+
 /** `operation`, asked again as bytes when the path it answers may have lost one. */
 export const answersExactlySync = <F extends Operation>(operation: F): F => {
   const ask = takesSystemPathSync(
     operation as unknown as (path: string, ...options: unknown[]) => string,
   );
-  const askBytes = ask as unknown as (path: string, encoding: 'buffer') => Buffer;
+  const askBytes = ask as unknown as (path: string, encoding: 'buffer') => string | Buffer;
   return ((path: string, ...options: unknown[]) => {
     const answer = ask(path, ...options);
-    return mayHaveLostBytes(answer) ? decodeEscapingInvalid(askBytes(path, 'buffer')) : answer;
+    return mayHaveLostBytes(answer) ? exactText(askBytes(path, 'buffer')) : answer;
   }) as unknown as F;
 };
 
@@ -118,12 +122,10 @@ export const answersExactly = <F extends Operation>(operation: F): F => {
   const ask = takesSystemPath(
     operation as unknown as (path: string, ...options: unknown[]) => Promise<string>,
   );
-  const askBytes = ask as unknown as (path: string, encoding: 'buffer') => Promise<Buffer>;
+  const askBytes = ask as unknown as (path: string, encoding: 'buffer') => Promise<string | Buffer>;
   return (async (path: string, ...options: unknown[]) => {
     const answer = await ask(path, ...options);
-    return mayHaveLostBytes(answer)
-      ? decodeEscapingInvalid(await askBytes(path, 'buffer'))
-      : answer;
+    return mayHaveLostBytes(answer) ? exactText(await askBytes(path, 'buffer')) : answer;
   }) as unknown as F;
 };
 

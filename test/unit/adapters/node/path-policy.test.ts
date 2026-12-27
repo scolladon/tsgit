@@ -2,13 +2,13 @@ import * as nodeWin32Path from 'node:path/win32';
 import { describe, expect, it } from 'vitest';
 
 import {
-  applePolicy,
   narrowSep,
   nativePolicy,
   normalizeForCompareWithCapabilities,
   posixPolicy,
   rootOfForSyntax,
   selectNativePolicy,
+  utf8NamesPolicy,
   windowsPolicy,
 } from '../../../../src/adapters/node/path-policy.js';
 
@@ -23,8 +23,8 @@ describe('selectNativePolicy', () => {
         },
         {
           platform: 'darwin' as const,
-          expected: applePolicy,
-          label: '"darwin" returns applePolicy',
+          expected: utf8NamesPolicy,
+          label: '"darwin" returns utf8NamesPolicy',
         },
         { platform: 'linux' as const, expected: posixPolicy, label: '"linux" returns posixPolicy' },
         {
@@ -37,7 +37,26 @@ describe('selectNativePolicy', () => {
         },
       ])('Then $label', ({ platform, expected }) => {
         // Arrange & Act
-        const result = selectNativePolicy(platform);
+        const result = selectNativePolicy(platform, {});
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given Deno, whose node:fs decodes a path given as bytes', () => {
+    describe('When selectNativePolicy is called', () => {
+      it.each([
+        { platform: 'win32' as const, expected: windowsPolicy, name: 'windowsPolicy' },
+        { platform: 'darwin' as const, expected: utf8NamesPolicy, name: 'utf8NamesPolicy' },
+        { platform: 'linux' as const, expected: utf8NamesPolicy, name: 'utf8NamesPolicy' },
+      ])('Then $platform gets $name', ({ platform, expected }) => {
+        // Arrange
+        const sut = selectNativePolicy;
+
+        // Act
+        const result = sut(platform, { deno: '2.9.9' });
 
         // Assert
         expect(result).toBe(expected);
@@ -119,12 +138,12 @@ describe('narrowSep', () => {
 describe('nativePolicy', () => {
   describe('Given the host platform', () => {
     describe('When nativePolicy is inspected', () => {
-      it('Then it matches selectNativePolicy(process.platform)', () => {
+      it('Then it matches selectNativePolicy for this process', () => {
         // Arrange & Act
         const result = nativePolicy;
 
         // Assert
-        expect(result).toBe(selectNativePolicy(process.platform));
+        expect(result).toBe(selectNativePolicy(process.platform, process.versions));
       });
     });
   });
@@ -374,7 +393,7 @@ describe('policy capability flags', () => {
         const sut = selectNativePolicy;
 
         // Act
-        const result = sut(platform).holdsRawBytes;
+        const result = sut(platform, {}).holdsRawBytes;
 
         // Assert
         expect(result).toBe(expected);
@@ -382,11 +401,11 @@ describe('policy capability flags', () => {
     });
   });
 
-  describe('Given applePolicy', () => {
+  describe('Given utf8NamesPolicy', () => {
     describe('When it is compared with posixPolicy', () => {
       it('Then only holdsRawBytes differs', () => {
         // Arrange
-        const sut = applePolicy;
+        const sut = utf8NamesPolicy;
 
         // Act
         const result = { ...sut, holdsRawBytes: true };

@@ -216,6 +216,21 @@ describe.each(ANSWERING_FORMS)('Given an $form operation whose answer is a path'
     });
   });
 
+  describe('When the runtime answers text where bytes are asked', () => {
+    it('Then the text is the answer', async () => {
+      // Arrange
+      const made = recording(LOSSY, LOSSY);
+      const sut = wrapped;
+
+      // Act
+      const result = await sut(made)(PLAIN);
+
+      // Assert
+      expect(result).toBe(LOSSY);
+      expect(made.calls).toStrictEqual([[PLAIN], [PLAIN, 'buffer']]);
+    });
+  });
+
   describe('When the path is not the spelling of its bytes', () => {
     it('Then it is refused and no call is made', async () => {
       // Arrange

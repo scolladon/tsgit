@@ -260,8 +260,8 @@ export const posixPolicy: PathPolicy = makePolicy(nodePath.posix, {
   honoursRmdirKinds: true,
   holdsRawBytes: true,
 });
-/** macOS refuses to create a file whose name is not UTF-8. */
-export const applePolicy: PathPolicy = { ...posixPolicy, holdsRawBytes: false };
+/** macOS refuses to create a file whose name is not UTF-8; Deno creates it under another name. */
+export const utf8NamesPolicy: PathPolicy = { ...posixPolicy, holdsRawBytes: false };
 export const windowsPolicy: PathPolicy = makePolicy(nodePath.win32, {
   caseInsensitive: true,
   windowsSyntax: true,
@@ -272,17 +272,20 @@ export const windowsPolicy: PathPolicy = makePolicy(nodePath.win32, {
 });
 
 /**
- * Pick the policy that matches the given platform string. Extracted as a
+ * Pick the policy that matches the given platform and runtime. Extracted as a
  * pure helper so every arm is unit-testable on any host (the inline
  * `process.platform` branch is otherwise only ever exercised on its native
  * arm and hides the others from coverage / mutation testing).
  * @internal
  */
-export const selectNativePolicy = (platform: NodeJS.Platform): PathPolicy => {
+export const selectNativePolicy = (
+  platform: NodeJS.Platform,
+  versions: Readonly<Record<string, string | undefined>>,
+): PathPolicy => {
   if (platform === 'win32') return windowsPolicy;
-  if (platform === 'darwin') return applePolicy;
+  if (platform === 'darwin' || versions.deno !== undefined) return utf8NamesPolicy;
   return posixPolicy;
 };
 
-/** Host-matching policy — chosen by `process.platform`. */
-export const nativePolicy: PathPolicy = selectNativePolicy(process.platform);
+/** Host-matching policy — chosen by `process.platform` and `process.versions`. */
+export const nativePolicy: PathPolicy = selectNativePolicy(process.platform, process.versions);

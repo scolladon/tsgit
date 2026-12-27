@@ -20,8 +20,8 @@ import {
   realpathNearestExisting,
 } from '../../../../src/adapters/node/node-file-system.js';
 import {
-  applePolicy,
   posixPolicy,
+  utf8NamesPolicy,
   windowsPolicy,
 } from '../../../../src/adapters/node/path-policy.js';
 import type { SyncIoPolicy, TurnBudget } from '../../../../src/adapters/node/sync-io-budget.js';
@@ -6732,7 +6732,7 @@ describe('NodeFileSystem.write / writeStream — open with a creation mode, stat
 describe('NodeFileSystem — holdsRawBytes follows the path policy (DI)', () => {
   describe.each([
     { platform: 'POSIX', pathPolicy: posixPolicy, rootDir: '/root', expected: true },
-    { platform: 'Apple', pathPolicy: applePolicy, rootDir: '/root', expected: false },
+    { platform: 'Apple', pathPolicy: utf8NamesPolicy, rootDir: '/root', expected: false },
     { platform: 'Windows', pathPolicy: windowsPolicy, rootDir: 'C:\\root', expected: false },
   ])('Given the $platform path policy', ({ pathPolicy, rootDir, expected }) => {
     describe('When holdsRawBytes is read', () => {
@@ -6834,7 +6834,7 @@ describe('NodeFileSystem — a write path holding a byte that is not UTF-8 (DI)'
         async ({ run }) => {
           // Arrange
           const fsOps = recordingOps();
-          const sut = new NodeFileSystem(ROOT, { pathPolicy: applePolicy, fsOps });
+          const sut = new NodeFileSystem(ROOT, { pathPolicy: utf8NamesPolicy, fsOps });
 
           // Act
           let caught: unknown;
@@ -6856,7 +6856,7 @@ describe('NodeFileSystem — a write path holding a byte that is not UTF-8 (DI)'
       it('Then it refuses after resolving the source only', async () => {
         // Arrange
         const fsOps = recordingOps();
-        const sut = new NodeFileSystem(ROOT, { pathPolicy: applePolicy, fsOps });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: utf8NamesPolicy, fsOps });
 
         // Act
         let caught: unknown;
@@ -6882,7 +6882,7 @@ describe('NodeFileSystem — a write path holding a byte that is not UTF-8 (DI)'
       )('Then $surface hands $kind to the operation', async ({ operation, run, path }) => {
         // Arrange
         const fsOps = recordingOps();
-        const sut = new NodeFileSystem(ROOT, { pathPolicy: applePolicy, fsOps });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: utf8NamesPolicy, fsOps });
 
         // Act
         await run(sut, path);
@@ -6896,7 +6896,7 @@ describe('NodeFileSystem — a write path holding a byte that is not UTF-8 (DI)'
       it('Then the target reaches the operation as it is', async () => {
         // Arrange
         const fsOps = recordingOps();
-        const sut = new NodeFileSystem(ROOT, { pathPolicy: applePolicy, fsOps });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: utf8NamesPolicy, fsOps });
 
         // Act
         await sut.symlink('w\uDCE9', PLAIN);
@@ -6994,8 +6994,74 @@ describe('NodeFileSystem — a listing that may have lost the bytes of a name (D
 
         // Assert
         expect(result.map(({ name }) => name)).toStrictEqual(['z', 'f\uDCE9', 'a']);
-        expect(opendir.mock.calls).toStrictEqual([[DIR], [DIR, { encoding: 'buffer' }]]);
+        expect(opendir.mock.calls).toStrictEqual([
+          [DIR],
+          [DIR, { encoding: 'buffer', bufferSize: 32 }],
+        ]);
         expect(readdir).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('Given a runtime whose byte listing answers bare names', () => {
+    const lstatKinds = (kinds: Readonly<Record<string, 'directory' | 'file' | 'symlink'>>) =>
+      vi.fn().mockImplementation(async (input: string) => {
+        const kind = kinds[input] ?? 'directory';
+        return { ...entry(kind, 1), isFile: () => kind === 'file' };
+      });
+
+    describe('When readdir lists the directory', () => {
+      it('Then each name gets its own kind from lstat', async () => {
+        // Arrange
+        const readdir = vi
+          .fn()
+          .mockResolvedValueOnce(LOST_LISTING)
+          .mockResolvedValueOnce([RAW_NAME, REPLACEMENT_NAME, Buffer.from('l')]);
+        const lstat = lstatKinds({
+          [`${DIR}/f\uDCE9`]: 'file',
+          [`${DIR}/\uFFFD`]: 'directory',
+          [`${DIR}/l`]: 'symlink',
+        });
+        const fsOps = directoryOps({ readdir, lstat });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await sut.readdir(DIR);
+
+        // Assert
+        expect(result).toStrictEqual([
+          fileNamed('f\uDCE9'),
+          { name: '\uFFFD', isFile: false, isDirectory: true, isSymbolicLink: false },
+          { name: 'l', isFile: false, isDirectory: false, isSymbolicLink: true },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a runtime whose directory stream does not name its entries by bytes', () => {
+    describe('When readdirInOsOrder lists the directory', () => {
+      it.each([
+        { answer: 'text names', second: [listed('f\uFFFD'), listed('\uFFFD')] },
+        { answer: 'one text name among bytes', second: [listed(RAW_NAME), listed('\uFFFD')] },
+        { answer: 'bare names', second: [RAW_NAME, REPLACEMENT_NAME] },
+      ])('Then $answer give way to the byte listing of readdir', async ({ second }) => {
+        // Arrange
+        const opendir = vi
+          .fn()
+          .mockResolvedValueOnce(streamOf(LOST_LISTING))
+          .mockResolvedValueOnce(streamOf(second as ReadonlyArray<ReturnType<typeof listed>>));
+        const readdir = vi.fn().mockResolvedValue(EXACT_LISTING);
+        const fsOps = directoryOps({ opendir, readdir });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await sut.readdirInOsOrder(DIR);
+
+        // Assert
+        expect(result).toStrictEqual([fileNamed('f\uDCE9'), fileNamed('\uFFFD')]);
+        expect(readdir.mock.calls).toStrictEqual([
+          [DIR, { withFileTypes: true, encoding: 'buffer' }],
+        ]);
       });
     });
   });
@@ -7287,7 +7353,10 @@ describe('NodeFileSystem — a listing that may have lost the bytes of a name (D
 
         // Assert
         expect(result).toStrictEqual([fileNamed('f\uDCE9'), fileNamed('\uFFFD')]);
-        expect(opendir.mock.calls).toStrictEqual([[DIR], [DIR, { encoding: 'buffer' }]]);
+        expect(opendir.mock.calls).toStrictEqual([
+          [DIR],
+          [DIR, { encoding: 'buffer', bufferSize: 32 }],
+        ]);
       });
     });
   });
@@ -7361,7 +7430,9 @@ describe('NodeFileSystem — a listing that may have lost the bytes of a name (D
 
         // Assert
         expect(result).toStrictEqual([fileNamed('f\uDCE9'), fileNamed('\uFFFD')]);
-        expect(opendir.mock.calls).toStrictEqual([[RAW_DIR, { encoding: 'buffer' }]]);
+        expect(opendir.mock.calls).toStrictEqual([
+          [RAW_DIR, { encoding: 'buffer', bufferSize: 32 }],
+        ]);
       });
     });
   });
