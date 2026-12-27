@@ -333,6 +333,25 @@ describe('NodeCommandRunner', () => {
     });
   });
 
+  describe('Given a request that names no git directory', () => {
+    describe('When run', () => {
+      it('Then the command starts', async () => {
+        // Arrange
+        const { runner, child, calls } = makeHarness();
+        const sut = runner.run.bind(runner);
+
+        // Act
+        const pending = sut(baseRequest({ env: {} }));
+        child.emit('close', 0);
+        const result = await pending;
+
+        // Assert
+        expect(result).toEqual({ exitCode: 0 });
+        expect(calls).toHaveLength(1);
+      });
+    });
+  });
+
   describe('Given the win32 platform', () => {
     describe('When run', () => {
       it('Then spawns via the absolute ComSpec interpreter with `/c`', async () => {
