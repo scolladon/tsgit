@@ -24,12 +24,21 @@ const ROW_TIMEOUT = 60_000;
 /** `$raw` is a name that is not UTF-8, `$twin` the one that has its U+FFFD spelling. */
 const NAMES = `raw="$(printf 'f\\351')"; twin="$(printf 'f\\357\\277\\275')"`;
 
-const exitOf = (site: string, script: string): number | null =>
+const shell = (site: string, script: string) =>
   spawnSync('sh', ['-c', `${NAMES}\n${script}`], {
     cwd: path.join(site, 'repo'),
     env: DATED_ENV,
     timeout: GIT_SPAWN_TIMEOUT_MS,
-  }).status;
+  });
+
+const exitOf = (site: string, script: string): number | null => shell(site, script).status;
+
+/** What `script` prints, a character for each byte. */
+const printed = (site: string, script: string): string => {
+  const { status, stdout } = shell(site, script);
+  expect(status).toBe(0);
+  return stdout.toString('latin1');
+};
 
 interface Command {
   readonly command: string;
@@ -38,6 +47,8 @@ interface Command {
   /** The directory the command is about to remove, seen from the repository. */
   readonly directory: string;
   readonly theirs: string;
+  /** Whether it refuses where it keeps something; one that does not leaves the directory in place. */
+  readonly refuses: boolean;
   readonly ours: (repo: Repository, site: string) => Promise<unknown>;
 }
 
@@ -46,6 +57,7 @@ const SPARSE: Command = {
   prepare: ':',
   directory: 'd',
   theirs: 'git sparse-checkout set --cone keep',
+  refuses: false,
   ours: (repo) => repo.sparseCheckout.set({ patterns: ['keep'], cone: true }),
 };
 
@@ -56,6 +68,7 @@ const REAPPLY: Command = {
     " && mkdir -p .git/info && printf '/*\\n!/*/\\n/keep/\\n' > .git/info/sparse-checkout",
   directory: 'd',
   theirs: 'git sparse-checkout reapply',
+  refuses: false,
   ours: (repo) => repo.sparseCheckout.reapply(),
 };
 
@@ -68,6 +81,7 @@ const CHECKOUT: Command = {
   prepare: FILE_ON_OTHER,
   directory: 'd',
   theirs: 'git checkout -q other',
+  refuses: true,
   ours: (repo) => repo.checkout({ rev: 'other' }),
 };
 
@@ -76,6 +90,7 @@ const MERGE: Command = {
   prepare: `${FILE_ON_OTHER} && echo z > z && git add z && git commit -q -m ahead`,
   directory: 'd',
   theirs: 'git merge -q -m merged other',
+  refuses: true,
   ours: (repo) => repo.merge.run({ rev: 'other', message: 'merged' }),
 };
 
@@ -84,6 +99,7 @@ const WORKTREE: Command = {
   prepare: 'git worktree add -q --detach ../w',
   directory: '../w/d',
   theirs: 'git worktree remove ../w',
+  refuses: true,
   ours: (repo, site) => repo.worktree.remove(path.join(site, 'w')),
 };
 
@@ -96,6 +112,7 @@ const DEINIT: Command = {
   prepare: AS_SUBMODULE,
   directory: 'sub/d',
   theirs: 'git submodule --quiet deinit sub',
+  refuses: true,
   ours: (repo) => repo.submodule.deinit({ paths: ['sub'] }),
 };
 
@@ -104,6 +121,7 @@ const RM: Command = {
   prepare: AS_SUBMODULE,
   directory: 'sub/d',
   theirs: 'git rm -q sub',
+  refuses: true,
   ours: (repo) => repo.rm(['sub']),
 };
 
@@ -132,24 +150,43 @@ const seed = ({ prepare, directory }: Command, { tracked, added }: Content): str
 const holdsRaw = (site: string, { directory }: Command): boolean =>
   exitOf(site, `test -e "${directory}/$raw" -o -e "${directory}/node_modules/$raw"`) === 0;
 
-/** Whether git ran, and whether the raw name is still there. */
-const gitOutcome = (site: string, command: Command) => {
-  const refused = exitOf(site, command.theirs) !== 0;
-  return { refused, kept: holdsRaw(site, command) };
-};
+/** Every name beside and in the work trees by its bytes, the index and the status, as git reads them. */
+const stateOf = (site: string) => ({
+  disk: printed(site, `cd .. && find . -name .git -prune -o -print | LC_ALL=C sort`),
+  index: printed(site, 'git ls-files -s -t'),
+  status: printed(site, 'git status --porcelain'),
+});
 
-const tsgitOutcome = async (site: string, command: Command) => {
+interface Outcome {
+  readonly refused: boolean;
+  readonly kept: boolean;
+  readonly state: ReturnType<typeof stateOf>;
+}
+
+const outcomeOf = (site: string, command: Command, refused: boolean): Outcome => ({
+  refused,
+  kept: holdsRaw(site, command),
+  state: stateOf(site),
+});
+
+const gitOutcome = (site: string, command: Command): Outcome =>
+  outcomeOf(site, command, exitOf(site, command.theirs) !== 0);
+
+const hasRefused = async (site: string, command: Command): Promise<boolean> => {
   const repo = await openRepository({ cwd: path.join(site, 'repo') });
   try {
     await command.ours(repo, site);
-    return { refused: false, kept: holdsRaw(site, command) };
+    return false;
   } catch (error) {
     if (!(error instanceof TsgitError)) throw error;
-    return { refused: true, kept: holdsRaw(site, command) };
+    return true;
   } finally {
     await repo.dispose();
   }
 };
+
+const tsgitOutcome = async (site: string, command: Command): Promise<Outcome> =>
+  outcomeOf(site, command, await hasRefused(site, command));
 
 const KEPT_BY_BOTH = [
   {
@@ -215,7 +252,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
 
             // Assert
             expect(result).toStrictEqual(gitOutcome(theirs, command));
-            expect(result.kept).toBe(true);
+            expect(result).toMatchObject({ refused: command.refuses, kept: true });
           },
           ROW_TIMEOUT,
         );
@@ -236,8 +273,8 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
             const result = await sut(ours, command);
 
             // Assert
-            expect(gitOutcome(theirs, command)).toStrictEqual({ refused: false, kept: false });
-            expect(result).toStrictEqual({ refused: false, kept: false });
+            expect(result).toStrictEqual(gitOutcome(theirs, command));
+            expect(result).toMatchObject({ refused: false, kept: false });
           },
           ROW_TIMEOUT,
         );
@@ -258,8 +295,8 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
             const result = await sut(ours, command);
 
             // Assert
-            expect(gitOutcome(theirs, command)).toStrictEqual({ refused: false, kept: false });
-            expect(result.kept).toBe(true);
+            expect(gitOutcome(theirs, command)).toMatchObject({ refused: false, kept: false });
+            expect(result).toMatchObject({ refused: command.refuses, kept: true });
           },
           ROW_TIMEOUT,
         );

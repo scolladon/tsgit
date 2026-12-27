@@ -505,9 +505,10 @@ describe('listWorktrees', () => {
         await seedAdmin(ctx, { id: 'wt', path: '/repo/wts/wt', head: OID_WT });
         const reason = encodeEscaped('r\uDCE9\n');
         await ctx.fs.write(`${ctx.layout.gitDir}/worktrees/wt/locked`, reason);
+        const sut = listWorktrees;
 
         // Act
-        const result = await listWorktrees(ctx);
+        const result = await sut(ctx);
 
         // Assert
         expect(result[1]?.locked).toStrictEqual({ reason: 'r\uDCE9' });
@@ -762,9 +763,10 @@ describe('listWorktrees', () => {
           const pointer = encodeEscaped(`/repo/wts/${id}/.git\n`);
           await ctx.fs.write(`${ctx.layout.gitDir}/worktrees/${id}/gitdir`, pointer);
         }
+        const sut = listWorktrees;
 
         // Act
-        const result = await listWorktrees(ctx);
+        const result = await sut(ctx);
 
         // Assert
         expect(result.slice(1).map((entry) => entry.id)).toStrictEqual([
