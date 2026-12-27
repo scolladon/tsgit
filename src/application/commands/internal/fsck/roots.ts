@@ -28,11 +28,7 @@ import { commonGitDir, indexPath } from '../../../primitives/path-layout.js';
 import { readIndex } from '../../../primitives/read-index.js';
 import { readObject } from '../../../primitives/read-object.js';
 import { listReflogs, readReflogLenient } from '../../../primitives/reflog-store.js';
-import {
-  resolveListedRef,
-  resolveListedRefForRetention,
-  resolveRef,
-} from '../../../primitives/resolve-ref.js';
+import { resolveListedRefForRetention, resolveRef } from '../../../primitives/resolve-ref.js';
 import { objectIsPresent } from './object-presence.js';
 import type { FsckOptions } from './types.js';
 import { hashesToItsId, type ParseCheck } from './verified-copies.js';
@@ -175,9 +171,8 @@ async function resolveTip(
   ref: RefName,
   strict?: boolean,
 ): Promise<ObjectId | undefined> {
-  const resolve = strict === true ? resolveListedRefForRetention : resolveListedRef;
   try {
-    return await resolve(ctx, ref);
+    return await resolveListedRefForRetention(ctx, ref);
   } catch (err) {
     if (strict === true && !isTolerableRefFault(err)) throw err;
     // Unresolvable ref (unborn, dangling symref, malformed content) — tolerated

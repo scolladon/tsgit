@@ -146,8 +146,9 @@ export const tokenizeConfigLines = (
   source?: string,
 ): ReadonlyArray<ConfigToken> => {
   const tokens: ConfigToken[] = [];
-  const marked = markLength(lines[0] as string) !== 0;
-  const content = marked ? withoutMark(lines) : lines;
+  const first = lines[0] as string;
+  const mark = markLength(first);
+  const content = mark === 0 ? lines : [first.slice(mark), ...lines.slice(1)];
   const limit = endsWithNewline ? lines.length - 1 : lines.length;
   let lineIdx = 0;
   while (lineIdx < limit) {
@@ -155,11 +156,6 @@ export const tokenizeConfigLines = (
   }
   return tokens;
 };
-
-const withoutMark = ([first = '', ...rest]: ReadonlyArray<string>): ReadonlyArray<string> => [
-  first.slice(markLength(first)),
-  ...rest,
-];
 
 const isCommentStart = (c: string | undefined): boolean => c === '#' || c === ';';
 

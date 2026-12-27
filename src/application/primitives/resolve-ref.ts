@@ -112,7 +112,7 @@ async function readListedRef(
   name: RefName | 'HEAD',
   isNoValue: (err: unknown) => boolean,
 ): Promise<ObjectId | undefined> {
-  if (name !== 'HEAD') validateRefName(name);
+  validateRefName(name);
   const store = getRefStore(ctx);
   const listed = await store.resolveListed(name as RefName);
   if (listed.kind === 'missing') return undefined;
