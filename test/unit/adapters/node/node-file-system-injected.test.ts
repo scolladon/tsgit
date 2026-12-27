@@ -6942,14 +6942,14 @@ describe('NodeFileSystem — a listing that may have lost the bytes of a name (D
     yield* entries;
   }
 
+  const statOf = async (input: string) =>
+    input === DIR ? entry('directory', 1) : entry('file', 2);
+
   const directoryOps = (overrides: Partial<FsOperations>): FsOperations =>
     fakeFsOps({
       realpath: vi.fn().mockImplementation(async (input: string) => input),
-      lstat: vi
-        .fn()
-        .mockImplementation(async (input: string) =>
-          input === DIR ? entry('directory', 1) : entry('file', 2),
-        ),
+      lstat: vi.fn().mockImplementation(statOf),
+      stat: vi.fn().mockImplementation(statOf),
       ...overrides,
     });
 
@@ -7094,13 +7094,31 @@ describe('NodeFileSystem — a listing that may have lost the bytes of a name (D
       });
     });
 
+    describe('When it is listed through a symbolic link', () => {
+      it('Then the listing does not answer that it is absent', async () => {
+        // Arrange
+        const fsOps = directoryOps({
+          ...failingListings('ENOENT', 'ENOENT'),
+          lstat: vi.fn().mockResolvedValue(entry('symlink', 1)),
+          stat: vi.fn().mockResolvedValue(entry('directory', 1)),
+        });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await dataOf(() => sut.readdir(DIR));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
+      });
+    });
+
     describe('When its path holds a byte that is not UTF-8', () => {
       it('Then its one listing does not answer that it is absent', async () => {
         // Arrange
         const raw = `${DIR}\uDCE9`;
         const fsOps = directoryOps({
           ...failingListings('ENOENT'),
-          lstat: vi.fn().mockResolvedValue(entry('directory', 1)),
+          stat: vi.fn().mockResolvedValue(entry('directory', 1)),
         });
         const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
 
@@ -7121,7 +7139,7 @@ describe('NodeFileSystem — a listing that may have lost the bytes of a name (D
           // Arrange
           const fsOps = directoryOps({
             ...failingListings('ENOENT', 'ENOENT'),
-            lstat: vi.fn().mockRejectedValue(errnoOf('ENOENT')),
+            stat: vi.fn().mockRejectedValue(errnoOf('ENOENT')),
           });
           const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
 
@@ -7140,6 +7158,7 @@ describe('NodeFileSystem — a listing that may have lost the bytes of a name (D
         const fsOps = directoryOps({
           ...failingListings('ENOENT', 'ENOENT'),
           lstat: vi.fn().mockResolvedValue(entry('symlink', 1)),
+          stat: vi.fn().mockRejectedValue(errnoOf('ENOENT')),
         });
         const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
 

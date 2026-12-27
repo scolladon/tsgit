@@ -486,7 +486,8 @@ const listStanding = async (
     return await asBytes();
   } catch (err) {
     if (!isErrnoException(err) || err.code !== 'ENOENT') throw err;
-    if ((await ops.lstat(real)).isDirectory()) {
+    // A listing follows a link, so this must too.
+    if ((await ops.stat(real)).isDirectory()) {
       throw unsupportedOperation('filesystem', LOST_NAME_REASON);
     }
     throw err;
