@@ -940,6 +940,29 @@ describe('clone', () => {
         // Direct OID (no `ref:...` prefix).
         expect(headFile.trim()).toBe(commitId);
       });
+
+      it('Then no local branch is written, not even for a peer branch called undefined', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { packBytes, commitId } = await buildPackFromSingleCommit(ctx, 'detached head\n');
+        const transport = buildCloneRemote({
+          capabilities: ['side-band-64k'],
+          refs: [
+            { name: 'HEAD', id: commitId },
+            { name: 'refs/heads/undefined', id: commitId },
+          ],
+          head: 'HEAD',
+          packBytes,
+        });
+
+        // Act
+        await clone(withTransport(ctx, transport), { url: REMOTE_URL });
+
+        // Assert
+        const { gitDir } = ctx.layout;
+        expect(await ctx.fs.exists(`${gitDir}/refs/remotes/origin/undefined`)).toBe(true);
+        expect(await ctx.fs.exists(`${gitDir}/refs/heads/undefined`)).toBe(false);
+      });
     });
   });
 

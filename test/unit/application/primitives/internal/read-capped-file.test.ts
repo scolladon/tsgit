@@ -131,6 +131,19 @@ describe('loadCappedUtf8', () => {
         // Assert
         expect(result).toBe('*.log\n');
       });
+
+      it('Then a file of exactly the limit is read too', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.writeUtf8('/repo/.gitignore', 'x'.repeat(LIMIT));
+        const sut = loadCappedUtf8;
+
+        // Act
+        const result = await sut(ctx, '/repo/.gitignore', LIMIT, gitignoreFileTooLarge);
+
+        // Assert
+        expect(result).toBe('x'.repeat(LIMIT));
+      });
     });
   });
 

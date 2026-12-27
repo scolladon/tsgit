@@ -2267,6 +2267,16 @@ describe('primitives/update-config', () => {
             text: '[a]\rkey = v\n\ty = 1\n',
             expected: '[a]\n\ty = 1\n',
           },
+          {
+            label: 'the blank lines after the value stay when an entry comes before it',
+            text: '[a]\n\ty = 1\n\tkey = v\n\n\n',
+            expected: '[a]\n\ty = 1\n\n\n',
+          },
+          {
+            label: 'the blank lines between an entry and the value stay before the next header',
+            text: '[a]\n\ty = 1\n\n\n\tkey = v\n[b]\n',
+            expected: '[a]\n\ty = 1\n\n\n[b]\n',
+          },
         ])('Then $label', ({ text, expected }) => {
           // Arrange
           const sut = removeConfigEntry;

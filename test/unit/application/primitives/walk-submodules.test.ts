@@ -894,5 +894,28 @@ describe('primitives/walk-submodules', () => {
         });
       });
     });
+
+    describe('Given a repository with no work tree', () => {
+      describe('When walkSubmodules recurses', () => {
+        it('Then it refuses, as whether one is checked out cannot be told', async () => {
+          // Arrange
+          const base = await buildSeededContext();
+          const ref = await writeRawTree(base);
+          const { workDir: _workDir, ...layout } = base.layout;
+          const sut = walkSubmodules;
+
+          // Act
+          const result = await collect(sut({ ...base, layout }, { ref, recursive: true })).catch(
+            (error: unknown) => (error as TsgitError).data,
+          );
+
+          // Assert
+          expect(result).toEqual({
+            code: 'WORK_TREE_REQUIRED',
+            operation: 'deriveSubmoduleContext',
+          });
+        });
+      });
+    });
   });
 });
