@@ -48,6 +48,10 @@ type Backend = 'files' | 'reftable';
 const BACKENDS: ReadonlyArray<Backend> = ['files', 'reftable'];
 
 const POSIX = process.platform !== 'win32';
+/** On files only Linux has a path for a raw name. */
+const RAW_NAME_BACKENDS = BACKENDS.filter(
+  (backend) => backend === 'reftable' || process.platform === 'linux',
+);
 const EPOCH_MILLIS = 1_700_000_000_000;
 
 const ROW_TIMEOUT = 60_000;
@@ -67,6 +71,12 @@ const initRepo = (backend: Backend): string => {
 };
 
 const latin1 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('latin1');
+
+/** Node's own copy reads a file name as text, and would lose a byte that is not UTF-8. */
+const copyRepository = (from: string, to: string): void => {
+  if (POSIX) execFileSync('cp', ['-R', from, to]);
+  else cpSync(from, to, { recursive: true });
+};
 
 /** Under the clock git's fixtures use, so both tools write the same commits. */
 const withRepository = async <T>(
@@ -169,7 +179,7 @@ const twinsOf = (
   const theirs = initRepo(backend);
   seed(theirs);
   const ours = `${theirs}-ts`;
-  cpSync(theirs, ours, { recursive: true });
+  copyRepository(theirs, ours);
   return { theirs, ours };
 };
 
@@ -561,8 +571,8 @@ const RAW_REMOTE_RENAME: Row = {
 const PUSH_URL = 'https://example.com/peer.git';
 
 /** A work repository with raw branch and tag names, whose `pre-push` hook keeps what it is fed. */
-const seedPushWork = (): string => {
-  const work = initRepo('reftable');
+const seedPushWork = (backend: Backend = 'reftable'): string => {
+  const work = initRepo(backend);
   seedRawBranches(work);
   shell(work, `git tag ${raw('v\\351')}`);
   git(work, 'remote', 'add', 'origin', PUSH_URL);
@@ -606,7 +616,7 @@ const RAW_PUSHES: ReadonlyArray<PushRow> = [
 const runPush = async (row: PushRow) => {
   const theirs = seedPushWork();
   const ours = `${theirs}-ts`;
-  cpSync(theirs, ours, { recursive: true });
+  copyRepository(theirs, ours);
   const theirPeer = seedPeer(theirs, `${theirs}-peers`);
   const ourPeers = `${ours}-peers`;
   const ourPeer = seedPeer(ours, ourPeers);
@@ -639,12 +649,15 @@ const fetchedStateOf = (dir: string): Fetched => ({
   fetchHead: gitFileOf(dir, 'FETCH_HEAD'),
 });
 
-/** git and tsgit each fetch twice, into an empty reftable repository, from a peer of raw names. */
-const runFetch = async ({ protocol, transportOf }: (typeof PROTOCOLS)[number]) => {
+/** git and tsgit each fetch twice, into an empty repository, from a peer of raw names. */
+const runFetch = async (
+  { protocol, transportOf }: (typeof PROTOCOLS)[number],
+  backend: Backend,
+) => {
   const work = seedPushWork();
   const peers = `${work}-peers`;
   const peer = seedPeer(work, peers);
-  const [theirs, ours] = [initRepo('reftable'), initRepo('reftable')];
+  const [theirs, ours] = [initRepo(backend), initRepo(backend)];
   for (const dir of [theirs, ours]) git(dir, 'remote', 'add', 'origin', PUSH_URL);
   const gitFetch = (): Fetched => {
     git(
@@ -739,7 +752,7 @@ const FILES_FETCHES: ReadonlyArray<RefusedTrackingRow> = [
     outcome: expect.objectContaining({ code: 'PATH_TOO_LONG' }),
   },
   {
-    label: 'a pruning fetch whose stale raw name has no path',
+    label: 'a pruning fetch of a stale raw name',
     cloned: `${peerBranch(raw('caf\\350'))} && ${peerBranch('old')}`,
     changed: `${peerDeletion(raw('caf\\350'))} && ${peerDeletion('old')} && ${MOVE_MAIN}`,
     prune: true,
@@ -747,7 +760,7 @@ const FILES_FETCHES: ReadonlyArray<RefusedTrackingRow> = [
     outcome: REFUSAL,
   },
   {
-    label: 'a refused pruning fetch into a clone without a remote HEAD',
+    label: 'a pruning fetch of a stale raw name into a clone without a remote HEAD',
     cloned: peerBranch(raw('caf\\350')),
     changed: `${peerDeletion(raw('caf\\350'))} && ${MOVE_MAIN}`,
     prune: true,
@@ -778,6 +791,26 @@ const FILES_FETCHES: ReadonlyArray<RefusedTrackingRow> = [
 const LONG_NAME = 'x'.repeat(300);
 
 const LONG_REFUSAL = expect.objectContaining({ code: 'PATH_TOO_LONG' });
+
+/** Moved below a long component, a raw name with a path is a plain one: tsgit stores the refs before it, git none. */
+const isRefusedAsPlain = (row: RefusedTrackingRow): boolean =>
+  row.outcome === REFUSAL && row.cloned.includes(LONG_RAW);
+
+/** The rows of a host that cannot name the byte, on one that can. */
+const NAMED_FETCHES: ReadonlyArray<RefusedTrackingRow> = [
+  ...FILES_FETCHES.filter((row) => !isRefusedAsPlain(row)).map((row) =>
+    row.outcome === REFUSAL ? { ...row, gitExit: 0, outcome: 'done' } : row,
+  ),
+  {
+    label: 'a pruning fetch whose stale raw name is loose, alone in a raw directory',
+    cloned: peerBranch(`${raw('d\\351')}/${raw('n\\350')}`),
+    changed: `${peerDeletion(`${raw('d\\351')}/${raw('n\\350')}`)} && ${MOVE_MAIN}`,
+    inClone: `r=refs/remotes/origin/${raw('d\\351')}/${raw('n\\350')} && git update-ref -d "$r" && git update-ref -m seed "$r" HEAD`,
+    prune: true,
+    gitExit: 0,
+    outcome: 'done',
+  },
+];
 
 /** The tracking refs of a clone git packed, in no loose directory once its remote HEAD is gone. */
 const UNLOOSE_TRACKING =
@@ -889,7 +922,7 @@ const runLongPush = async (row: LongPushRow) => {
   const theirPeer = seedPeer(theirs, `${theirs}-peers`);
   cpSync(`${theirs}-peers`, `${ours}-peers`, { recursive: true });
   shell(theirs, row.changed);
-  cpSync(theirs, ours, { recursive: true });
+  copyRepository(theirs, ours);
   const gitExit = exitOf(
     theirs,
     `git -c "url.${theirPeer}.insteadOf=${PUSH_URL}" push -q ${row.isLeased ? '--force-with-lease' : ''} origin ${row.refspecs.join(' ')}`,
@@ -961,7 +994,7 @@ const seedClonedTwins = (row: TrackingRow, backend: Backend) => {
   git(theirs, 'remote', 'set-url', 'origin', PUSH_URL);
   if (row.inClone !== undefined) shell(theirs, row.inClone);
   const ours = `${theirs}-ts`;
-  cpSync(theirs, ours, { recursive: true });
+  copyRepository(theirs, ours);
   shell(peer, row.changed);
   return { peers, peer, theirs, ours };
 };
@@ -1168,21 +1201,21 @@ const commitBytesOf = (dir: string): string =>
   latin1(runGitBytes(['-C', dir, 'cat-file', 'commit', 'HEAD']));
 
 /** HEAD on `caf\xE9`, its upstream configured by git, and a peer for git and one for tsgit. */
-const seedUpstreamTwins = () => {
-  const theirs = seedPushWork();
+const seedUpstreamTwins = (backend: Backend) => {
+  const theirs = seedPushWork(backend);
   shell(
     theirs,
     `b=${raw('caf\\351')} && git checkout -q "$b" && git config "branch.$b.remote" origin && git config "branch.$b.merge" "refs/heads/$b"`,
   );
   const ours = `${theirs}-ts`;
-  cpSync(theirs, ours, { recursive: true });
+  copyRepository(theirs, ours);
   const theirPeer = seedPeer(theirs, `${theirs}-peers`);
   const ourPeers = `${ours}-peers`;
   return { theirs, ours, theirPeer, ourPeers, ourPeer: seedPeer(ours, ourPeers) };
 };
 
-const runPlainPush = async () => {
-  const twins = seedUpstreamTwins();
+const runPlainPush = async (backend: Backend) => {
+  const twins = seedUpstreamTwins(backend);
   const { theirs, ours, theirPeer, ourPeers } = twins;
   for (const work of [theirs, ours]) shell(work, 'git commit -q --allow-empty -m next');
   shell(theirs, `git -c "url.${theirPeer}.insteadOf=${PUSH_URL}" push -q`);
@@ -1194,8 +1227,8 @@ const runPlainPush = async () => {
 
 const ADVANCE_RAW_BRANCH = `b=${raw('caf\\351')} && git update-ref "refs/heads/$b" "$(git commit-tree -p "$b" -m next "$b^{tree}")"`;
 
-const runPlainPull = async () => {
-  const twins = seedUpstreamTwins();
+const runPlainPull = async (backend: Backend) => {
+  const twins = seedUpstreamTwins(backend);
   const { theirs, ours, theirPeer, ourPeer, ourPeers } = twins;
   for (const peer of [theirPeer, ourPeer]) shell(peer, ADVANCE_RAW_BRANCH);
   shell(theirs, `git -c "url.${theirPeer}.insteadOf=${PUSH_URL}" pull -q --ff-only`);
@@ -1454,14 +1487,13 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
     });
   });
 
-  // Linux only: APFS refuses the file name. The listing reads `readdir` as text, so such a
-  // file is not found under its own bytes.
+  // Linux only: APFS refuses the file name.
   describe.skipIf(process.platform !== 'linux')(
-    'Given a loose file whose name is not UTF-8 is not seen yet',
+    'Given a loose file whose name is not UTF-8, HEAD on it',
     () => {
       describe('When tsgit lists the branches', () => {
         it(
-          'Then the raw branch is not among them',
+          'Then it lists the branches git lists',
           async () => {
             // Arrange
             const dir = initRepo('files');
@@ -1472,30 +1504,34 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
             const result = await sut(dir);
 
             // Assert
-            expect(result).toBe('refs/heads/main\n');
+            expect(result).toBe(branchNamesOf(dir));
+            expect(result).toBe('refs/heads/caf\xe9\nrefs/heads/main\n');
           },
           ROW_TIMEOUT,
         );
       });
 
-      describe('When tsgit commits with HEAD on it', () => {
+      describe('When git and tsgit each commit', () => {
         it(
-          'Then it refuses and writes no ref',
+          'Then tsgit moves the raw branch to the commit git writes',
           async () => {
             // Arrange
-            const dir = initRepo('files');
-            seedRawHead(dir);
-            const before = refsOf(dir);
-            const sut = refusalOf;
+            const sut = runRow;
 
             // Act
-            const result = await sut(dir, (repo) =>
-              repo.commit({ message: 'c', allowEmpty: true }),
+            const { ours, theirs } = await sut(
+              {
+                label: 'a commit',
+                seed: seedRawHead,
+                theirs: (dir) => git(dir, 'commit', '-q', '--allow-empty', '-m', 'c'),
+                ours: (repo) => repo.commit({ message: 'c', allowEmpty: true }),
+              },
+              'files',
             );
 
             // Assert
-            expect(result).toEqual(REFUSAL);
-            expect(refsOf(dir)).toEqual(before);
+            expect(refsOf(ours)).toEqual(refsOf(theirs));
+            expect(logsOf(ours)).toEqual(logsOf(theirs));
           },
           ROW_TIMEOUT,
         );
@@ -1503,30 +1539,60 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
     },
   );
 
-  describe.skipIf(!POSIX)('Given a peer of raw names and an empty reftable repository', () => {
-    describe.each(PROTOCOLS)('When git and tsgit each fetch it over protocol v$protocol', (row) => {
-      it(
-        'Then tsgit leaves the refs and FETCH_HEAD git leaves, and again on a second fetch',
-        async () => {
-          // Arrange
-          const sut = runFetch;
+  describe.skipIf(!POSIX)('Given a peer of raw names and an empty repository', () => {
+    const fetches = RAW_NAME_BACKENDS.flatMap((backend) =>
+      PROTOCOLS.map((protocol) => ({ ...protocol, backend })),
+    );
+    describe.each(fetches)(
+      'When git and tsgit each fetch it over protocol v$protocol into $backend',
+      (row) => {
+        it(
+          'Then tsgit leaves the refs and FETCH_HEAD git leaves, and again on a second fetch',
+          async () => {
+            // Arrange
+            const sut = runFetch;
 
-          // Act
-          const { first, second } = await sut(row);
+            // Act
+            const { first, second } = await sut(row, row.backend);
 
-          // Assert
-          expect(first.ours).toEqual(first.theirs);
-          expect(second.ours).toEqual(second.theirs);
-        },
-        ROW_TIMEOUT,
-      );
-    });
+            // Assert
+            expect(first.ours).toEqual(first.theirs);
+            expect(second.ours).toEqual(second.theirs);
+          },
+          ROW_TIMEOUT,
+        );
+      },
+    );
   });
 
   describe.skipIf(process.platform !== 'darwin')(
     'Given a files clone on a file system that cannot name a raw ref',
     () => {
       describe.each(FILES_FETCHES)('When git and tsgit each run $label', (row) => {
+        it(
+          'Then tsgit ends as git does and leaves the refs, logs and FETCH_HEAD git leaves',
+          async () => {
+            // Arrange
+            const sut = runTrackingFetch;
+
+            // Act
+            const result = await sut(row, 'files');
+
+            // Assert
+            expect(result.gitExit).toBe(row.gitExit);
+            expect(result.outcome).toEqual(row.outcome);
+            expect(result.ours).toEqual(result.theirs);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.skipIf(process.platform !== 'linux')(
+    'Given a files clone on a file system that names a raw ref',
+    () => {
+      describe.each(NAMED_FETCHES)('When git and tsgit each run $label', (row) => {
         it(
           'Then tsgit ends as git does and leaves the refs, logs and FETCH_HEAD git leaves',
           async () => {
@@ -1763,6 +1829,38 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
     },
   );
 
+  describe.skipIf(process.platform !== 'linux')(
+    'Given a peer whose HEAD is a raw name, on a file system that names it',
+    () => {
+      describe('When git and tsgit each clone it', () => {
+        it(
+          'Then tsgit leaves the refs and branch configuration git leaves, its raw branch loose',
+          async () => {
+            // Arrange
+            const sut = runClone;
+
+            // Act
+            const { theirs, ours, gitExit, outcome } = await sut(
+              'files',
+              `git symbolic-ref HEAD refs/heads/${raw('caf\\351')}`,
+            );
+
+            // Assert
+            expect([gitExit, outcome]).toEqual([0, 'done']);
+            expect(clonedRefsOf(ours)).toEqual(clonedRefsOf(theirs));
+            const branchConfigOf = (dir: string): string =>
+              latin1(runGitBytes(['-C', dir, 'config', '--get-regexp', '^branch[.]']));
+            expect(branchConfigOf(ours)).toBe(branchConfigOf(theirs));
+            const packed = gitFileOf(ours, 'packed-refs');
+            expect(packed).toContain(' refs/remotes/origin/caf\xe9\n');
+            expect(packed).not.toContain(' refs/heads/caf\xe9\n');
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
   describe.skipIf(!POSIX)(
     'Given a repository with a linked worktree whose directory is named U+FFFD',
     () => {
@@ -1921,41 +2019,46 @@ describe.skipIf(!GIT_AVAILABLE)('integration — ref names against git', () => {
     });
   });
 
-  describe.skipIf(!POSIX)('Given a raw branch checked out with its upstream', () => {
-    describe('When git and tsgit each push with no refspec', () => {
-      it(
-        'Then the peer of tsgit holds the refs the peer of git holds',
-        async () => {
-          // Arrange
-          const sut = runPlainPush;
+  describe.each(RAW_NAME_BACKENDS)(
+    'Given a raw branch of a %s repository checked out with its upstream',
+    (backend) => {
+      describe.skipIf(!POSIX)('When git and tsgit each push with no refspec', () => {
+        it(
+          'Then both peers hold the same refs, and both repositories the same tracking ref',
+          async () => {
+            // Arrange
+            const sut = runPlainPush;
 
-          // Act
-          const { ourPeer, theirPeer } = await sut();
+            // Act
+            const { ours, theirs, ourPeer, theirPeer } = await sut(backend);
 
-          // Assert
-          expect(refsOf(ourPeer)).toEqual(refsOf(theirPeer));
-        },
-        ROW_TIMEOUT,
-      );
-    });
+            // Assert
+            expect(refsOf(ourPeer)).toEqual(refsOf(theirPeer));
+            expect(refsOf(ours)).toEqual(refsOf(theirs));
+            expect(refsOf(ours).refs).toContain('refs/remotes/origin/caf\xe9 ');
+          },
+          ROW_TIMEOUT,
+        );
+      });
 
-    describe('When git and tsgit each pull', () => {
-      it(
-        'Then tsgit leaves the refs git leaves',
-        async () => {
-          // Arrange
-          const sut = runPlainPull;
+      describe.skipIf(!POSIX)('When git and tsgit each pull', () => {
+        it(
+          'Then tsgit leaves the refs git leaves',
+          async () => {
+            // Arrange
+            const sut = runPlainPull;
 
-          // Act
-          const { ours, theirs } = await sut();
+            // Act
+            const { ours, theirs } = await sut(backend);
 
-          // Assert
-          expect(refsOf(ours)).toEqual(refsOf(theirs));
-        },
-        ROW_TIMEOUT,
-      );
-    });
-  });
+            // Assert
+            expect(refsOf(ours)).toEqual(refsOf(theirs));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
 
   describe('Given a config that starts with a byte order mark before its first header', () => {
     describe('When it is read through the Node adapter', () => {

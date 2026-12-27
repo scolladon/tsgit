@@ -7999,6 +7999,234 @@ describe('ref-store — the bytes of a name outside UTF-8', () => {
   });
 });
 
+describe('ref-store — a raw name on a file system that holds raw bytes', () => {
+  const RAW = 'refs/heads/caf\uDCE9' as RefName;
+  const REPLACED = 'refs/heads/caf\uFFFD' as RefName;
+  const OK = 'refs/heads/ok' as RefName;
+  const SYM = 'refs/heads/sym' as RefName;
+  const HEADER = '# pack-refs with: peeled fully-peeled sorted \n';
+
+  const pathOf = (ctx: Context, file: string): string => `${ctx.layout.gitDir}/${file}`;
+
+  const logOf = (id: ObjectId, message: string): string =>
+    `${id} ${id} Ada <ada@example.com> 1716240000 +0000\t${message}\n`;
+
+  const messagesOf = async (sut: ReturnType<typeof createRefStore>, name: RefName) =>
+    (await sut.readReflog(name)).map(({ message }) => message);
+
+  /** A raw branch and a branch named U+FFFD itself, each with its own blob and log. */
+  const seeded = async () => {
+    const ctx = await buildSeededContext();
+    const idFor = (text: string): Promise<ObjectId> =>
+      writeObject(ctx, { type: 'blob', id: '' as ObjectId, content: encode(text) });
+    const raw = await idFor('raw');
+    const replaced = await idFor('replaced');
+    await ctx.fs.writeUtf8(pathOf(ctx, RAW), `${raw}\n`);
+    await ctx.fs.writeUtf8(pathOf(ctx, REPLACED), `${replaced}\n`);
+    await ctx.fs.writeUtf8(pathOf(ctx, `logs/${RAW}`), logOf(raw, 'raw'));
+    await ctx.fs.writeUtf8(pathOf(ctx, `logs/${REPLACED}`), logOf(replaced, 'replaced'));
+    return { ctx, sut: createRefStore(ctx), raw, replaced };
+  };
+
+  describe('Given a loose raw branch beside one named U+FFFD', () => {
+    describe('When the refs are listed', () => {
+      it('Then each name answers its own id', async () => {
+        // Arrange
+        const { sut, raw, replaced } = await seeded();
+
+        // Act
+        const result = await sut.listRefs('refs/heads/caf' as RefName);
+
+        // Assert
+        expect(result).toEqual([
+          { name: RAW, value: { kind: 'direct', id: raw } },
+          { name: REPLACED, value: { kind: 'direct', id: replaced } },
+        ]);
+      });
+    });
+
+    describe('When the names are listed under a raw directory', () => {
+      it('Then the ref below it is found', async () => {
+        // Arrange
+        const { ctx, sut, raw } = await seeded();
+        const nested = 'refs/heads/d\uDCE9/x' as RefName;
+        await ctx.fs.writeUtf8(pathOf(ctx, nested), `${raw}\n`);
+
+        // Act
+        const result = await sut.listRefNames('refs/heads/d\uDCE9/' as RefName);
+
+        // Assert
+        expect(result).toEqual([nested]);
+      });
+    });
+
+    describe('When the raw one is set', () => {
+      it('Then it moves and the other keeps its value', async () => {
+        // Arrange
+        const { ctx, sut, replaced } = await seeded();
+
+        // Act
+        await sut.applyRefUpdates([{ kind: 'set', name: RAW, id: replaced }]);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(pathOf(ctx, RAW))).toBe(`${replaced}\n`);
+        expect(await ctx.fs.readUtf8(pathOf(ctx, REPLACED))).toBe(`${replaced}\n`);
+        expect(await sut.resolveDirect(RAW)).toEqual({ kind: 'direct', id: replaced });
+      });
+    });
+
+    describe('When packRefs', () => {
+      it('Then packed-refs holds both in byte order and neither loose file stays', async () => {
+        // Arrange
+        const { ctx, sut, raw, replaced } = await seeded();
+
+        // Act
+        await sut.packRefs();
+
+        // Assert
+        expect(await ctx.fs.read(pathOf(ctx, 'packed-refs'))).toEqual(
+          encodeEscaped(`${HEADER}${raw} ${RAW}\n${replaced} ${REPLACED}\n`),
+        );
+        expect(await ctx.fs.exists(pathOf(ctx, RAW))).toBe(false);
+        expect(await ctx.fs.exists(pathOf(ctx, REPLACED))).toBe(false);
+      });
+    });
+
+    describe('When the raw one is deleted', () => {
+      it('Then its file and log go and those of the other stay', async () => {
+        // Arrange
+        const { ctx, sut, replaced } = await seeded();
+
+        // Act
+        await sut.applyRefUpdates([{ kind: 'delete', name: RAW }]);
+
+        // Assert
+        expect(await sut.resolveDirect(RAW)).toEqual({ kind: 'missing' });
+        expect(await sut.hasReflog(RAW)).toBe(false);
+        expect(await sut.resolveDirect(REPLACED)).toEqual({ kind: 'direct', id: replaced });
+        expect(await ctx.fs.readUtf8(pathOf(ctx, `logs/${REPLACED}`))).toBe(
+          logOf(replaced, 'replaced'),
+        );
+      });
+    });
+
+    describe('When an entry is added to the log of the raw one', () => {
+      it('Then that log alone holds it', async () => {
+        // Arrange
+        const { ctx, sut, raw } = await seeded();
+
+        // Act
+        await appendReflog(ctx, RAW, {
+          oldId: raw,
+          newId: raw,
+          identity: IDENTITY,
+          message: 'next',
+        });
+
+        // Assert
+        expect(await messagesOf(sut, RAW)).toEqual(['raw', 'next']);
+        expect(await messagesOf(sut, REPLACED)).toEqual(['replaced']);
+      });
+    });
+
+    describe('When the log of the raw one is moved', () => {
+      it('Then it is at the new name alone', async () => {
+        // Arrange
+        const { sut } = await seeded();
+
+        // Act
+        await sut.moveReflog(RAW, OK);
+
+        // Assert
+        expect(await messagesOf(sut, OK)).toEqual(['raw']);
+        expect(await sut.hasReflog(RAW)).toBe(false);
+        expect(await messagesOf(sut, REPLACED)).toEqual(['replaced']);
+      });
+    });
+
+    describe('When the log of the other one is copied to a raw name', () => {
+      it('Then both names have it and the raw branch keeps its own', async () => {
+        // Arrange
+        const { sut } = await seeded();
+        const copy = 'refs/heads/copy\uDCE8' as RefName;
+
+        // Act
+        await sut.copyReflog(REPLACED, copy);
+
+        // Assert
+        expect(await messagesOf(sut, copy)).toEqual(['replaced']);
+        expect(await messagesOf(sut, REPLACED)).toEqual(['replaced']);
+        expect(await messagesOf(sut, RAW)).toEqual(['raw']);
+      });
+    });
+  });
+
+  describe('Given a loose file that is a link to the raw branch', () => {
+    describe('When it is resolved', () => {
+      it('Then it is symbolic, and names the raw branch', async () => {
+        // Arrange
+        const { ctx, sut } = await seeded();
+        await ctx.fs.symlink(RAW, pathOf(ctx, SYM));
+
+        // Act
+        const result = await sut.resolveDirect(SYM);
+
+        // Assert
+        expect(result).toEqual({ kind: 'symbolic', target: RAW });
+      });
+    });
+  });
+
+  describe('Given a raw name whose file is a symref', () => {
+    const RAW_SYM = 'refs/heads/sym\uDCE8' as RefName;
+
+    describe('When it is resolved', () => {
+      it('Then it is symbolic, and names the raw branch', async () => {
+        // Arrange
+        const { ctx, sut } = await seeded();
+        await ctx.fs.write(pathOf(ctx, RAW_SYM), encodeEscaped(`ref: ${RAW}\n`));
+
+        // Act
+        const result = await sut.resolveDirect(RAW_SYM);
+
+        // Assert
+        expect(result).toEqual({ kind: 'symbolic', target: RAW });
+      });
+    });
+
+    describe('When its target is no ref name and the refs are listed', () => {
+      it('Then it is left out, and the raw branch is listed', async () => {
+        // Arrange
+        const { ctx, sut, raw } = await seeded();
+        await ctx.fs.writeUtf8(pathOf(ctx, RAW_SYM), 'ref: refs/heads/a..b\n');
+
+        // Act
+        const result = await sut.listRefs();
+
+        // Assert
+        expect(result.map(({ name }) => name)).not.toContain(RAW_SYM);
+        expect(result).toContainEqual({ name: RAW, value: { kind: 'direct', id: raw } });
+      });
+    });
+  });
+
+  describe('Given a branch spelled `é`', () => {
+    describe('When the two escapes of its bytes name a ref', () => {
+      it('Then that name does not resolve to it', async () => {
+        // Arrange
+        const { ctx, sut, raw } = await seeded();
+        await ctx.fs.writeUtf8(pathOf(ctx, 'refs/heads/\u00E9'), `${raw}\n`);
+
+        // Act
+        const result = await sut.resolveDirect('refs/heads/\uDCC3\uDCA9' as RefName);
+
+        // Assert
+        expect(result).toEqual({ kind: 'missing' });
+      });
+    });
+  });
+});
+
 describe('ref-store — the refs of a new repository taken in one update', () => {
   const MAIN = 'refs/remotes/origin/main' as RefName;
   const RAW_BRANCH = 'refs/remotes/origin/caf\uDCE9' as RefName;

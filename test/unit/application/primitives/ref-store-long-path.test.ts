@@ -88,22 +88,28 @@ describe('Given a name whose loose path is too long and that is not packed', () 
 });
 
 describe('Given a packed name whose loose file is listed but too long to read', () => {
-  const NAME = 'refs/heads/moved' as RefName;
+  const NAMES = [
+    { label: 'plain', name: 'refs/heads/moved' as RefName },
+    { label: 'raw', name: 'refs/heads/mov\uDCE9' as RefName },
+  ];
 
   describe('When it is resolved as a listed name', () => {
-    it('Then the refusal stays, for the packed value is stale', async () => {
-      // Arrange
-      const ctx = await packedContext(NAME);
-      const loose = `${ctx.layout.gitDir}/${NAME}`;
-      await ctx.fs.writeUtf8(loose, `${'b'.repeat(40)}\n`);
-      const sut = createRefStore(refusing(ctx, loose, pathTooLong));
+    it.each(NAMES)(
+      'Then the refusal of a $label name stays, for the packed value is stale',
+      async ({ name }) => {
+        // Arrange
+        const ctx = await packedContext(name);
+        const loose = `${ctx.layout.gitDir}/${name}`;
+        await ctx.fs.writeUtf8(loose, `${'b'.repeat(40)}\n`);
+        const sut = createRefStore(refusing(ctx, loose, pathTooLong));
 
-      // Act
-      const result = await errorOf(sut.resolveListed(NAME));
+        // Act
+        const result = await errorOf(sut.resolveListed(name));
 
-      // Assert
-      expect(result).toEqual({ code: 'PATH_TOO_LONG', path: loose });
-    });
+        // Assert
+        expect(result).toEqual({ code: 'PATH_TOO_LONG', path: loose });
+      },
+    );
   });
 });
 

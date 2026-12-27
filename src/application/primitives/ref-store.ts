@@ -85,7 +85,7 @@ import {
 } from './internal/fs-probes.js';
 import { invalidateHeadSlot, readHeadFile } from './internal/head-file.js';
 import { linkedWorktreeAdmins } from './internal/linked-worktrees.js';
-import { assertLoosePaths, hasLoosePath } from './internal/loose-ref-name.js';
+import { assertLoosePaths, hasPath } from './internal/loose-ref-name.js';
 import { realPathOutcomeOf } from './internal/real-path.js';
 import {
   asOrdinary,
@@ -391,9 +391,9 @@ export type OrdinaryUpdate = Exclude<RefUpdate, { kind: 'import' }>;
 
 type ImportUpdate = Extract<RefUpdate, { kind: 'import' }>;
 
-/** An import that only `packed-refs` can hold. */
+/** An import that `packed-refs` holds on every host: some have no loose path for the name. */
 const isPackedImport = (update: RefUpdate): update is ImportUpdate =>
-  update.kind === 'import' && !hasLoosePath(update.name);
+  update.kind === 'import' && hasEscapedBytes(update.name);
 
 /**
  * Store cache, keyed on `Context` object identity — deliberately NOT on
@@ -1121,7 +1121,9 @@ function createFilesRefStore(ctx: Context): RefStore {
   /** The log file every reflog route reads and writes, in the store `location` picks. */
   const reflogOf = (name: RefName): string => refReflogPath(ctx, name);
 
-  const assertStorable = assertLoosePaths;
+  const hasLoosePath = (name: RefName): boolean => hasPath(ctx.fs, name);
+
+  const assertStorable = (names: ReadonlyArray<RefName>): void => assertLoosePaths(ctx.fs, names);
 
   /** Whether `loose` is this worktree's `HEAD` file, whichever name reached it. */
   const isHeadFile = (loose: string): boolean => loose === `${ctx.layout.gitDir}/HEAD`;
@@ -1945,7 +1947,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    * being renamed wholesale.
    */
   async function moveReflog(from: RefName, to: RefName): Promise<void> {
-    assertLoosePaths([from, to]);
+    assertStorable([from, to]);
     if (!(await hasReflog(from))) return;
     await ctx.fs.rename(reflogOf(from), reflogOf(to));
   }
@@ -1956,7 +1958,7 @@ function createFilesRefStore(ctx: Context): RefStore {
    * does, minus the deletion. `from` having no reflog is a pure no-op.
    */
   async function copyReflog(from: RefName, to: RefName): Promise<void> {
-    assertLoosePaths([from, to]);
+    assertStorable([from, to]);
     if (!(await hasReflog(from))) return;
     const bytes = await ctx.fs.read(reflogOf(from));
     await ctx.fs.write(reflogOf(to), bytes);
