@@ -27,6 +27,7 @@ import {
   buildDiscoveryBody,
   buildUploadPackResponseBody,
 } from '../../../fixtures/transport/builders.js';
+import { withoutRawBytes } from '../primitives/fixtures.js';
 import { buildSyntheticPack, type EntrySpec } from '../primitives/pack-fixture.js';
 import { recordedTransport, recordingProgress, withProgress } from './fixtures.js';
 
@@ -1698,7 +1699,8 @@ describe('clone — partial clone', () => {
     describe('When clone with HEAD on the raw name', () => {
       it('Then it refuses and leaves no repository', async () => {
         // Arrange
-        const { ctx } = await cloneOf(`symref=HEAD:${RAW_BRANCH}`, [RAW_BRANCH]);
+        const { ctx: base } = await cloneOf(`symref=HEAD:${RAW_BRANCH}`, [RAW_BRANCH]);
+        const ctx = withoutRawBytes(base);
         const sut = refusalOf;
 
         // Act
