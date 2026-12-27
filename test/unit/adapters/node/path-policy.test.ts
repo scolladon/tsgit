@@ -129,10 +129,10 @@ describe('escapeKeepingSource', () => {
     describe('When a path holds no escape', () => {
       it('Then a character of the private range is kept', () => {
         // Arrange
-        const sut = escapeKeepingSource(LOSING_SOURCE);
+        const sut = escapeKeepingSource;
 
         // Act
-        const result = sut.join('/r', '\uDBFF\uDCE9');
+        const result = sut(LOSING_SOURCE).join('/r', '\uDBFF\uDCE9');
 
         // Assert
         expect(result).toBe('/r/\uDBFF\uDCE9');
@@ -142,12 +142,12 @@ describe('escapeKeepingSource', () => {
     describe('When an escape stands beside a character that would read as one', () => {
       it('Then the path is refused', () => {
         // Arrange
-        const sut = escapeKeepingSource(LOSING_SOURCE);
+        const sut = escapeKeepingSource;
 
         // Act
         let caught: unknown;
         try {
-          sut.join('/d\uDCE9', '\uDBFF\uDCE9');
+          sut(LOSING_SOURCE).join('/d\uDCE9', '\uDBFF\uDCE9');
           expect.unreachable();
         } catch (error) {
           caught = error;
@@ -165,13 +165,14 @@ describe('escapeKeepingSource', () => {
     describe('When what no escape can change is read', () => {
       it('Then it is the one of the source', () => {
         // Arrange
-        const sut = escapeKeepingSource(LOSING_SOURCE);
+        const sut = escapeKeepingSource;
 
         // Act
-        const result = { sep: sut.sep, isAbsolute: sut.isAbsolute };
+        const { sep, isAbsolute } = sut(LOSING_SOURCE);
 
         // Assert
-        expect(result).toStrictEqual({ sep: '/', isAbsolute: nodePath.posix.isAbsolute });
+        expect(sep).toBe('/');
+        expect(isAbsolute).toBe(nodePath.posix.isAbsolute);
       });
     });
   });
