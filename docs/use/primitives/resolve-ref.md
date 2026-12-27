@@ -40,10 +40,23 @@ RefName                    'refs/heads/caf\uDCE9'
 
 - **Pass it back.** An escape in a name you give means its byte. Two names one byte apart stay two names.
 - **One string per name.** A name that is not the spelling of its bytes throws `INVALID_REF`: two escapes that spell one valid character, or a lone surrogate that stands for no byte.
-- **Files backend reads.** A name holding an escape has no file path there. It is read from `packed-refs` only, and it has no reflog.
-- **Files backend writes.** Creating, updating or deleting such a ref, or writing its log, throws `UNSUPPORTED_OPERATION`. No ref of the same run is written. A command that writes objects or the work tree first, such as a commit on such a branch, stops at the ref write.
-- **Reftable** stores these names. A `worktrees/<id>/` name whose `<id>` holds an escape is refused on both backends.
-- **Loose files.** A loose ref file whose name holds such a byte, as git on Linux writes it, is not listed and is not written. `gc` can delete the commits that only such a branch reaches.
+
+On the files backend a ref name is a file path, so the host decides:
+
+| Host | File name can hold the byte |
+|---|---|
+| Node on Linux and other POSIX hosts, except macOS | yes |
+| The memory adapter | yes |
+| A custom adapter with `holdsRawBytes: true` | yes |
+| Node on macOS and Windows, the browser | no |
+| A custom adapter without `holdsRawBytes` | no |
+
+- **Where it can,** such a ref is stored, listed and logged as any other.
+- **Where it cannot, reads** find the ref in `packed-refs` only. It has no reflog.
+- **Where it cannot, writes** throw `UNSUPPORTED_OPERATION`: creating, updating or deleting such a ref, or writing its log. No ref of the same run is written. A command that writes objects or the work tree first, such as a commit on such a branch, stops at the ref write.
+- **A custom adapter without `holdsRawBytes`** may run on a disk that holds such files. tsgit does not read those refs. `gc` can delete the commits that only such a ref reaches.
+
+A reftable repository stores these names on every host. One case still needs a file path: the `<id>` of a `worktrees/<id>/` name is a directory. Where a file name cannot hold its byte, the name reads as absent and a write throws `UNSUPPORTED_OPERATION`.
 
 ## Unreadable refs
 
