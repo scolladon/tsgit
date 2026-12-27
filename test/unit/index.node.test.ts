@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:f
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { nativeLineEndingFor } from '../../src/adapters/node/node-adapter.js';
 import { NodeSshTransport } from '../../src/adapters/node/node-ssh-transport.js';
@@ -441,6 +441,63 @@ describe('Node shim — ceilingDirs option forwarding', () => {
         } finally {
           await sut.dispose();
         }
+      });
+    });
+  });
+});
+
+describe('Node shim — directory of the process', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The directory of the opened repository, in a process whose directory reads `processCwd`. */
+  const openedCwd = async (processCwd: string, cwd?: string): Promise<string> => {
+    vi.spyOn(process, 'cwd').mockReturnValue(processCwd);
+    const sut = await openRepository(cwd === undefined ? {} : { cwd });
+    await sut.dispose();
+    return sut.ctx.cwd;
+  };
+
+  describe('Given a directory that Node spells with U+FFFD', () => {
+    describe('When openRepository runs without a cwd', () => {
+      it('Then it opens the real path of the directory', async () => {
+        // Arrange
+        const expected = await realpath('.');
+
+        // Act
+        const result = await openedCwd(path.join(tmpdir, 'w\uFFFD'));
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+
+    describe('When openRepository runs with a cwd that holds U+FFFD', () => {
+      it('Then it opens the path the caller gave', async () => {
+        // Arrange
+        const given = path.join(await realpath(tmpdir), 'given\uFFFD');
+
+        // Act
+        const result = await openedCwd(path.join(tmpdir, 'w\uFFFD'), given);
+
+        // Assert
+        expect(result).toBe(given);
+      });
+    });
+  });
+
+  describe('Given a directory that Node spells whole', () => {
+    describe('When openRepository runs without a cwd', () => {
+      it('Then it opens the directory Node names', async () => {
+        // Arrange
+        const expected = await realpath(tmpdir);
+
+        // Act
+        const result = await openedCwd(expected);
+
+        // Assert
+        expect(result).toBe(expected);
       });
     });
   });

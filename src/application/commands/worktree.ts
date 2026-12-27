@@ -14,6 +14,7 @@
  */
 
 import { invalidOption } from '../../domain/commands/error.js';
+import { encodeEscaped } from '../../domain/objects/encoding.js';
 import { type FilePath, type ObjectId, type RefName, zeroOid } from '../../domain/objects/index.js';
 import { resetMovingTo } from '../../domain/reflog/reflog-messages.js';
 import { HEADS_PREFIX } from '../../domain/refs/ref-prefixes.js';
@@ -192,10 +193,19 @@ const createWorktreeDirectories = async (ctx: Context, worktreePath: string): Pr
   await worktreeScopedFs(ctx, worktreePath).mkdir(worktreePath);
 };
 
+/** Point the admin dir at the worktree. The byte of a raw path is written as it is, or `gc` prunes a live worktree. */
+const writeGitdir = async (ctx: Context, admin: string, worktreePath: string): Promise<void> => {
+  const pointer = `${worktreeGitdirPointer(worktreePath)}\n`;
+  await ctx.fs.write(`${admin}/gitdir`, encodeEscaped(pointer));
+};
+
 /** Point the worktree's `.git` at its admin dir. */
 const writeGitfile = async (ctx: Context, worktreePath: string, admin: string): Promise<void> => {
   const gitfile = `${worktreePath}/.git`;
-  await worktreeScopedFs(ctx, worktreePath).writeUtf8(gitfile, `${worktreeGitfile(admin)}\n`);
+  await worktreeScopedFs(ctx, worktreePath).write(
+    gitfile,
+    encodeEscaped(`${worktreeGitfile(admin)}\n`),
+  );
 };
 
 /** Write the admin pointer files + the worktree `.git` gitfile. Returns the admin dir. */
@@ -209,7 +219,7 @@ const writeAdmin = async (
   await createWorktreeDirectories(ctx, worktreePath);
   const admin = `${commonGitDir(ctx)}/worktrees/${id}`;
   await ctx.fs.writeUtf8(`${admin}/commondir`, `${WORKTREE_COMMONDIR}\n`);
-  await ctx.fs.writeUtf8(`${admin}/gitdir`, `${worktreeGitdirPointer(worktreePath)}\n`);
+  await writeGitdir(ctx, admin, worktreePath);
   await writeRefDirectoryStubs(ctx, admin);
   const child = deriveWorktreeContext(ctx, id, worktreePath);
   await getRefStore(child).applyRefUpdates([adminHeadUpdate(head)]);
@@ -363,7 +373,7 @@ export const worktreeMove = async (
   await assertTargetFree(ctx, toPath);
   await worktreeScopedFs(ctx, [fromPath, toPath]).rename(fromPath, toPath);
   const admin = `${commonGitDir(ctx)}/worktrees/${entry.id}`;
-  await ctx.fs.writeUtf8(`${admin}/gitdir`, `${worktreeGitdirPointer(toPath)}\n`);
+  await writeGitdir(ctx, admin, toPath);
   return { from: fromPath, to: toPath, id: entry.id };
 };
 

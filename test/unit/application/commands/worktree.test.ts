@@ -17,6 +17,7 @@ import { readTree } from '../../../../src/application/primitives/read-tree.js';
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import { permissionDenied, TsgitError } from '../../../../src/domain/error.js';
+import { latin1Text } from '../../../../src/domain/objects/encoding.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { buildSeededContext, seedMaxTreeDepth } from '../primitives/fixtures.js';
@@ -37,6 +38,10 @@ const seedWithCommit = async (): Promise<{ ctx: Context; commitId: ObjectId }> =
   const c = await commit(ctx, { message: 'first', author });
   return { ctx, commitId: c.id };
 };
+
+/** The bytes of a file, one character each. */
+const latin1Of = async (ctx: Context, path: string): Promise<string> =>
+  latin1Text(await ctx.fs.read(path));
 
 const expectError = async (fn: () => Promise<unknown>, code: string): Promise<void> => {
   let caught: unknown;
@@ -230,6 +235,24 @@ describe('worktreeAdd', () => {
         expect(result.branch).toBeUndefined();
         expect(await ctx.fs.readUtf8(adminFile(ctx, result.id, 'HEAD'))).toBe(`${commitId}\n`);
         expect(await reflogLineCount(ctx, result.id)).toBe(1);
+      });
+    });
+  });
+
+  describe('Given a path holding a byte that is not UTF-8', () => {
+    describe('When worktreeAdd runs', () => {
+      it('Then the gitdir file and the .git file hold the byte', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+
+        // Act
+        const result = await worktreeAdd(ctx, { path: 'w\uDCE9', detach: true });
+
+        // Assert
+        expect(await latin1Of(ctx, adminFile(ctx, result.id, 'gitdir'))).toBe('/repo/w\xE9/.git\n');
+        expect(await latin1Of(ctx, '/repo/w\uDCE9/.git')).toBe(
+          'gitdir: /repo/.git/worktrees/w\xE9\n',
+        );
       });
     });
   });
@@ -595,6 +618,22 @@ describe('worktreeMove', () => {
         );
         expect(await ctx.fs.exists('/repo/wm-moved/a.txt')).toBe(true);
         expect(await ctx.fs.exists('/repo/wm/.git')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a destination holding a byte that is not UTF-8', () => {
+    describe('When worktreeMove runs', () => {
+      it('Then the gitdir file holds the byte', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        const added = await worktreeAdd(ctx, { path: 'wm', detach: true });
+
+        // Act
+        await worktreeMove(ctx, 'wm', 'w\uDCE9');
+
+        // Assert
+        expect(await latin1Of(ctx, adminFile(ctx, added.id, 'gitdir'))).toBe('/repo/w\xE9/.git\n');
       });
     });
   });

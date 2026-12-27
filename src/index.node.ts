@@ -5,9 +5,10 @@
  * core factory with the fallback pre-bound.
  */
 import type { Stats } from 'node:fs';
-import { access, constants, lstat, readFile, readlink, realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:fs/promises';
 import * as nodePath from 'node:path';
 
+import { mayHaveLostBytes, realFsOps } from './adapters/node/fs-operations.js';
 import { nativeLineEndingFor } from './adapters/node/node-adapter.js';
 import { NodeCommandRunner } from './adapters/node/node-command-runner.js';
 import { NodeCompressor } from './adapters/node/node-compressor.js';
@@ -50,6 +51,9 @@ import {
   type Repository,
 } from './repository.js';
 
+/** The layout probe names a path exactly as the adapter does, or each would judge another directory. */
+const { access, lstat, readFile, readlink, realpath, stat } = realFsOps;
+
 const DEFAULT_DELTA_CACHE_BYTES = 16 * 1024 * 1024;
 const DEFAULT_DELTA_CACHE_ENTRIES = 65_536;
 
@@ -79,6 +83,12 @@ export interface OpenNodeRepositoryOptions extends OpenRepositoryOptions {
   readonly io?: 'sync-fast-path' | 'threadpool';
 }
 
+/** Node spells a byte of the process directory that is not UTF-8 as U+FFFD; the real path of `.` keeps it. */
+const processDirectory = async (): Promise<string> => {
+  const directory = process.cwd();
+  return mayHaveLostBytes(directory) ? realpath('.') : directory;
+};
+
 export const openRepository = async (opts: OpenNodeRepositoryOptions = {}): Promise<Repository> => {
   // This shim strips the five cache-sizing options (deltaCacheMaxBytes,
   // deltaCacheMaxEntries, parsedObjectMemoMaxEntries, flatTreeCacheMaxBytes,
@@ -91,7 +101,7 @@ export const openRepository = async (opts: OpenNodeRepositoryOptions = {}): Prom
   // module-level singleton.
   const syncIo = syncIoPolicyFor(opts.io);
   const canonicalize = createCanonicalize(syncIo);
-  const cwd = opts.cwd ?? process.cwd();
+  const cwd = opts.cwd ?? (await processDirectory());
   // Resolve to the real path (follows symlinks). On macOS, /var/folders/...
   // symlinks to /private/var/folders/..., and the NodeFileSystem's containment
   // check compares against the realpath of paths it operates on. Without
