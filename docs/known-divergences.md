@@ -1066,6 +1066,25 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit applyRefUpdates   REF_LOCKED refs/heads/x/y                        refs/tags/z/a at the new id
   ```
 
+- **(init, clone, submodule update)** The config of a new repository that is not bare has no `core.logallrefupdates`, where git writes `true` — pre-existing, pinned against git 2.56.1. The default is the same, so it shows only when a wider config sets it to `false`: git's own repository still logs, one made by tsgit does not. Locus: `coreBlock` in `src/application/commands/internal/bootstrap.ts`, which 32.123 changes.
+  ```
+  submodule update --init; git config -f .git/modules/sp/config core.logallrefupdates
+    git: exit 0, true        tsgit: exit 1, no value
+  init; one commit; global config core.logAllRefUpdates=false; git branch nb
+    made by git init:    .git/logs/refs/heads/nb exists
+    made by tsgit init:  no such file
+  ```
+  Not folded: out of scope.
+
+- **(raw remote paths, ssh)** A remote path that holds a byte that is not UTF-8 reaches ssh with U+FFFD in its place, where git passes the byte — pre-existing, pinned against git 2.56.1. The `ssh://` form also percent-encodes it (32.124). Node's `spawn` takes strings, so the byte cannot be passed as it is. Loci: `parseSshUrlForm` in `src/application/commands/internal/remote-url.ts`, `src/adapters/node/node-ssh-transport.ts`.
+  ```
+  core.sshCommand = a script that writes each argument to a file; fetch; last argument
+  url                 git                              tsgit
+  ssh://h/srv/f\xe9   git-upload-pack '/srv/f\xe9'     git-upload-pack '/srv/f%EF%BF%BD'
+  h:/srv/f\xe9        git-upload-pack '/srv/f\xe9'     git-upload-pack '/srv/f\xef\xbf\xbd'
+  ```
+  Not folded: out of scope.
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
@@ -1105,6 +1124,16 @@ Measured, on a command that is not on a common caller path.
 - **31.6 (c)** gc re-reads what it just packed (code path; no bench number was recorded) — `gc-pipeline.ts:994-1001` re-reads and re-hashes the whole reachable set with `verifyHash:true` after writing — git's `prune-packed` only does an index lookup, which `packedAnywhere` already performs. If it is taken up, the decision is whether the pass stays as opt-in `{ verify: true }` or goes (a deliberate non-git safety net). Bench: `maintenance.bench` gc. Moved from backlog 31.6 on 2026-12-06.
 
 - **31.6 (d)** fsck reads every object twice — `fsck.ts:66,85-89,102-105` derives `auditCtx` with `createNoDeltaCache()`, `buildObjectCache` reads + parses all N (full inflate incl. blob bodies to project `{type}`), `runContentValidationPass` reads all N again raw, both loops `for…of await` with no pool, in oid order not pack order — a delta chain is re-inflated from its base twice per object (the 110 µs/object); git's `verify_packfile` walks in pack order and consults `delta_base_cache`. One pass: raw bytes once per object, hash for the content pass, parse into the projection, drop the bytes; a private bounded delta-base cache (isolation is about the *opening* Context's cache, not about having none); fold findings in universe order. The nightly +160 ms for `.rev`+`.bitmap` (878 → 1037 ms) is within two independent estimates of ~1 ms and the nightly's ~12–18 % resolution — re-run interleaved before designing. Bench: `fsck-artefacts.bench`, interleaved re-run. Moved from backlog 31.6 on 2026-12-06.
+
+- **(memory adapter, long packed ref names)** Resolving a packed ref whose name has many components costs about the cube of their number on the memory adapter — pre-existing, measured on this change and on main at c765312b, one run each. `isBlockedAt` (`src/application/primitives/ref-store.ts`) makes one `stat` per missing ancestor. Each `stat` walks the whole path again in `resolveSegments` (`src/adapters/memory/memory-file-system.ts`), which builds a longer string at every step. A walk that stops at the first absent ancestor would bound it.
+  ```
+  resolveDirect('refs/heads/q' + '/a'.repeat(n)), the name in packed-refs, memory adapter
+  n          10      50      250      500       1000       2000
+  change     0.3ms   1.2ms   24.1ms   154.6ms   1183.0ms   9028.9ms
+  main       0.3ms   1.2ms   24.4ms   157.6ms   1169.7ms   9019.8ms
+  name not in packed-refs, n=2000: 13.4ms, no stat call
+  ```
+  Not folded: out of scope.
 
 ## Feature gaps
 
