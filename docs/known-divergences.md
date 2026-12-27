@@ -193,6 +193,13 @@ A damaged object, ref, index or state file, or a file the process cannot read.
   ```
   Commenting the text without the array would close it. Not folded: out of scope.
 
+- **(gc, a target the permissions hide)** `gc` refuses with `PERMISSION_DENIED` and keeps the commit when a symbolic ref names a target the process may not read — pinned against git 2.56.1. git reads that target as absent, exits 0 and deletes the commit. The refusal is deliberate: the commit is still named. Locus: `resolveListedRefForRetention` in `src/application/primitives/resolve-ref.ts`.
+  ```
+  refs/heads/s = "ref: refs/heads/locked/x"; chmod 000 .git/refs/heads/locked
+  git gc --prune=now       -> exit 0, the commit of refs/heads/locked/x is gone
+  tsgit maintenance gc     -> PERMISSION_DENIED, the commit is kept
+  ```
+
 ## Message only
 
 Exit codes and data match git; only the wording or the named path differs.
@@ -686,7 +693,18 @@ A well-formed repository, but a configuration, layout or argument shape few call
   git: rc=0, q=x; "mine" is gone   tsgit: MERGE_STRATEGY_FAILED; q/f=mine
   ```
 
-- **(ref names)** A ref name holding a bidirectional override character (U+202A to U+202E, U+2066 to U+2069) is not valid in tsgit, where git accepts it — pinned against git 2.56.1 with U+202E; the other code points are read from the code. The check is deliberate: such a character can disguise a name when it is displayed. `merge` answers `REF_NOT_FOUND`; names with `é` or `中` resolve. Locus: `throwIfBadChars` in `src/domain/refs/ref-validation.ts:21`, reached through `src/application/primitives/resolve-ref.ts:142`. Not folded: out of scope.
+- **(raw ref names, commands that write no ref)** On the files backend, `rebase --abort` back to a packed branch whose name holds a byte that is not UTF-8, and `worktree add` of such a branch, succeed — pinned against git 2.56.1 on macOS, which cannot lock the ref file and fails. No ref is written, and the branch keeps its value. The writes tsgit refuses are in [R-1526](RULINGS.md). Not folded: git does the same as tsgit where the file system takes the name.
+  ```
+  packed-refs holds refs/heads/f\xe9
+  git worktree add ../w $'f\xe9'            -> cannot lock ref: Illegal byte sequence; no worktree
+  tsgit worktree.add on 'f\uDCE9'          -> worktree on refs/heads/f\xe9
+  ```
+
+- **(raw ref names, hook arguments)** A hook that receives a ref name holding a byte that is not UTF-8 gets U+FFFD in its arguments (`pre-rebase` and its upstream) — read from the code, not run. Node's `spawn` takes strings, so the byte cannot be passed. What a hook reads on its standard input keeps the byte. Locus: `src/adapters/node/node-hook-runner.ts`.
+
+- **(raw submodule names)** A submodule whose name holds a byte that is not UTF-8 is refused with `UNSUPPORTED_OPERATION` where its directory under `.git/modules` is needed, as no path is built from such a name. git on macOS fails there too; git on Linux was not measured. Locus: `src/application/primitives/internal/submodule-context.ts`.
+
+- **(ref names)** A ref name holding a bidirectional override character (U+202A to U+202E, U+2066 to U+2069) is not valid in tsgit, where git accepts it — pinned against git 2.56.1 with U+202E; the other code points are read from the code. The check is deliberate: such a character can disguise a name when it is displayed. `merge` answers `REF_NOT_FOUND`; names with `é` or `中` resolve. Locus: `throwIfBadChars` in `src/domain/refs/ref-validation.ts`, reached through `src/application/primitives/resolve-ref.ts`. Not folded: out of scope.
   ```
   git branch 'b-<U+202E>' side
   git merge 'b-<U+202E>'                  -> merges the branch
@@ -836,14 +854,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
   ```
   Not folded: out of scope.
 
-- **(user.name bytes)** A raw byte in `user.name` is written to the commit author as U+FFFD, where git writes its Latin-1 repair — pre-existing, pinned against git 2.56.1. It takes a repository config file saved in a charset other than UTF-8. The config reader decodes the file before the commit writer sees the name. Locus: `src/application/primitives/config-read.ts`.
-  ```
-  printf '[user]\n\tname = R\351\n' >>.git/config; commit
-    git:   author name 52 c3 a9
-    tsgit: author name 52 ef bf bd
-  ```
-  Not folded: out of scope (config text, not commit text).
-
 - **(identity, carriage return)** A carriage return inside an identity name or mail is refused with `INVALID_IDENTITY`, where git keeps it — pre-existing, pinned against git 2.56.1. git `fsck` accepts the commit. So `cherry-pick` of a commit git wrote with one refuses, and `commit` with such an author refuses. Locus: `CONTROL_CHARS` in `src/domain/objects/author-identity.ts`.
   ```
   git -c "user.name=$(printf 'a\rb')" commit --allow-empty -m x   -> author a\rb <u@x> …
@@ -927,14 +937,6 @@ A well-formed repository, but a configuration, layout or argument shape few call
     tsgit: threw {"code":"INVALID_TAG","reason":"unexpected continuation line without preceding header"}
   ```
   Not folded: needs its own decision (a tag must still serialise back to its own bytes).
-
-- **(bundle prerequisite comment)** A prerequisite comment that holds a byte outside UTF-8 reads back from the header with U+FFFD, where `bundle.create` returns the escape for the same byte — read with a bundle git 2.56.1 wrote. The byte on disk is right. git `bundle verify` does not print the comment. The one decode covers ref names too, so a change must say what a raw byte in a ref name becomes. Locus: `decodeHeaderLines` in `src/domain/bundle/parse-bundle-header.ts`.
-  ```
-  prerequisite commit with the raw subject "caf\xe9"; code points of prerequisites[0].comment
-    bundle.create: U+0063 U+0061 U+0066 U+DCE9
-    bundle.verify: U+0063 U+0061 U+0066 U+FFFD
-  ```
-  Not folded: adds feature behaviour.
 
 - **(tag reflog)** The reflog entry of a created or forced tag reads `tag: <name>`, where git writes `tag: tagging <abbrev> (<what>)` — pre-existing, pinned against git 2.56.1. `<what>` is the subject and date of a commit, else the kind of object. An annotated tag names the object it tags, not the tag object. The id follows `core.abbrev`, and `GIT_REFLOG_ACTION` replaces `tag: tagging <abbrev>`. git logs a tag only with `core.logAllRefUpdates=always` or when the tag already has a log; tsgit has the same rule. Locus: `tagCreate` in `src/application/commands/tag.ts`.
   ```
