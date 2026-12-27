@@ -34,7 +34,6 @@ const COMMONDIR_MAX_BYTES = MAX_GITFILE_SIZE;
 // Resolving HEAD reads the whole file, which a ref line cannot outgrow: PATH_MAX for the name plus `ref: `.
 const HEAD_REF_LINE_MAX_BYTES = 4096 + 'ref: '.length;
 const NUL = 0;
-const TEXT_DECODER = new TextDecoder();
 const UNFOLLOWED_LINK_CODES: ReadonlySet<string> = new Set(['FILE_NOT_FOUND', 'PERMISSION_DENIED']);
 const NOT_A_DIRECTORY_CODES: ReadonlySet<string> = new Set([
   ...UNFOLLOWED_LINK_CODES,
@@ -198,9 +197,9 @@ const commondirBytes = async (fs: FileSystem, path: string): Promise<Uint8Array 
  */
 const commondirValue = (bytes: Uint8Array): ReturnType<typeof parseCommondir> | 'unnameable' => {
   const nul = bytes.indexOf(NUL);
-  if (nul !== -1) return { kind: 'ok', path: TEXT_DECODER.decode(bytes.subarray(0, nul)) };
+  if (nul !== -1) return { kind: 'ok', path: decodeEscapingInvalid(bytes.subarray(0, nul)) };
   if (bytes.length > COMMONDIR_MAX_BYTES) return 'unnameable';
-  return parseCommondir(TEXT_DECODER.decode(bytes));
+  return parseCommondir(decodeEscapingInvalid(bytes));
 };
 
 interface BoundedHead {

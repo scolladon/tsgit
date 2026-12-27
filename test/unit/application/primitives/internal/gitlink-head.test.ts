@@ -647,6 +647,45 @@ describe('a nested repository whose commondir and HEAD git reads in bounded buff
     });
   });
 
+  describe('Given a commondir whose name holds a byte outside UTF-8', () => {
+    describe.each([
+      ['ended by a newline', '../common\xe9\n'],
+      ['ended by a NUL', '../common\xe9\0'],
+    ])('When the gitlink head is asked and the name is %s', (_ending, commondir) => {
+      it('Then the common dir is found under the escape of that byte', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { gitDir } = await layOutLinked(ctx, '../common\n');
+        await ctx.fs.write(`${gitDir}/admin/commondir`, Buffer.from(commondir, 'latin1'));
+        await layOutRepository(ctx, `${gitDir}/common\udce9`, ADMIN_COMMIT);
+        const sut = gitlinkHeadOf;
+
+        // Act
+        const result = await sut(ctx, SUB);
+
+        // Assert
+        expect(result).toBe(ADMIN_COMMIT);
+      });
+    });
+  });
+
+  describe('Given a commondir that opens with a byte order mark', () => {
+    describe('When the checkout is probed', () => {
+      it('Then the mark stays part of the name and no repository is found', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await layOutLinked(ctx, '\ufeff../common\n');
+        const sut = probeGitlinkCheckout;
+
+        // Act
+        const result = await sut(ctx, SUB);
+
+        // Assert
+        expect(result).toEqual({ kind: 'broken', via: 'gitfile', shown: 'sub/.git' });
+      });
+    });
+  });
+
   describe('Given a commondir that opens with a NUL', () => {
     describe('When the gitlink head is asked', () => {
       it('Then the admin dir is the common dir', async () => {
