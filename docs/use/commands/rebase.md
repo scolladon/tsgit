@@ -196,7 +196,7 @@ aborts, or turns out up to date, the stash is re-applied (`Applied autostash.`);
 conflicting or refused re-apply (any `TsgitError`, such as `MERGE_HAS_CONFLICTS` or
 `STASH_APPLY_WOULD_OVERWRITE`) stores the stash in `refs/stash` with the reflog
 message `autostash` and logs git's warning, carrying the refusal's `code` when
-there was one. A start whose checkout of `onto` refuses re-applies the autostash too. An intent-to-add entry whose path is present in the work tree refuses the autostash with `WORKING_TREE_DIRTY`, and a blob missing beside a local change refuses it with `OBJECT_NOT_FOUND`, as `stash push` does (see [`stash`](stash.md#throws)).
+there was one. A start whose checkout of `onto` refuses re-applies the autostash too, as does any start refused before the autostash is recorded. An autostash with a change to a non-UTF-8 name that cannot be restored is not applied: it is stored in `refs/stash` in the same way, and the warning carries `UNSUPPORTED_OPERATION`. The autostash refuses with that code when its reset would replace a directory holding a tracked file with such a name (see [`stash`](stash.md#byte-exact-paths)). An intent-to-add entry whose path is present in the work tree refuses the autostash with `WORKING_TREE_DIRTY`, and a blob missing beside a local change refuses it with `OBJECT_NOT_FOUND`, as `stash push` does (see [`stash`](stash.md#throws)).
 
 ## Recreating merges (`--rebase-merges`)
 

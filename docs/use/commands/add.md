@@ -177,6 +177,8 @@ than refusing.
 
 An index entry whose path is not valid UTF-8 is kept byte-exact: the raw bytes are what `.git/index` and the trees record, and the public result and `IndexEntry.path` show the U+FFFD view (see [`readIndex`](../primitives/read-index.md)). A literal pathspec never names such a lossy entry; it matches only entries whose bytes decode to the pathspec. A lone surrogate in a caller-supplied string normalises to U+FFFD before matching.
 
+On Linux such a file or submodule can stand on disk: `add` keeps its entry, as git does, but stages no edit of it. Ignore files are read by their bytes, so a pattern holding such a byte covers that name, never the U+FFFD one. See [known divergences](../../known-divergences.md).
+
 A pathspec that matches a tracked path missing from disk stages its deletion, as `git add <pathspec>` does — ignored tracked paths included. A path beyond a symlinked directory counts as removed.
 
 ## Line-ending conversion (`core.autocrlf`, `core.eol`, `text`, `eol`, `ident`)

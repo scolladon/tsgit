@@ -38,6 +38,7 @@ interface IsIgnoredMatch {
 - A leading directory is tested as a directory whatever stands at that path on disk. The query's own `isDirectory` is still the caller's declaration.
 - `source.pattern` is the rule line as written, after git's trailing-space trim, with `!`, `/` and `\` escapes kept, as `git check-ignore -v` prints it.
 - Patterns are git's wildmatch with `WM_PATHNAME` (`[…]` sets, `\` escapes, a byte-wise `?`), and matching honours `core.ignorecase` (ASCII case folding). A pattern git cannot parse matches nothing. In `.gitattributes`, a line whose pattern starts with `!` is ignored; write a literal leading `!` as `\!`.
+- Rule files are read by their bytes. A byte that is not UTF-8 stays a [raw byte escape](../commands/log.md#commit-text), in `source.pattern` too, so such a pattern covers the path holding that byte, never the U+FFFD one.
 - `isDirectory` defaults to `false`; pass `true` to match directory-only rules like `build/`.
 
 ## Example

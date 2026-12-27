@@ -241,6 +241,13 @@ The entry selector is a numeric stack `index` (default `0`, the newest); the
 
 `push`, `apply` and `pop` carry non-UTF-8 path names as raw bytes through the stash commits and the index. A restore never writes an escaped or lossy path to the work tree; results report the U+FFFD view.
 
+A stash cannot take such a file from the work tree, where git saves it. These cases refuse or skip (see [known divergences](../../known-divergences.md)):
+
+- `push` with `includeUntracked` refuses `UNSUPPORTED_OPERATION`, before any write, when an untracked file with such a name outside the ignored directories would have to be saved. One that an ignore pattern covers is refused too.
+- `push` refuses `UNSUPPORTED_OPERATION`, saving nothing, when its reset would put a file over a directory that holds a tracked file with such a name.
+- `apply` of a stash that holds such files (git can make one) leaves them out of the work tree without reporting it, and keeps the entry.
+- `pop` refuses `UNSUPPORTED_OPERATION`, before any write, when dropping the entry would lose one: an untracked file, or a changed file that does not stand on disk with that content. With `restoreIndex`, a change held only by the stashed index goes back to the index.
+
 ## Examples
 
 ```ts
@@ -265,6 +272,7 @@ await repo.stash.apply({ restoreIndex: true });
 ## Throws
 
 - `NO_INITIAL_COMMIT` — `push` on an unborn branch (no commit yet).
+- `UNSUPPORTED_OPERATION { operation: 'stash', reason }` — `push` or `pop` would lose a file whose name is not UTF-8 (see [Byte-exact paths](#byte-exact-paths)).
 - `PATHSPEC_BEYOND_SYMLINK { path }` — `push` found a tracked path whose leading directory is a symbolic link. Nothing is saved.
 - `MERGE_HAS_CONFLICTS` — `push` while the index holds conflict stages; nothing is saved.
 - `OBJECT_NOT_FOUND` — `push` (and the autostash of `merge` / `rebase`) while a blob the index names is missing from the store and a local change, staged or not, stands in the same directory or below it: git rebuilds the tree of each directory above a change and checks its blobs. Nothing is stashed and the changes stay. A skip-worktree blob of a partial clone is not checked.
