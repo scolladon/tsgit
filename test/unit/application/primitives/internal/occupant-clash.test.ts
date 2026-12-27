@@ -929,6 +929,30 @@ describe('classifyOccupant beneath a directory the rules exclude', () => {
     },
   );
 
+  describe('Given an ignored directory holding a file whose name holds a byte that is not UTF-8', () => {
+    describe('When asking whether the directory holds a survivor', () => {
+      it('Then nothing survives, and no rule was asked about that name', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const directory = `${ctx.layout.workDir}/d`;
+        await ctx.fs.write(`${directory}/f\uDCE9`, BYTES);
+        const asked: string[] = [];
+        const isIgnoredPath = async (path: string) => {
+          asked.push(path);
+          return path === directory;
+        };
+        const sut = holdsSurvivor;
+
+        // Act
+        const result = await sut(ctx, directory, { ...scopeOf(ctx, {}), isIgnoredPath });
+
+        // Assert
+        expect(result).toBe(false);
+        expect(asked).toStrictEqual([directory]);
+      });
+    });
+  });
+
   describe('Given a directory holding files and no rule', () => {
     describe('When asking whether the directory holds a survivor', () => {
       it('Then a file survives', async () => {

@@ -59,14 +59,24 @@ const REAPPLY: Command = {
   ours: (repo) => repo.sparseCheckout.reapply(),
 };
 
+const FILE_ON_OTHER =
+  'git checkout -q -b other && git rm -r -q d && echo file > d && git add d' +
+  ' && git commit -q -m other && git checkout -q main';
+
 const CHECKOUT: Command = {
   command: 'checkout',
-  prepare:
-    'git checkout -q -b other && git rm -r -q d && echo file > d && git add d' +
-    ' && git commit -q -m other && git checkout -q main',
+  prepare: FILE_ON_OTHER,
   directory: 'd',
   theirs: 'git checkout -q other',
   ours: (repo) => repo.checkout({ rev: 'other' }),
+};
+
+const MERGE: Command = {
+  command: 'merge',
+  prepare: `${FILE_ON_OTHER} && echo z > z && git add z && git commit -q -m ahead`,
+  directory: 'd',
+  theirs: 'git merge -q -m merged other',
+  ours: (repo) => repo.merge.run({ rev: 'other', message: 'merged' }),
 };
 
 const WORKTREE: Command = {
@@ -97,7 +107,7 @@ const RM: Command = {
   ours: (repo) => repo.rm(['sub']),
 };
 
-const COMMANDS = [SPARSE, REAPPLY, CHECKOUT, WORKTREE, DEINIT, RM];
+const COMMANDS = [SPARSE, REAPPLY, CHECKOUT, MERGE, WORKTREE, DEINIT, RM];
 
 interface Content {
   /** Run in `d` before the base commit, then in the directory about to be removed. */
@@ -159,6 +169,19 @@ const KEPT_BY_BOTH = [
   },
 ];
 
+const REMOVED_BY_BOTH = [
+  {
+    given: 'a raw file in an ignored directory below the one that goes',
+    tracked: 'echo node_modules/ > .gitignore',
+    added: 'mkdir node_modules && echo p > "node_modules/$raw"',
+  },
+  {
+    given: 'a raw file in a directory that goes and is itself ignored',
+    tracked: 'echo /d/ > ../.gitignore',
+    added: 'echo p > "$raw"',
+  },
+];
+
 /** Work-tree entry names that are not UTF-8 are not modelled, so tsgit cannot tell these are safe to lose. */
 const KEPT_BY_TSGIT = [
   { given: 'a tracked raw file, unchanged', tracked: 'echo t > "$raw"', added: ':' },
@@ -199,16 +222,12 @@ describe.skipIf(!GIT_AVAILABLE || process.platform !== 'linux')(
       });
     });
 
-    describe('Given a raw file in an ignored directory', () => {
+    describe.each(REMOVED_BY_BOTH)('Given $given', (content) => {
       describe.each(COMMANDS)('When $command runs, unforced', (command) => {
         it(
           'Then git and tsgit both remove it',
           async () => {
             // Arrange
-            const content: Content = {
-              tracked: 'echo node_modules/ > .gitignore',
-              added: 'mkdir node_modules && echo p > "node_modules/$raw"',
-            };
             const theirs = seed(command, content);
             const ours = seed(command, content);
             const sut = tsgitOutcome;

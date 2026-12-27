@@ -397,7 +397,8 @@ const holdsUntracked = async (
   tracked: ReadonlySet<string>,
 ): Promise<boolean> => {
   const listing = await readDirectoryForRemoval(ctx.fs, joinPath(workdir, directory));
-  if (listing.raw.length > 0) return true;
+  // Only the directory is asked about: the rules hold the decoded view of a raw name.
+  if (listing.raw.length > 0 && !(await isIgnored(directory, true))) return true;
   for (const child of listing.entries) {
     const path = `${directory}/${child.name}`;
     if (!child.isDirectory && tracked.has(path)) continue;

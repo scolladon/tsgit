@@ -52,6 +52,7 @@ import { readTree } from '../primitives/read-tree.js';
 import { getRefStore, type RefUpdate } from '../primitives/ref-store.js';
 import { branchCreate } from './branch.js';
 import { interpretBranchName, previousCheckoutArg } from './internal/prior-checkout.js';
+import { deleteWorktreesDirIfEmpty } from './internal/prune-worktrees.js';
 import { assertOperationalRepository } from './internal/repo-state.js';
 import { resolveCommit } from './internal/resolve-rev.js';
 import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
@@ -408,5 +409,6 @@ export const worktreeRemove = async (
   }
   await worktreeScopedFs(ctx, worktreePath).rmRecursive(worktreePath);
   await ctx.fs.rmRecursive(`${commonGitDir(ctx)}/worktrees/${entry.id}`);
+  await deleteWorktreesDirIfEmpty(ctx);
   return { path: worktreePath, id: entry.id };
 };

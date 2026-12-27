@@ -773,6 +773,42 @@ describe('worktreeRemove', () => {
     });
   });
 
+  describe('Given the last linked worktree', () => {
+    describe('When worktreeRemove runs', () => {
+      it('Then the directory that held its admin entry goes too', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        await worktreeAdd(ctx, { path: 'last' });
+        const sut = worktreeRemove;
+
+        // Act
+        await sut(ctx, 'last');
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/worktrees`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a second linked worktree', () => {
+    describe('When worktreeRemove runs on the first', () => {
+      it('Then the admin entry of the second stays', async () => {
+        // Arrange
+        const { ctx } = await seedWithCommit();
+        await worktreeAdd(ctx, { path: 'first' });
+        const { id } = await worktreeAdd(ctx, { path: 'second' });
+        const sut = worktreeRemove;
+
+        // Act
+        await sut(ctx, 'first');
+
+        // Assert
+        const left = await ctx.fs.readdir(`${ctx.layout.gitDir}/worktrees`);
+        expect(left.map(({ name }) => name)).toStrictEqual([id]);
+      });
+    });
+  });
+
   describe('Given a worktree with an untracked file', () => {
     describe('When worktreeRemove runs without force', () => {
       it('Then it refuses with WORKTREE_DIRTY', async () => {

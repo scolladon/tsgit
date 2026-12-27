@@ -23,7 +23,6 @@
  */
 import { comparePaths } from '../../../domain/diff/path-compare.js';
 import type { FilePath } from '../../../domain/objects/object-id.js';
-import { asciiLower } from '../../../domain/pretty/ascii.js';
 import { resolveWorktreePath } from '../../../domain/worktree/resolve-path.js';
 import type { Context } from '../../../ports/context.js';
 import type { DirEntry, FileStat } from '../../../ports/file-system.js';
@@ -32,6 +31,10 @@ import { readEscapedUtf8 } from '../../primitives/internal/fs-probes.js';
 import { gitPathSyntaxOf } from '../../primitives/internal/git-path-syntax.js';
 import { isUnopenableFile } from '../../primitives/internal/linked-worktrees.js';
 import { worktreeScopedFs } from '../../primitives/internal/worktree-context.js';
+import {
+  type WorktreePathOrder,
+  worktreePathOrderOf,
+} from '../../primitives/internal/worktree-path-order.js';
 import { narrowAlternatePathProbe } from '../../primitives/object-store.js';
 import { commonGitDir } from '../../primitives/path-layout.js';
 import { stripGitSuffix } from './fsck/roots.js';
@@ -164,26 +167,27 @@ const byBytes = (left: string, right: string): number =>
   comparePaths(left as FilePath, right as FilePath);
 
 const byDotGitThenId =
-  (fold: (path: string) => string) =>
+  (order: WorktreePathOrder) =>
   (a: KeptWorktree, b: KeptWorktree): number =>
-    byBytes(fold(a.dotGit), fold(b.dotGit)) || byBytes(a.id, b.id);
+    order.compare(a.dotGit, b.dotGit) || byBytes(a.id, b.id);
 
 /** git's `prune_dups`: every entry naming the same path as the one sorted before it. */
 const duplicateIds = (
   kept: ReadonlyArray<KeptWorktree>,
-  fold: (path: string) => string,
+  order: WorktreePathOrder,
 ): ReadonlyArray<string> => {
-  const sorted = [...kept].sort(byDotGitThenId(fold));
+  const sorted = [...kept].sort(byDotGitThenId(order));
   const duplicates: string[] = [];
   sorted.reduce((previous, current) => {
-    if (fold(previous.dotGit) === fold(current.dotGit)) duplicates.push(current.id);
+    if (order.compare(previous.dotGit, current.dotGit) === 0) duplicates.push(current.id);
     return current;
   });
   return duplicates;
 };
 
 /** git's `delete_worktrees_dir_if_empty`: an `rmdir` that only ever removes an empty dir. */
-const removeIfEmpty = async (ctx: Context, root: string): Promise<void> => {
+export const deleteWorktreesDirIfEmpty = async (ctx: Context): Promise<void> => {
+  const root = `${commonGitDir(ctx)}/worktrees`;
   if ((await ctx.fs.readdir(root)).length === 0) await ctx.fs.rm(root);
 };
 
@@ -198,7 +202,7 @@ export const pruneWorktrees = async (ctx: Context, opts: PruneWorktreesOptions):
     if (verdict === PRUNE) await deleteAdminEntry(ctx, path);
     else if (verdict !== LOCKED) kept.push(verdict);
   }
-  const fold = opts.ignoreCase ? asciiLower : (path: string) => path;
-  for (const id of duplicateIds(kept, fold)) await deleteAdminEntry(ctx, `${root}/${id}`);
-  await removeIfEmpty(ctx, root);
+  for (const id of duplicateIds(kept, worktreePathOrderOf(opts)))
+    await deleteAdminEntry(ctx, `${root}/${id}`);
+  await deleteWorktreesDirIfEmpty(ctx);
 };

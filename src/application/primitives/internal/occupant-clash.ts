@@ -95,7 +95,8 @@ export const holdsSurvivor = async (
   scope: ClashScope,
 ): Promise<boolean> => {
   const { entries, raw } = await readDirectoryForRemoval(ctx.fs, absDir);
-  if (raw.length > 0) return true;
+  // Only the directory is asked about: the rules hold the decoded view of a raw name.
+  if (raw.length > 0 && !(await scope.isIgnoredPath(absDir, true))) return true;
   for (const child of entries) {
     if (await childSurvives(ctx, absDir, child, scope)) return true;
   }

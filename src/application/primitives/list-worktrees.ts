@@ -5,7 +5,6 @@
  * and the shared branch refs both resolve through the ref backend (never a
  * raw HEAD-file read), scoped to that worktree's own admin dir.
  */
-import { sortByPath } from '../../domain/diff/path-compare.js';
 import type { ObjectId, RefName } from '../../domain/objects/index.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
 import { refNotFound } from '../../domain/refs/error.js';
@@ -16,6 +15,7 @@ import { deriveContext } from './derive-context.js';
 import { boundedMapFor } from './internal/concurrency.js';
 import { readEscapedUtf8 } from './internal/fs-probes.js';
 import { deriveWorktreeContext, worktreeScopedFs } from './internal/worktree-context.js';
+import { worktreePathOrderOf } from './internal/worktree-path-order.js';
 import { commonGitDir } from './path-layout.js';
 import { getRefStore } from './ref-store.js';
 
@@ -201,5 +201,6 @@ export const listWorktrees = async (ctx: Context): Promise<ReadonlyArray<Worktre
   const linked = await boundedMapFor(ctx, 'ioBound', admins, (dir) =>
     linkedEntry(ctx, mainCtx, dir.name, `${root}/${dir.name}`),
   );
-  return [main, ...sortByPath(linked, (entry) => entry.path)];
+  const order = worktreePathOrderOf((await readConfig(ctx)).core ?? {});
+  return [main, ...[...linked].sort((a, b) => order.compare(a.path, b.path))];
 };

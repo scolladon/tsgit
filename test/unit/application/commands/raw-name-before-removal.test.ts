@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { lstatIfReachable } from '../../../../src/application/primitives/internal/fs-probes.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
 import type { Context } from '../../../../src/ports/context.js';
-import { REMOVALS, type Removal } from './raw-name-before-removal-fixtures.js';
+import { MERGE, REMOVALS, type Removal } from './raw-name-before-removal-fixtures.js';
 
 /** The code `run` refuses with, `undefined` when it ran. */
 const codeOf = async ({ run }: Removal, ctx: Context): Promise<string | undefined> => {
@@ -68,6 +68,27 @@ describe('Given a file whose name is not UTF-8 in an ignored directory', () => {
       // Assert
       expect(result).toBeUndefined();
       expect(await lstatIfReachable(ctx.fs, `${directory}/node_modules/f\uDCE9`)).toBeUndefined();
+    });
+  });
+});
+
+/** The commands of the table that remove the directory whatever stands in it: the others remove what holds it. */
+const IGNORED_WHOLE = [...REMOVALS, MERGE];
+
+describe('Given a file whose name is not UTF-8 in a directory that is itself ignored', () => {
+  describe.each(IGNORED_WHOLE)('When $command removes that directory, unforced', (removal) => {
+    it('Then it goes with it', async () => {
+      // Arrange
+      const { ctx, directory } = await removal.seed(['b'], '/d/\n');
+      await ctx.fs.writeUtf8(`${directory}/f\uDCE9`, 'built');
+      const sut = codeOf;
+
+      // Act
+      const result = await sut(removal, ctx);
+
+      // Assert
+      expect(result).toBeUndefined();
+      expect(await lstatIfReachable(ctx.fs, `${directory}/f\uDCE9`)).toBeUndefined();
     });
   });
 });

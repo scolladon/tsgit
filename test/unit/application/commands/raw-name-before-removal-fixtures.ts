@@ -5,6 +5,7 @@ import { branchCreate } from '../../../../src/application/commands/branch.js';
 import { checkout } from '../../../../src/application/commands/checkout.js';
 import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
+import { mergeRun } from '../../../../src/application/commands/merge.js';
 import { rm } from '../../../../src/application/commands/rm.js';
 import { sparseCheckoutSet } from '../../../../src/application/commands/sparse-checkout.js';
 import { submoduleDeinit } from '../../../../src/application/commands/submodule.js';
@@ -68,6 +69,36 @@ const withTrackingSubmodule = async (
   return { ctx, directory: workPath(ctx, 'sub/d') };
 };
 
+/** Tracks `files` in `d` on `main`, and a file at `d` on `other`. */
+const withDirectoryAsFileOnOther = async (
+  files: ReadonlyArray<string>,
+  ignore: string,
+): Promise<Site> => {
+  const ctx = await commitTracked(files, ignore);
+  await branchCreate(ctx, { name: 'other' });
+  await checkout(ctx, { rev: 'other' });
+  await rm(ctx, ['d'], { recursive: true });
+  await ctx.fs.writeUtf8(`${ctx.layout.workDir}/d`, 'file');
+  await add(ctx, ['d'], { force: true });
+  await commit(ctx, { message: 'd is a file', author: AUTHOR });
+  await checkout(ctx, { rev: 'main' });
+  return { ctx, directory: `${ctx.layout.workDir}/d` };
+};
+
+/** Merges `other` with a commit of `main` it does not hold. */
+export const MERGE: Removal = {
+  command: 'merge',
+  seed: async (files, ignore) => {
+    const site = await withDirectoryAsFileOnOther(files, ignore);
+    await site.ctx.fs.writeUtf8(`${site.ctx.layout.workDir}/z`, 'z');
+    await add(site.ctx, ['z']);
+    await commit(site.ctx, { message: 'ahead', author: AUTHOR });
+    return site;
+  },
+  run: (ctx) => mergeRun(ctx, { rev: 'other', message: 'm', author: AUTHOR }),
+  refusal: 'WORKING_TREE_DIRTY',
+};
+
 export const REMOVALS: ReadonlyArray<Removal> = [
   {
     command: 'sparseCheckout.set',
@@ -80,17 +111,7 @@ export const REMOVALS: ReadonlyArray<Removal> = [
   },
   {
     command: 'checkout',
-    seed: async (files, ignore) => {
-      const ctx = await commitTracked(files, ignore);
-      await branchCreate(ctx, { name: 'other' });
-      await checkout(ctx, { rev: 'other' });
-      await rm(ctx, ['d'], { recursive: true });
-      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/d`, 'file');
-      await add(ctx, ['d']);
-      await commit(ctx, { message: 'd is a file', author: AUTHOR });
-      await checkout(ctx, { rev: 'main' });
-      return { ctx, directory: `${ctx.layout.workDir}/d` };
-    },
+    seed: withDirectoryAsFileOnOther,
     run: (ctx) => checkout(ctx, { rev: 'other' }),
     refusal: 'CHECKOUT_OVERWRITE_DIRTY',
   },

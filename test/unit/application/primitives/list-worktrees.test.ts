@@ -777,6 +777,33 @@ describe('listWorktrees', () => {
     });
   });
 
+  describe('Given linked worktrees whose paths sort in another order once their case is folded', () => {
+    describe.each([
+      { ignoreCase: true, ids: ['a', 'B'] },
+      { ignoreCase: false, ids: ['B', 'a'] },
+    ])('When listWorktrees runs with core.ignoreCase = $ignoreCase', ({ ignoreCase, ids }) => {
+      it('Then linked entries are sorted as git compares paths there', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedMainHead(ctx);
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/config`,
+          `[core]\n\tignoreCase = ${ignoreCase}\n`,
+        );
+        for (const id of ['B', 'a']) {
+          await seedAdmin(ctx, { id, path: `/repo/wts/${id}`, head: OID_WT });
+        }
+        const sut = listWorktrees;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.slice(1).map((entry) => entry.id)).toStrictEqual(ids);
+      });
+    });
+  });
+
   describe('Given two linked worktrees already in ascending path order', () => {
     describe('When listWorktrees runs', () => {
       it('Then the sort preserves ascending order after the main', async () => {
