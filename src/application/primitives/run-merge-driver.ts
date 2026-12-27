@@ -4,6 +4,7 @@ import type { ContentMergeResult, MergeLabels } from '../../domain/merge/index.j
 import type { FilePath } from '../../domain/objects/object-id.js';
 import type { CommandRunner } from '../../ports/command-runner.js';
 import type { Context } from '../../ports/context.js';
+import { cannotStartDriver } from './internal/driver-command.js';
 import { removeIgnoringMissing, stageTempFile, withCause } from './internal/stage-temp-file.js';
 import { getSpawnCwd } from './path-layout.js';
 
@@ -49,6 +50,7 @@ export const runMergeDriver = async (
   runner: CommandRunner,
   input: MergeDriverInput,
 ): Promise<ContentMergeResult> => {
+  if (cannotStartDriver(input.command)) return leftAsOurs(input);
   const staged: string[] = [];
   let result: ContentMergeResult;
   try {
@@ -63,6 +65,13 @@ export const runMergeDriver = async (
   await removeStaged(ctx, staged);
   return result;
 };
+
+/** What a driver that never started leaves: a conflict, its output still the seeded `ours`. */
+const leftAsOurs = ({ ours }: MergeDriverInput): ContentMergeResult => ({
+  status: 'conflict',
+  conflictType: 'content',
+  markedBytes: ours,
+});
 
 const drive = async (
   ctx: Context,

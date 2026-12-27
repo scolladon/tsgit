@@ -1,5 +1,6 @@
 import type { CommandRunner } from '../../ports/command-runner.js';
 import type { Context } from '../../ports/context.js';
+import { cannotStartDriver, NOT_STARTED_EXIT_CODE } from './internal/driver-command.js';
 import { getSpawnCwd } from './path-layout.js';
 
 /** Discriminated result from running a clean/smudge filter driver. */
@@ -19,6 +20,7 @@ export const runFilterDriver = async (
   command: string,
   input: Uint8Array,
 ): Promise<FilterDriverResult> => {
+  if (cannotStartDriver(command)) return { ok: false, exitCode: NOT_STARTED_EXIT_CODE };
   const { gitDir } = ctx.layout;
   const result = await runner.run({
     command,

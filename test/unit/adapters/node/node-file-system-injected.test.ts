@@ -7034,48 +7034,177 @@ describe('NodeFileSystem — a listing that may have lost the bytes of a name (D
     });
   });
 
-  describe('Given a second listing that fails', () => {
-    const SURFACES = [
-      { surface: 'readdir', run: (sut: NodeFileSystem) => sut.readdir(DIR) },
-      { surface: 'readdirInOsOrder', run: (sut: NodeFileSystem) => sut.readdirInOsOrder(DIR) },
-      { surface: 'rmRecursive', run: (sut: NodeFileSystem) => sut.rmRecursive(DIR) },
-    ];
-    const FAILURES = [
-      { errno: 'ENOENT', code: 'FILE_NOT_FOUND' },
-      { errno: 'EACCES', code: 'PERMISSION_DENIED' },
-    ];
-    const ROWS = SURFACES.flatMap((row) => FAILURES.map((failure) => ({ ...row, ...failure })));
+  const SURFACES = [
+    { surface: 'readdir', run: (sut: NodeFileSystem) => sut.readdir(DIR) },
+    { surface: 'readdirInOsOrder', run: (sut: NodeFileSystem) => sut.readdirInOsOrder(DIR) },
+    { surface: 'rmRecursive', run: (sut: NodeFileSystem) => sut.rmRecursive(DIR) },
+  ];
 
+  /** Each listing fails in turn, by either call, with the next of `errnos`. */
+  const failingListings = (...errnos: ReadonlyArray<string>) => {
+    const failing = () => {
+      const listing = vi.fn();
+      for (const errno of errnos) listing.mockRejectedValueOnce(errnoOf(errno));
+      return listing;
+    };
+    return { readdir: failing(), opendir: failing() };
+  };
+
+  const dataOf = async (run: () => Promise<unknown>): Promise<unknown> => {
+    try {
+      await run();
+    } catch (error) {
+      return (error as TsgitError).data;
+    }
+    return expect.unreachable();
+  };
+
+  describe('Given a second listing the directory refuses', () => {
     describe('When a listing surface asks again', () => {
-      it.each(ROWS)(
-        'Then $surface maps $errno to $code, as for a first listing',
-        async ({ run, errno, code }) => {
+      it.each(SURFACES)('Then $surface maps EACCES as for a first listing', async ({ run }) => {
+        // Arrange
+        const fsOps = directoryOps(failingListings('ENOENT', 'EACCES'));
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await dataOf(() => run(sut));
+
+        // Assert
+        expect(result).toStrictEqual({ code: 'PERMISSION_DENIED', path: DIR });
+      });
+    });
+  });
+
+  describe('Given a directory that stands although neither listing finds a name of it', () => {
+    describe('When a listing surface lists it', () => {
+      it.each(SURFACES)('Then $surface does not answer that it is absent', async ({ run }) => {
+        // Arrange
+        const fsOps = directoryOps(failingListings('ENOENT', 'ENOENT'));
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await dataOf(() => run(sut));
+
+        // Assert
+        expect(result).toStrictEqual({
+          code: 'UNSUPPORTED_OPERATION',
+          operation: 'filesystem',
+          reason: 'the directory holds a name that cannot be listed',
+        });
+      });
+    });
+
+    describe('When its path holds a byte that is not UTF-8', () => {
+      it('Then its one listing does not answer that it is absent', async () => {
+        // Arrange
+        const raw = `${DIR}\uDCE9`;
+        const fsOps = directoryOps({
+          ...failingListings('ENOENT'),
+          lstat: vi.fn().mockResolvedValue(entry('directory', 1)),
+        });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await dataOf(() => sut.readdir(raw));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
+      });
+    });
+  });
+
+  describe('Given a directory that is absent', () => {
+    describe('When a listing surface lists it', () => {
+      it.each(SURFACES.filter(({ surface }) => surface !== 'rmRecursive'))(
+        'Then $surface answers FILE_NOT_FOUND',
+        async ({ run }) => {
           // Arrange
           const fsOps = directoryOps({
-            readdir: vi
-              .fn()
-              .mockResolvedValueOnce(LOST_LISTING)
-              .mockRejectedValueOnce(errnoOf(errno)),
-            opendir: vi
-              .fn()
-              .mockResolvedValueOnce(streamOf(LOST_LISTING))
-              .mockRejectedValueOnce(errnoOf(errno)),
+            ...failingListings('ENOENT', 'ENOENT'),
+            lstat: vi.fn().mockRejectedValue(errnoOf('ENOENT')),
           });
           const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
 
           // Act
-          let caught: unknown;
-          try {
-            await run(sut);
-            expect.unreachable();
-          } catch (err) {
-            caught = err;
-          }
+          const result = await dataOf(() => run(sut));
 
           // Assert
-          expect((caught as TsgitError).data).toStrictEqual({ code, path: DIR });
+          expect(result).toStrictEqual({ code: 'FILE_NOT_FOUND', path: DIR });
         },
       );
+    });
+
+    describe('When what stands there is a link to nothing', () => {
+      it('Then readdir answers FILE_NOT_FOUND', async () => {
+        // Arrange
+        const fsOps = directoryOps({
+          ...failingListings('ENOENT', 'ENOENT'),
+          lstat: vi.fn().mockResolvedValue(entry('symlink', 1)),
+        });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await dataOf(() => sut.readdir(DIR));
+
+        // Assert
+        expect(result).toStrictEqual({ code: 'FILE_NOT_FOUND', path: DIR });
+      });
+    });
+  });
+
+  describe('Given a text listing that fails because the U+FFFD spelling of a name is too long', () => {
+    describe('When readdir lists the directory', () => {
+      it('Then the result is the listing asked again as bytes', async () => {
+        // Arrange
+        const readdir = vi
+          .fn()
+          .mockRejectedValueOnce(errnoOf('ENAMETOOLONG'))
+          .mockResolvedValueOnce(EXACT_LISTING);
+        const lstat = vi.fn();
+        const fsOps = directoryOps({ readdir, lstat });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await sut.readdir(DIR);
+
+        // Assert
+        expect(result).toStrictEqual([fileNamed('f\uDCE9'), fileNamed('\uFFFD')]);
+        expect(lstat).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('When readdirInOsOrder lists the directory', () => {
+      it('Then the result is the second directory stream', async () => {
+        // Arrange
+        const opendir = vi
+          .fn()
+          .mockRejectedValueOnce(errnoOf('ENAMETOOLONG'))
+          .mockResolvedValueOnce(streamOf(EXACT_LISTING));
+        const fsOps = directoryOps({ opendir });
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await sut.readdirInOsOrder(DIR);
+
+        // Assert
+        expect(result).toStrictEqual([fileNamed('f\uDCE9'), fileNamed('\uFFFD')]);
+      });
+    });
+  });
+
+  describe('Given a directory whose own path is too long', () => {
+    describe('When a listing surface lists it', () => {
+      it.each(SURFACES)('Then $surface answers PATH_TOO_LONG', async ({ run }) => {
+        // Arrange
+        const fsOps = directoryOps(failingListings('ENAMETOOLONG', 'ENAMETOOLONG'));
+        const sut = new NodeFileSystem(ROOT, { pathPolicy: posixPolicy, fsOps });
+
+        // Act
+        const result = await dataOf(() => run(sut));
+
+        // Assert
+        expect(result).toStrictEqual({ code: 'PATH_TOO_LONG', path: DIR });
+      });
     });
   });
 

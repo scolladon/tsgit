@@ -468,29 +468,57 @@ const toDirEntry = (entry: fs.Dirent | fs.Dirent<Buffer>): DirEntry => ({
   isSymbolicLink: entry.isSymbolicLink(),
 });
 
+/** What Node's own look-up of a name it spelt U+FFFD fails with. */
+const LOST_NAME_ERRNOS: ReadonlySet<string | undefined> = new Set(['ENOENT', 'ENAMETOOLONG']);
+
+const LOST_NAME_REASON = 'the directory holds a name that cannot be listed';
+
+/**
+ * The byte listing. Its ENOENT can be that of one entry: callers read it as a directory that is not
+ * there, so where the directory stands it is refused as a listing nobody has.
+ */
+const listStanding = async (
+  ops: FsOperations,
+  real: string,
+  asBytes: () => Promise<ReadonlyArray<DirEntry>>,
+): Promise<ReadonlyArray<DirEntry>> => {
+  try {
+    return await asBytes();
+  } catch (err) {
+    if (!isErrnoException(err) || err.code !== 'ENOENT') throw err;
+    if ((await ops.lstat(real)).isDirectory()) {
+      throw unsupportedOperation('filesystem', LOST_NAME_REASON);
+    }
+    throw err;
+  }
+};
+
 /**
  * `asText`, asked again as bytes when a name may have lost one, and taken whole from there: the
  * directory can change between the two, so their entries are never paired. Where the file system
  * gives no entry kind, Node looks each name up itself: a lost one then fails the text listing with
- * ENOENT, and a directory whose path is bytes takes no text names at all.
+ * ENOENT, or ENAMETOOLONG as U+FFFD is three bytes long, and a directory whose path is bytes takes
+ * no text names at all.
  */
 const listExactly = async (
+  ops: FsOperations,
   real: string,
   asText: () => Promise<ReadonlyArray<DirEntry>>,
   asBytes: () => Promise<ReadonlyArray<DirEntry>>,
 ): Promise<ReadonlyArray<DirEntry>> => {
-  if (hasEscapedBytes(real)) return asBytes();
+  if (hasEscapedBytes(real)) return listStanding(ops, real, asBytes);
   try {
     const entries = await asText();
     if (!entries.some((entry) => mayHaveLostBytes(entry.name))) return entries;
   } catch (err) {
-    if (!isErrnoException(err) || err.code !== 'ENOENT') throw err;
+    if (!isErrnoException(err) || !LOST_NAME_ERRNOS.has(err.code)) throw err;
   }
-  return asBytes();
+  return listStanding(ops, real, asBytes);
 };
 
 const listEntries = (ops: FsOperations, real: string): Promise<ReadonlyArray<DirEntry>> =>
   listExactly(
+    ops,
     real,
     async () => (await ops.readdir(real, { withFileTypes: true })).map(toDirEntry),
     async () =>
@@ -509,6 +537,7 @@ const collectEntries = async (dir: fs.Dir): Promise<ReadonlyArray<DirEntry>> => 
 /** `listEntries` through the directory stream both times: `readdir` would sort the second listing. */
 const listEntriesInOsOrder = (ops: FsOperations, real: string): Promise<ReadonlyArray<DirEntry>> =>
   listExactly(
+    ops,
     real,
     async () => collectEntries(await ops.opendir(real)),
     async () => collectEntries(await ops.opendir(real, STREAM_NAMES_AS_BYTES)),

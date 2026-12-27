@@ -148,8 +148,8 @@ const namesRawGitDir = ([name, value]: readonly [string, string]): boolean =>
 
 /**
  * Node spells an escaped byte U+FFFD when it spawns, so the command would start in, from or with
- * another path when one has that name. A shell command line is text, not a path: the labels of a
- * merge travel in it.
+ * another path when one has that name. A shell command line is let through: it can hold the label or
+ * the path of a merge, which are text, and whoever fills it judges the configured command first.
  */
 const spawnWouldChangePath = ({ cwd, env, command, args }: CommandRequest): boolean =>
   hasEscapedBytes(cwd) ||

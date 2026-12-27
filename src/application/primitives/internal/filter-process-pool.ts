@@ -3,6 +3,7 @@ import { decodePktStream } from '../../../domain/protocol/pkt-line.js';
 import type { CommandProcess, CommandRunner } from '../../../ports/command-runner.js';
 import type { Context } from '../../../ports/context.js';
 import { getSpawnCwd } from '../path-layout.js';
+import { cannotStartDriver, NOT_STARTED_EXIT_CODE } from './driver-command.js';
 
 /** The flush-terminated sections a filter process answers with. */
 export interface PktSections {
@@ -61,6 +62,7 @@ export interface FilterConversation {
 
 const UNSUPPORTED_CAPABILITY = 'FILTER_UNSUPPORTED_CAPABILITY';
 const FAILED: FilterProcessOutcome = { ok: false, exitCode: undefined };
+const NOT_STARTED: FilterProcessOutcome = { ok: false, exitCode: NOT_STARTED_EXIT_CODE };
 const BROKEN: FilterExchange = { kind: 'broken' };
 
 interface FilterProcessPool {
@@ -88,6 +90,7 @@ const startFilter = async (
   handshake: FilterHandshake,
 ): Promise<Started> => {
   if (runner.spawn === undefined) return { failure: FAILED };
+  if (cannotStartDriver(command)) return { failure: NOT_STARTED };
   const child = runner.spawn({
     command,
     cwd: getSpawnCwd(ctx.layout),
