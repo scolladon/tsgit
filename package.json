@@ -855,7 +855,10 @@
       "files": [
         "src/**/*.ts",
         "test/**/*.ts",
-        "vitest.config.ts"
+        "vitest.config.ts",
+        "tooling/process-liveness.ts",
+        "tooling/temp-run-root.ts",
+        "tooling/vitest-temp-root.setup.ts"
       ],
       "output": []
     },
@@ -886,6 +889,9 @@
         "tooling/test/integration/**/*.ts",
         "tooling/test/fixtures/**/*.ts",
         "vitest.config.ts",
+        "tooling/process-liveness.ts",
+        "tooling/temp-run-root.ts",
+        "tooling/vitest-temp-root.setup.ts",
         "vitest.bench.config.ts",
         "tooling/dts-entries.ts",
         "tooling/dts-value-exports.ts",
@@ -902,7 +908,10 @@
       "files": [
         "src/**/*.ts",
         "test/integration/posix-only/**/*.ts",
-        "vitest.config.ts"
+        "vitest.config.ts",
+        "tooling/process-liveness.ts",
+        "tooling/temp-run-root.ts",
+        "tooling/vitest-temp-root.setup.ts"
       ],
       "output": []
     },
@@ -914,7 +923,10 @@
       "files": [
         "src/**/*.ts",
         "test/integration/win-only/**/*.ts",
-        "vitest.config.ts"
+        "vitest.config.ts",
+        "tooling/process-liveness.ts",
+        "tooling/temp-run-root.ts",
+        "tooling/vitest-temp-root.setup.ts"
       ],
       "output": []
     },
@@ -927,7 +939,10 @@
         "src/**/*.ts",
         "test/parity/**/*.ts",
         "test/fixtures/**/*.ts",
-        "vitest.config.ts"
+        "vitest.config.ts",
+        "tooling/process-liveness.ts",
+        "tooling/temp-run-root.ts",
+        "tooling/vitest-temp-root.setup.ts"
       ],
       "output": []
     },
