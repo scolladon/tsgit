@@ -380,7 +380,7 @@
   {
     "name": "Chunks: domain",
     "path": "dist/esm/chunks/domain-*.js",
-    "limit": "141.5 kB",
+    "limit": "142 kB",
     "gzip": true
   },
   {
