@@ -40,6 +40,36 @@ const arbShuffledDirs = arbGlobDirs.chain((dirs) =>
   ),
 );
 
+const BACKSLASH = '\\';
+const LINE_SEPARATOR = String.fromCodePoint(0x2028);
+const PARAGRAPH_SEPARATOR = String.fromCodePoint(0x2029);
+const LINE_ENDS = [LINE_SEPARATOR, PARAGRAPH_SEPARATOR, '\r'];
+const UNESCAPE_SEED = 2028;
+const UNESCAPE_RUNS = 500;
+
+/** git's own reading: a backslash is dropped and the character after it is kept, whatever it is. */
+const unescapedByGit = (written: string): string => {
+  const characters = [...written];
+  let name = '';
+  for (let at = 0; at < characters.length; at += 1) {
+    if (characters[at] === BACKSLASH) at += 1;
+    name += characters[at];
+  }
+  return name;
+};
+
+/** An escape git accepts, then any character: the pair a reader may fail to undo. */
+const arbEscapedPair = fc
+  .tuple(
+    fc.constantFrom(`${BACKSLASH}${BACKSLASH}${BACKSLASH}`, `${BACKSLASH}${BACKSLASH}`, ''),
+    fc.constantFrom(...LINE_ENDS, '*', '?', '[', ' ', '\t', 'x'),
+  )
+  .map((pair) => pair.join(''));
+/** The name starts and ends with a plain letter: no blank to trim and no final wildcard to cut. */
+const arbWrittenName = fc
+  .array(arbEscapedPair, { minLength: 1, maxLength: 5 })
+  .map((pairs) => `a${pairs.join('')}a`);
+
 const arbBlank = fc.stringMatching(/^[ \t\n]{0,2}$/);
 const DOTS: ReadonlyArray<string | undefined> = ['.', '..'];
 /** A final `.` or `..` is left out: the separator it leaves is cut by the next pass. */
@@ -228,6 +258,25 @@ describe('cone file properties', () => {
             expect(result).toStrictEqual(spec);
           }),
           { numRuns: ROUND_TRIP_RUNS },
+        );
+      });
+    });
+
+    describe('When a line git reads as a directory is read', () => {
+      it('Then every escape is undone, a line end after a backslash included', () => {
+        fc.assert(
+          fc.property(arbWrittenName, (written) => {
+            // Arrange
+            const sut = parseCone;
+
+            // Act
+            const result = sut(`/${written}/\n`);
+
+            // Assert
+            fc.pre(result !== undefined);
+            expect([...result.recursive]).toEqual([unescapedByGit(written)]);
+          }),
+          { numRuns: UNESCAPE_RUNS, seed: UNESCAPE_SEED },
         );
       });
     });

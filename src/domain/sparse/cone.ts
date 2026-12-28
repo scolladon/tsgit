@@ -291,9 +291,12 @@ const beforeNul = (line: string): string => {
   return end === -1 ? line : stripTrailingSpaces(line.slice(0, end));
 };
 
-/** Undo the escapes, then cut a final wildcard: in git's order, so an escaped star is cut as well. */
+/**
+ * Undo the escapes, then cut a final wildcard: in git's order, so an escaped
+ * star is cut as well. A backslash goes before any character, a line end included.
+ */
 const unescapeConePath = (pattern: string): string => {
-  const plain = pattern.replace(/\\(.)/g, '$1');
+  const plain = pattern.replace(/\\(.)/gs, '$1');
   const isBelow = plain.length > CHILDREN.length && plain.endsWith(CHILDREN);
   return plain.slice(1, isBelow ? -CHILDREN.length : undefined);
 };

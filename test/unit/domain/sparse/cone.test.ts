@@ -1004,6 +1004,25 @@ describe('parseCone', () => {
     });
   });
 
+  describe('Given a name whose escaped backslash is followed by an escaped line end', () => {
+    describe('When parsed', () => {
+      it.each([
+        { end: String.fromCodePoint(0x2028), label: 'a line separator' },
+        { end: String.fromCodePoint(0x2029), label: 'a paragraph separator' },
+        { end: '\r', label: 'a carriage return' },
+      ])('Then the backslash before $label is dropped, as before any character', ({ end }) => {
+        // Arrange
+        const sut = parseCone;
+
+        // Act
+        const result = sut(`/*\n!/*/\n/\\\\\\${end}x/\n`);
+
+        // Assert
+        expect([...(result?.recursive ?? [])]).toEqual([`\\${end}x`]);
+      });
+    });
+  });
+
   describe('Given a line git does not read as a cone', () => {
     describe('When parsed', () => {
       it.each([

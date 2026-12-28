@@ -533,6 +533,23 @@ const EXCLAMATION_ROW: TwinRow = {
   ],
 };
 
+/** A directory whose name holds a backslash, then a character a regular expression may call a line end. */
+const LINE_END_ROWS: ReadonlyArray<TwinRow> = [
+  { label: 'U+2028', end: String.fromCodePoint(0x2028) },
+  { label: 'U+2029', end: String.fromCodePoint(0x2029) },
+  { label: 'a CR', end: '\r' },
+].map(({ label, end }) => ({
+  ...REAPPLY,
+  label: `reapply over an escaped backslash, then ${label} after a lone one`,
+  states: [
+    trackedIn(`\\${end}x/f`),
+    git('sparse-checkout', 'set', '--cone', '--skip-checks', `\\${end}x`),
+    (repo) => write(repo, `\\${end}x/i.log`, 'ignored\n'),
+    patternFileOf(`${HEADER}/\\\\\\${end}x/\n`),
+  ],
+  posixOnly: true,
+}));
+
 /** The pattern files git reads as a cone. */
 const CONE_SHAPES: Readonly<Record<string, string>> = {
   empty: '',
@@ -1302,6 +1319,28 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout beside git', () => {
 
           // Assert
           expectSameEnd(result);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
+  });
+
+  describe('Given a cone file that escapes a line end inside a name', () => {
+    describe.each(labelled(LINE_END_ROWS))('When git and tsgit run %s', (_label, row) => {
+      it.runIf(runsHere(row))(
+        'Then both keep that directory and the ignored file in it',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expectSameEnd(result);
+          expect(Object.keys(result.tsgitState.disk).some((name) => name.endsWith('i.log'))).toBe(
+            true,
+          );
         },
         TWIN_TIMEOUT_MS,
       );
