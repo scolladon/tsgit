@@ -22,7 +22,12 @@ import {
   type IndexEntry,
   STAGE0_FLAGS,
 } from '../../../../src/domain/git-index/index.js';
-import { pathspecNoMatch, permissionDenied, TsgitError } from '../../../../src/domain/index.js';
+import {
+  fileNotFound,
+  pathspecNoMatch,
+  permissionDenied,
+  TsgitError,
+} from '../../../../src/domain/index.js';
 import { FILE_MODE, type FileMode } from '../../../../src/domain/objects/index.js';
 import { type FilePath, ObjectId } from '../../../../src/domain/objects/object-id.js';
 import type {
@@ -37,7 +42,8 @@ import {
 } from '../../support/executable-work-file.js';
 import { instrumentedContext, serializeIndexFixtureAsync } from '../primitives/fixtures.js';
 import { stubCommandRunner } from '../primitives/helpers/stub-command-runner.js';
-import { asBareContext, seedRepo } from './fixtures.js';
+import { UNREADABLE_INDEXES } from './add-index-fixtures.js';
+import { asBareContext, seedRepo, snapshotFiles } from './fixtures.js';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 const dec = (b: Uint8Array): string => new TextDecoder().decode(b);
@@ -104,6 +110,17 @@ const expectError = async (fn: () => Promise<unknown>, code: string): Promise<Ts
   expect((caught as TsgitError).data.code).toBe(code);
   return caught as TsgitError;
 };
+
+const ADD_ROUTES: ReadonlyArray<{
+  readonly route: string;
+  readonly paths: ReadonlyArray<string>;
+  readonly options: AddOptions;
+}> = [
+  { route: 'a literal', paths: ['b.txt'], options: {} },
+  { route: 'a wildcard', paths: ['*.txt'], options: {} },
+  { route: 'all', paths: [], options: { all: true } },
+  { route: 'renormalize', paths: ['.'], options: { renormalize: true } },
+];
 
 describe('add', () => {
   describe('Given empty paths', () => {
@@ -1631,20 +1648,50 @@ describe('add', () => {
     });
   });
 
-  describe('Given the index file is present but corrupted', () => {
-    describe('When add', () => {
-      it('Then the error propagates (no silent reset)', async () => {
-        // Arrange — corrupt the index so readIndex throws an INVALID_INDEX_HEADER /
-        // INVALID_INDEX_ENTRY. add() falls back to "no entries" only for these documented codes.
+  describe.each(UNREADABLE_INDEXES)('Given an index holding $fault', ({ corrupt, data }) => {
+    describe.each(ADD_ROUTES)('When add takes $route', ({ paths, options }) => {
+      it('Then it throws the fault and leaves every file as it was', async () => {
+        // Arrange
         const ctx = await seedFreshRepo({ 'a.txt': 'a' });
         await add(ctx, ['a.txt']);
-        // Replace index with garbage that still has the right size to reach the parser.
-        await ctx.fs.write(`${ctx.layout.gitDir}/index`, new Uint8Array(50));
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/b.txt`, 'b');
+        await corrupt(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = add;
 
-        // Act — should NOT throw because INVALID_INDEX_HEADER is treated as "no entries".
-        const result = await add(ctx, ['a.txt']);
+        // Act
+        const err = await expectError(() => sut(ctx, paths, options), data.code);
 
-        // Assert — re-add succeeds with a.txt re-staged.
+        // Assert
+        expect(err.data).toEqual(data);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given an index file that goes away after the reader saw it', () => {
+    describe('When add', () => {
+      it('Then it stages the path as into an absent index', async () => {
+        // Arrange
+        const ctx = await seedFreshRepo({ 'a.txt': 'a' });
+        const indexFile = `${ctx.layout.gitDir}/index`;
+        await ctx.fs.write(indexFile, new Uint8Array(32));
+        const racingCtx: Context = {
+          ...ctx,
+          fs: {
+            ...ctx.fs,
+            stat: async (path: string) => {
+              if (path === indexFile) throw fileNotFound(indexFile);
+              return ctx.fs.stat(path);
+            },
+          },
+        };
+        const sut = add;
+
+        // Act
+        const result = await sut(racingCtx, ['a.txt']);
+
+        // Assert
         expect(result.added).toEqual(['a.txt']);
       });
     });
@@ -2352,13 +2399,10 @@ describe('add', () => {
     });
   });
 
-  describe('Given a readIndex failure with a non-missing error code', () => {
+  describe('Given an index that may not be read', () => {
     describe('When add', () => {
       it('Then the error propagates (not absorbed as "no entries")', async () => {
-        // Arrange — seed a repo, then wrap fs.read so reading the index throws
-        // a TsgitError whose code is NOT in INDEX_MISSING_CODES. Kills the
-        // L294 ConditionalExpression `&&` guard: a mutant forcing it true
-        // would swallow this and return an empty map instead of rethrowing.
+        // Arrange — the index is there and may not be read.
         const ctx = await seedFreshRepo({ 'a.txt': 'a' });
         await add(ctx, ['a.txt']);
         const baseRead = ctx.fs.read;
@@ -2377,8 +2421,7 @@ describe('add', () => {
         });
         const failingCtx = { ...ctx, fs: failingFs };
 
-        // Act + Assert — PERMISSION_DENIED is not a missing-index code, so it
-        // surfaces instead of being absorbed.
+        // Act + Assert
         await expectError(() => add(failingCtx, ['a.txt']), 'PERMISSION_DENIED');
       });
     });

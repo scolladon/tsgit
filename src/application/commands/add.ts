@@ -136,12 +136,6 @@ const createPromisorGuard = (ctx: Context): PromisorGuard => {
   return () => (pending ??= assertValidPromisorRemoteConfig(ctx));
 };
 
-const INDEX_MISSING_CODES = new Set([
-  'FILE_NOT_FOUND',
-  'INVALID_INDEX_HEADER',
-  'INVALID_INDEX_ENTRY',
-]);
-
 export interface AddOptions {
   /** git's `-f`: no ignore rule applies, on any route. */
   readonly force?: boolean;
@@ -2136,9 +2130,9 @@ const readIndexOrEmpty = async (
   try {
     return await readIndex(ctx);
   } catch (err) {
-    // Missing-or-corrupt index = "no entries"; everything else propagates so
-    // I/O failures and permission errors are not silently absorbed.
-    if (err instanceof TsgitError && INDEX_MISSING_CODES.has(err.data.code)) {
+    // The file went away after the reader saw it: no index yet. Any other fault propagates, or the
+    // write that follows would replace an index this library could not read.
+    if (err instanceof TsgitError && err.data.code === 'FILE_NOT_FOUND') {
       return { entries: [], indexMtime: undefined };
     }
     throw err;

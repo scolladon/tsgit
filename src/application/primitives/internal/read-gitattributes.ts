@@ -313,7 +313,10 @@ export const buildAttributeProvider = (
   direction?: AttributeDirection,
 ): Promise<AttributeProvider> => buildAttributeProviderFrom(ctx, dirReaderFor(direction));
 
-/** The same three codes add treats as "no index yet", since it builds this provider before its own read. */
+/**
+ * An index that is absent or cannot be read gives no rules: `add` builds this provider before it
+ * takes the lock, and its own read refuses later.
+ */
 const INDEX_MISSING_CODES = new Set([
   'FILE_NOT_FOUND',
   'INVALID_INDEX_HEADER',

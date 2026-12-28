@@ -855,7 +855,7 @@ describe('buildCheckinAttributeProvider', () => {
 
   describe('Given a corrupt index header', () => {
     describe('When buildCheckinAttributeProvider runs', () => {
-      it('Then it tolerates the index as empty, as add does', async () => {
+      it('Then it tolerates the index as empty', async () => {
         // Arrange
         const ctx = createMemoryContext();
         await ctx.fs.write(`${ctx.layout.gitDir}/index`, new Uint8Array(40));
@@ -889,7 +889,7 @@ describe('buildCheckinAttributeProvider', () => {
 
   describe('Given a valid index header followed by an entry with a rejected path', () => {
     describe('When buildCheckinAttributeProvider runs', () => {
-      it('Then it tolerates the garbage index as empty, as add does', async () => {
+      it('Then it tolerates the garbage index as empty', async () => {
         // Arrange
         const ctx = createMemoryContext();
         await seedIndex(ctx, [indexEntry('../escape', '1'.repeat(40) as ObjectId)]);

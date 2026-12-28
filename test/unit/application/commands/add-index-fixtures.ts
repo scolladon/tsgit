@@ -62,3 +62,33 @@ export const stagesOf = async (ctx: Context): Promise<string[]> => {
   const { entries } = await readIndex(ctx);
   return entries.map((entry) => `${entry.path}@${entry.flags.stage}:${entry.id}`);
 };
+
+/** An index whose checksum holds and whose single entry has no NUL after its path. */
+const writeUnterminatedEntry = async (ctx: Context): Promise<void> => {
+  const headerLength = 12;
+  const entryLength = 62;
+  const payload = new Uint8Array(headerLength + entryLength + 100);
+  const view = new DataView(payload.buffer);
+  view.setUint32(0, 0x44495243); // 'DIRC'
+  view.setUint32(4, 2); // version 2
+  view.setUint32(8, 1); // 1 entry
+  view.setUint32(headerLength + 24, 0o100644); // entry mode
+  view.setUint16(headerLength + 60, 5); // declared path length
+  payload.fill(0x78, headerLength + entryLength); // path bytes, no NUL
+  const checksum = await ctx.hash.hash(payload);
+  await ctx.fs.write(`${ctx.layout.gitDir}/index`, new Uint8Array([...payload, ...checksum]));
+};
+
+/** Index files the reader refuses, each with the data of its refusal. */
+export const UNREADABLE_INDEXES = [
+  {
+    fault: 'a wrong checksum',
+    corrupt: (ctx: Context) => ctx.fs.write(`${ctx.layout.gitDir}/index`, new Uint8Array(50)),
+    data: { code: 'INVALID_INDEX_HEADER', reason: 'index trailer checksum mismatch' },
+  },
+  {
+    fault: 'an entry without a NUL',
+    corrupt: writeUnterminatedEntry,
+    data: { code: 'INVALID_INDEX_ENTRY', offset: 12, reason: 'missing NUL terminator' },
+  },
+] as const;
