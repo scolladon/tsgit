@@ -10,20 +10,6 @@ type ConeSpec = Extract<SparseSpec, { mode: 'cone' }>;
 
 const NEGATION = '!';
 
-/**
- * Non-empty proper ancestor directory paths of `dir`, deepest first.
- * `properAncestors('a/b/c') = ['a/b', 'a']`. The repository root (`''`) is
- * deliberately excluded — `coneMatcher` handles root files separately.
- */
-const properAncestors = (dir: string): ReadonlyArray<string> => {
-  const segments = dir.split('/');
-  const ancestors: string[] = [];
-  for (let count = segments.length - 1; count > 0; count -= 1) {
-    ancestors.push(segments.slice(0, count).join('/'));
-  }
-  return ancestors;
-};
-
 const GLOB_CHARACTER = /[*?[\]]/;
 
 const patternFaultOf = (dir: string): SparseDirectoryFault | undefined => {
@@ -91,17 +77,37 @@ export const normalizeConeDirs = (
 
 const sameCase = (dir: string): string => dir;
 
-/** Each proper ancestor of `dirs` once under `keyOf`, in its first spelling. */
-const firstSpelledAncestors = (
-  dirs: ReadonlyArray<string>,
-  keyOf: (dir: string) => string,
-): ReadonlyArray<string> => {
-  const spellings = new Map<string, string>();
-  for (const ancestor of dirs.flatMap(properAncestors)) {
-    const key = keyOf(ancestor);
-    if (!spellings.has(key)) spellings.set(key, ancestor);
+/**
+ * The proper ancestors of `dir`, shallowest first and the root left out:
+ * `a/b/c` gives `a`, then `a/b`. Each is cut only when it is asked for, so a
+ * walk that stops early never pays for a deep path.
+ */
+function* ancestorsOf(dir: string): Generator<string> {
+  for (let slash = dir.indexOf('/'); slash !== -1; slash = dir.indexOf('/', slash + 1)) {
+    yield dir.slice(0, slash);
   }
-  return [...spellings.values()];
+}
+
+/** What the directories read so far give; local to one build. */
+interface ConeCoverage {
+  readonly keyOf: (dir: string) => string;
+  readonly listed: ReadonlySet<string>;
+  /** Under each key, the first spelling met. */
+  readonly parents: Map<string, string>;
+}
+
+/**
+ * Take the parents one directory gives; `false` when a listed directory stands
+ * above it and covers it. The ancestors met before that one are parents all the
+ * same: nothing listed is above them.
+ */
+const takeParents = ({ keyOf, listed, parents }: ConeCoverage, dir: string): boolean => {
+  for (const ancestor of ancestorsOf(dir)) {
+    const key = keyOf(ancestor);
+    if (listed.has(key)) return false;
+    if (!parents.has(key)) parents.set(key, ancestor);
+  }
+  return true;
 };
 
 /**
@@ -116,17 +122,9 @@ export const buildConeSpec = (
   options: SparseMatchOptions = {},
 ): ConeSpec => {
   const keyOf = options.ignoreCase === true ? asciiLower : sameCase;
-  const listed = new Set(dirs.map(keyOf));
-  const isListed = (dir: string): boolean => listed.has(keyOf(dir));
-  const isUncovered = (dir: string): boolean => !properAncestors(dir).some(isListed);
-  const parents = firstSpelledAncestors(dirs, keyOf).filter(
-    (dir) => !isListed(dir) && isUncovered(dir),
-  );
-  return {
-    mode: 'cone',
-    recursive: new Set(dirs.filter(isUncovered)),
-    parents: new Set(parents),
-  };
+  const coverage: ConeCoverage = { keyOf, listed: new Set(dirs.map(keyOf)), parents: new Map() };
+  const recursive = new Set(dirs.filter((dir) => takeParents(coverage, dir)));
+  return { mode: 'cone', recursive, parents: new Set(coverage.parents.values()) };
 };
 
 /** Directory portion of a path; `''` for a root-level file. */

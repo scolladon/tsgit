@@ -167,6 +167,42 @@ describe('buildConeSpec', () => {
     });
   });
 
+  describe('Given a directory covered below its topmost parent', () => {
+    describe('When built', () => {
+      it('Then the parents stop at the directory that covers it', () => {
+        // Arrange
+        const sut = buildConeSpec;
+
+        // Act
+        const result = sut(['a/b/c/d', 'a/b']);
+
+        // Assert
+        expect(result).toEqual({
+          mode: 'cone',
+          recursive: new Set(['a/b']),
+          parents: new Set(['a']),
+        });
+      });
+    });
+  });
+
+  describe('Given a directory many levels deep', () => {
+    describe('When built', () => {
+      it('Then each level above it is a parent', () => {
+        // Arrange
+        const sut = buildConeSpec;
+        const levels = Array.from({ length: 1000 }, (_, level) => 'a/'.repeat(level));
+
+        // Act
+        const result = sut([`${'a/'.repeat(1000)}b`]);
+
+        // Assert
+        expect([...result.recursive]).toEqual([`${'a/'.repeat(1000)}b`]);
+        expect([...result.parents]).toEqual(levels.map((level) => `${level}a`));
+      });
+    });
+  });
+
   describe('Given two directories where one name starts with the other', () => {
     describe('When built', () => {
       it('Then both are kept', () => {
@@ -209,6 +245,12 @@ describe('buildConeSpec', () => {
           recursive: ['d/x'],
           parents: ['D'],
           label: 'a parent keeps the spelling of a covered directory that came first',
+        },
+        {
+          dirs: ['D/x', 'd/y/z', 'D/Y/w'],
+          recursive: ['D/x', 'd/y/z', 'D/Y/w'],
+          parents: ['D', 'd/y'],
+          label: 'each level keeps the spelling of the first directory that names it',
         },
       ])('Then $label', ({ dirs, recursive, parents }) => {
         // Arrange
