@@ -56,7 +56,14 @@
       "tooling/register-typescript-hooks.mjs",
       "tooling/test/unit/typescript-hooks.test.ts",
       "tooling/test/integration/typescript-hooks.test.ts",
-      "tooling/test/fixtures/typescript-hooks/*.ts"
+      "tooling/test/fixtures/typescript-hooks/*.ts",
+      "tooling/process-liveness.ts",
+      "tooling/test/unit/process-liveness.test.ts",
+      "tooling/temp-run-root.ts",
+      "tooling/test/unit/temp-run-root.test.ts",
+      "tooling/vitest-temp-root.setup.ts",
+      "tooling/test/integration/vitest-temp-root.test.ts",
+      "tooling/test/fixtures/temp-root/*.ts"
     ]
   },
   "formatter": {
