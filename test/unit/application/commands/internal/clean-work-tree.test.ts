@@ -195,9 +195,15 @@ describe('assertCleanWorkTree', () => {
   });
 
   describe('Given one and then three committed files with unstaged edits', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
     describe('When asserted', () => {
       it('Then core.fileMode reads do not grow with the entry count', async () => {
         // Arrange
+        // An index written in its files' second costs one more read: both counts need one clock.
+        vi.useFakeTimers({ toFake: ['Date'] });
         const countReads = async (names: ReadonlyArray<string>): Promise<number> => {
           const ctx = createMemoryContext();
           await init(ctx);
