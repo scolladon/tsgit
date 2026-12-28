@@ -59,11 +59,16 @@ const parseNonCone = (
 /**
  * Parse a `.git/info/sparse-checkout` pattern file. When `coneRequested` is
  * true, a cone-shaped file parses to a cone spec; a non-cone-shaped file
- * falls back to non-cone matching with `degraded: true`.
+ * falls back to non-cone matching with `degraded: true`. `options` bear on the
+ * cone shape only: the rules are compiled as written.
  */
-export const parseSparseCheckout = (text: string, coneRequested: boolean): ParsedSparseCheckout => {
+export const parseSparseCheckout = (
+  text: string,
+  coneRequested: boolean,
+  options: SparseMatchOptions = {},
+): ParsedSparseCheckout => {
   if (coneRequested) {
-    const cone = parseCone(text);
+    const cone = parseCone(text, options);
     if (cone !== undefined) return { spec: cone, degraded: false };
     return { spec: { mode: 'no-cone', rules: parseNonCone(text) }, degraded: true };
   }

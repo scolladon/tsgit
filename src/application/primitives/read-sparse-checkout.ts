@@ -79,7 +79,8 @@ export const loadSparseMatcher = async (ctx: Context): Promise<SparseMatcher | u
   if (!enabled) return undefined;
   const text = await readSparsePatternText(ctx);
   if (text === undefined) return undefined;
-  const parsed = parseSparseCheckout(text, coneRequested);
+  const matchOptions = await readSparseMatchOptions(ctx);
+  const parsed = parseSparseCheckout(text, coneRequested, matchOptions);
   warnIfDegraded(ctx, parsed);
-  return buildSparseMatcher(parsed.spec, await readSparseMatchOptions(ctx));
+  return buildSparseMatcher(parsed.spec, matchOptions);
 };

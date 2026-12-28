@@ -537,6 +537,18 @@ describe('parseCone', () => {
         { text: '/d/  \0x\n', recursive: ['d'], label: 'the spaces before a NUL are cut' },
         { text: '/d/  \r\n', recursive: ['d'], label: 'the spaces before a trailing CR are cut' },
         { text: '/d/\n/d/\n', recursive: ['d'], label: 'a repeated directory is kept once' },
+        {
+          text: '/d/\n/d/\n!/d/*/\n',
+          recursive: ['d'],
+          parents: ['d'],
+          label: 'a parent line takes back one of two directory lines',
+        },
+        {
+          text: '/d/\n/d/\n!/d/*/\n!/d/*/\n',
+          parents: ['d'],
+          label: 'a second parent line takes back the other',
+        },
+        { text: '/d/\n/D/\n', recursive: ['d', 'D'], label: 'two cases are two directories' },
         { text: '/a/m/\n', recursive: ['a/m'], label: 'a nested directory needs no parent line' },
         { text: '/!weird/\n', recursive: ['!weird'], label: 'a name may start with "!"' },
         { text: '/#x/\n', recursive: ['#x'], label: 'a name may start with "#"' },
@@ -610,6 +622,7 @@ describe('parseCone', () => {
         { text: '!/a/*/\n/a/\n', label: 'a parent line before its directory line' },
         { text: '/a/\n!/a/*/\n!/a/*/\n', label: 'a parent line twice' },
         { text: '/a/\n!/a/*/\n/a/\n', label: 'a directory that is already a parent' },
+        { text: '/A/\n!/a/*/\n', label: 'a parent line in another case' },
         { text: '/a/*/\n', label: 'a star below a directory' },
         { text: '/a/\n/a/*/\n', label: 'a star below a directory already listed' },
         { text: '/d/*\n', label: 'a star with no closing slash' },
@@ -641,6 +654,45 @@ describe('parseCone', () => {
 
         // Act
         const result = sut(`/*\n!/*/\n${text}`);
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given names that differ by ASCII case and ignoreCase', () => {
+    describe('When parsed', () => {
+      it.each([
+        { text: '/D/\n!/d/*/\n', parents: ['d'], label: 'a parent line keeps its own spelling' },
+        {
+          text: '/d/\n/D/\n!/d/*/\n',
+          recursive: ['d'],
+          parents: ['d'],
+          label: 'a parent line takes back the last directory line',
+        },
+        { text: '/d/\n/D/\n', recursive: ['d', 'D'], label: 'both spellings are kept' },
+      ])('Then $label', ({ text, recursive = [], parents = [] }) => {
+        // Arrange
+        const sut = parseCone;
+
+        // Act
+        const result = sut(text, { ignoreCase: true });
+
+        // Assert
+        expect(result).toStrictEqual({
+          mode: 'cone',
+          recursive: new Set(recursive),
+          parents: new Set(parents),
+        });
+      });
+
+      it('Then a directory that is already a parent in another case makes the file no cone', () => {
+        // Arrange
+        const sut = parseCone;
+
+        // Act
+        const result = sut('/D/\n!/D/*/\n/d/\n', { ignoreCase: true });
 
         // Assert
         expect(result).toBeUndefined();

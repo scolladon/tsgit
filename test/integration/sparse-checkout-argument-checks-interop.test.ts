@@ -518,6 +518,8 @@ const CONE_SHAPES: Readonly<Record<string, string>> = {
   comment: `${HEADER}# c\n/d/\n`,
   'blank lines': `${HEADER}\n/d/\n\n`,
   CRLF: '/*\r\n!/*/\r\n/d/\r\n',
+  'repeated, then a parent': `${HEADER}/d/\n/d/\n!/d/*/\n`,
+  'repeated, then a parent twice': `${HEADER}/d/\n/d/\n!/d/*/\n!/d/*/\n`,
   'parent line apart': `${HEADER}/d/\n/b/\n!/d/*/\n`,
   'header last': `/d/\n${HEADER}`,
   'header reversed': '!/*/\n/*\n/d/\n',
@@ -566,6 +568,16 @@ const OTHER_SHAPES: Readonly<Record<string, string>> = {
   'negation twice': `${HEADER}/a/\n!/a/*/\n!/a/*/\n`,
 };
 
+/** Read with `core.ignorecase` on: git then folds the case of the names within the file. */
+const FOLDED_CONE_SHAPES: Readonly<Record<string, string>> = {
+  'parent line in another case': `${HEADER}/D/\n!/d/*/\n`,
+  'two cases, then a parent': `${HEADER}/d/\n/D/\n!/d/*/\n`,
+  'two cases, then a parent in the second': `${HEADER}/D/\n/d/\n!/D/*/\n`,
+};
+const FOLDED_OTHER_SHAPES: Readonly<Record<string, string>> = {
+  'parent, then directory in another case': `${HEADER}/D/\n!/D/*/\n/d/\n`,
+};
+
 type ShapeVerb = 'list' | 'reapply' | 'set b' | 'add e';
 type VerbRun = Pick<TwinRow, 'git' | 'tsgit'>;
 
@@ -583,6 +595,10 @@ const SHAPE_VERBS: Readonly<Record<ShapeVerb, VerbRun>> = {
 };
 
 const CONE_START = git('sparse-checkout', 'set', '--cone', 'd', 'a', 'b', 'e');
+const FOLDED_CONE_START: Step = async (repo) => {
+  await git('config', 'core.ignorecase', 'true')(repo);
+  await CONE_START(repo);
+};
 const PATTERNS_START = git('sparse-checkout', 'set', '--no-cone', '*');
 
 /** An ignored file in every directory, tracked or not, to see what a verb cleans. */
@@ -613,13 +629,17 @@ const patternVerbsOf = (label: string): ReadonlyArray<ShapeVerb> => {
   return ['reapply', 'set b', 'add e'];
 };
 
-const READ_AS_CONE = shapeCases(CONE_SHAPES, CONE_START, () => [
-  'list',
-  'reapply',
-  'set b',
-  'add e',
-]);
-const READ_AS_PATTERNS = shapeCases(OTHER_SHAPES, CONE_START, () => ['list', 'reapply', 'set b']);
+const coneVerbs = (): ReadonlyArray<ShapeVerb> => ['list', 'reapply', 'set b', 'add e'];
+const degradedVerbs = (): ReadonlyArray<ShapeVerb> => ['list', 'reapply', 'set b'];
+
+const READ_AS_CONE = [
+  ...shapeCases(CONE_SHAPES, CONE_START, coneVerbs),
+  ...shapeCases(FOLDED_CONE_SHAPES, FOLDED_CONE_START, coneVerbs),
+];
+const READ_AS_PATTERNS = [
+  ...shapeCases(OTHER_SHAPES, CONE_START, degradedVerbs),
+  ...shapeCases(FOLDED_OTHER_SHAPES, FOLDED_CONE_START, degradedVerbs),
+];
 const WITHOUT_CONE = shapeCases(
   { ...CONE_SHAPES, ...OTHER_SHAPES },
   PATTERNS_START,
@@ -645,6 +665,8 @@ const unquoted = (line: string): string =>
 const printedLines = (stdout: string): ReadonlyArray<string> =>
   stdout.split('\n').slice(0, -1).map(unquoted);
 
+const isCone = (label: string): boolean => label in CONE_SHAPES || label in FOLDED_CONE_SHAPES;
+
 /** Each verb of the case on a fresh pair of copies: git's ends beside tsgit's. */
 const runShape = async (
   run: TwinRunner['run'],
@@ -659,9 +681,7 @@ const runShape = async (
       verb,
       refused: end.gitExit !== 0,
       state: end.gitState,
-      listed: listing
-        ? { cone: label in CONE_SHAPES, patterns: printedLines(end.gitStdout) }
-        : undefined,
+      listed: listing ? { cone: isCone(label), patterns: printedLines(end.gitStdout) } : undefined,
     });
     ends.tsgit.push({
       verb,

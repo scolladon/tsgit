@@ -117,7 +117,8 @@ export const sparseCheckoutList = async (ctx: Context): Promise<SparseCheckoutLi
     throw invalidOption('action', 'list requires sparse checkout to be enabled');
   }
   const text = (await readSparsePatternText(ctx)) ?? '';
-  return specToList(parseSparseCheckout(text, sparse.cone).spec, text);
+  const matchOptions = await readSparseMatchOptions(ctx);
+  return specToList(parseSparseCheckout(text, sparse.cone, matchOptions).spec, text);
 };
 
 /**
@@ -237,9 +238,9 @@ export const sparseCheckoutReapply = async (
     throw invalidOption('action', 'reapply requires sparse checkout to be enabled');
   }
   const text = await readSparsePatternText(ctx);
-  const parsed = parseSparseCheckout(text ?? '', sparse.cone);
-  if (text !== undefined) warnIfDegraded(ctx, parsed);
   const matchOptions = await readSparseMatchOptions(ctx);
+  const parsed = parseSparseCheckout(text ?? '', sparse.cone, matchOptions);
+  if (text !== undefined) warnIfDegraded(ctx, parsed);
   const applied = await applySparseCheckout(ctx, {
     ...applyOpts(buildSparseMatcher(parsed.spec, matchOptions), input?.force),
     ...(text === undefined ? {} : coneOpts(parsed.spec, matchOptions)),
@@ -287,7 +288,7 @@ const combineSpecAndText = (
   matchOptions: SparseMatchOptions,
 ): { readonly spec: SparseSpec; readonly text: string } => {
   if (useCone) {
-    const current = parseSparseCheckout(existing, true).spec;
+    const current = parseSparseCheckout(existing, true, matchOptions).spec;
     const kept = current.mode === 'cone' ? [...current.recursive] : [];
     // git takes the added directories first, so a parent they share with a kept
     // one in another case is written in their spelling.

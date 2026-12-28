@@ -198,8 +198,11 @@ const NOT_A_DIRECTORY = /[^\\](?:[*?[]|\\(?![*?[\\]))/;
 
 /** What each line of a cone file read so far adds up to; local to one parse. */
 interface ConeDraft {
-  readonly recursive: Set<string>;
-  readonly parents: Set<string>;
+  /** The name git compares: the directory itself, or its lower case. */
+  readonly keyOf: (dir: string) => string;
+  /** Under each key, one spelling per line: git counts a repeated directory. */
+  readonly recursive: Map<string, string[]>;
+  readonly parents: Map<string, string>;
   full: boolean;
 }
 
@@ -240,14 +243,23 @@ const readConeLine = (draft: ConeDraft, line: string): boolean => {
   const dir = unescapeConePath(pattern);
   const isParentLine = pattern.length > CHILDREN.length && pattern.endsWith(CHILDREN);
   if (isParentLine) return negated && turnIntoParent(draft, dir);
-  if (negated || draft.parents.has(dir)) return false;
-  draft.recursive.add(dir);
+  return !negated && addDirectory(draft, dir);
+};
+
+const addDirectory = ({ keyOf, recursive, parents }: ConeDraft, dir: string): boolean => {
+  const key = keyOf(dir);
+  if (parents.has(key)) return false;
+  const spellings = recursive.get(key);
+  if (spellings === undefined) recursive.set(key, [dir]);
+  else spellings.push(dir);
   return true;
 };
 
-const turnIntoParent = ({ recursive, parents }: ConeDraft, dir: string): boolean => {
-  if (!recursive.delete(dir)) return false;
-  parents.add(dir);
+/** A parent line takes back one directory line, the last: a repeated directory stays whole. */
+const turnIntoParent = ({ keyOf, recursive, parents }: ConeDraft, dir: string): boolean => {
+  const key = keyOf(dir);
+  if (recursive.get(key)?.pop() === undefined) return false;
+  parents.set(key, dir);
   return true;
 };
 
@@ -255,12 +267,22 @@ const turnIntoParent = ({ recursive, parents }: ConeDraft, dir: string): boolean
  * Read a pattern file as a cone, with git's grammar. The header is optional and
  * its last root line decides whether everything is in. `/d/` adds a directory,
  * whose name has a backslash before `*`, `?`, `[` and `\`; a later negated
- * wildcard line below it turns it into a parent. Returns `undefined` when one
+ * wildcard line below it turns it into a parent. With `ignoreCase` the names of
+ * the lines are compared without their ASCII case. Returns `undefined` when one
  * line is of another form — the caller then matches the same text as patterns.
  */
-export const parseCone = (text: string): ConeSpec | undefined => {
-  const draft: ConeDraft = { recursive: new Set(), parents: new Set(), full: false };
+export const parseCone = (text: string, options: SparseMatchOptions = {}): ConeSpec | undefined => {
+  const draft: ConeDraft = {
+    keyOf: options.ignoreCase === true ? asciiLower : sameCase,
+    recursive: new Map(),
+    parents: new Map(),
+    full: false,
+  };
   if (!coneLines(text).every((line) => readConeLine(draft, line))) return undefined;
-  const { recursive, parents, full } = draft;
-  return { mode: 'cone', recursive, parents, ...(full ? { full } : {}) };
+  return {
+    mode: 'cone',
+    recursive: new Set([...draft.recursive.values()].flat()),
+    parents: new Set(draft.parents.values()),
+    ...(draft.full ? { full: true } : {}),
+  };
 };
