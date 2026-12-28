@@ -17,7 +17,7 @@ evidence:
 source: { run: merge-conflict-over-ignored-directory, phase: validation, date: 2026-12-21 }
 status: active
 supersedes: []
-last-verified: 2026-12-27
+last-verified: 2026-12-28
 ---
 # 088 — A survivor on a git-visible choice is probed against git before its kill test
 

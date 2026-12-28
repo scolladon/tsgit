@@ -171,7 +171,7 @@ describe.skipIf(GIT === undefined)('integration — sparse reset interop with ca
         await writeFile(path.join(tmpdir, 'out', 'gone.ts'), 'export const gone = 2;\n');
         await repo.add(['kept.ts', 'out/gone.ts']);
         const seed = await repo.commit({ message: 'seed', author });
-        await repo.sparseCheckout.set({ patterns: ['kept.ts'], cone: true });
+        await repo.sparseCheckout.set({ patterns: ['kept'], cone: true });
 
         // Act — tsgit rebuilds the index from the same commit.
         await repo.reset({ mode: 'mixed', rev: seed.id });

@@ -12,7 +12,7 @@ evidence:
 source: { run: rev-list-objects-zero-count-boundary, phase: validation, date: 2026-11-11 }
 status: active
 supersedes: []
-last-verified: 2026-11-11
+last-verified: 2026-12-28
 ---
 # 034 — A narrowed vitest config resolves its root from the sandbox
 

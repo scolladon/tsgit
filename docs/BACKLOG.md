@@ -68,7 +68,9 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a4d3 | **raw reflog subjects** | ~~32.119~~ | M | data-integrity: a reftable compaction destroys a byte git wrote in a log, and every replay of a raw commit writes U+FFFD in the reflog; above the wrong-result rows; ruled apart from ~~32.118~~ ([R-1507](RULINGS.md)) |
 | 4a4d4 | **raw ref names** | ~~32.120~~ | M | data-integrity: a reftable compaction or a `packed-refs` rewrite turns a byte that is not UTF-8 in a ref name into U+FFFD, so two branches can become one; above the wrong-result rows; decision point: what a raw byte in a ref name becomes in the public results |
 | 4a4d5 | **loose raw ref names** | ~~32.121~~ | L | data-integrity: on Linux `gc` deletes the commits that only a branch with a raw name reaches; ruled right after ~~32.120~~ and before 32.115 ([R-1527](RULINGS.md)); decision point: how a path holds bytes across the file system port |
-| 4a4d6 | **sparse-checkout arguments** | 32.122 | S | data-integrity: a cone `set` that names a tracked file deletes ignored files outside the cone, where git refuses first; above the wrong-result rows; decision point: whether a caller can skip the checks, as `--skip-checks` does |
+| 4a4d6 | **sparse-checkout arguments** | ~~32.122~~ | S | data-integrity: a cone `set` that names a tracked file deletes ignored files outside the cone, where git refuses first; above the wrong-result rows; decision point: whether a caller can skip the checks, as `--skip-checks` does |
+| 4a4d7 | **add over an unreadable index** | 32.125 | S | data-integrity: `add` replaces an index of a form tsgit cannot read, and the next commit deletes every other file; `feature.manyFiles` is enough; above the wrong-result rows; own seam (`readIndexOrEmpty`) and pins |
+| 4a4d8 | **ignore files with CRLF** | 32.126 | S | data-integrity: a `.gitignore` checked out under `core.autocrlf = true` ignores nothing, so `add` with `all` commits `.env` and `stash.push` takes ignored files off the disk; above the wrong-result rows; own file (`parse-gitignore.ts`) and pins |
 | 4a4e | **pick message bytes** | 32.115 | S | wrong-result on the default path: a clean `cherry-pick` rewrites the message it copies, so the commit id differs from git's; the `-x` footer after a trailer block is part (b), same function and suites |
 | 4a4f | **pick and revert hooks** | 32.116 | S | wrong-result where one of the two hooks is installed: `prepare-commit-msg` and `post-commit` never run; reuses the rebase hook module |
 | 4a4g | **init file-system probes** | 32.123 | S | wrong-result on macOS: git stages both names of a case-only rename in a repository tsgit made, for `core.ignorecase` is missing; takes `core.logallrefupdates` with it, in the same config block |
@@ -1144,7 +1146,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 
 ### Open (scoped 2026-12-27 — follow-ups surfaced by the loose-raw-ref-paths run, triaged)
 
-- [ ] **32.122** `sparseCheckout.set` and `add` in cone mode accept a tracked file as a directory, and patterns git refuses — pre-existing at c765312b, pinned against git 2.56.1 on a well-formed repository. git exits 128 before it changes the work tree. tsgit applies the cone: it removes every tracked directory outside it, with the ignored files in it, which nothing can restore. With a file at the top level as the argument, every directory goes. `cone` left out does the same, for cone is the default. A leading `/` and a leading `!` are accepted too. Locus: `sparseCheckoutSet`, `sparseCheckoutAdd` and `buildSpecAndText` in `src/application/commands/sparse-checkout.ts`. Size S. Data integrity.
+- [x] **32.122** `sparseCheckout.set` and `add` in cone mode accept a tracked file as a directory, and patterns git refuses — pre-existing at c765312b, pinned against git 2.56.1 on a well-formed repository. git exits 128 before it changes the work tree. tsgit applies the cone: it removes every tracked directory outside it, with the ignored files in it, which nothing can restore. With a file at the top level as the argument, every directory goes. `cone` left out does the same, for cone is the default. A leading `/` and a leading `!` are accepted too. Locus: `sparseCheckoutSet`, `sparseCheckoutAdd` and `buildSpecAndText` in `src/application/commands/sparse-checkout.ts`. Size S. Data integrity.
   ```
   tracked: .gitignore (*.log), d/x, d/y, e/z, top; ignored: e/keep.log
 
@@ -1166,7 +1168,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   exit 128      a tracked symlink; a gitlink; 'd d/x'; 'x' run from d/; '/d d/x' and 'd/x /d' (both report the slash)
   exit 0        'd/x/'; 'd/x/k'; './d/x'; 'd//x'; 'd\x'; an untracked file; a missing name; any of them with --skip-checks
   ```
-  Fix: check the arguments after the mode is recorded and before the apply: the leading `/`, the leading `!` and the glob characters over all arguments first, then an exact match of each argument with an index entry. git records the mode before it refuses, so the config stays written. To pin first: an unmerged path, `set` run from a subdirectory, and `d\x`. Decision point: an option for `--skip-checks`.
+  Fix: check the arguments after the mode is recorded and before the apply: the leading `/`, the leading `!` and the glob characters over all arguments first, then an exact match of each argument with an index entry. git records the mode before it refuses, so the config stays written. To pin first: an unmerged path, `set` run from a subdirectory, and `d\x`. Decision point: an option for `--skip-checks`. Shipped with rulings R-1553 to R-1562; the design is in [sparse-checkout-argument-checks](design/sparse-checkout-argument-checks.md).
   Not folded: out of scope.
 
 - [ ] **32.123** A repository made by `init` or `clone` on macOS has no `core.ignorecase` and no `core.precomposeunicode`, so git misreads a case-only rename in it and shows a decomposed name — pre-existing at c765312b, pinned against git 2.56.1. Locus: `coreBlock` in `src/application/commands/internal/bootstrap.ts`, whose comment records that both are probes of the file system. Size S. Wrong result.
@@ -1192,4 +1194,50 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   argument for /srv/x/../r: git '/srv/x/../r', tsgit '/srv/r'
   ```
   Fix: take the path from the text of the URL and percent-decode it as git's `parse_connect_url` does. Read that function whole first, for the host, the port and the user pass through it too. The refusals that guard the ssh argument must read the decoded path.
+  Not folded: out of scope.
+
+### Open (scoped 2026-12-28 — follow-ups surfaced by the sparse-checkout-argument-checks run, triaged)
+
+- [ ] **32.125** `add` takes an index it cannot read for an empty one and writes a new index that holds only the added files, so the next commit deletes every other file — pre-existing at 3b25be88, pinned against git 2.56.1 on three well-formed repositories: one with `feature.manyFiles` (or `index.skipHash`), one with an index of version 4, one with a sparse index. The call returns as a success. `status`, `commit`, `checkout`, `reset`, `merge` and `stash` refuse the same index and leave it alone; after the `add` they accept the new one. A damaged index is replaced too, where git exits 128. Locus: `INDEX_MISSING_CODES` and `readIndexOrEmpty` in `src/application/commands/add.ts`, which catch `INVALID_INDEX_HEADER` and `INVALID_INDEX_ENTRY` beside `FILE_NOT_FOUND`. Size S. Data integrity.
+  ```
+  tracked: d/x, e/z, t; an untracked d/n; add d/n, then commit; git diff --name-status HEAD^ HEAD
+
+  index                                       git       tsgit
+  feature.manyFiles=true, any git index write A d/n     A d/n   D d/x   D e/z   D t
+  update-index --index-version 4              A d/n     A d/n   D d/x   D e/z   D t
+  sparse-checkout set --cone --sparse-index d A d/n     A d/n   D d/x   D e/z   D t
+
+  tsgit add(['d/n'])   {"added":["d/n"],"modified":[],"eolNotices":[],"removed":[],"sparse":[],"ignored":[]}; git ls-files: d/n
+  tsgit status(), on the index before the add
+    feature.manyFiles  INVALID_INDEX_HEADER 'index trailer checksum mismatch'
+    version 4          INVALID_INDEX_HEADER 'unsupported version: 4'
+    sparse index       INVALID_INDEX_ENTRY 'empty segment rejected'
+
+  .git/index holding "junk"; add d/n
+    git    exit 128, "fatal: .git/index: index file smaller than expected"; the index as it was
+    tsgit  added ["d/n"]; the index replaced
+  ```
+  Fix: only an absent index is an empty one; let the two other codes out, as the other commands do. `rm.ts` and `mv.ts` hold the same list. They write nothing, but answer `PATHSPEC_NO_MATCH` and `MV_SOURCE_NOT_TRACKED` for a tracked file, and take the same fix. The unit test "Given the index file is present but corrupted" (`test/unit/application/commands/add.test.ts`) pins the defect under the title "Then the error propagates (no silent reset)", and flips. To pin first: `add` with `all`, with a glob and with `renormalize`, and an index file of zero bytes. Reading these three forms is not part of it; see "index forms" in [known-divergences](known-divergences.md). Decision point: whether the change is marked breaking, since a call that returned now throws.
+  Not folded: out of scope.
+
+- [ ] **32.126** An ignore file whose lines end in CRLF ignores nothing — pre-existing at 3b25be88, pinned against git 2.56.1. It concerns `.gitignore`, `info/exclude` and `core.excludesFile`. With `core.autocrlf = true`, the checkout of a `.gitignore` committed with LF is enough, by git or by tsgit. `add` with `all` then commits the ignored files, `stash.push` with `includeUntracked` takes them off the disk, and a `checkout` refuses over one. Locus: `parseGitignore` in `src/domain/ignore/parse-gitignore.ts`, which splits on LF alone. Size S. Data integrity.
+  ```
+  .gitignore '.env\r\n'; an untracked .env; add --all, commit; git ls-tree -r --name-only HEAD
+    git    .gitignore t
+    tsgit  .env .gitignore t
+  the same, t edited, stash push -u; what is left on disk
+    git    .env .gitignore t
+    tsgit  .gitignore t
+
+  untracked: foo.log, bar/x, foo, keep; what each tool lists beside .gitignore
+  .gitignore               git                      tsgit
+  'foo.log\r\n'            bar/x foo keep           bar/x foo foo.log keep
+  'foo.log\r', no LF       bar/x foo keep           bar/x foo foo.log keep
+  'foo.log \r\n'           bar/x foo keep           bar/x foo foo.log keep
+  'bar/\r\n'               foo foo.log keep         bar/x foo foo.log keep
+  '*\r\n!keep\r\n'         keep, .gitignore hidden  bar/x foo foo.log keep
+  'foo.log\r \n'           bar/x foo foo.log keep   the same
+  'foo.log\r\r\n'          bar/x foo foo.log keep   the same
+  ```
+  Fix: cut one CR before the LF or the end of the file, then the trailing spaces, in that order, as git does and as `parseNonCone` (`src/domain/sparse/parse-sparse-checkout.ts`) does already. The two rows "ignore files" of [known-divergences](known-divergences.md), on blank lines and on a NUL, sit in the same function: to be weighed at its design. To pin first: a `.gitignore` in a subdirectory, `info/exclude` and `core.excludesFile`, each with CRLF.
   Not folded: out of scope.

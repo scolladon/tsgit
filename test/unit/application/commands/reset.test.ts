@@ -817,6 +817,37 @@ describe('reset — sparse checkout', () => {
     });
   });
 
+  describe('Given a cone file that names "x/y/z" and none of its parents', () => {
+    describe.each([
+      { mode: 'mixed', skipped: false, reading: 'looked up alone' },
+      { mode: 'hard', skipped: true, reading: 'hidden by the directories above it' },
+    ] as const)('When reset --$mode adds a file of that directory back to the index', (row) => {
+      it(`Then the file is ${row.reading}`, async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/x/y/z/f`, 'f');
+        await add(ctx, ['x/y/z/f']);
+        const { id } = await commit(ctx, { message: 'first', author });
+        await enableSparseSrcOnly(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, '/*\n!/*/\n/x/y/z/\n');
+        const lock = await acquireIndexLock(ctx);
+        await lock.commit([], 'update');
+        await lock.release();
+        const sut = reset;
+
+        // Act
+        await sut(ctx, { mode: row.mode, rev: id });
+
+        // Assert
+        const { entries } = await readRawIndex(ctx);
+        expect(entries.map((e) => [e.path, e.flags.skipWorktree])).toEqual([
+          ['x/y/z/f', row.skipped],
+        ]);
+      });
+    });
+  });
+
   describe('Given a path the index did not hold, now a directory on disk, under a rule excluding that directory', () => {
     describe('When reset --mixed runs', () => {
       it('Then the path is judged a directory and rebuilt skip-worktree', async () => {

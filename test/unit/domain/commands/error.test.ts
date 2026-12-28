@@ -103,7 +103,9 @@ import {
   signedPushUnsupported,
   signerFailed,
   signingFailed,
+  sparseDirectoryInvalid,
   sparsePatternFileTooLarge,
+  sparsePatternsUnusable,
   stashApplyWouldOverwrite,
   stashIndexConflict,
   stashNotFound,
@@ -698,6 +700,67 @@ describe('domain commands error — factory data', () => {
           head: 'b2',
           reason: 'conflict-before-last-head',
         });
+      });
+    });
+  });
+
+  describe('Given the sparseDirectoryInvalid error helper', () => {
+    describe('When called with each fault', () => {
+      it.each([
+        ['leading-slash'],
+        ['leading-exclamation-mark'],
+        ['glob-character'],
+        ['tracked-path'],
+        ['outside-repository'],
+        ['nul-byte'],
+      ] as const)('Then data carries the directory and reason=%s', (reason) => {
+        // Arrange
+        const sut = sparseDirectoryInvalid;
+
+        // Act
+        const result = sut('src/lib', reason);
+
+        // Assert
+        expect(result.data).toEqual({
+          code: 'SPARSE_DIRECTORY_INVALID',
+          directory: 'src/lib',
+          reason,
+        });
+      });
+    });
+
+    describe('When the directory holds a control character and a non-ASCII letter', () => {
+      it('Then the message escapes them and data keeps them raw', () => {
+        // Arrange
+        const sut = sparseDirectoryInvalid;
+
+        // Act
+        const result = sut('caf\u00e9\u0001*', 'glob-character');
+
+        // Assert
+        expect(result.message).toBe(
+          'SPARSE_DIRECTORY_INVALID: invalid sparse directory "caf\\xE9\\x01*": glob-character',
+        );
+        expect(result.data).toEqual({
+          code: 'SPARSE_DIRECTORY_INVALID',
+          directory: 'caf\u00e9\u0001*',
+          reason: 'glob-character',
+        });
+      });
+    });
+  });
+
+  describe('Given the sparsePatternsUnusable error helper', () => {
+    describe('When called with each reason', () => {
+      it.each([['absent'], ['not-cone']] as const)('Then data carries reason=%s', (reason) => {
+        // Arrange
+        const sut = sparsePatternsUnusable;
+
+        // Act
+        const result = sut(reason);
+
+        // Assert
+        expect(result.data).toEqual({ code: 'SPARSE_PATTERNS_UNUSABLE', reason });
       });
     });
   });
@@ -2102,6 +2165,18 @@ describe('domain commands error — extractDetail message formatting', () => {
         limit: 1_048_576,
       },
       'SPARSE_PATTERN_FILE_TOO_LARGE: sparse-checkout file too large: sparse-checkout size=2000000 limit=1048576',
+    ],
+    [
+      { code: 'SPARSE_DIRECTORY_INVALID', directory: '/src', reason: 'leading-slash' },
+      'SPARSE_DIRECTORY_INVALID: invalid sparse directory "/src": leading-slash',
+    ],
+    [
+      { code: 'SPARSE_PATTERNS_UNUSABLE', reason: 'absent' },
+      'SPARSE_PATTERNS_UNUSABLE: existing sparse-checkout patterns are absent',
+    ],
+    [
+      { code: 'SPARSE_PATTERNS_UNUSABLE', reason: 'not-cone' },
+      'SPARSE_PATTERNS_UNUSABLE: existing sparse-checkout patterns are not-cone',
     ],
     [
       { code: 'HOOK_FAILED', hook: 'pre-commit', exitCode: 1, stderr: 'lint failed' },

@@ -88,6 +88,12 @@ const EXTENSION_TEXT = '[extensions]\n\tworktreeConfig = true\n';
 const readSparseFile = (ctx: Context): Promise<string> =>
   ctx.fs.readUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`);
 
+const hasSparseFile = (ctx: Context): Promise<boolean> =>
+  ctx.fs.exists(`${ctx.layout.gitDir}/info/sparse-checkout`);
+
+const patternLockOf = (ctx: Context): string => `${ctx.layout.gitDir}/info/sparse-checkout.lock`;
+const hasPatternLock = (ctx: Context): Promise<boolean> => ctx.fs.exists(patternLockOf(ctx));
+
 /** Overwrite `.git/config` to flip sparse on directly (no pattern file written). */
 const enableSparse = async (ctx: Context, cone: boolean): Promise<void> => {
   await ctx.fs.writeUtf8(
@@ -96,6 +102,15 @@ const enableSparse = async (ctx: Context, cone: boolean): Promise<void> => {
   );
   // Invalidate the config cache so subsequent readConfig calls reflect the new file;
   // writeObject now reads config as a side effect and primes the cache before this write.
+  invalidateConfigCache(ctx);
+};
+
+/** Append `core.ignorecase = true` to the local config. */
+const ignoreCase = async (ctx: Context): Promise<void> => {
+  await ctx.fs.writeUtf8(
+    `${ctx.layout.gitDir}/config`,
+    `${await readConfigText(ctx)}[core]\n\tignorecase = true\n`,
+  );
   invalidateConfigCache(ctx);
 };
 
@@ -137,6 +152,16 @@ const seedRepoWithTree = async (): Promise<Context> => {
     await cleanEntry(ctx, 'src/util.ts', srcId),
     await cleanEntry(ctx, 'docs/guide.md', docId),
   ]);
+  return ctx;
+};
+
+/** The same repo with a tracked file at its root. */
+const seedRepoWithRootFile = async (): Promise<Context> => {
+  const ctx = await seedRepoWithTree();
+  const topId = await writeBlob(ctx, 'ddd');
+  await seedWorkFile(ctx, 'top.md', 'ddd');
+  const { entries } = await readRawIndex(ctx);
+  await seedIndex(ctx, [...entries, await cleanEntry(ctx, 'top.md', topId)]);
   return ctx;
 };
 
@@ -397,6 +422,29 @@ describe('sparseCheckout command', () => {
       });
     });
 
+    describe('Given a cone of two directories whose byte order is not their UTF-16 order', () => {
+      describe('When list', () => {
+        it('Then they are in byte order', async () => {
+          // Arrange
+          const sut = sparseCheckoutList;
+          const abovePlaneZero = String.fromCodePoint(0x1f600);
+          const fullWidthTilde = String.fromCodePoint(0xff5e);
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, true);
+          await ctx.fs.writeUtf8(
+            `${ctx.layout.gitDir}/info/sparse-checkout`,
+            `/*\n!/*/\n/${abovePlaneZero}/\n/${fullWidthTilde}/\n`,
+          );
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result).toEqual({ cone: true, patterns: [fullWidthTilde, abovePlaneZero] });
+        });
+      });
+    });
+
     describe('Given a hand-written unsorted cone file', () => {
       describe('When list', () => {
         it('Then the recursive dirs are sorted', async () => {
@@ -419,21 +467,78 @@ describe('sparseCheckout command', () => {
   });
 
   describe('set', () => {
-    describe('Given empty patterns', () => {
-      describe('When set', () => {
-        it('Then throws INVALID_OPTION for patterns', async () => {
+    describe('Given a full work tree with a file at its root', () => {
+      describe.each([
+        { mode: 'cone', cone: true },
+        { mode: 'non-cone', cone: false },
+      ])('When set runs with no pattern in $mode mode', ({ cone }) => {
+        it('Then the header alone is written and only the root file stays', async () => {
           // Arrange
+          const sut = sparseCheckoutSet;
+          const ctx = await seedRepoWithRootFile();
+
+          // Act
+          const result = await sut(ctx, { patterns: [], cone });
+
+          // Assert
+          expect(result).toEqual({ cone, materialized: 0, removed: 3, retained: [] });
+          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n');
+          expect(await fileExists(ctx, 'top.md')).toBe(true);
+          expect(await fileExists(ctx, 'src')).toBe(false);
+          expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+      });
+    });
+
+    describe('Given an argument that climbs out of the repository', () => {
+      describe('When set', () => {
+        it('Then it is refused, the mode is recorded and no pattern file is written', async () => {
+          // Arrange
+          const sut = sparseCheckoutSet;
           const ctx = await seedRepoWithTree();
 
           // Act
-          const err = await expectError(() => sparseCheckoutSet(ctx, { patterns: [] }));
+          const err = await expectError(() => sut(ctx, { patterns: ['..'] }));
 
-          // Assert — try/catch + direct `.data` field assertions.
-          expect(err.data.code).toBe('INVALID_OPTION');
-          if (err.data.code === 'INVALID_OPTION') {
-            expect(err.data.option).toBe('patterns');
-            expect(err.data.reason).toContain('at least one pattern');
-          }
+          // Assert
+          expect(err.data).toEqual({
+            code: 'SPARSE_DIRECTORY_INVALID',
+            directory: '..',
+            reason: 'outside-repository',
+          });
+          expect(await readWorktreeConfigText(ctx)).toBe(WORKTREE_CONE);
+          expect(await hasSparseFile(ctx)).toBe(false);
+          expect(await fileExists(ctx, 'src/util.ts')).toBe(true);
+        });
+      });
+    });
+
+    describe('Given a name that holds a backslash', () => {
+      describe.each([
+        {
+          host: 'a host with the Windows path syntax',
+          over: { windowsPathSyntax: true },
+          reading: 'a separator',
+          written: '/*\n!/*/\n/docs/\n!/docs/*/\n/src/\n!/src/*/\n/docs/x/\n/src/app/\n',
+        },
+        {
+          host: 'a host without it',
+          over: {},
+          reading: 'part of the name',
+          written: '/*\n!/*/\n/docs\\\\x/\n/src\\\\app/\n',
+        },
+      ])('When set and add run on $host', ({ over, reading, written }) => {
+        it(`Then the backslash is ${reading}`, async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx: Context = { ...(await seedRepoWithTree()), ...over };
+          await sparseCheckoutSet(ctx, { patterns: ['src\\app'], cone: true });
+
+          // Act
+          await sut(ctx, { patterns: ['docs\\x'] });
+
+          // Assert
+          expect(await readSparseFile(ctx)).toBe(written);
         });
       });
     });
@@ -509,6 +614,23 @@ describe('sparseCheckout command', () => {
           expect(await readWorktreeConfigText(ctx)).toBe(WORKTREE_CONE);
           expect(await readConfigText(ctx)).toBe(localBefore + EXTENSION_TEXT);
           expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/src/\n!/src/*/\n/src/app/\n');
+        });
+      });
+    });
+
+    describe('Given core.ignorecase true', () => {
+      describe('When set runs in cone mode with a directory and its child in another case', () => {
+        it('Then only the covering directory is written', async () => {
+          // Arrange
+          const sut = sparseCheckoutSet;
+          const ctx = await seedRepoWithTree();
+          await ignoreCase(ctx);
+
+          // Act
+          await sut(ctx, { patterns: ['src', 'SRC/app'], cone: true });
+
+          // Assert
+          expect(await readSparseFile(ctx)).toBe(CONE_SRC_FILE);
         });
       });
     });
@@ -595,23 +717,68 @@ describe('sparseCheckout command', () => {
   });
 
   describe('add', () => {
-    describe('Given empty patterns', () => {
-      describe('When add', () => {
-        it('Then throws INVALID_OPTION for patterns', async () => {
-          // Arrange — sparse enabled so the empty-pattern guard, not the
-          // sparse-disabled guard, is the one that fires.
+    describe('Given a cone file out of order that repeats a directory', () => {
+      describe('When add runs with no pattern', () => {
+        it('Then the file is rewritten from its directories and nothing is added', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
           const ctx = await seedRepoWithTree();
           await sparseCheckoutSet(ctx, { patterns: ['src/app'], cone: true });
+          await ctx.fs.writeUtf8(
+            `${ctx.layout.gitDir}/info/sparse-checkout`,
+            '/src/app/\n# c\n/src/app/\n',
+          );
 
           // Act
-          const err = await expectError(() => sparseCheckoutAdd(ctx, { patterns: [] }));
+          const result = await sut(ctx, { patterns: [] });
 
-          // Assert — try/catch + direct `.data` field assertions.
-          expect(err.data.code).toBe('INVALID_OPTION');
-          if (err.data.code === 'INVALID_OPTION') {
-            expect(err.data.option).toBe('patterns');
-            expect(err.data.reason).toBe('add requires at least one pattern');
-          }
+          // Assert
+          expect(result).toEqual({ cone: true, materialized: 0, removed: 0, retained: [] });
+          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/src/\n!/src/*/\n/src/app/\n');
+          expect(await fileExists(ctx, 'src/util.ts')).toBe(true);
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(false);
+        });
+      });
+    });
+
+    describe('Given a non-cone file with a comment and a blank line', () => {
+      describe('When add runs with no pattern', () => {
+        it('Then the kept lines are rewritten and nothing is added', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedRepoWithTree();
+          await sparseCheckoutSet(ctx, { patterns: ['/src/'], cone: false });
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, '# c\n\n/src/\nfoo');
+
+          // Act
+          const result = await sut(ctx, { patterns: [] });
+
+          // Assert
+          expect(result).toEqual({ cone: false, materialized: 0, removed: 0, retained: [] });
+          expect(await readSparseFile(ctx)).toBe('/src/\nfoo\n');
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(false);
+        });
+      });
+    });
+
+    describe('Given cone mode, no pattern file and an argument that climbs out', () => {
+      describe('When add', () => {
+        it('Then the argument is refused, not the absent file', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, true);
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['..'] }));
+
+          // Assert
+          expect(err.data).toEqual({
+            code: 'SPARSE_DIRECTORY_INVALID',
+            directory: '..',
+            reason: 'outside-repository',
+          });
+          expect(await hasSparseFile(ctx)).toBe(false);
         });
       });
     });
@@ -649,33 +816,47 @@ describe('sparseCheckout command', () => {
           // Assert — docs/guide.md re-materialised; cone file now lists docs.
           expect(result.materialized).toBe(1);
           expect(await fileExists(ctx, 'docs/guide.md')).toBe(true);
-          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/docs/\n/src/\n!/src/*/\n/src/app/\n');
+          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/src/\n!/src/*/\n/docs/\n/src/app/\n');
+        });
+      });
+    });
+
+    describe('Given core.ignorecase true and a cone of src/app', () => {
+      describe('When add runs with a sibling whose parent is in another case', () => {
+        it('Then the parent takes the spelling of the added directory', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedRepoWithTree();
+          await ignoreCase(ctx);
+          await sparseCheckoutSet(ctx, { patterns: ['src/app'], cone: true });
+
+          // Act
+          await sut(ctx, { patterns: ['SRC/lib'] });
+
+          // Assert
+          expect(await readSparseFile(ctx)).toBe(
+            '/*\n!/*/\n/SRC/\n!/SRC/*/\n/SRC/lib/\n/src/app/\n',
+          );
         });
       });
     });
 
     describe('Given a cone repo whose pattern file was hand-written non-cone-shaped', () => {
       describe('When add a directory', () => {
-        it('Then the cone is rebuilt from only the added dirs', async () => {
-          // Arrange — cone mode is enabled in config, but `.git/info/sparse-checkout`
-          // is hand-written into a NON-cone shape. `combineSpecAndText` parses the
-          // existing file in cone mode; the parse degrades to `no-cone`, so the
-          // prior shape cannot contribute recursive dirs. The design intent is that
-          // `add` rebuilds the cone from the added directories alone.
+        it('Then it is refused and the file keeps its lines', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
           const ctx = await seedRepoWithTree();
           await enableSparse(ctx, true);
           await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, '*.ts\n');
 
-          // Act — add `docs`.
-          const result = await sparseCheckoutAdd(ctx, { patterns: ['docs'] });
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['docs'] }));
 
-          // Assert — the rewritten file is a clean cone built from `docs` only;
-          // the prior `*.ts` line is gone. `docs/guide.md` is materialised.
-          expect(result.cone).toBe(true);
-          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/docs/\n');
-          expect(await fileExists(ctx, 'docs/guide.md')).toBe(true);
-          // src files fall outside the rebuilt `docs`-only cone — removed.
-          expect(await fileExists(ctx, 'src/util.ts')).toBe(false);
+          // Assert
+          expect(err.data).toEqual({ code: 'SPARSE_PATTERNS_UNUSABLE', reason: 'not-cone' });
+          expect(await readSparseFile(ctx)).toBe('*.ts\n');
+          expect(await fileExists(ctx, 'src/util.ts')).toBe(true);
         });
       });
     });
@@ -697,19 +878,24 @@ describe('sparseCheckout command', () => {
       });
     });
 
-    describe('Given non-cone enabled with no pattern file', () => {
+    describe.each([
+      { mode: 'cone', cone: true },
+      { mode: 'non-cone', cone: false },
+    ])('Given $mode mode enabled with no pattern file', ({ cone }) => {
       describe('When add', () => {
-        it('Then the file holds only the new lines', async () => {
-          // Arrange — sparse on, but `.git/info/sparse-checkout` does not exist yet.
+        it('Then it is refused and no pattern file is written', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
           const ctx = await seedRepoWithTree();
-          await enableSparse(ctx, false);
+          await enableSparse(ctx, cone);
 
           // Act
-          await sparseCheckoutAdd(ctx, { patterns: ['/docs/'] });
+          const err = await expectError(() => sut(ctx, { patterns: ['docs'] }));
 
-          // Assert — empty existing text means the file is exactly the added lines,
-          // with no leading blank line from a `['', ...]` join.
-          expect(await readSparseFile(ctx)).toBe('/docs/\n');
+          // Assert
+          expect(err.data).toEqual({ code: 'SPARSE_PATTERNS_UNUSABLE', reason: 'absent' });
+          expect(await hasSparseFile(ctx)).toBe(false);
+          expect(await fileExists(ctx, 'src/util.ts')).toBe(true);
         });
       });
     });
@@ -764,6 +950,259 @@ describe('sparseCheckout command', () => {
 
           // Assert
           expect(await readSparseFile(ctx)).toBe('/src/\n\n/docs/\n');
+        });
+      });
+    });
+  });
+
+  describe('the checks on the arguments of a cone verb', () => {
+    const trackedPath = (directory: string) => ({
+      code: 'SPARSE_DIRECTORY_INVALID',
+      directory,
+      reason: 'tracked-path',
+    });
+
+    /** The byte 0xff after `r`, as an argument spells it and as text shows it. */
+    const ESCAPED_NAME = `r${String.fromCharCode(0xdcff)}`;
+    const SHOWN_NAME = `r${String.fromCharCode(0xfffd)}`;
+
+    /** The three files of the seed and an entry whose name is `r`, then the byte 0xff. */
+    const seedRepoWithRawName = async (): Promise<Context> => {
+      const ctx = await seedRepoWithTree();
+      const { entries } = await readRawIndex(ctx);
+      const id = await writeBlob(ctx, 'raw');
+      const raw = { ...makeEntry(SHOWN_NAME, id), pathBytes: Uint8Array.of(0x72, 0xff) };
+      await seedIndex(ctx, [...entries, raw]);
+      return ctx;
+    };
+
+    const seedRepoWithConflict = async (): Promise<Context> => {
+      const ctx = await seedRepoWithTree();
+      const { entries } = await readRawIndex(ctx);
+      const conflict = makeEntry('c', await writeBlob(ctx, 'theirs'));
+      await seedIndex(ctx, [
+        ...entries,
+        { ...conflict, flags: { ...STAGE0_FLAGS, stage: 2 as const } },
+      ]);
+      return ctx;
+    };
+
+    describe('Given three tracked files', () => {
+      describe('When set runs on one of them', () => {
+        it.each(['docs/guide.md', 'src/app/main.ts', 'src/util.ts'])(
+          'Then %s is refused, the mode is recorded and no pattern file is written',
+          async (file) => {
+            // Arrange
+            const sut = sparseCheckoutSet;
+            const ctx = await seedRepoWithTree();
+
+            // Act
+            const err = await expectError(() => sut(ctx, { patterns: [file] }));
+
+            // Assert
+            expect(err.data).toEqual(trackedPath(file));
+            expect(await readWorktreeConfigText(ctx)).toBe(WORKTREE_CONE);
+            expect(await hasSparseFile(ctx)).toBe(false);
+            expect(await fileExists(ctx, 'src/util.ts')).toBe(true);
+          },
+        );
+      });
+
+      describe('When set runs on one of them with skipChecks', () => {
+        it('Then it is applied as a directory', async () => {
+          // Arrange
+          const sut = sparseCheckoutSet;
+          const ctx = await seedRepoWithTree();
+
+          // Act
+          await sut(ctx, { patterns: ['docs/guide.md'], skipChecks: true });
+
+          // Assert
+          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/docs/\n!/docs/*/\n/docs/guide.md/\n');
+        });
+      });
+
+      describe('When set runs on names that sort before, between and after them', () => {
+        it('Then they are applied', async () => {
+          // Arrange
+          const sut = sparseCheckoutSet;
+          const ctx = await seedRepoWithTree();
+
+          // Act
+          await sut(ctx, { patterns: ['a', 'e', 'z'] });
+
+          // Assert
+          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/a/\n/e/\n/z/\n');
+        });
+      });
+    });
+
+    describe('Given a held index lock', () => {
+      describe('When set runs on a tracked file', () => {
+        it('Then the argument is refused, not the lock', async () => {
+          // Arrange
+          const sut = sparseCheckoutSet;
+          const ctx = await seedRepoWithTree();
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/index.lock`, '');
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['docs/guide.md'] }));
+
+          // Assert
+          expect(err.data).toEqual(trackedPath('docs/guide.md'));
+        });
+      });
+    });
+
+    describe('Given an unreadable index', () => {
+      describe.each([
+        { mode: 'cone', cone: true },
+        { mode: 'non-cone', cone: false },
+      ])('When set runs in $mode mode', ({ cone }) => {
+        it('Then the index is refused and no mode is recorded', async () => {
+          // Arrange
+          const sut = sparseCheckoutSet;
+          const ctx = await seedRepoWithTree();
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/index`, 'garbage\n');
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['docs'], cone }));
+
+          // Assert
+          expect(err.data.code).toBe('INVALID_INDEX_HEADER');
+          expect(await ctx.fs.exists(`${ctx.layout.gitDir}/config.worktree`)).toBe(false);
+        });
+      });
+    });
+
+    describe('Given a tracked name that holds a byte outside UTF-8', () => {
+      describe('When set runs on that name', () => {
+        it('Then it is refused as a tracked path', async () => {
+          // Arrange
+          const sut = sparseCheckoutSet;
+          const ctx = await seedRepoWithRawName();
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: [ESCAPED_NAME] }));
+
+          // Assert
+          expect(err.data).toEqual(trackedPath(ESCAPED_NAME));
+        });
+      });
+
+      describe('When set runs on the text that name is shown as', () => {
+        it('Then it is applied', async () => {
+          // Arrange
+          const sut = sparseCheckoutSet;
+          const ctx = await seedRepoWithRawName();
+
+          // Act
+          await sut(ctx, { patterns: [SHOWN_NAME] });
+
+          // Assert
+          expect(await readSparseFile(ctx)).toBe(`/*\n!/*/\n/${SHOWN_NAME}/\n`);
+        });
+      });
+    });
+
+    describe('Given a path in the index at stage 2 alone', () => {
+      describe('When set runs on it', () => {
+        it('Then it is applied', async () => {
+          // Arrange
+          const sut = sparseCheckoutSet;
+          const ctx = await seedRepoWithConflict();
+
+          // Act
+          await sut(ctx, { patterns: ['c'] });
+
+          // Assert
+          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/c/\n');
+        });
+      });
+    });
+
+    describe('Given a cone of src and ignored content in docs', () => {
+      const seedConeOnSrc = async (): Promise<Context> => {
+        const ctx = await seedRepoWithTree();
+        await sparseCheckoutSet(ctx, { patterns: ['src'], cone: true });
+        await seedWorkFile(ctx, 'docs/kept.log', 'kept');
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/exclude`, '*.log\n');
+        return ctx;
+      };
+
+      describe('When add runs on an argument at fault', () => {
+        it.each([
+          { directory: 'docs/guide.md', reason: 'tracked-path' },
+          { directory: '/docs', reason: 'leading-slash' },
+          { directory: '!docs', reason: 'leading-exclamation-mark' },
+          { directory: 'doc[', reason: 'glob-character' },
+        ])('Then $directory is refused and nothing changes', async ({ directory, reason }) => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedConeOnSrc();
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: [directory] }));
+
+          // Assert
+          expect(err.data).toEqual({ code: 'SPARSE_DIRECTORY_INVALID', directory, reason });
+          expect(await readSparseFile(ctx)).toBe(CONE_SRC_FILE);
+          expect(await fileExists(ctx, 'docs/kept.log')).toBe(true);
+        });
+      });
+
+      describe('When add runs on a tracked file with skipChecks', () => {
+        it('Then it is applied as a directory', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedConeOnSrc();
+
+          // Act
+          await sut(ctx, { patterns: ['docs/guide.md'], skipChecks: true });
+
+          // Assert
+          expect(await readSparseFile(ctx)).toBe(
+            '/*\n!/*/\n/docs/\n!/docs/*/\n/docs/guide.md/\n/src/\n',
+          );
+        });
+      });
+
+      describe('When add runs over an unreadable index', () => {
+        it('Then the index is refused and the pattern file stays', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedConeOnSrc();
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/index`, 'garbage\n');
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['/docs'] }));
+
+          // Assert
+          expect(err.data.code).toBe('INVALID_INDEX_HEADER');
+          expect(await readSparseFile(ctx)).toBe(CONE_SRC_FILE);
+        });
+      });
+    });
+
+    describe.each([
+      { file: 'no pattern file', text: undefined },
+      { file: 'a pattern file that is not a cone', text: '*.ts\n' },
+    ])('Given cone mode and $file', ({ text }) => {
+      describe('When add runs on a tracked file', () => {
+        it('Then the argument is refused, not the file', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, true);
+          if (text !== undefined) {
+            await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, text);
+          }
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['docs/guide.md'] }));
+
+          // Assert
+          expect(err.data).toEqual(trackedPath('docs/guide.md'));
         });
       });
     });
@@ -872,6 +1311,7 @@ describe('sparseCheckout command', () => {
           expect(await readConfigText(ctx)).toContain(EXTENSION_TEXT);
           expect(await readWorktreeConfigText(ctx)).toBe(WORKTREE_CONE);
           expect(await ctx.fs.exists(`${ctx.layout.gitDir}/info/sparse-checkout`)).toBe(false);
+          expect(await hasPatternLock(ctx)).toBe(false);
         });
       });
     });
@@ -947,6 +1387,243 @@ describe('sparseCheckout command', () => {
     });
   });
 
+  describe('a cone file whose lines agree only once their case is folded', () => {
+    /** `SRC` is made a parent under another spelling: with the case kept, no cone. */
+    const FOLDED_CONE_FILE = '/*\n!/*/\n/SRC/\n!/src/*/\n/src/app/\n';
+
+    const seedFoldedCone = async (warn = vi.fn()): Promise<Context> => {
+      const ctx: Context = { ...(await seedRepoWithTree()), logger: { warn } };
+      await enableSparse(ctx, true);
+      await ignoreCase(ctx);
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, FOLDED_CONE_FILE);
+      return ctx;
+    };
+
+    describe('Given core.ignorecase and such a file', () => {
+      describe('When list runs', () => {
+        it('Then it lists the directory of the cone', async () => {
+          // Arrange
+          const ctx = await seedFoldedCone();
+          const sut = sparseCheckoutList;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result).toEqual({ cone: true, patterns: ['src/app'] });
+        });
+      });
+
+      describe('When reapply runs', () => {
+        it('Then the file is applied as a cone and nothing is logged', async () => {
+          // Arrange
+          const warn = vi.fn();
+          const ctx = await seedFoldedCone(warn);
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(warn).not.toHaveBeenCalled();
+          expect(await fileExists(ctx, 'src/util.ts')).toBe(true);
+          expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+      });
+
+      describe('When add runs with docs', () => {
+        it('Then the directory joins the cone', async () => {
+          // Arrange
+          const ctx = await seedFoldedCone();
+          const sut = sparseCheckoutAdd;
+
+          // Act
+          await sut(ctx, { patterns: ['docs'] });
+
+          // Assert
+          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/src/\n!/src/*/\n/docs/\n/src/app/\n');
+        });
+      });
+    });
+  });
+
+  describe('the lock on the pattern file', () => {
+    const treeAndIndex = async (ctx: Context): Promise<unknown> => ({
+      files: await Promise.all(
+        ['src/app/main.ts', 'src/util.ts', 'docs/guide.md'].map((file) => fileExists(ctx, file)),
+      ),
+      flags: (await readRawIndex(ctx)).entries.map((entry) => entry.flags.skipWorktree),
+    });
+
+    describe('Given a lock another process holds', () => {
+      describe.each([
+        { verb: 'set', sut: sparseCheckoutSet, before: undefined },
+        { verb: 'add', sut: sparseCheckoutAdd, before: CONE_SRC_FILE },
+      ])('When $verb runs with a directory', ({ sut, before }) => {
+        it('Then it refuses and the work tree, the index and the pattern file stay', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          if (before !== undefined) {
+            await enableSparse(ctx, true);
+            await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, before);
+          }
+          await ctx.fs.writeUtf8(patternLockOf(ctx), 'held');
+          const untouched = await treeAndIndex(ctx);
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['src/app'] }));
+
+          // Assert
+          expect(err.data).toEqual({
+            code: 'RESOURCE_LOCKED',
+            resource: 'sparse-checkout',
+            path: patternLockOf(ctx),
+          });
+          expect(await treeAndIndex(ctx)).toEqual(untouched);
+          expect(await ctx.fs.readUtf8(patternLockOf(ctx))).toBe('held');
+          expect(await hasSparseFile(ctx)).toBe(before !== undefined);
+        });
+      });
+
+      describe('When the index is locked too', () => {
+        it('Then the pattern lock is the one named', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await ctx.fs.writeUtf8(patternLockOf(ctx), 'held');
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/index.lock`, '');
+          const sut = sparseCheckoutSet;
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['src'] }));
+
+          // Assert
+          expect(err.data).toMatchObject({ resource: 'sparse-checkout' });
+        });
+      });
+    });
+
+    describe('Given a pattern file that is a symbolic link', () => {
+      const LINK_TARGET = '../shared';
+      const sharedOf = (ctx: Context): string => `${ctx.layout.gitDir}/shared`;
+      const patternFileOf = (ctx: Context): string => `${ctx.layout.gitDir}/info/sparse-checkout`;
+
+      /** A cone on src, read through a link, over a work tree that still holds docs. */
+      const seedLinkedCone = async (): Promise<Context> => {
+        const ctx = await seedRepoWithTree();
+        await enableSparse(ctx, true);
+        await ctx.fs.writeUtf8(sharedOf(ctx), CONE_SRC_FILE);
+        await ctx.fs.symlink(LINK_TARGET, patternFileOf(ctx));
+        return ctx;
+      };
+
+      describe.each([
+        { verb: 'set', sut: sparseCheckoutSet },
+        { verb: 'add', sut: sparseCheckoutAdd },
+      ])('When $verb runs with a directory', ({ sut }) => {
+        it('Then it refuses and the work tree, the index, the link and its target stay', async () => {
+          // Arrange
+          const ctx = await seedLinkedCone();
+          const untouched = await treeAndIndex(ctx);
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['src/app'] }));
+
+          // Assert
+          expect(err.data).toEqual({ code: 'PERMISSION_DENIED', path: patternFileOf(ctx) });
+          expect(await treeAndIndex(ctx)).toEqual(untouched);
+          expect(await ctx.fs.readlink(patternFileOf(ctx))).toBe(LINK_TARGET);
+          expect(await ctx.fs.readUtf8(sharedOf(ctx))).toBe(CONE_SRC_FILE);
+          expect(await hasPatternLock(ctx)).toBe(false);
+        });
+
+        it('Then an argument at fault is refused first', async () => {
+          // Arrange
+          const ctx = await seedLinkedCone();
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['/src'] }));
+
+          // Assert
+          expect(err.data).toEqual({
+            code: 'SPARSE_DIRECTORY_INVALID',
+            directory: '/src',
+            reason: 'leading-slash',
+          });
+        });
+      });
+
+      describe('When add runs and the link leads to no file', () => {
+        it('Then the patterns it cannot read are refused first', async () => {
+          // Arrange
+          const ctx = await seedLinkedCone();
+          await ctx.fs.rm(sharedOf(ctx));
+          const sut = sparseCheckoutAdd;
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['docs'] }));
+
+          // Assert
+          expect(err.data).toEqual({ code: 'SPARSE_PATTERNS_UNUSABLE', reason: 'absent' });
+        });
+      });
+
+      describe('When list runs', () => {
+        it('Then the patterns are read through the link', async () => {
+          // Arrange
+          const ctx = await seedLinkedCone();
+          const sut = sparseCheckoutList;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result).toEqual({ cone: true, patterns: ['src'] });
+        });
+      });
+
+      describe('When reapply runs', () => {
+        it('Then the patterns are applied through the link, which stays', async () => {
+          // Arrange
+          const ctx = await seedLinkedCone();
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(false);
+          expect(await fileExists(ctx, 'src/util.ts')).toBe(true);
+          expect(await ctx.fs.readlink(patternFileOf(ctx))).toBe(LINK_TARGET);
+        });
+      });
+    });
+
+    describe('Given a pattern file that cannot be replaced', () => {
+      describe('When set runs', () => {
+        it('Then the error comes out, the file keeps its text and no lock stays', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await sparseCheckoutSet(ctx, { patterns: ['src'], cone: true });
+          const denied = new TsgitError({ code: 'PERMISSION_DENIED', path: '/x' });
+          const { rename } = ctx.fs;
+          vi.spyOn(ctx.fs, 'rename').mockImplementation(async (from, to) => {
+            if (from === patternLockOf(ctx)) throw denied;
+            await rename(from, to);
+          });
+          const sut = sparseCheckoutSet;
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['docs'] }));
+
+          // Assert
+          expect(err).toBe(denied);
+          expect(await readSparseFile(ctx)).toBe(CONE_SRC_FILE);
+          expect(await hasPatternLock(ctx)).toBe(false);
+        });
+      });
+    });
+  });
+
   describe('dirty-file retention', () => {
     describe('Given a modified out-of-cone file and no force', () => {
       describe('When set', () => {
@@ -984,6 +1661,63 @@ describe('sparseCheckout command', () => {
           const applied = result;
           expect(applied.retained).toEqual([]);
           expect(await fileExists(ctx, 'docs/guide.md')).toBe(false);
+        });
+      });
+    });
+  });
+
+  describe('what add passes on to the apply', () => {
+    describe('Given a cone of src and a modified docs/guide.md kept outside it', () => {
+      describe('When add runs with force', () => {
+        it('Then the file is removed', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedRepoWithTree();
+          await seedWorkFile(ctx, 'docs/guide.md', 'edited');
+          await sparseCheckoutSet(ctx, { patterns: ['src'], cone: true });
+
+          // Act
+          const result = await sut(ctx, { patterns: ['src/app'], force: true });
+
+          // Assert
+          expect(result.retained).toEqual([]);
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(false);
+        });
+      });
+
+      describe('When add runs without force', () => {
+        it('Then the file stays and is reported', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedRepoWithTree();
+          await seedWorkFile(ctx, 'docs/guide.md', 'edited');
+          await sparseCheckoutSet(ctx, { patterns: ['src'], cone: true });
+
+          // Act
+          const result = await sut(ctx, { patterns: ['src/app'] });
+
+          // Assert
+          expect(result.retained).toEqual(['docs/guide.md']);
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(true);
+        });
+      });
+    });
+
+    describe('Given core.ignorecase true and a cone of src', () => {
+      describe('When add runs with docs in another case', () => {
+        it('Then the files of docs come back', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedRepoWithTree();
+          await ignoreCase(ctx);
+          await sparseCheckoutSet(ctx, { patterns: ['src'], cone: true });
+
+          // Act
+          const result = await sut(ctx, { patterns: ['DOCS'] });
+
+          // Assert
+          expect(result.materialized).toBe(1);
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(true);
         });
       });
     });
@@ -1099,11 +1833,42 @@ describe('sparseCheckout command', () => {
           // Assert
           expect(await fileExists(ctx, 'docs/x.log')).toBe(true);
         });
+
+        it('Then it logs once that the file is not cone-shaped', async () => {
+          // Arrange
+          const warn = vi.fn();
+          const ctx: Context = { ...(await seedRepoWithTree()), logger: { warn } };
+          await enableSparse(ctx, true);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, '/src/\n!/src/b\n');
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(warn.mock.calls).toEqual([
+            ['.git/info/sparse-checkout is not cone-shaped; falling back to non-cone matching'],
+          ]);
+        });
       });
     });
 
     describe('Given sparse on in cone mode and no pattern file', () => {
       describe('When reapply runs', () => {
+        it('Then the root file top.md stays', async () => {
+          // Arrange
+          const ctx = await seedRepoWithRootFile();
+          await enableSparse(ctx, true);
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'top.md')).toBe(true);
+          expect(await fileExists(ctx, 'src')).toBe(false);
+        });
+
         it('Then every directory is outside the cone and docs is removed', async () => {
           // Arrange
           const ctx = await seedRepoWithTree();
@@ -1115,6 +1880,35 @@ describe('sparseCheckout command', () => {
 
           // Assert
           expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+
+        it('Then it logs nothing', async () => {
+          // Arrange
+          const warn = vi.fn();
+          const ctx: Context = { ...(await seedRepoWithTree()), logger: { warn } };
+          await enableSparse(ctx, true);
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(warn).not.toHaveBeenCalled();
+        });
+
+        it('Then the ignored docs/x.log stays', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, true);
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'docs/x.log')).toBe(true);
         });
       });
     });
@@ -1319,6 +2113,7 @@ describe('sparseCheckout command', () => {
           // Arrange
           const ctx = await seedRepoWithTree();
           await enableSparse(ctx, true);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, CONE_SRC_FILE);
           const configWrites = spyConfigWrites(ctx);
           const sut = sparseCheckoutAdd;
 

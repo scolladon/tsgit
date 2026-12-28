@@ -38,7 +38,7 @@ export type ApplicationError =
   | { readonly code: 'OPERATION_ABORTED' }
   | {
       readonly code: 'RESOURCE_LOCKED';
-      readonly resource: 'index' | 'ref' | 'commit-graph';
+      readonly resource: 'index' | 'ref' | 'commit-graph' | 'sparse-checkout';
       readonly path: string;
       readonly mtimeMs?: number;
     }
@@ -603,6 +603,10 @@ function extractDetail(data: TsgitErrorData): string {
       return `.gitattributes too large: ${basename(data.path)} size=${data.size} limit=${data.limit}`;
     case 'SPARSE_PATTERN_FILE_TOO_LARGE':
       return `sparse-checkout file too large: ${basename(data.path)} size=${data.size} limit=${data.limit}`;
+    case 'SPARSE_DIRECTORY_INVALID':
+      return `invalid sparse directory "${sanitizeForDisplay(data.directory)}": ${data.reason}`;
+    case 'SPARSE_PATTERNS_UNUSABLE':
+      return `existing sparse-checkout patterns are ${data.reason}`;
     case 'INVALID_REFLOG_ENTRY':
       return `invalid reflog entry: ${data.reason}`;
     case 'REFLOG_NOT_FOUND':

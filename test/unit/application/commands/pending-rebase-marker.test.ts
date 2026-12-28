@@ -157,7 +157,7 @@ describe('pending rebase marker', () => {
       { name: 'mv', run: (ctx: Context) => mv(ctx, ['t1.txt'], 'moved.txt') },
       {
         name: 'sparseCheckoutSet',
-        run: (ctx: Context) => sparseCheckoutSet(ctx, { patterns: ['t1.txt'] }),
+        run: (ctx: Context) => sparseCheckoutSet(ctx, { patterns: ['d'] }),
       },
     ])('When $name runs', ({ run }) => {
       it('Then it runs', async () => {

@@ -10,7 +10,7 @@ evidence:
 source: { run: rename-against-type-change, phase: implementation, date: 2026-12-15 }
 status: active
 supersedes: []
-last-verified: 2026-12-25
+last-verified: 2026-12-28
 ---
 # 087 — A branch only random inputs cover makes the gate flaky
 

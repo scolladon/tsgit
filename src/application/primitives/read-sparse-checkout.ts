@@ -9,10 +9,13 @@ import { decodeEscapingInvalid, markLength } from '../../domain/objects/encoding
 import type { FilePath } from '../../domain/objects/object-id.js';
 import {
   buildSparseMatcher,
+  type ParsedSparseCheckout,
   parseSparseCheckout,
   type SparseMatcher,
   type SparseMatchOptions,
+  type SparseSpec,
 } from '../../domain/sparse/index.js';
+import { buildSparseLookup } from '../../domain/sparse/parse-sparse-checkout.js';
 import type { Context } from '../../ports/context.js';
 import { readConfig } from './config-read.js';
 import { sparseCheckoutPath } from './path-layout.js';
@@ -56,25 +59,50 @@ export const readSparseMatchOptions = async (ctx: Context): Promise<SparseMatchO
   ignoreCase: (await readConfig(ctx)).core?.ignoreCase === true,
 });
 
+/** Log that a cone was asked for and the pattern file is not one: its lines are then matched as patterns. */
+export const warnIfDegraded = (ctx: Context, parsed: ParsedSparseCheckout): void => {
+  if (!parsed.degraded) return;
+  ctx.logger?.warn?.(
+    '.git/info/sparse-checkout is not cone-shaped; falling back to non-cone matching',
+  );
+};
+
+/** The patterns in force in the current repository, and how they compare paths. */
+interface SparsePatternsInForce {
+  readonly spec: SparseSpec;
+  readonly matchOptions: SparseMatchOptions;
+}
+
+const loadSparsePatterns = async (ctx: Context): Promise<SparsePatternsInForce | undefined> => {
+  const { enabled, cone: coneRequested } = await readSparseConfig(ctx);
+  if (!enabled) return undefined;
+  const text = await readSparsePatternText(ctx);
+  if (text === undefined) return undefined;
+  const matchOptions = await readSparseMatchOptions(ctx);
+  const parsed = parseSparseCheckout(text, coneRequested, matchOptions);
+  warnIfDegraded(ctx, parsed);
+  return { spec: parsed.spec, matchOptions };
+};
+
 /**
  * Build the sparse matcher for the current repository. Returns `undefined`
- * when the resolved `core.sparseCheckout` is falsy/absent — sparse is inactive and callers
- * behave exactly as a non-sparse repo. When active, the matcher is parsed in
+ * when the resolved `core.sparseCheckout` is falsy/absent, or when the pattern
+ * file is absent: git skips the sparse step when it cannot read the file, so
+ * callers behave exactly as a non-sparse repo. Otherwise the matcher is parsed in
  * the mode `core.sparseCheckoutCone` dictates; a cone file that degrades to
  * non-cone matching logs one warning. Under `core.ignorecase` the patterns
  * match ASCII case-insensitively.
  */
 export const loadSparseMatcher = async (ctx: Context): Promise<SparseMatcher | undefined> => {
-  const { enabled, cone: coneRequested } = await readSparseConfig(ctx);
-  if (!enabled) return undefined;
-  const text = await readSparsePatternText(ctx);
-  const parsed = parseSparseCheckout(text ?? '', coneRequested);
-  // Only an actual pattern file can be "not cone-shaped" — an absent file
-  // (`text === undefined`) is not degraded, so it must not warn.
-  if (parsed.degraded && text !== undefined) {
-    ctx.logger?.warn?.(
-      '.git/info/sparse-checkout is not cone-shaped; falling back to non-cone matching',
-    );
-  }
-  return buildSparseMatcher(parsed.spec, await readSparseMatchOptions(ctx));
+  const patterns = await loadSparsePatterns(ctx);
+  return patterns && buildSparseMatcher(patterns.spec, patterns.matchOptions);
+};
+
+/**
+ * `loadSparseMatcher` for a command that looks a path up on its own, as git's
+ * `add` and `reset --mixed` do, instead of walking the index from the root.
+ */
+export const loadSparseLookup = async (ctx: Context): Promise<SparseMatcher | undefined> => {
+  const patterns = await loadSparsePatterns(ctx);
+  return patterns && buildSparseLookup(patterns.spec, patterns.matchOptions);
 };

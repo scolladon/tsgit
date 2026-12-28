@@ -65,14 +65,15 @@ export async function atomicWriteFile(
  * {@link atomicWriteFile}'s single write. A held lock refuses through
  * `onLocked`, exactly as `atomicWriteFile` does. Once `body` returns or
  * throws, an uncommitted lock is removed; a committed one no longer exists
- * at `<path>.lock` (it was renamed away), so nothing is removed.
+ * at `<path>.lock` (it was renamed away), so nothing is removed. Resolves
+ * what `body` resolved.
  */
-export async function withLockFile(
+export async function withLockFile<T>(
   ctx: Context,
   path: string,
   onLocked: (lockPath: string) => TsgitError,
-  body: (commit: (content: Uint8Array) => Promise<void>) => Promise<void>,
-): Promise<void> {
+  body: (commit: (content: Uint8Array) => Promise<void>) => Promise<T>,
+): Promise<T> {
   const lockPath = `${path}${lockSuffix}`;
   try {
     await ctx.fs.writeExclusive(lockPath, new Uint8Array(0));
@@ -82,7 +83,7 @@ export async function withLockFile(
   }
   let committed = false;
   try {
-    await body(async (content) => {
+    return await body(async (content) => {
       await ctx.fs.write(lockPath, content);
       await ctx.fs.rename(lockPath, path);
       committed = true;

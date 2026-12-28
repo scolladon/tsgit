@@ -1,6 +1,6 @@
 import { invalidOption } from '../commands/error.js';
 import { tokenizeIgnoreLine } from '../ignore/index.js';
-import { coneMatcher, parseCone } from './cone.js';
+import { coneLookup, coneMatcher, parseCone } from './cone.js';
 import { compileSparseRule, nonConeMatcher } from './non-cone.js';
 import type {
   SparseMatcher,
@@ -59,11 +59,16 @@ const parseNonCone = (
 /**
  * Parse a `.git/info/sparse-checkout` pattern file. When `coneRequested` is
  * true, a cone-shaped file parses to a cone spec; a non-cone-shaped file
- * falls back to non-cone matching with `degraded: true`.
+ * falls back to non-cone matching with `degraded: true`. `options` bear on the
+ * cone shape only: the rules are compiled as written.
  */
-export const parseSparseCheckout = (text: string, coneRequested: boolean): ParsedSparseCheckout => {
+export const parseSparseCheckout = (
+  text: string,
+  coneRequested: boolean,
+  options: SparseMatchOptions = {},
+): ParsedSparseCheckout => {
   if (coneRequested) {
-    const cone = parseCone(text);
+    const cone = parseCone(text, options);
     if (cone !== undefined) return { spec: cone, degraded: false };
     return { spec: { mode: 'no-cone', rules: parseNonCone(text) }, degraded: true };
   }
@@ -86,3 +91,14 @@ export const buildSparseMatcher = (
     parseNonCone(spec.rules.map((rule) => rule.source).join('\n'), { caseFold: true }),
   );
 };
+
+/**
+ * `buildSparseMatcher` for a path looked up on its own, outside any walk of the
+ * index: git's `path_in_sparse_checkout`. The two part ways only over a cone
+ * file written by hand, whose directories may lack their parents.
+ */
+export const buildSparseLookup = (
+  spec: SparseSpec,
+  options: SparseMatchOptions = {},
+): SparseMatcher =>
+  spec.mode === 'cone' ? coneLookup(spec, options) : buildSparseMatcher(spec, options);

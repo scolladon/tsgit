@@ -4,34 +4,52 @@
  * `reapply` / `disable`). Each verb is a Context-aware function; the namespace
  * binder lives in `internal/sparse-checkout-namespace.ts`.
  *
- * Persistence ordering, as git's: `set` records its mode config first, then
- * runs `applySparseCheckout`, then writes the pattern file; `disable` applies,
- * then writes its config. A failed apply leaves the pattern file untouched.
+ * Order of the steps, as git's: `set` and `add` read the index first, so an
+ * unreadable one leaves no trace; `set` then records its mode; the arguments
+ * are checked next, and `add` reads the pattern file; both then take the lock of
+ * the pattern file, before anything of the work tree or the index changes;
+ * `applySparseCheckout` runs under it, with the index lock inside, and the lock
+ * is renamed onto the pattern file. So a refused `set` leaves its mode recorded,
+ * a refused `add` leaves nothing, and a held lock or a failed apply leaves the
+ * pattern file untouched. A pattern file that is a symbolic link is refused where
+ * the lock is taken, though git writes through it; it is still read. `reapply`
+ * and `disable` write no pattern file and take the index lock alone; `disable`
+ * applies, then writes its config.
  */
-import { invalidOption } from '../../domain/commands/error.js';
-import { stripTrailingSpaces } from '../../domain/ignore/parse-gitignore.js';
+import { invalidOption, sparsePatternsUnusable } from '../../domain/commands/error.js';
+import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
+import { pathBytesOf } from '../../domain/git-index/index-path-key.js';
+import { compareBytes, encodeEscaped } from '../../domain/objects/encoding.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
-import { coneDirectoryMatcher } from '../../domain/sparse/cone.js';
+import { compareRefNames } from '../../domain/refs/ref-name-order.js';
+import {
+  assertConeArguments,
+  coneDirectoryMatcher,
+  normalizeConeDirs,
+} from '../../domain/sparse/cone.js';
 import {
   buildConeSpec,
   buildSparseMatcher,
+  parseCone,
   parseSparseCheckout,
   type SparseMatcher,
   type SparseMatchOptions,
   type SparseSpec,
   serializeCone,
 } from '../../domain/sparse/index.js';
+import { patternLines } from '../../domain/sparse/pattern-lines.js';
 import type { Context } from '../../ports/context.js';
 import { enableWorktreeConfig } from '../primitives/internal/enable-worktree-config.js';
 import { assertRepoSettingsValid } from '../primitives/internal/repo-settings-gate.js';
+import { readRawIndex } from '../primitives/read-index.js';
 import {
-  loadSparseMatcher,
   readSparseMatchOptions,
   readSparsePatternText,
+  warnIfDegraded,
 } from '../primitives/read-sparse-checkout.js';
 import { readSparseConfig, type SparseConfig } from '../primitives/read-sparse-config.js';
 import { updateScopedConfigEntries } from '../primitives/update-config.js';
-import { writeSparsePatternText } from '../primitives/write-sparse-checkout.js';
+import { withSparsePatternLock } from '../primitives/write-sparse-checkout.js';
 import {
   type ApplySparseCheckoutOpts,
   type ApplySparseCheckoutResult,
@@ -56,14 +74,28 @@ export interface SparseCheckoutAppliedResult {
 }
 
 export interface SparseCheckoutSetInput {
+  /** Directories in cone mode, patterns otherwise. An empty list keeps the files at the root and nothing else, as git does. */
   readonly patterns: ReadonlyArray<string>;
   readonly cone?: boolean;
   readonly force?: boolean;
+  /**
+   * Skip the checks on the arguments and nothing else, as git's
+   * `--skip-checks`: a leading `/` or `!`, a glob character and a tracked path
+   * are then taken as a directory name. No effect in non-cone mode.
+   */
+  readonly skipChecks?: boolean;
 }
 
 export interface SparseCheckoutAddInput {
+  /** Directories in cone mode, patterns otherwise. An empty list adds nothing: the pattern file is rewritten from what it holds. */
   readonly patterns: ReadonlyArray<string>;
   readonly force?: boolean;
+  /**
+   * Skip the checks on the arguments and nothing else, as git's
+   * `--skip-checks`: a leading `/` or `!`, a glob character and a tracked path
+   * are then taken as a directory name. No effect in non-cone mode.
+   */
+  readonly skipChecks?: boolean;
 }
 
 export interface SparseCheckoutReapplyInput {
@@ -87,26 +119,12 @@ const assertSparseReady = async (ctx: Context): Promise<void> => {
   requireWorkTree(ctx, 'sparse-checkout');
 };
 
-const COMMENT_MARK = '#';
-
-/**
- * The non-cone pattern lines as git's `add_patterns_from_buffer` keeps them:
- * only an empty line or a `#` comment is skipped, a trailing `\r` is dropped
- * and unescaped trailing spaces are trimmed — so a whitespace-only line stays
- * as an empty pattern.
- */
-const nonConePatternLines = (text: string): ReadonlyArray<string> =>
-  text
-    .split('\n')
-    .filter((line) => line !== '' && !line.startsWith(COMMENT_MARK))
-    .map((line) => stripTrailingSpaces(line.replace(/\r$/, '')));
-
-/** Map a parsed spec onto the `list` output: sorted recursive dirs, or the file's pattern lines. */
+/** Map a parsed spec onto the `list` output: recursive dirs in git's byte order, or the file's pattern lines. */
 const specToList = (spec: SparseSpec, text: string): SparseCheckoutListResult => {
   if (spec.mode === 'cone') {
-    return { cone: true, patterns: [...spec.recursive].sort() };
+    return { cone: true, patterns: [...spec.recursive].sort(compareRefNames) };
   }
-  return { cone: false, patterns: nonConePatternLines(text) };
+  return { cone: false, patterns: patternLines(text) };
 };
 
 export const sparseCheckoutList = async (ctx: Context): Promise<SparseCheckoutListResult> => {
@@ -116,7 +134,8 @@ export const sparseCheckoutList = async (ctx: Context): Promise<SparseCheckoutLi
     throw invalidOption('action', 'list requires sparse checkout to be enabled');
   }
   const text = (await readSparsePatternText(ctx)) ?? '';
-  return specToList(parseSparseCheckout(text, sparse.cone).spec, text);
+  const matchOptions = await readSparseMatchOptions(ctx);
+  return specToList(parseSparseCheckout(text, sparse.cone, matchOptions).spec, text);
 };
 
 /**
@@ -135,11 +154,17 @@ const coneOpts = (
 ): Pick<ApplySparseCheckoutOpts, 'inConeDirectory'> =>
   spec.mode === 'cone' ? { inConeDirectory: coneDirectoryMatcher(spec, options) } : {};
 
+/** What a verb applies, and the pattern file text that says it. */
+interface SparsePatterns {
+  readonly spec: SparseSpec;
+  readonly text: string;
+}
+
 interface PersistOptions {
   readonly force: boolean | undefined;
-  readonly recordMode: boolean;
   /** The sparse config read before the mode was recorded: the apply reads the index under it, as git does. */
   readonly startConfig: SparseConfig;
+  readonly matchOptions: SparseMatchOptions;
 }
 
 const DISABLE_ENTRIES = [
@@ -158,47 +183,74 @@ const recordSparseMode = async (ctx: Context, cone: boolean): Promise<void> => {
 };
 
 /**
- * When asked, record the mode first — git's `set` writes its config before it
- * touches the work tree, so a refused update leaves the config written — then
- * apply `spec` and persist the pattern file. The apply reads the index under
- * the config read before the mode was recorded.
+ * Whether the index holds a path at stage 0, by binary search of its byte
+ * order. A path has either one entry at stage 0 or entries at the others, so
+ * any entry found decides.
  */
-const applyAndPersist = async (
+const isTrackedIn =
+  ({ entries }: GitIndex) =>
+  (path: string): boolean => {
+    const wanted = encodeEscaped(path);
+    let low = 0;
+    let high = entries.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      const entry = entries[middle] as IndexEntry;
+      const order = compareBytes(pathBytesOf(entry), wanted);
+      if (order === 0) return entry.flags.stage === 0;
+      if (order < 0) low = middle + 1;
+      else high = middle;
+    }
+    return false;
+  };
+
+/** The directories the arguments of a cone verb name, once git's checks passed or were skipped. */
+const coneDirsOf = (
   ctx: Context,
-  spec: SparseSpec,
-  text: string,
-  options: PersistOptions,
-): Promise<SparseCheckoutAppliedResult> => {
-  if (options.recordMode) {
-    await recordSparseMode(ctx, spec.mode === 'cone');
-  }
-  const matchOptions = await readSparseMatchOptions(ctx);
-  const applied = await applySparseCheckout(ctx, {
-    ...applyOpts(buildSparseMatcher(spec, matchOptions), options.force),
-    ...coneOpts(spec, matchOptions),
-    startConfig: options.startConfig,
-  });
-  await writeSparsePatternText(ctx, text);
-  return toApplied(spec.mode === 'cone', applied);
+  { patterns, skipChecks }: SparseCheckoutAddInput,
+  index: GitIndex,
+): ReadonlyArray<string> => {
+  if (skipChecks !== true) assertConeArguments(patterns, isTrackedIn(index));
+  return normalizeConeDirs(patterns, { windowsPathSyntax: ctx.windowsPathSyntax === true });
 };
+
+/**
+ * Apply the patterns, then persist their text, all under the lock of the
+ * pattern file: when it cannot be had, nothing has been removed yet. The apply
+ * reads the index under the config read before any mode was recorded.
+ */
+const applyAndPersist = (
+  ctx: Context,
+  { spec, text }: SparsePatterns,
+  options: PersistOptions,
+): Promise<SparseCheckoutAppliedResult> =>
+  withSparsePatternLock(ctx, async (replace) => {
+    const applied = await applySparseCheckout(ctx, {
+      ...applyOpts(buildSparseMatcher(spec, options.matchOptions), options.force),
+      ...coneOpts(spec, options.matchOptions),
+      startConfig: options.startConfig,
+    });
+    await replace(text);
+    return toApplied(spec.mode === 'cone', applied);
+  });
+
+/** What git's `set` writes in non-cone mode when it is given no pattern. */
+const ROOT_FILES_ONLY = ['/*', '!/*/'] as const;
 
 export const sparseCheckoutSet = async (
   ctx: Context,
   input: SparseCheckoutSetInput,
 ): Promise<SparseCheckoutAppliedResult> => {
   await assertSparseReady(ctx);
-  if (input.patterns.length === 0) {
-    throw invalidOption('patterns', 'set requires at least one pattern');
-  }
-  const sparse = await readSparseConfig(ctx);
-  const useCone = input.cone ?? (sparse.enabled ? sparse.cone : true);
-  const { spec, text } = buildSpecAndText(useCone, input.patterns);
-  const recordMode = input.cone !== undefined || !sparse.enabled;
-  return applyAndPersist(ctx, spec, text, {
-    force: input.force,
-    recordMode,
-    startConfig: sparse,
-  });
+  const startConfig = await readSparseConfig(ctx);
+  const useCone = input.cone ?? (startConfig.enabled ? startConfig.cone : true);
+  const index = await readRawIndex(ctx);
+  if (input.cone !== undefined || !startConfig.enabled) await recordSparseMode(ctx, useCone);
+  const matchOptions = await readSparseMatchOptions(ctx);
+  const patterns = useCone
+    ? conePatterns(coneDirsOf(ctx, input, index), matchOptions)
+    : nonConePatterns(input.patterns.length === 0 ? ROOT_FILES_ONLY : input.patterns);
+  return applyAndPersist(ctx, patterns, { force: input.force, startConfig, matchOptions });
 };
 
 export const sparseCheckoutAdd = async (
@@ -206,20 +258,16 @@ export const sparseCheckoutAdd = async (
   input: SparseCheckoutAddInput,
 ): Promise<SparseCheckoutAppliedResult> => {
   await assertSparseReady(ctx);
-  if (input.patterns.length === 0) {
-    throw invalidOption('patterns', 'add requires at least one pattern');
-  }
-  const sparse = await readSparseConfig(ctx);
-  if (!sparse.enabled) {
+  const startConfig = await readSparseConfig(ctx);
+  if (!startConfig.enabled) {
     throw invalidOption('action', 'add requires sparse checkout to be enabled');
   }
-  const existing = (await readSparsePatternText(ctx)) ?? '';
-  const { spec, text } = combineSpecAndText(sparse.cone, existing, input.patterns);
-  return applyAndPersist(ctx, spec, text, {
-    force: input.force,
-    recordMode: false,
-    startConfig: sparse,
-  });
+  const index = await readRawIndex(ctx);
+  const matchOptions = await readSparseMatchOptions(ctx);
+  const patterns = startConfig.cone
+    ? await extendedCone(ctx, coneDirsOf(ctx, input, index), matchOptions)
+    : await extendedPatterns(ctx, input.patterns);
+  return applyAndPersist(ctx, patterns, { force: input.force, startConfig, matchOptions });
 };
 
 export const sparseCheckoutReapply = async (
@@ -227,16 +275,17 @@ export const sparseCheckoutReapply = async (
   input?: SparseCheckoutReapplyInput,
 ): Promise<SparseCheckoutAppliedResult> => {
   await assertSparseReady(ctx);
-  const matcher = await loadSparseMatcher(ctx);
-  if (matcher === undefined) {
+  const sparse = await readSparseConfig(ctx);
+  if (!sparse.enabled) {
     throw invalidOption('action', 'reapply requires sparse checkout to be enabled');
   }
-  const sparse = await readSparseConfig(ctx);
-  // Stryker disable next-line StringLiteral: equivalent — an absent file and the seeded text both parse as a degraded non-cone spec, so the cone options are empty either way
-  const { spec } = parseSparseCheckout((await readSparsePatternText(ctx)) ?? '', sparse.cone);
+  const text = await readSparsePatternText(ctx);
+  const matchOptions = await readSparseMatchOptions(ctx);
+  const parsed = parseSparseCheckout(text ?? '', sparse.cone, matchOptions);
+  warnIfDegraded(ctx, parsed);
   const applied = await applySparseCheckout(ctx, {
-    ...applyOpts(matcher, input?.force),
-    ...coneOpts(spec, await readSparseMatchOptions(ctx)),
+    ...applyOpts(buildSparseMatcher(parsed.spec, matchOptions), input?.force),
+    ...(text === undefined ? {} : coneOpts(parsed.spec, matchOptions)),
   });
   return toApplied(sparse.cone, applied);
 };
@@ -256,40 +305,48 @@ export const sparseCheckoutDisable = async (
 const nonConeText = (patterns: ReadonlyArray<string>): string =>
   patterns.map((pattern) => `${pattern}\n`).join('');
 
-/** Build the spec + on-disk text for a fresh `set` from the user's patterns. */
-const buildSpecAndText = (
-  useCone: boolean,
-  patterns: ReadonlyArray<string>,
-): { readonly spec: SparseSpec; readonly text: string } => {
-  if (useCone) {
-    const spec = buildConeSpec(patterns);
-    return { spec, text: serializeCone(spec) };
-  }
+const conePatterns = (
+  dirs: ReadonlyArray<string>,
+  matchOptions: SparseMatchOptions,
+): SparsePatterns => {
+  const spec = buildConeSpec(dirs, matchOptions);
+  return { spec, text: serializeCone(spec) };
+};
+
+/**
+ * Patterns the caller chose to match as such: they keep gitignore's
+ * last-match-wins semantics even when they happen to be cone-shaped, for a
+ * cone parse would select a different path set.
+ */
+const nonConePatterns = (patterns: ReadonlyArray<string>): SparsePatterns => {
   const text = nonConeText(patterns);
-  // `false`: the caller chose non-cone, so the patterns are interpreted with
-  // gitignore last-match-wins semantics even when they happen to be
-  // cone-shaped — a cone parse would select a different path set.
   return { spec: parseSparseCheckout(text, false).spec, text };
 };
 
-/** Build the combined spec + text for `add` — existing patterns plus the new ones. */
-const combineSpecAndText = (
-  useCone: boolean,
-  existing: string,
-  added: ReadonlyArray<string>,
-): { readonly spec: SparseSpec; readonly text: string } => {
-  if (useCone) {
-    const current = parseSparseCheckout(existing, true).spec;
-    const dirs = current.mode === 'cone' ? [...current.recursive, ...added] : added;
-    const spec = buildConeSpec(dirs);
-    return { spec, text: serializeCone(spec) };
-  }
-  const kept = specToList(parseSparseCheckout(existing, false).spec, existing).patterns;
-  const text = nonConeText([...kept, ...added]);
-  // `false`: non-cone mode — interpret the combined patterns with gitignore
-  // semantics even if the result is cone-shaped (see `buildSpecAndText`).
-  return { spec: parseSparseCheckout(text, false).spec, text };
+/** The pattern file `add` extends; git refuses to start one. */
+const requirePatternText = async (ctx: Context): Promise<string> => {
+  const text = await readSparsePatternText(ctx);
+  if (text === undefined) throw sparsePatternsUnusable('absent');
+  return text;
 };
+
+const extendedCone = async (
+  ctx: Context,
+  added: ReadonlyArray<string>,
+  matchOptions: SparseMatchOptions,
+): Promise<SparsePatterns> => {
+  const current = parseCone(await requirePatternText(ctx), matchOptions);
+  if (current === undefined) throw sparsePatternsUnusable('not-cone');
+  // git takes the added directories first, so a parent they share with a kept
+  // one in another case is written in their spelling.
+  return conePatterns([...added, ...current.recursive], matchOptions);
+};
+
+const extendedPatterns = async (
+  ctx: Context,
+  added: ReadonlyArray<string>,
+): Promise<SparsePatterns> =>
+  nonConePatterns([...patternLines(await requirePatternText(ctx)), ...added]);
 
 const toApplied = (
   cone: boolean,

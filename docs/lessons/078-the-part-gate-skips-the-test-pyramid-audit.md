@@ -14,7 +14,7 @@ evidence:
 source: { run: bench-harness-hygiene, phase: implementation, date: 2026-12-07 }
 status: active
 supersedes: []
-last-verified: 2026-12-25
+last-verified: 2026-12-28
 ---
 # 078 — The part gate skips the test-pyramid audit
 

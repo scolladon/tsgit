@@ -723,7 +723,7 @@ export const COMMANDS = {
   setUnderLink: command(
     'set --skip-checks deep/zz',
     ['sparse-checkout', 'set', '--skip-checks', 'deep/zz'],
-    (repo) => repo.sparseCheckout.set({ patterns: ['deep/zz'] }),
+    (repo) => repo.sparseCheckout.set({ patterns: ['deep/zz'], skipChecks: true }),
   ),
   setOther: command('set other', ['sparse-checkout', 'set', 'other'], (repo) =>
     repo.sparseCheckout.set({ patterns: ['other'] }),
