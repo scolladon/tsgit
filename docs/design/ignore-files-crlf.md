@@ -172,10 +172,11 @@ const compileRules = (
 ): ReadonlyArray<SparseRule>
 ```
 
-- `parseSparseCheckout` calls `compileRules(patternLines(text))`. `buildSparseMatcher` calls `compileRules(sources, { caseFold: true })`
+- `parseSparseCheckout` calls `compileRules` with the patterns of `patternLines(text)` that are not empty. `buildSparseMatcher` calls `compileRules(sources, { caseFold: true })`
   and no longer joins and parses again (S5).
-- The two caps keep their values and their error, and now judge the kept patterns (S6, S7). A line of spaces is a pattern, so it counts
-  towards the 2048: a file at that cap with such a line is now refused.
+- The two caps keep their values and their error, and now judge the kept patterns (S6, S7). The sparse matcher is never asked
+  about the root, so an empty pattern decides nothing there: it is not compiled, and a line of spaces stays out of the 2048 as on main.
+  `patternLines` still returns it, for `list`.
 - `cone.ts`: `parseCone` passes each line of `patternLines` to `readConeLine` as it is.
 
 `src/application/commands/sparse-checkout.ts` does not change: S8 follows from `patternLines`.
@@ -198,7 +199,7 @@ comparison each per path.
 | 5 | A sparse pattern that ends in CR, under `core.ignorecase` | a: compile the kept patterns again · b: leave in the ledger | a | The second parse is in the function this change rewrites, and it keeps the wrong directory. Level: story. Trade-off: divergence-in-edited-function -> fold. Basis: REFERENCE(S5), DOCTRINE(D-5). |
 | 6 | What the 256-byte cap measures | a: the kept pattern · b: the raw line, comments included | a | git reads the file, and b needs a second pass over the raw lines. The cap itself stays. Level: story. Trade-off: pattern-cap-subject -> kept-pattern. Basis: REFERENCE(S6, S7), DOCTRINE(D-5). |
 | 7 | The ledger row "sparse-checkout, non-cone arguments" | a: leave it, with its locus corrected · b: fold | a | The cause is that two calls in a command file read their own text back. This change does not edit that file, and no byte is lost: the files are clean ones of HEAD. Level: story. Trade-off: met-again-ledger-row-in-other-commands -> leave-in-ledger. Basis: R-1521, DOCTRINE(D-11, counter-case R-1521). |
-| 8 | The breaking mark | a: `fix(ignore): …` · b: `fix(ignore)!: …` | a | Only verdicts and the text of `source.pattern` change. No signature moves, and no new kind of refusal exists. In C9 `checkout` now gives the refusal it already has, because the verdict moved, as in the wildmatch fix. Level: contract. Trade-off: verdict-only-fix -> not-breaking. Basis: DOCTRINE(D-6), R-1257. |
+| 8 | The breaking mark | a: `fix(ignore): …` · b: `fix(ignore)!: …` | a | Only verdicts and the text of `source.pattern` change. No signature moves, and no new kind of refusal exists. No file under the two sparse caps on main goes over them. In C9 `checkout` now gives the refusal it already has, because the verdict moved, as in the wildmatch fix. Level: contract. Trade-off: verdict-only-fix -> not-breaking. Basis: DOCTRINE(D-6), R-1257. |
 | 9 | Where the interop rows go | a: one new file for the line matrix, and rows in the two existing harnesses for the commands · b: everything in a new file | a | The harnesses already hold the consumers and compare disk, index and stat data. b copies them. Level: mechanics. Trade-off: interop-rows-home -> existing-harness. Basis: DOCTRINE(D-10), PATTERN(test/integration/skip-worktree-gitignore-interop.test.ts). |
 
 ## Test strategy
@@ -208,7 +209,7 @@ comparison each per path.
 | `test/unit/domain/ignore/parse-gitignore.test.ts` | `patternOfLine`: one row per step and per pair of steps (L1 to L8, L14, L18 to L21, E1). `parseGitignore`: line numbers over CRLF (L15), negation (L12), an empty pattern matches `''` and no name (E1). |
 | the same file, rows that flip | Two inputs of spaces now give a rule with an empty pattern. The three `undefined` rows and the trailing-space row of `tokenizeIgnoreLine` move to `patternOfLine`, and so do the `stripTrailingSpaces` rows. |
 | `parse-gitignore.properties.test.ts` | New: for lines with no final CR, the text joined by CRLF gives the same rules and line numbers as joined by LF. The trim property moves to `patternOfLine`. |
-| `test/unit/domain/sparse/parse-sparse-checkout.test.ts` | S2, S3, S5 (both values of `ignoreCase`), S6, S7; 256 kept bytes plus a CR pass, 257 do not. |
+| `test/unit/domain/sparse/parse-sparse-checkout.test.ts` | S2, S3, S5 (both values of `ignoreCase`), S6, S7; 256 kept bytes plus a CR pass, 257 do not; 2048 patterns and a line of spaces pass. |
 | `test/unit/domain/sparse/non-cone.test.ts`, `non-cone.properties.test.ts` | The renamed function; their `undefined` guards go. |
 | `test/integration/crlf-ignore-file-interop.test.ts` (new) | The L rows on the four sources and the E rows on the three files, against `git check-ignore -v -n -z --stdin` (pattern and line). C8 and C9. Rows with a TAB or CR in a file name are skipped on Windows. |
 | `test/integration/skip-worktree-gitignore-interop.test.ts` | One more state, `autocrlf`: `core.autocrlf = true`, then `other/.gitignore` is checked out again. It runs all eight commands of the harness (C1 to C6), and asserts that the file holds a CR. Its header names the state. |
