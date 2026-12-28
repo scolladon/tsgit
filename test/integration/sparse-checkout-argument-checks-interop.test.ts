@@ -602,6 +602,54 @@ const LINE_END_ROWS: ReadonlyArray<TwinRow> = [
   posixOnly: true,
 }));
 
+const PLAIN_FILE = 'x/f';
+const CR_FILE = 'x\r/f';
+const TAB_FILE = '\t/f';
+
+interface OneDirectoryRow {
+  readonly row: TwinRow;
+  readonly tracked: ReadonlyArray<string>;
+  readonly kept: string;
+}
+
+/** Of two tracked files, a pattern file of one line keeps the one in the directory it names. */
+const oneDirectoryRow = (
+  label: string,
+  text: string,
+  [kept, dropped]: readonly [string, string],
+  ignoreCase: boolean,
+): OneDirectoryRow => ({
+  row: {
+    ...REAPPLY,
+    label: `reapply over ${label}, core.ignorecase ${ignoreCase}`,
+    states: [
+      trackedIn(kept),
+      trackedIn(dropped),
+      git('config', 'core.ignorecase', String(ignoreCase)),
+      git('sparse-checkout', 'set', '--no-cone', '*'),
+      patternFileOf(text),
+    ],
+  },
+  tracked: [kept, dropped],
+  kept,
+});
+
+const CONTROL_NAME_ROWS: ReadonlyArray<OneDirectoryRow> = [
+  oneDirectoryRow('a line that ends in two CRs', 'x\r\r\n', [CR_FILE, PLAIN_FILE], false),
+  oneDirectoryRow('a line that ends in two CRs', 'x\r\r\n', [CR_FILE, PLAIN_FILE], true),
+  oneDirectoryRow('a line of one tab', '\t\n', [TAB_FILE, PLAIN_FILE], false),
+];
+
+const crlfIgnoreFile: Step = (repo) => write(repo, '.gitignore', '*.log\r\n');
+
+/** The seed leaves an ignored file in `e`, which no tracked file keeps once the cone is `d`. */
+const CRLF_IGNORE_ROW: TwinRow = {
+  label: 'set --cone d',
+  states: [crlfIgnoreFile],
+  git: [['sparse-checkout', 'set', '--cone', 'd']],
+  tsgit: (repo) => repo.sparseCheckout.set({ patterns: ['d'], cone: true }),
+};
+
 /** The pattern files git reads as a cone. */
 const CONE_SHAPES: Readonly<Record<string, string>> = {
   empty: '',
@@ -665,6 +713,11 @@ const OTHER_SHAPES: Readonly<Record<string, string>> = {
   'trailing tab': `${HEADER}/d/\t\n`,
   'CR then space': `${HEADER}/d/\r \n`,
   'negation alone': `${HEADER}!/a/*/\n`,
+  'tab line': `${HEADER}\t\n/d/\n`,
+  'spaces then CR': `${HEADER}  \r\n/d/\n`,
+  'CR alone': `${HEADER}\r\n/d/\n`,
+  'NUL first': `${HEADER}\0x\n/d/\n`,
+  'NUL no slash': `${HEADER}/d\0x\r\n`,
   'negation twice': `${HEADER}/a/\n!/a/*/\n!/a/*/\n`,
   'wildcard line': `${HEADER}/d/\n*.c\n`,
 };
@@ -747,9 +800,11 @@ const READ_AS_PATTERNS = [
   ...shapeCases(OTHER_SHAPES, CONE_START, coneVerbs),
   ...shapeCases(FOLDED_OTHER_SHAPES, FOLDED_CONE_START, coneVerbs),
 ];
-/** A NUL is left out: without a cone, tsgit matches it as a character. */
-const { NUL: _nul, ...SHAPES_WITHOUT_NUL } = { ...CONE_SHAPES, ...OTHER_SHAPES };
-const WITHOUT_CONE = shapeCases(SHAPES_WITHOUT_NUL, PATTERNS_START, patternVerbsOf);
+const WITHOUT_CONE = shapeCases(
+  { ...CONE_SHAPES, ...OTHER_SHAPES },
+  PATTERNS_START,
+  patternVerbsOf,
+);
 
 /** `set` never reads the file it replaces, so one file no cone can come from stands for all. */
 const SET_OVER_FILE_ROWS: ReadonlyArray<TwinRow> = [
@@ -1767,6 +1822,50 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout beside git', () => {
 
           // Assert
           expectSameEnd(result);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
+  });
+
+  describe.skipIf(!POSIX)('Given a pattern that names a directory with a control character', () => {
+    describe.each(CONTROL_NAME_ROWS.map((control) => [control.row.label, control] as const))(
+      'When git and tsgit run %s',
+      (_label, { row, tracked, kept }) => {
+        it(
+          'Then both keep that directory alone',
+          async () => {
+            // Arrange
+            const sut = twins.run;
+
+            // Act
+            const result = await sut(row);
+
+            // Assert
+            expectSameEnd(result);
+            const files = Object.keys(result.tsgitState.disk);
+            expect(files.filter((name) => tracked.includes(name))).toEqual([kept]);
+          },
+          TWIN_TIMEOUT_MS,
+        );
+      },
+    );
+  });
+
+  describe('Given an ignore file in CRLF and an ignored file outside the cone', () => {
+    describe.each(labelled([CRLF_IGNORE_ROW]))('When git and tsgit run %s', (_label, row) => {
+      it(
+        'Then both remove the directory of that file',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expectSameEnd(result);
+          expect(Object.keys(result.tsgitState.disk)).not.toContain('e');
         },
         TWIN_TIMEOUT_MS,
       );

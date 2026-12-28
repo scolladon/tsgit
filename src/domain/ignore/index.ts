@@ -11,4 +11,5 @@ export {
   parseGitignore,
   type TokenizedIgnoreLine,
   tokenizeIgnoreLine,
+  tokenizeIgnorePattern,
 } from './parse-gitignore.js';
