@@ -1101,6 +1101,95 @@ A well-formed repository, but a configuration, layout or argument shape few call
   ```
   Not folded: needs a physical path resolution in the file system port.
 
+- **(ignore files, blank lines)** An ignore line made only of a tab, a vertical tab, a no-break space or U+2028 is dropped, where git reads it as a pattern — pre-existing, pinned against git 2.56.1. git drops a line only when it is empty or starts with `#`. Locus: the `/^\s*$/` test of `tokenizeIgnoreLine` in `src/domain/ignore/parse-gitignore.ts`, which the non-cone sparse parser shares. Not folded: out of scope.
+  ```
+  .gitignore holding one no-break space (\302\240); an untracked file of that name
+  git status --porcelain -uall    ?? .gitignore
+  tsgit status()                  untracked: .gitignore, and the file named \302\240
+  ```
+
+- **(ignore files, sparse patterns, NUL)** A NUL in a line of an ignore file or of a non-cone pattern file does not end the line, where git stops there — pre-existing, pinned against git 2.56.1. The non-cone case removes files git keeps; both are clean files of HEAD. Loci: `parseGitignore` in `src/domain/ignore/parse-gitignore.ts`, `parseNonCone` in `src/domain/sparse/parse-sparse-checkout.ts`. Not folded: out of scope.
+  ```
+  tracked d/f, e/f, t; core.sparseCheckoutCone=false; info/sparse-checkout '/*\n!/*/\n/d/\0x\n'
+  git sparse-checkout reapply      disk: d/f t
+  tsgit sparseCheckout.reapply     disk: t         { cone: false, materialized: 0, removed: 2, retained: [] }
+
+  .gitignore 'foo\0x\n', an untracked foo
+  git status --porcelain           ?? .gitignore
+  tsgit status()                   untracked: .gitignore, foo
+  ```
+
+- **(sparse-checkout, non-cone arguments)** Non-cone `sparseCheckout.set` and `add` apply the text they are about to write, read back as a pattern file, where git applies the arguments it holds in memory — pre-existing, pinned against git 2.56.1. The two differ for an argument that starts with `#`, one that ends in a space, and, on `add`, a line of the file that ends in CR and spaces. Both tools write the same file, and git's own next `reapply` gives tsgit's result. With `#h` as the only argument tsgit removes every tracked file. Written `\#h` it is the same pattern in both. Locus: `nonConePatterns` and `extendedPatterns` in `src/application/commands/sparse-checkout.ts`, `parseNonCone` in `src/domain/sparse/parse-sparse-checkout.ts`. Not folded: out of scope.
+  ```
+  tracked #h/f, é/f, t; set --no-cone '#h' 'é/ '
+                          disk after set    disk after git sparse-checkout reapply
+  git                     #h/f              é/f
+  tsgit                   é/f               é/f
+
+  tracked d/f, e/f, t; info/sparse-checkout '/*\n!/*/\n/d/\r \n'; add e
+                          disk after add    disk after git sparse-checkout reapply
+  git                     e/f t             d/f e/f t
+  tsgit                   d/f e/f t         d/f e/f t
+  ```
+
+- **(sparse-checkout, large cone)** `sparseCheckout.set` can write a pattern file larger than the 1,048,576 bytes tsgit reads, and `reapply`, `list` and `checkout` then refuse it — pre-existing, pinned against git 2.56.1, which has no such limit. `status` still works, and git reads the file. A `set` with fewer directories gets out of it. Locus: `MAX_SPARSE_PATTERN_FILE_BYTES` in `src/application/primitives/read-sparse-checkout.ts`; `src/application/primitives/write-sparse-checkout.ts` has no such check. Not folded: out of scope.
+  ```
+  tracked d/f; set of d and 5,200 names of 204 characters, cone: a file of 1,076,412 bytes
+  tsgit sparseCheckout.set         ok
+  tsgit sparseCheckout.reapply     SPARSE_PATTERN_FILE_TOO_LARGE { size: 1076412, limit: 1048576 }
+  tsgit checkout                   the same
+  git sparse-checkout reapply      exit 0
+  ```
+
+- **(sparse-checkout, dirty file outside the cone)** A dirty file kept outside a narrowed cone stops the clean-up of the directories beside it, which hold only ignored files — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the sparse-checkout-argument-checks run. git removes those directories; tsgit keeps them, and does not name them in its result. Nothing is lost. With no dirty file the two agree. tsgit asks only about the highest directory outside the cone, and drops it when one entry under it is not skip-worktree; git goes down to each directory whose entries all are. Locus: `candidateDirectories` and `highestOutsideCone` in `src/application/commands/internal/apply-sparse-checkout.ts`. Not folded: out of scope.
+  ```
+  tracked .gitignore (*.log), d/f, a/b/f, a/bb/f; ignored a/bb/k.log; cone d a; a/b/f edited
+  sparse-checkout set --cone d; the disk
+    git    .gitignore a/b/f d/f
+    tsgit  .gitignore a/b/f a/bb/k.log d/f     { cone: true, materialized: 0, removed: 1, retained: ["a/b/f"] }
+  ```
+
+- **(reset --hard, merge --abort, checkout -f)** A conflicted file outside the cone is marked skip-worktree and taken off the disk, where git writes it and leaves it in the index as a normal entry — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the sparse-checkout-argument-checks run. A merge that conflicts outside the cone is enough, by git or by tsgit. No content is lost, and `status` is clean in both; the next `sparse-checkout reapply` of git gives tsgit's state. Loci: `src/application/commands/reset.ts`, `src/application/commands/internal/reset-worktree.ts` and `src/application/commands/checkout.ts`, through `materializeTreeJudging` in `src/application/primitives/materialize-tree.ts`. Not folded: out of scope.
+  ```
+  tracked d/f, e/f, e/z; cone d; a merge that conflicts on e/f; git ls-files -t, and the disk
+                               git                                tsgit
+  before                       H d/f  M e/f x3  S e/z; d/f e/f    the same
+  reset --hard                 H d/f  H e/f  S e/z; d/f e/f       H d/f  S e/f  S e/z; d/f
+  merge --abort                H d/f  H e/f  S e/z; d/f e/f       H d/f  S e/f  S e/z; d/f
+  checkout -f HEAD             H d/f  H e/f  S e/z; d/f e/f       H d/f  S e/f  S e/z; d/f
+  ```
+
+- **(stash apply, merge)** With an edited pattern file that was not applied, `stash apply --index` removes an untracked file outside the patterns that git leaves — pre-existing, pinned against git 2.56.1. A refused `merge` over staged removals runs the same step to put the tree back. The file must hold the bytes HEAD has at that path; an edited one is kept by both. git finds it not up to date, warns and leaves it; tsgit compares its content and removes it. git writes the edited patterns to the work tree in that refused merge as tsgit does; that part is not a divergence. In the second case below git also leaves `a/k` unwritten under an `H` entry; tsgit writes it. Locus: `applyStashCommit` in `src/application/commands/stash.ts`, through `src/application/primitives/apply-merge-to-worktree.ts`. Not folded: out of scope.
+  ```
+  tracked a/f, a/k, b/f, b/k, b/c/f, b/c/k, t; cone b; b/c/k and a/k removed from the index only
+  the pattern file edited to '/*\n!/*/\n/a/\n', not applied; a merge refused for the two staged removals
+    git    exit 2; disk: a/f b/c/k t; "not up to date and were left despite sparse patterns: b/c/k"
+    tsgit  WORKING_TREE_DIRTY ["a/k","b/c/k"]; disk: a/f t
+    index in both: H a/f  S b/c/f  S b/f  S b/k  H t
+  controls, the same in both tools: b/c/k edited first; b/c/k alone removed; the pattern file not edited
+
+  the entry a/f removed in place of a/k
+    git    disk: b/c/k t; index H a/k, no file a/k
+    tsgit  disk: a/k t;   index H a/k
+  ```
+
+- **(checkout, edited cone file)** After an edit of the cone file that was not applied, a `checkout` to a branch that adds a file writes a re-included file git leaves unwritten — pre-existing, pinned against git 2.56.1. git keeps the index entry without its file, so its own `status` shows a deletion it made itself; tsgit's tree is clean. It takes a cone file with a parent block, `/p/` and `!/p/*/`, over a directory two levels down. Locus: `src/application/commands/checkout.ts`. Not folded: out of scope.
+  ```
+  b, p/q and p/q/r/s hold f, g and k; the branch side changes each g and adds a file n in each
+  '/*\n!/*/\n/b/\n' applied, then the file edited to '/*\n!/*/\n/p/\n!/p/*/\n/p/q/\n'; checkout side
+    git    exit 0; git status --porcelain: " D p/q/r/s/f", " D p/q/r/s/k"
+    tsgit  ok;     git status --porcelain: nothing; the index is the same
+  controls, the same in both tools: side adds no file; no tracked file right under p/q
+  ```
+
+- **(sparse-checkout, a directory as the pattern file)** With a directory, or a link to one, at `info/sparse-checkout`, `sparseCheckout.reapply` and `list` throw `PERMISSION_DENIED`, where git reads it as an absent file — pre-existing, pinned against git 2.56.1. tsgit leaves the work tree and the index as they are. An absent file agrees in both tools. The adapter gives the same code for a file it may not read, so the two cannot be told apart. Locus: `src/application/primitives/read-sparse-checkout.ts`. Not folded: needs its own decision.
+  ```
+  tracked d/f, e/f, h/f; cone d e; info/sparse-checkout -> ../dd, a directory
+  git sparse-checkout reapply      exit 0; index S d/f  S e/f  S h/f
+  git sparse-checkout list         exit 0, "warning: this worktree is not sparse (sparse-checkout file may not exist)"
+  tsgit reapply, and list          PERMISSION_DENIED info/sparse-checkout; index H d/f  H e/f  S h/f
+  ```
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
@@ -1258,4 +1347,12 @@ git supports a form that tsgit does not offer, and no caller has asked for it.
     git clone                   origin/HEAD -> origin/main, origin/main    the commit of main
     tsgit clone                 origin/main                                exit 128 "Needed a single revision"
     tsgit clone, tsgit fetch    the same as git
+  ```
+
+- **(index forms)** An index of version 4, one written with `index.skipHash`, and a sparse index cannot be read — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the sparse-checkout-argument-checks run. `feature.manyFiles` sets both of the first two for a new index, and the second for any index git writes again. Every command that reads the index refuses, except `add`, which replaces it (32.125). Version 4 is a recorded non-goal of [sparse-checkout](design/sparse-checkout.md). Locus: `src/domain/git-index/index-parser.ts`. Not folded: adds feature behaviour.
+  ```
+  git status exits 0 on each; tsgit status()
+  update-index --index-version 4                INVALID_INDEX_HEADER 'unsupported version: 4'
+  index.skipHash=true, or feature.manyFiles     INVALID_INDEX_HEADER 'index trailer checksum mismatch'
+  sparse-checkout set --cone --sparse-index d   INVALID_INDEX_ENTRY 'empty segment rejected'
   ```
