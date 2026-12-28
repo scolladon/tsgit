@@ -166,6 +166,8 @@ export function assertExhaustiveSwitch(data: TsgitErrorData): void {
     case 'GITIGNORE_FILE_TOO_LARGE':
     case 'GITATTRIBUTES_FILE_TOO_LARGE':
     case 'SPARSE_PATTERN_FILE_TOO_LARGE':
+    case 'SPARSE_DIRECTORY_INVALID':
+    case 'SPARSE_PATTERNS_UNUSABLE':
     case 'INVALID_REFLOG_ENTRY':
     case 'REFLOG_NOT_FOUND':
     case 'REFLOG_ENTRY_OUT_OF_RANGE':

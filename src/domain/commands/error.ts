@@ -211,6 +211,14 @@ export type CommandError =
       readonly size: number;
       readonly limit: number;
     }
+  /** git's refusal of a cone directory: `directory` is the argument as given. */
+  | {
+      readonly code: 'SPARSE_DIRECTORY_INVALID';
+      readonly directory: string;
+      readonly reason: SparseDirectoryFault;
+    }
+  /** git's refusals of `sparse-checkout add` over a pattern file it cannot extend. */
+  | { readonly code: 'SPARSE_PATTERNS_UNUSABLE'; readonly reason: 'absent' | 'not-cone' }
   | {
       readonly code: 'HOOK_FAILED';
       readonly hook: HookName;
@@ -1027,6 +1035,22 @@ export const sparsePatternFileTooLarge = (
   size: number,
   limit: number,
 ): TsgitError => new TsgitError({ code: 'SPARSE_PATTERN_FILE_TOO_LARGE', path, size, limit });
+
+export type SparseDirectoryFault =
+  | 'leading-slash'
+  | 'leading-exclamation-mark'
+  | 'glob-character'
+  | 'tracked-path'
+  | 'outside-repository'
+  | 'nul-byte';
+
+export const sparseDirectoryInvalid = (
+  directory: string,
+  reason: SparseDirectoryFault,
+): TsgitError => new TsgitError({ code: 'SPARSE_DIRECTORY_INVALID', directory, reason });
+
+export const sparsePatternsUnusable = (reason: 'absent' | 'not-cone'): TsgitError =>
+  new TsgitError({ code: 'SPARSE_PATTERNS_UNUSABLE', reason });
 
 /**
  * Cap on the sanitised `stderr` snippet embedded in a `HOOK_FAILED` error,

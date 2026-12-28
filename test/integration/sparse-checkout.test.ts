@@ -381,7 +381,7 @@ describe.skipIf(GIT === undefined)(
           await repo.commit({ message: 'seed', author });
 
           // Act — narrow the cone so `out/gone.ts` becomes skip-worktree.
-          await repo.sparseCheckout.set({ patterns: ['kept.ts'], cone: true });
+          await repo.sparseCheckout.set({ patterns: ['kept'], cone: true });
           // Single repo whose subject is git's own read view: stock config on purpose.
           const lsFiles = runGit(['-C', tmpdir, 'ls-files', '-t']);
 
