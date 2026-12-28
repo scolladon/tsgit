@@ -1,3 +1,4 @@
+import { errorDataCode } from '../../domain/error-data-code.js';
 import { invalidIndexHeader } from '../../domain/git-index/error.js';
 import { type GitIndex, parseIndex } from '../../domain/git-index/index.js';
 import { bytesToHex } from '../../domain/objects/encoding.js';
@@ -150,17 +151,27 @@ const loadIndex = async (ctx: Context, path: string, stat: FileStat): Promise<Gi
   };
 };
 
+/** The index file's stat, or `undefined` when no file is there; any other fault propagates. */
+const statIndexIfPresent = async (ctx: Context, path: string): Promise<FileStat | undefined> => {
+  try {
+    return await ctx.fs.stat(path);
+  } catch (err) {
+    if (errorDataCode(err) === 'FILE_NOT_FOUND') return undefined;
+    throw err;
+  }
+};
+
 /**
  * The parsed `.git/index` exactly as stored, skip-worktree bits included: memoised per session and
  * keyed on the file's own stat, as described on {@link readIndex}.
  */
 export async function readRawIndex(ctx: Context): Promise<GitIndex> {
   await assertRepoSettingsValid(ctx);
-  const path = indexPath(ctx.layout.gitDir);
-  if (!(await ctx.fs.exists(path))) {
+  const stat = await statIndexIfPresent(ctx, indexPath(ctx.layout.gitDir));
+  if (stat === undefined) {
     return { version: 2, entries: [], extensions: [], trailerSha: new Uint8Array(0) };
   }
-  return readIndexAt(ctx, await ctx.fs.stat(path));
+  return readIndexAt(ctx, stat);
 }
 
 /**
@@ -188,6 +199,20 @@ export async function readIndex(ctx: Context): Promise<GitIndex> {
 }
 
 /**
+ * Share the parse with later calls, unless it fails: a fault can pass with no change to the stat
+ * key, so the next call reads again. An entry set meanwhile is not the one that failed, and stays.
+ */
+const remember = async (ctx: Context, entry: IndexCacheEntry): Promise<GitIndex> => {
+  cache.set(ctx.session, entry);
+  try {
+    return await entry.index;
+  } catch (err) {
+    if (cache.get(ctx.session) === entry) cache.delete(ctx.session);
+    throw err;
+  }
+};
+
+/**
  * {@link readIndex} for a caller already holding the index file's `stat` —
  * the index-lock commit, which stats the index under the lock anyway.
  */
@@ -207,9 +232,7 @@ export async function readIndexAt(ctx: Context, stat: FileStat): Promise<GitInde
       !isRacyMatch(cached.key, key) || (await trailerStillMatches(ctx, path, stat, cached.index));
     if (trusted) return cached.index;
   }
-  const index = loadIndex(ctx, path, stat);
-  cache.set(ctx.session, { key, index });
-  return index;
+  return remember(ctx, { key, index: loadIndex(ctx, path, stat) });
 }
 
 /**

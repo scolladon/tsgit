@@ -105,6 +105,7 @@ const patched = (current: Buffer, offset: number, bytes: ReadonlyArray<number>):
 };
 
 const moveIndexAway: Setup = (repo) => rename(indexOf(repo), path.join(repo, '.git', 'moved'));
+const linkIndexThroughFile: Setup = (repo) => symlink('HEAD/x', indexOf(repo));
 const holdLock: Setup = (repo) => writeFile(lockOf(repo), '');
 const makeBare: Setup = withGit(['config', 'core.bare', 'true']);
 
@@ -174,6 +175,8 @@ const RM_OPERATIONS: ReadonlyArray<Operation> = [
   { args: ['rm', 't'], run: (ctx) => rm(ctx, ['t']) },
   { args: ['rm', '--cached', 't'], run: (ctx) => rm(ctx, ['t'], { cached: true }) },
 ];
+
+const STATUS: Operation = { args: ['status'], run: status };
 
 const MV_OPERATIONS: ReadonlyArray<Operation> = [
   { args: ['mv', 't', 'u'], run: (ctx) => mv(ctx, ['t'], 'u') },
@@ -512,6 +515,26 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
           // Assert
           expect(gitRun.exitCode).toBe(GIT_REFUSAL);
           expect(refusal?.code).toBe('PERMISSION_DENIED');
+          expect([await snapshotOf(gitRepo), await snapshotOf(tsgitRepo)]).toEqual(before);
+        });
+      });
+    });
+
+    describe('Given an index that is a link to a path through a file', () => {
+      describe.each([...OPERATIONS, STATUS])('When git and tsgit run $args', ({ args, run }) => {
+        it('Then both refuse and leave no trace', async () => {
+          // Arrange
+          const { gitRepo, tsgitRepo } = await twins(moveIndexAway, linkIndexThroughFile);
+          const before = [await snapshotOf(gitRepo), await snapshotOf(tsgitRepo)];
+          const sut = run;
+
+          // Act
+          const gitRun = tryRunGitWithExit(['-C', gitRepo, ...args]);
+          const refusal = await refusalOf(tsgitRepo, sut);
+
+          // Assert
+          expect(gitRun.exitCode).toBe(GIT_REFUSAL);
+          expect(refusal?.code).toBe('NOT_A_DIRECTORY');
           expect([await snapshotOf(gitRepo), await snapshotOf(tsgitRepo)]).toEqual(before);
         });
       });

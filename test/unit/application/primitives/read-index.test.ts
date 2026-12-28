@@ -4,7 +4,7 @@ import { indexEntryFromStat } from '../../../../src/application/primitives/inter
 import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
 import { assertOperationalRepository } from '../../../../src/application/primitives/internal/repo-state.js';
 import { readIndex, readIndexAt } from '../../../../src/application/primitives/read-index.js';
-import { TsgitError } from '../../../../src/domain/error.js';
+import { notADirectory, permissionDenied, TsgitError } from '../../../../src/domain/error.js';
 import { skipWorktreeEntry } from '../../../../src/domain/git-index/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type { FilePath, ObjectId } from '../../../../src/domain/objects/object-id.js';
@@ -54,6 +54,30 @@ const withFrozenStat = (
   fs: { ...ctx.fs, stat: async () => pinned },
 });
 
+/** Wraps `ctx.fs.stat` so the index alone refuses with `fault`. */
+const withIndexStatFault = (ctx: Context, fault: Error): Context => ({
+  ...ctx,
+  fs: {
+    ...ctx.fs,
+    stat: async (path: string) => {
+      if (path === '/repo/.git/index') throw fault;
+      return ctx.fs.stat(path);
+    },
+  },
+});
+
+/** Wraps `ctx.fs.read` so its first call rejects with `fault` and every later one reads. */
+const withFirstReadFault = (ctx: Context, fault: Error): Context => {
+  const read = vi.fn(ctx.fs.read).mockRejectedValueOnce(fault);
+  return { ...ctx, fs: { ...ctx.fs, read } };
+};
+
+const rejectionOf = (call: Promise<unknown>): Promise<unknown> =>
+  call.then(
+    () => expect.unreachable(),
+    (error: unknown) => error,
+  );
+
 describe('readIndex', () => {
   describe('Given no index file', () => {
     describe('When readIndex is called', () => {
@@ -72,13 +96,154 @@ describe('readIndex', () => {
     });
   });
 
+  describe.each([
+    { fault: notADirectory('/repo/.git/index'), name: 'a path that runs through a file' },
+    { fault: permissionDenied('/repo/.git/index'), name: 'a path that may not be examined' },
+    { fault: new Error('boom'), name: 'an error of another kind' },
+  ])('Given the look at the index file fails on $name', ({ fault }) => {
+    describe('When readIndex is called', () => {
+      it('Then that same error is thrown, never an empty index', async () => {
+        // Arrange
+        const ctx = withIndexStatFault(await buildSeededContext(), fault);
+        const sut = readIndex;
+
+        // Act
+        const result = await rejectionOf(sut(ctx));
+
+        // Assert
+        expect(result).toBe(fault);
+      });
+    });
+  });
+
+  describe('Given an index that is a link to nothing', () => {
+    describe('When readIndex is called', () => {
+      it('Then it reads as an absent index', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.symlink('gone', '/repo/.git/index');
+        const sut = readIndex;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual({
+          version: 2,
+          entries: [],
+          extensions: [],
+          trailerSha: new Uint8Array(0),
+        });
+      });
+    });
+  });
+
+  describe('Given a read of the index that fails once, the file staying the same', () => {
+    describe('When readIndex is called again', () => {
+      it('Then it reads the file again and returns the index', async () => {
+        // Arrange
+        const base = await buildSeededContext();
+        await seedEmptyIndex(base);
+        const fault = permissionDenied('/repo/.git/index');
+        const ctx = withFirstReadFault(base, fault);
+        const sut = readIndex;
+        const first = await rejectionOf(sut(ctx));
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(first).toBe(fault);
+        expect(result.trailerSha).toHaveLength(ctx.hashConfig.digestLength);
+      });
+    });
+
+    describe('When two calls of readIndexAt join the failing read', () => {
+      it('Then both see its error and the file is read once', async () => {
+        // Arrange
+        const base = await buildSeededContext();
+        await seedEmptyIndex(base);
+        const fault = permissionDenied('/repo/.git/index');
+        const { ctx, count } = trackRead(withFirstReadFault(base, fault));
+        const stat = { ...(await base.fs.stat('/repo/.git/index')), mtimeNs: 1n };
+        const sut = readIndexAt;
+
+        // Act
+        const result = await Promise.all([
+          rejectionOf(sut(ctx, stat)),
+          rejectionOf(sut(ctx, stat)),
+        ]);
+
+        // Assert
+        expect(result[0]).toBe(fault);
+        expect(result[1]).toBe(fault);
+        expect(count()).toBe(1);
+      });
+    });
+  });
+
+  describe('Given a read that fails after a newer one was remembered', () => {
+    describe('When readIndexAt is called with the newer stat', () => {
+      it('Then the newer index is still remembered', async () => {
+        // Arrange
+        const base = await buildSeededContext();
+        await seedEmptyIndex(base);
+        const fault = permissionDenied('/repo/.git/index');
+        let failOldRead = (): void => undefined;
+        const oldRead = new Promise<Uint8Array>((_resolve, reject) => {
+          failOldRead = () => reject(fault);
+        });
+        const read = vi.fn(base.fs.read).mockReturnValueOnce(oldRead);
+        const { ctx, count } = trackRead({ ...base, fs: { ...base.fs, read } });
+        const oldStat = { ...(await base.fs.stat('/repo/.git/index')), mtimeNs: 1n };
+        const newStat = { ...oldStat, mtimeNs: 2n };
+        const sut = readIndexAt;
+        const oldCall = rejectionOf(sut(ctx, oldStat));
+        const remembered = await sut(ctx, newStat);
+        failOldRead();
+        const oldFault = await oldCall;
+
+        // Act
+        const result = await sut(ctx, newStat);
+
+        // Assert
+        expect(oldFault).toBe(fault);
+        expect(result).toBe(remembered);
+        expect(count()).toBe(2);
+      });
+    });
+  });
+
+  describe('Given an index that stays corrupt', () => {
+    describe('When readIndex is called twice', () => {
+      it('Then each call refuses it', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        await ctx.fs.write('/repo/.git/index', new Uint8Array(50));
+        const sut = readIndex;
+
+        // Act
+        const first = await rejectionOf(sut(ctx));
+        const second = await rejectionOf(sut(ctx));
+
+        // Assert
+        const expected = {
+          code: 'INVALID_INDEX_HEADER',
+          reason: 'index trailer checksum mismatch',
+        };
+        expect((first as TsgitError).data).toEqual(expected);
+        expect((second as TsgitError).data).toEqual(expected);
+      });
+    });
+  });
+
   describe('Given a malformed core.maxTreeDepth and no index file present', () => {
     describe('When readIndex is called', () => {
-      it('Then throws CONFIG_BAD_NUMERIC_VALUE before the exists probe', async () => {
+      it('Then throws CONFIG_BAD_NUMERIC_VALUE before it looks for the index', async () => {
         // Arrange
         const ctx = await buildSeededContext();
         await seedMaxTreeDepth(ctx, '2.5');
-        const existsSpy = vi.spyOn(ctx.fs, 'exists');
+        const statSpy = vi.spyOn(ctx.fs, 'stat');
 
         // Act
         let caught: unknown;
@@ -91,7 +256,7 @@ describe('readIndex', () => {
 
         // Assert — refuses ahead of even the absent-index fast path
         expect((caught as TsgitError).data.code).toBe('CONFIG_BAD_NUMERIC_VALUE');
-        expect(existsSpy).not.toHaveBeenCalled();
+        expect(statSpy).not.toHaveBeenCalledWith('/repo/.git/index');
       });
     });
   });
@@ -365,7 +530,7 @@ describe('readIndex', () => {
       it('Then throws INVALID_INDEX_HEADER /exceeds 256 MiB/ (without materializing)', async () => {
         // Arrange
         const ctx = await buildSeededContext();
-        // Seed a tiny file so exists() returns true; then override stat via a wrapper context.
+        // Seed a tiny file, then override its stat via a wrapper context.
         await ctx.fs.write('/repo/.git/index', new Uint8Array([0]));
         const wrapped = {
           ...ctx,
