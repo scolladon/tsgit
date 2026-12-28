@@ -41,6 +41,9 @@ import { TsgitError } from '../../src/domain/error.js';
 import type { Context } from '../../src/ports/context.js';
 import { backendTransport } from './http-backend-transport.js';
 import { GIT_AVAILABLE, runGitEnv } from './interop-helpers.js';
+import { trackedContexts } from './repository-lifecycle.js';
+
+const createTrackedNodeContext = trackedContexts(createNodeContext);
 
 const ENV: NodeJS.ProcessEnv = {
   ...runGitEnv(),
@@ -188,7 +191,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
 
         // Act
         git(gitClone, 'submodule', 'init');
-        await submoduleInit(createNodeContext({ workDir: tsgitClone }));
+        await submoduleInit(createTrackedNodeContext({ workDir: tsgitClone }));
 
         // Assert
         expect(submoduleSections(tsgitClone)).toBe(submoduleSections(gitClone));
@@ -211,7 +214,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
 
         // Act
         git(gitClone, 'submodule', 'sync');
-        await submoduleSync(createNodeContext({ workDir: tsgitClone }));
+        await submoduleSync(createTrackedNodeContext({ workDir: tsgitClone }));
 
         // Assert
         expect(submoduleSections(tsgitClone)).toBe(submoduleSections(gitClone));
@@ -262,7 +265,10 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
         const sut = submoduleDeinit;
 
         // Act
-        await sut(createNodeContext({ workDir: seeded }), { paths: ['libs/sub'], force: true });
+        await sut(createTrackedNodeContext({ workDir: seeded }), {
+          paths: ['libs/sub'],
+          force: true,
+        });
 
         // Assert
         expect(moduleConfigOf(seeded)).toBe(moduleConfigOf(peer));
@@ -283,7 +289,9 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
 
         // Act
         git(gitClone, 'submodule', 'deinit', 'libs/sub');
-        await submoduleDeinit(createNodeContext({ workDir: tsgitClone }), { paths: ['libs/sub'] });
+        await submoduleDeinit(createTrackedNodeContext({ workDir: tsgitClone }), {
+          paths: ['libs/sub'],
+        });
 
         // Assert — no submodule config section remains in either
         expect(submoduleSections(tsgitClone)).toBe(submoduleSections(gitClone));
@@ -319,7 +327,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
         // tsgit refuses with INVALID_OPTION before touching the working tree
         let thrown: unknown;
         try {
-          await submoduleDeinit(createNodeContext({ workDir: tsgitClone }), {
+          await submoduleDeinit(createTrackedNodeContext({ workDir: tsgitClone }), {
             all: true,
             paths: ['libs/sub'],
           });
@@ -359,7 +367,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
         // tsgit refuses with SUBMODULE_HAS_MODIFICATIONS
         let thrown: unknown;
         try {
-          await submoduleDeinit(createNodeContext({ workDir: tsgitClone }), {
+          await submoduleDeinit(createTrackedNodeContext({ workDir: tsgitClone }), {
             paths: ['libs/sub'],
           });
         } catch (err) {
@@ -397,7 +405,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
           const sut = ours;
 
           // Act
-          await sut(createNodeContext({ workDir: tsgitClone }));
+          await sut(createTrackedNodeContext({ workDir: tsgitClone }));
 
           // Assert
           const result = sectionsOf(stateOf(tsgitClone));
@@ -427,7 +435,7 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
           const sut = status;
 
           // Act
-          const result = await sut(createNodeContext({ workDir: dir }));
+          const result = await sut(createTrackedNodeContext({ workDir: dir }));
 
           // Assert
           expect(theirs).toBe(expected);

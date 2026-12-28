@@ -28,10 +28,12 @@ import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { computePatchId } from '../../src/application/primitives/patch-id.js';
 import type { ObjectId } from '../../src/domain/objects/index.js';
-import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import { GIT_AVAILABLE, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
 import { readDirBytes } from './rebase-hook-log.js';
+import { trackedRepositories } from './repository-lifecycle.js';
+
+const openTrackedRepository = trackedRepositories();
 
 const ROW_TIMEOUT = 60_000;
 const EPOCH = 1_700_000_000;
@@ -155,7 +157,7 @@ const twin = async (...steps: ReadonlyArray<(dir: string) => void>) => {
   cpSync(theirs, ours, { recursive: true, verbatimSymlinks: true });
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(EPOCH * 1000);
-  return { theirs, ours, repo: await openRepository({ cwd: ours }) };
+  return { theirs, ours, repo: await openTrackedRepository({ cwd: ours }) };
 };
 
 const todoFiles = (dir: string): ReadonlyArray<readonly [string, string | undefined]> => {
