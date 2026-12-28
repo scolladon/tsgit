@@ -692,7 +692,10 @@ done
 # sparse, status and stash and to the refusal of a raw driver command — runtime code in every form.
 # Raised 1654 -> 1656 KiB for the byte listings and path functions of Deno and Bun: the measured pack
 # is 1693699 bytes, 3 over the former cap.
-SIZE_CAP=$((1656 * 1024))
+# Raised 1656 -> 1659 KiB for the arguments and the pattern file of sparse-checkout: the measured pack
+# is 1696836 bytes, 1092 over the former cap, attributable to the refusals, the cone file grammar and
+# its escapes — runtime code in every distribution form.
+SIZE_CAP=$((1659 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
