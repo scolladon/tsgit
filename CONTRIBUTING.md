@@ -231,6 +231,19 @@ under `TSGIT_BENCH_LARGE` — via the shared `tieredScenario` helper
 to disk builds its fixture in `setup`, through `prepared`, never in its factory:
 a filtered run calls every factory.
 
+### Temp files of a test run
+
+Each Vitest process that loads `vitest.config.ts` gets one temp root,
+`tsgit-run-<pid>-XXXXXX`, under the system temp directory. `os.tmpdir()` points
+there for the whole run, so a test that calls `mkdtemp` needs no change.
+
+- The root is removed when the run ends, also when a test failed. To look at the
+  repository a failing test left, pause the test or copy the directory out first.
+- A killed run leaves its root. The next run removes it once that pid is dead, and
+  never touches the root of a live run.
+- `vitest.stryker.config.ts`, `vitest.bench.config.ts` and `vitest.perf.config.ts`
+  create no root.
+
 ### Contract Test Pattern
 
 Port behaviors are defined once as reusable test suites in `test/unit/ports/*.contract.ts` and executed against every adapter. Adapters pass a factory returning the adapter plus any fixture helpers it needs:
