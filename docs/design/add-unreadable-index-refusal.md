@@ -191,6 +191,15 @@ git, on the commands that do not need the index (zero-bytes and bad-signature, `
 Tightening corrects the damaged shapes and breaks well-formed repositories: every `isIgnored` call that meets a directory without a `.gitignore` would throw under `feature.manyFiles`. The parser
 cannot tell the two apart, since many-files and bad-signature give the same error. The tolerance stays, and the last two rows go in the ledger row "(index forms)", whose fix settles both.
 
+### The reader (folded at the review)
+
+Two faults of `readRawIndex` stood behind the same symptom, in `src/application/primitives/read-index.ts`.
+
+| Shape | Before | Now |
+|---|---|---|
+| `.git/index` is a link whose target runs through a file | `exists` answered false, so the index read as empty and `add` replaced it; git exits 128 | one `stat`; only `FILE_NOT_FOUND` reads as absent, `NOT_A_DIRECTORY` goes out |
+| a read that failed once, on an index that is readable again with the same stat | the rejected parse stayed in the session cache, so every later call threw | the entry is dropped when its parse fails |
+
 ### Ledger and docs (documentation phase)
 
 - `docs/known-divergences.md`, "(index forms)" row: the sentence "Every command that reads the index refuses, except `add`, which replaces it (32.125)" becomes "Every command that
@@ -269,7 +278,7 @@ with no `.gitattributes`) keep the attribute tolerance pinned from the outside.
 
 ## Out of scope
 
-- **Reading version 4, skip-hash and the sparse index, or an index with a wrong trailer hash.** Ledger row "(index forms)"; its own feature.
+- **Reading version 4, skip-hash, the sparse index and the split index, or an index with a wrong trailer hash.** Ledger row "(index forms)"; its own feature.
 - **`isIgnored` on an index it cannot read.** Same cause; decision 6.
 - **Ignore files with CRLF, and the message bytes of a pick.** The next backlog rows.
 - **`add` with no path.** git exits 0 with an advice, tsgit refuses `EMPTY_PATHSPEC`, on any index. It writes nothing, and is documented.
