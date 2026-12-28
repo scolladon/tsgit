@@ -13,7 +13,7 @@ status: active
 supersedes: []
 last-verified: 2026-12-28
 ---
-# 099 — A removal is proved by the missing directory, not by an exit code
+# 100 — A removal is proved by the missing directory, not by an exit code
 
 ## Context
 
