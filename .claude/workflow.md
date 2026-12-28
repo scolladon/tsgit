@@ -1,5 +1,6 @@
 ---
 backlog: { source: file, ref: docs/BACKLOG.md }
+reference: git 2.56.1
 paths: { design: docs/design, rulings: docs/RULINGS.md, plan: docs/plan }
 models: { designer: opus, reviewer: opus, fallback: opus }
 gates:

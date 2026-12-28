@@ -46,3 +46,6 @@ bench. An attached part counts as a filed entry for the net-zero cap below.
 Count the backlog ids this run ships (ticked `[x]`). If the `backlog:*` verdicts outnumber
 them, keep the highest-ranked ones (rank rule in `docs/BACKLOG.md` § Release order) and
 re-verdict the rest `reject`, rationale `over net-zero cap (R-1170)`, ledger row included.
+
+Apply the bar and this cap without a question to the owner. The PR body lists each entry filed
+and each entry cut by the cap; the owner vetoes there.
