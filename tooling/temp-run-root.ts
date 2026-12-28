@@ -84,14 +84,19 @@ const failureOf = async (action: Promise<unknown>): Promise<unknown> => {
 
 /**
  * `fs.rm` refuses a directory without owner permissions and a path longer than
- * PATH_MAX; the system tools remove both once the permissions are back. Only `rm`
- * decides: `chmod -R` also fails when another run deletes entries under it.
+ * PATH_MAX; the system tools remove both once the permissions are back. A failed
+ * `chmod` proves nothing: another run may have deleted entries under it. Nor does
+ * the `rm` after it: some exit 0 on a root they cannot reach. The root itself tells.
  */
 const removeWithSystemTools = async (root: string, firstError: unknown): Promise<void> => {
   const chmodError = await failureOf(execFileAsync('chmod', ['-R', 'u+rwX', root]));
   const rmError = await failureOf(execFileAsync('rm', ['-rf', root]));
-  if (rmError === undefined) return;
-  const reasons = [rmError, chmodError].filter((err) => err !== undefined).map(reasonOf);
+  if (rmError === undefined && chmodError === undefined) return;
+  const lookupError = rmError === undefined ? await failureOf(lstat(root)) : undefined;
+  if (errorCode(lookupError) === 'ENOENT') return;
+  const reasons = [rmError, lookupError, chmodError]
+    .filter((err) => err !== undefined)
+    .map(reasonOf);
   throw new Error(`could not remove ${root}: ${reasons.join('; ')}`, { cause: firstError });
 };
 

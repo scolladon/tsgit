@@ -44,6 +44,7 @@ fi
 PATH="$TOOLS_PATH" exec chmod "$@"
 `;
 const FAILING_CHMOD = '#!/bin/sh\necho "chmod refused" >&2\nexit 1\n';
+const IDLE_RM = '#!/bin/sh\nexit 0\n';
 
 const alive = (): boolean => true;
 const dead = (): boolean => false;
@@ -96,11 +97,13 @@ const makeLockedDirectory = async (root: string): Promise<void> => {
   await chmod(locked, 0);
 };
 
-/** Puts a `chmod` of its own before the one of the system; `rm` stays the real one. */
-const replaceChmod = async (script: string): Promise<string> => {
+/** Puts each script before the system tool of the same name; the others stay the real ones. */
+const replaceTools = async (scripts: Readonly<Record<string, string>>): Promise<string> => {
   const tools = path.join(base, 'tools');
   await mkdir(tools);
-  await writeFile(path.join(tools, 'chmod'), script, { mode: 0o755 });
+  for (const [name, script] of Object.entries(scripts)) {
+    await writeFile(path.join(tools, name), script, { mode: 0o755 });
+  }
   vi.stubEnv('TOOLS_PATH', process.env.PATH);
   vi.stubEnv('PATH', `${tools}${path.delimiter}${process.env.PATH}`);
   return tools;
@@ -397,7 +400,7 @@ describe('removeRunRoot', () => {
         const root = await makeRoot('root');
         await makeLockedDirectory(root);
         makeLongPath(root);
-        const race = await replaceChmod(RACING_CHMOD);
+        const race = await replaceTools({ chmod: RACING_CHMOD });
         vi.stubEnv('RACE_DIR', race);
         vi.stubEnv('ROOT_DIR', root);
         const sut = removeRunRoot;
@@ -419,7 +422,7 @@ describe('removeRunRoot', () => {
         // Arrange
         const root = await makeRoot('root');
         makeLongPath(root);
-        await replaceChmod(FAILING_CHMOD);
+        await replaceTools({ chmod: FAILING_CHMOD });
         const sut = removeRunRoot;
 
         // Act
@@ -442,7 +445,7 @@ describe('removeRunRoot', () => {
           const root = path.join(parent, 'root');
           await mkdir(root);
           await chmod(parent, 0o555);
-          await replaceChmod(FAILING_CHMOD);
+          await replaceTools({ chmod: FAILING_CHMOD });
           const sut = removeRunRoot;
 
           // Act
@@ -452,6 +455,57 @@ describe('removeRunRoot', () => {
           const error = caught as Error;
           expect(error.message).toContain(`could not remove ${root}: `);
           expect(error.message).toContain(`Command failed: rm -rf ${root}`);
+          expect(error.message).toContain('chmod refused');
+          expect((error.cause as NodeJS.ErrnoException).code).toBe('EACCES');
+        },
+      );
+    });
+  });
+
+  describe('Given a chmod that fails and an rm that succeeds without removing the root', () => {
+    describe('When removeRunRoot is called', () => {
+      it.skipIf(CANNOT_BE_REFUSED)(
+        'Then the error gives the reason of chmod and carries the first refusal as its cause',
+        async () => {
+          // Arrange
+          const root = await makeRoot('root');
+          await makeLockedDirectory(root);
+          await replaceTools({ chmod: FAILING_CHMOD, rm: IDLE_RM });
+          const sut = removeRunRoot;
+
+          // Act
+          const caught = await rejectionOf(sut(root));
+
+          // Assert
+          expect(caught).toBeInstanceOf(Error);
+          const error = caught as Error;
+          expect(error.message).toContain(`could not remove ${root}: Command failed: chmod`);
+          expect(error.message).toContain('chmod refused');
+          expect((error.cause as NodeJS.ErrnoException).code).toBe('EACCES');
+        },
+      );
+    });
+
+    describe('When the directory of the root cannot be searched', () => {
+      it.skipIf(CANNOT_BE_REFUSED)(
+        'Then the error also says why the root could not be looked up',
+        async () => {
+          // Arrange
+          const parent = await makeRoot('parent');
+          const root = path.join(parent, 'root');
+          await mkdir(root);
+          await chmod(parent, 0);
+          await replaceTools({ chmod: FAILING_CHMOD, rm: IDLE_RM });
+          const sut = removeRunRoot;
+
+          // Act
+          const caught = await rejectionOf(sut(root));
+
+          // Assert
+          expect(caught).toBeInstanceOf(Error);
+          const error = caught as Error;
+          expect(error.message).toContain(`could not remove ${root}: EACCES`);
+          expect(error.message).toContain(`lstat '${root}'`);
           expect(error.message).toContain('chmod refused');
           expect((error.cause as NodeJS.ErrnoException).code).toBe('EACCES');
         },
