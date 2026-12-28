@@ -107,7 +107,6 @@ await repo.sparseCheckout.disable();
 
 ## Throws
 
-- `WORKING_TREE_DIRTY` — `set` / `add` would discard a dirty out-of-cone file and `force` is not set.
 - `SPARSE_DIRECTORY_INVALID` — `set` / `add` in cone mode, on an argument git refuses. `directory` is the argument as given. `reason` is `'leading-slash'`, `'leading-exclamation-mark'`, `'glob-character'` or `'tracked-path'` (all four skipped by `skipChecks`), `'outside-repository'` or `'nul-byte'`.
 - `SPARSE_PATTERNS_UNUSABLE` — `add` on a pattern file it cannot extend. `reason` is `'absent'` (both modes) or `'not-cone'` (cone mode).
 - `RESOURCE_LOCKED` — `resource: 'sparse-checkout'`: `set` / `add` while `info/sparse-checkout.lock` exists. `resource: 'index'`: `set`, `add`, `reapply` or `disable` while `index.lock` exists.
