@@ -1101,25 +1101,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   ```
   Not folded: needs a physical path resolution in the file system port.
 
-- **(ignore files, blank lines)** An ignore line made only of a tab, a vertical tab, a no-break space or U+2028 is dropped, where git reads it as a pattern — pre-existing, pinned against git 2.56.1. git drops a line only when it is empty or starts with `#`. Locus: the `/^\s*$/` test of `tokenizeIgnoreLine` in `src/domain/ignore/parse-gitignore.ts`, which the non-cone sparse parser shares. Not folded: out of scope.
-  ```
-  .gitignore holding one no-break space (\302\240); an untracked file of that name
-  git status --porcelain -uall    ?? .gitignore
-  tsgit status()                  untracked: .gitignore, and the file named \302\240
-  ```
-
-- **(ignore files, sparse patterns, NUL)** A NUL in a line of an ignore file or of a non-cone pattern file does not end the line, where git stops there — pre-existing, pinned against git 2.56.1. The non-cone case removes files git keeps; both are clean files of HEAD. Loci: `parseGitignore` in `src/domain/ignore/parse-gitignore.ts`, `parseNonCone` in `src/domain/sparse/parse-sparse-checkout.ts`. Not folded: out of scope.
-  ```
-  tracked d/f, e/f, t; core.sparseCheckoutCone=false; info/sparse-checkout '/*\n!/*/\n/d/\0x\n'
-  git sparse-checkout reapply      disk: d/f t
-  tsgit sparseCheckout.reapply     disk: t         { cone: false, materialized: 0, removed: 2, retained: [] }
-
-  .gitignore 'foo\0x\n', an untracked foo
-  git status --porcelain           ?? .gitignore
-  tsgit status()                   untracked: .gitignore, foo
-  ```
-
-- **(sparse-checkout, non-cone arguments)** Non-cone `sparseCheckout.set` and `add` apply the text they are about to write, read back as a pattern file, where git applies the arguments it holds in memory — pre-existing, pinned against git 2.56.1. The two differ for an argument that starts with `#`, one that ends in a space, and, on `add`, a line of the file that ends in CR and spaces. Both tools write the same file, and git's own next `reapply` gives tsgit's result. With `#h` as the only argument tsgit removes every tracked file. Written `\#h` it is the same pattern in both. Locus: `nonConePatterns` and `extendedPatterns` in `src/application/commands/sparse-checkout.ts`, `parseNonCone` in `src/domain/sparse/parse-sparse-checkout.ts`. Not folded: out of scope.
+- **(sparse-checkout, non-cone arguments)** Non-cone `sparseCheckout.set` and `add` apply the text they are about to write, read back as a pattern file, where git applies the arguments it holds in memory — pre-existing, pinned against git 2.56.1. The two differ for an argument that starts with `#`, one that ends in a space, and, on `add`, a line of the file that ends in CR and spaces, or in two CRs. Both tools write the same file, and git's own next `reapply` gives tsgit's result. With `#h` as the only argument tsgit removes every tracked file. Written `\#h` it is the same pattern in both. Locus: `nonConePatterns` and `extendedPatterns` in `src/application/commands/sparse-checkout.ts`. Not folded: out of scope.
   ```
   tracked #h/f, é/f, t; set --no-cone '#h' 'é/ '
                           disk after set    disk after git sparse-checkout reapply
@@ -1130,6 +1112,8 @@ A well-formed repository, but a configuration, layout or argument shape few call
                           disk after add    disk after git sparse-checkout reapply
   git                     e/f t             d/f e/f t
   tsgit                   d/f e/f t         d/f e/f t
+
+  the same with '/*\n!/*/\n/d/\r\r\n'
   ```
 
 - **(sparse-checkout, large cone)** `sparseCheckout.set` can write a pattern file larger than the 1,048,576 bytes tsgit reads, and `reapply`, `list` and `checkout` then refuse it — pre-existing, pinned against git 2.56.1, which has no such limit. `status` still works, and git reads the file. A `set` with fewer directories gets out of it. Locus: `MAX_SPARSE_PATTERN_FILE_BYTES` in `src/application/primitives/read-sparse-checkout.ts`; `src/application/primitives/write-sparse-checkout.ts` has no such check. Not folded: out of scope.
