@@ -41,8 +41,8 @@ import type { Context } from '../../../../src/ports/context.js';
 import { withExecutableWorkFile } from '../../support/executable-work-file.js';
 import { serializeIndexFixtureAsync } from '../primitives/fixtures.js';
 import { indexExtensionsOf } from '../primitives/helpers/index-extensions.js';
-import { seedIndex, stagesOf } from './add-index-fixtures.js';
-import { asBareContext, seedRepo } from './fixtures.js';
+import { seedIndex, stagesOf, UNREADABLE_INDEXES } from './add-index-fixtures.js';
+import { asBareContext, seedRepo, snapshotFiles } from './fixtures.js';
 import {
   advanceSubmodule,
   embedRepository,
@@ -548,54 +548,26 @@ describe('rm', () => {
     });
   });
 
-  describe('Given a corrupt index (INVALID_INDEX_HEADER) and a glob', () => {
-    describe('When rm', () => {
-      it('Then the parse error is tolerated and the glob refuses as unmatched', async () => {
-        // Arrange — an index file shorter than the hash trailer makes readIndex
-        // throw INVALID_INDEX_HEADER. rm tolerates it via INDEX_MISSING_CODES.
-        const ctx = createMemoryContext();
-        await seedRepo(ctx, {});
-        await ctx.fs.write(`${ctx.layout.gitDir}/index`, new Uint8Array([1, 2, 3]));
+  describe.each(UNREADABLE_INDEXES)('Given an index holding $fault', ({ corrupt, data }) => {
+    describe.each([{ paths: ['a.txt'] }, { paths: ['*.nope'] }])(
+      'When rm names $paths',
+      ({ paths }) => {
+        it('Then it throws the fault and leaves every file as it was', async () => {
+          // Arrange
+          const ctx = await seedAndStage({ 'a.txt': 'a' });
+          await corrupt(ctx);
+          const before = await snapshotFiles(ctx);
+          const sut = rm;
 
-        // Act — the empty index leaves the glob unmatched; a surfaced parse error
-        // would carry another code.
-        const err = await expectError(() => rm(ctx, ['*.nope']), 'PATHSPEC_NO_MATCH');
+          // Act
+          const err = await expectError(() => sut(ctx, paths), data.code);
 
-        // Assert — kills `'INVALID_INDEX_HEADER'` -> `''` in INDEX_MISSING_CODES.
-        expect(err.data).toEqual(pathspecNoMatch('*.nope').data);
-      });
-    });
-  });
-
-  describe('Given a corrupt index (INVALID_INDEX_ENTRY) and a glob', () => {
-    describe('When rm', () => {
-      it('Then the parse error is tolerated and the glob refuses as unmatched', async () => {
-        // Arrange — checksum-valid index whose single entry has no NUL terminator,
-        // so parseIndex throws INVALID_INDEX_ENTRY (reached only after the checksum
-        // passes).
-        const ctx = createMemoryContext();
-        await seedRepo(ctx, {});
-        const payload = new Uint8Array(12 + 62 + 100);
-        const view = new DataView(payload.buffer);
-        view.setUint32(0, 0x44495243); // 'DIRC'
-        view.setUint32(4, 2); // version 2
-        view.setUint32(8, 1); // 1 entry
-        view.setUint32(12 + 24, 0o100644); // entry mode
-        view.setUint16(12 + 60, 5); // declared path length
-        payload.fill(0x78, 12 + 62); // garbage path bytes, no NUL terminator
-        const checksum = await ctx.hash.hash(payload);
-        const indexBytes = new Uint8Array(payload.length + checksum.length);
-        indexBytes.set(payload, 0);
-        indexBytes.set(checksum, payload.length);
-        await ctx.fs.write(`${ctx.layout.gitDir}/index`, indexBytes);
-
-        // Act
-        const err = await expectError(() => rm(ctx, ['*.nope']), 'PATHSPEC_NO_MATCH');
-
-        // Assert — kills `'INVALID_INDEX_ENTRY'` -> `''` in INDEX_MISSING_CODES.
-        expect(err.data).toEqual(pathspecNoMatch('*.nope').data);
-      });
-    });
+          // Assert
+          expect(err.data).toEqual(data);
+          expect(await snapshotFiles(ctx)).toEqual(before);
+        });
+      },
+    );
   });
 
   describe('Given readIndex stat racing to FILE_NOT_FOUND and a glob', () => {
@@ -622,16 +594,16 @@ describe('rm', () => {
         // Act
         const err = await expectError(() => rm(racingCtx, ['*.nope']), 'PATHSPEC_NO_MATCH');
 
-        // Assert — kills `'FILE_NOT_FOUND'` -> `''` in INDEX_MISSING_CODES.
+        // Assert
         expect(err.data).toEqual(pathspecNoMatch('*.nope').data);
       });
     });
   });
 
-  describe('Given a non-INDEX_MISSING readIndex error', () => {
+  describe('Given an index that may not be read', () => {
     describe('When rm', () => {
       it('Then the error propagates (not silently tolerated)', async () => {
-        // Arrange — make readIndex throw a code that is NOT in INDEX_MISSING_CODES.
+        // Arrange
         const ctx = createMemoryContext();
         await seedRepo(ctx, {});
         await ctx.fs.write(`${ctx.layout.gitDir}/index`, new Uint8Array(32));
@@ -649,10 +621,7 @@ describe('rm', () => {
           },
         };
 
-        // Act + Assert — kills the L52 ConditionalExpression mutants: a `true`
-        // mutant would swallow this, a `false` mutant would swallow nothing — and
-        // this branch must re-throw PERMISSION_DENIED specifically because it is
-        // not an INDEX_MISSING code.
+        // Act + Assert
         await expectError(() => rm(failingCtx, ['*.nope']), 'PERMISSION_DENIED');
       });
     });

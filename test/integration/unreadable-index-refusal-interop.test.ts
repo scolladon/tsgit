@@ -4,10 +4,10 @@
  * git reads is refused with the code `status` gives, and neither call leaves a trace.
  *
  * @proves
- *   surface:        add
+ *   surface:        add, rm, mv
  *   bucket:         cross-tool-interop
  *   unique:         an index that cannot be read is refused and kept, never replaced
- *   interopSurface: add
+ *   interopSurface: add, rm, mv
  */
 import {
   cp,
@@ -25,6 +25,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { add } from '../../src/application/commands/add.js';
+import { mv } from '../../src/application/commands/mv.js';
+import { rm } from '../../src/application/commands/rm.js';
 import { status } from '../../src/application/commands/status.js';
 import { TsgitError } from '../../src/domain/index.js';
 import { openRepository } from '../../src/index.node.js';
@@ -33,6 +35,7 @@ import { GIT_AVAILABLE, runGit, runGitEnv, tryRunGitWithExit } from './interop-h
 
 const PINNED_DATE = '@1700000000 +0000';
 const GIT_REFUSAL = 128;
+const GIT_USAGE = 129;
 const TOO_SHORT = 'file is shorter than the hash trailer';
 const CHECKSUM_MISMATCH = 'index trailer checksum mismatch';
 const VERSION_OFFSET = 4;
@@ -167,7 +170,26 @@ const ADD_OPERATIONS: ReadonlyArray<Operation> = [
   { args: ['add', '--renormalize', '.'], run: (ctx) => add(ctx, ['.'], { renormalize: true }) },
 ];
 
-const OPERATIONS: ReadonlyArray<Operation> = [...ADD_OPERATIONS];
+const RM_OPERATIONS: ReadonlyArray<Operation> = [
+  { args: ['rm', 't'], run: (ctx) => rm(ctx, ['t']) },
+  { args: ['rm', '--cached', 't'], run: (ctx) => rm(ctx, ['t'], { cached: true }) },
+];
+
+const MV_OPERATIONS: ReadonlyArray<Operation> = [
+  { args: ['mv', 't', 'u'], run: (ctx) => mv(ctx, ['t'], 'u') },
+  { args: ['mv', '-n', 't', 'u'], run: (ctx) => mv(ctx, ['t'], 'u', { dryRun: true }) },
+  { args: ['mv', '-k', 't', 'u'], run: (ctx) => mv(ctx, ['t'], 'u', { skipErrors: true }) },
+  {
+    args: ['mv', '-n', '-k', 't', 'u'],
+    run: (ctx) => mv(ctx, ['t'], 'u', { dryRun: true, skipErrors: true }),
+  },
+];
+
+const OPERATIONS: ReadonlyArray<Operation> = [
+  ...ADD_OPERATIONS,
+  ...RM_OPERATIONS,
+  ...MV_OPERATIONS,
+];
 
 /** What each tool reports when a second fault stands beside the index. */
 interface Verdict {
@@ -252,7 +274,83 @@ const ADD_FAULTS: ReadonlyArray<SecondFault> = [
   { fault: 'a held lock', ...renormalizing('.'), setup: holdLock, wins: LOCK },
 ];
 
-const SECOND_FAULTS: ReadonlyArray<SecondFault> = [...ADD_FAULTS];
+const removing = (...paths: ReadonlyArray<string>): Operation => ({
+  args: ['rm', '--', ...paths],
+  run: (ctx) => rm(ctx, paths),
+});
+
+const RM_FAULTS: ReadonlyArray<SecondFault> = [
+  {
+    fault: 'no path',
+    ...removing(),
+    wins: { report: 'No pathspec was given', refusal: { code: 'EMPTY_PATHSPEC' } },
+  },
+  { fault: 'an empty string', ...removing(''), wins: EMPTY_STRING },
+  { fault: 'a path outside', ...removing('../x'), wins: OUTSIDE },
+  { fault: 'an unmatched path', ...removing('nope'), wins: INDEX },
+  { fault: 'a path beyond a link', ...removing('link/z'), wins: INDEX },
+  { fault: 'a directory without -r', ...removing('d'), wins: INDEX },
+  { fault: 'a held lock', ...removing('t'), setup: holdLock, wins: LOCK },
+  { fault: 'a held lock and a path outside', ...removing('../x'), setup: holdLock, wins: OUTSIDE },
+  { fault: 'no work tree', ...removing('t'), setup: makeBare, wins: NO_WORK_TREE },
+];
+
+const moving = (sources: ReadonlyArray<string>, destination: string): Operation => ({
+  args: ['mv', '--', ...sources, destination],
+  run: (ctx) => mv(ctx, sources, destination),
+});
+const movingOrSkipping = (sources: ReadonlyArray<string>, destination: string): Operation => ({
+  args: ['mv', '-k', '--', ...sources, destination],
+  run: (ctx) => mv(ctx, sources, destination, { skipErrors: true }),
+});
+
+const MV_FAULTS: ReadonlyArray<SecondFault> = [
+  { fault: 'a missing source', ...moving(['nope'], 'u'), wins: INDEX },
+  { fault: 'an untracked source', ...moving(['d/n'], 'u'), wins: INDEX },
+  { fault: 'a source beyond a link', ...moving(['link/z'], 'u'), wins: INDEX },
+  { fault: 'an existing destination', ...moving(['t'], 'e/z'), wins: INDEX },
+  { fault: 'a destination beyond a link', ...moving(['t'], 'link/u'), wins: INDEX },
+  { fault: 'a source moved to itself', ...moving(['t'], 't'), wins: INDEX },
+  { fault: 'several sources to a file', ...moving(['t', 'e/z'], 'u'), wins: INDEX },
+  { fault: 'a missing destination directory', ...moving(['t'], 'none/'), wins: INDEX },
+  { fault: 'a skipped missing source', ...movingOrSkipping(['nope'], 'u'), wins: INDEX },
+  { fault: 'a source outside', ...moving(['../x'], 'u'), wins: INDEX },
+  { fault: 'a destination outside', ...moving(['t'], '../u'), wins: INDEX },
+  { fault: 'an empty source', ...moving([''], 'u'), wins: INDEX },
+  { fault: 'an empty destination', ...moving(['t'], ''), wins: INDEX },
+  { fault: 'overlapping sources', ...moving(['d', 'd/x'], 'e'), wins: INDEX },
+  { fault: 'a source outside with -k', ...movingOrSkipping(['../x'], 'u'), wins: INDEX },
+  { fault: 'a held lock', ...moving(['t'], 'u'), setup: holdLock, wins: LOCK },
+  { fault: 'no work tree', ...moving(['t'], 'u'), setup: makeBare, wins: NO_WORK_TREE },
+  {
+    fault: 'a held lock and a source outside',
+    ...moving(['../x'], 'u'),
+    setup: holdLock,
+    wins: LOCK,
+  },
+  {
+    fault: 'a held lock and no source',
+    ...moving([], 'u'),
+    setup: holdLock,
+    wins: { report: 'usage: git mv', refusal: { code: 'EMPTY_PATHSPEC' } },
+    exitCode: GIT_USAGE,
+  },
+];
+
+const SECOND_FAULTS: ReadonlyArray<SecondFault> = [...ADD_FAULTS, ...RM_FAULTS, ...MV_FAULTS];
+
+const UNTRACKED_WITHOUT_INDEX = [
+  {
+    ...removing('t'),
+    report: "pathspec 't' did not match any files",
+    refusal: { code: 'PATHSPEC_NO_MATCH', pattern: 't' },
+  },
+  {
+    ...moving(['t'], 'u'),
+    report: 'not under version control, source=t, destination=u',
+    refusal: { code: 'MV_SOURCE_NOT_TRACKED', source: 't', destination: 'u' },
+  },
+];
 
 const looseObjectCount = async (repo: string): Promise<number> => {
   const objects = path.join(repo, '.git', 'objects');
@@ -439,7 +537,49 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
       });
     });
 
+    describe('Given a readable index, a held lock and a source outside', () => {
+      describe('When git and tsgit mv it', () => {
+        it('Then both report the lock', async () => {
+          // Arrange
+          const { gitRepo, tsgitRepo } = await twins(holdLock);
+          const { args, run } = moving(['../x'], 'u');
+          const sut = run;
+
+          // Act
+          const gitRun = tryRunGitWithExit(['-C', gitRepo, ...args]);
+          const refusal = await refusalOf(tsgitRepo, sut);
+
+          // Assert
+          expect(gitRun.exitCode).toBe(GIT_REFUSAL);
+          expect(gitRun.stderr).toContain(LOCK.report);
+          expect(refusal).toMatchObject(LOCK.refusal);
+        });
+      });
+    });
+
     describe('Given no index', () => {
+      describe.each(UNTRACKED_WITHOUT_INDEX)(
+        'When git and tsgit run $args',
+        ({ args, run, report, refusal: expected }) => {
+          it('Then both take the path for an untracked one', async () => {
+            // Arrange
+            const { gitRepo, tsgitRepo } = await twins(moveIndexAway);
+            const before = [await snapshotOf(gitRepo), await snapshotOf(tsgitRepo)];
+            const sut = run;
+
+            // Act
+            const gitRun = tryRunGitWithExit(['-C', gitRepo, ...args]);
+            const refusal = await refusalOf(tsgitRepo, sut);
+
+            // Assert
+            expect(gitRun.exitCode).toBe(GIT_REFUSAL);
+            expect(gitRun.stderr).toContain(report);
+            expect(refusal).toMatchObject(expected);
+            expect([await snapshotOf(gitRepo), await snapshotOf(tsgitRepo)]).toEqual(before);
+          });
+        },
+      );
+
       describe.each(ADD_OPERATIONS)('When git and tsgit run $args', ({ args, run }) => {
         it('Then both stage the same entries and run the same filter', async () => {
           // Arrange

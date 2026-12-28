@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { add } from '../../../../src/application/commands/add.js';
-import { mv } from '../../../../src/application/commands/mv.js';
+import { type MvOptions, mv } from '../../../../src/application/commands/mv.js';
 import { indexEntryFromStat } from '../../../../src/application/primitives/internal/index-entry-from-stat.js';
 import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
@@ -18,7 +18,8 @@ import type { FileMode, FilePath, ObjectId } from '../../../../src/domain/object
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { serializeIndexFixtureAsync } from '../primitives/fixtures.js';
-import { asBareContext, seedRepo } from './fixtures.js';
+import { UNREADABLE_INDEXES } from './add-index-fixtures.js';
+import { asBareContext, seedRepo, snapshotFiles } from './fixtures.js';
 
 const MS_PER_SECOND = 1000;
 const STAGED_AT_MS = 1_700_000_000_000;
@@ -62,6 +63,18 @@ const expectError = async (fn: () => Promise<unknown>, code: string): Promise<Ts
   expect((caught as TsgitError).data.code).toBe(code);
   return caught as TsgitError;
 };
+
+const MV_CALLS: ReadonlyArray<{
+  readonly call: string;
+  readonly sources: ReadonlyArray<string>;
+  readonly options: MvOptions;
+}> = [
+  { call: 'a file', sources: ['a.txt'], options: {} },
+  { call: 'a file with skipErrors', sources: ['a.txt'], options: { skipErrors: true } },
+  { call: 'a file with dryRun', sources: ['a.txt'], options: { dryRun: true } },
+  { call: 'a source outside the repository', sources: ['../x'], options: {} },
+  { call: 'two overlapping sources', sources: ['d', 'd/x.txt'], options: {} },
+];
 
 describe('mv', () => {
   describe('Given an empty source list', () => {
@@ -961,6 +974,42 @@ describe('mv', () => {
     });
   });
 
+  describe('Given a held lock and a source outside the repository', () => {
+    describe('When mv', () => {
+      it('Then the lock is reported and kept', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'a.txt': 'a' });
+        await ctx.fs.writeExclusive(`${ctx.layout.gitDir}/index.lock`, new Uint8Array());
+        const before = await snapshotFiles(ctx);
+        const sut = mv;
+
+        // Act
+        const err = await expectError(() => sut(ctx, ['../x'], 'b.txt'), 'RESOURCE_LOCKED');
+
+        // Assert
+        expect(err.data).toMatchObject({ resource: 'index' });
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a held lock and no source', () => {
+    describe('When mv', () => {
+      it('Then the empty source list is reported before the lock', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'a.txt': 'a' });
+        await ctx.fs.writeExclusive(`${ctx.layout.gitDir}/index.lock`, new Uint8Array());
+        const sut = mv;
+
+        // Act
+        const err = await expectError(() => sut(ctx, [], 'b.txt'), 'EMPTY_PATHSPEC');
+
+        // Assert
+        expect(err.data).toEqual({ code: 'EMPTY_PATHSPEC' });
+      });
+    });
+  });
+
   describe('Given a successful mv', () => {
     describe('When it completes', () => {
       it('Then the index lock is released (a second mv is not RESOURCE_LOCKED)', async () => {
@@ -995,45 +1044,21 @@ describe('mv', () => {
     });
   });
 
-  describe('Given a corrupt index (INVALID_INDEX_HEADER)', () => {
-    describe('When mv', () => {
-      it('Then the parse error is tolerated and the source reads as untracked', async () => {
-        // Arrange — an index shorter than the hash trailer makes readIndex throw
-        // INVALID_INDEX_HEADER; readIndexMap tolerates it as an empty index.
-        const ctx = createMemoryContext();
-        await seedRepo(ctx, { workingTree: { 'a.txt': 'a' } });
-        await ctx.fs.write(`${ctx.layout.gitDir}/index`, new Uint8Array([1, 2, 3]));
+  describe.each(UNREADABLE_INDEXES)('Given an index holding $fault', ({ corrupt, data }) => {
+    describe.each(MV_CALLS)('When mv takes $call', ({ sources, options }) => {
+      it('Then it throws the fault and leaves every file as it was', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'a.txt': 'a', 'd/x.txt': 'x' });
+        await corrupt(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = mv;
 
-        // Act / Assert — empty index ⇒ 'a.txt' untracked ⇒ MV_SOURCE_NOT_TRACKED
-        // (re-throwing the parse error would surface INVALID_INDEX_HEADER instead).
-        await expectError(() => mv(ctx, ['a.txt'], 'b.txt'), 'MV_SOURCE_NOT_TRACKED');
-      });
-    });
-  });
+        // Act
+        const err = await expectError(() => sut(ctx, sources, 'b.txt', options), data.code);
 
-  describe('Given a corrupt index (INVALID_INDEX_ENTRY)', () => {
-    describe('When mv', () => {
-      it('Then the parse error is tolerated and the source reads as untracked', async () => {
-        // Arrange — checksum-valid index whose single entry has no NUL terminator,
-        // so parseIndex throws INVALID_INDEX_ENTRY (reached past the checksum).
-        const ctx = createMemoryContext();
-        await seedRepo(ctx, { workingTree: { 'a.txt': 'a' } });
-        const payload = new Uint8Array(12 + 62 + 100);
-        const view = new DataView(payload.buffer);
-        view.setUint32(0, 0x44495243); // 'DIRC'
-        view.setUint32(4, 2); // version 2
-        view.setUint32(8, 1); // 1 entry
-        view.setUint32(12 + 24, 0o100644); // entry mode
-        view.setUint16(12 + 60, 5); // declared path length
-        payload.fill(0x78, 12 + 62); // garbage path bytes, no NUL terminator
-        const checksum = await ctx.hash.hash(payload);
-        const indexBytes = new Uint8Array(payload.length + checksum.length);
-        indexBytes.set(payload, 0);
-        indexBytes.set(checksum, payload.length);
-        await ctx.fs.write(`${ctx.layout.gitDir}/index`, indexBytes);
-
-        // Act / Assert
-        await expectError(() => mv(ctx, ['a.txt'], 'b.txt'), 'MV_SOURCE_NOT_TRACKED');
+        // Assert
+        expect(err.data).toEqual(data);
+        expect(await snapshotFiles(ctx)).toEqual(before);
       });
     });
   });
@@ -1042,8 +1067,7 @@ describe('mv', () => {
     describe('When mv', () => {
       it('Then the error is tolerated and the source reads as untracked', async () => {
         // Arrange — index exists (passes readIndex's exists() guard) but stat throws
-        // FILE_NOT_FOUND, simulating the file vanishing; readIndex propagates it and
-        // readIndexMap tolerates it as an empty index.
+        // FILE_NOT_FOUND, simulating the file vanishing between the two calls.
         const ctx = createMemoryContext();
         await seedRepo(ctx, { workingTree: { 'a.txt': 'a' } });
         const indexFile = `${ctx.layout.gitDir}/index`;
@@ -1065,11 +1089,10 @@ describe('mv', () => {
     });
   });
 
-  describe('Given a non-index-missing readIndex error', () => {
+  describe('Given an index that may not be read', () => {
     describe('When mv', () => {
       it('Then the error propagates (not silently tolerated)', async () => {
-        // Arrange — make readIndex throw a code that is NOT index-missing; readIndexMap
-        // must re-throw it rather than swallow it into an empty index.
+        // Arrange
         const ctx = createMemoryContext();
         await seedRepo(ctx, {});
         const indexFile = `${ctx.layout.gitDir}/index`;

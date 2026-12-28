@@ -74,13 +74,6 @@ import { acquireIndexLock } from './internal/index-update.js';
 import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
 import { discardDirectory, renameInWorkingTree, validatePath } from './internal/working-tree.js';
 
-// Same tolerance set as `rm`: a missing-or-unparsable index is treated as
-// "no entries" so a refusal is still computed off the empty map; every other
-// read error propagates. A predicate (not a Set) so each literal is attributed
-// per-test under mutation coverage.
-const isIndexMissingCode = (code: string): boolean =>
-  code === 'FILE_NOT_FOUND' || code === 'INVALID_INDEX_HEADER' || code === 'INVALID_INDEX_ENTRY';
-
 export interface MvOptions {
   /** Overwrite an existing destination (a file source only). `-f`. */
   readonly force?: boolean;
@@ -163,10 +156,11 @@ export const mv = async (
 ): Promise<MvResult> => {
   await assertOperationalRepository(ctx);
   requireWorkTree(ctx, 'mv');
-  const request = parseRequest(sources, destination);
+  const named = namedSources(sources);
   const lock = await acquireIndexLock(ctx);
   try {
     const index = await readIndexForMove(ctx);
+    const request = parseRequest(named, destination);
     const plan = await planUnderLock(ctx, index, request, opts);
     if (opts.dryRun === true) return { moved: plannedMoves(plan.planned), skipped: plan.skipped };
     return await executePlan(ctx, lock, index, plan, opts);
@@ -182,12 +176,19 @@ interface MvRequest {
   readonly destNoSlash: FilePath;
 }
 
-const parseRequest = (sources: ReadonlyArray<string>, destination: string): MvRequest => {
-  const validatedSources = sources.map((source) =>
-    validatePath(stripTrailingSlash(wellFormed(source))),
-  );
-  const [firstSource] = validatedSources;
-  if (firstSource === undefined) throw emptyPathspec();
+type NamedSources = readonly [string, ...string[]];
+
+const namedSources = ([first, ...rest]: ReadonlyArray<string>): NamedSources => {
+  if (first === undefined) throw emptyPathspec();
+  return [first, ...rest];
+};
+
+const validatedSource = (source: string): FilePath =>
+  validatePath(stripTrailingSlash(wellFormed(source)));
+
+const parseRequest = ([first, ...rest]: NamedSources, destination: string): MvRequest => {
+  const firstSource = validatedSource(first);
+  const validatedSources = [firstSource, ...rest.map(validatedSource)];
   assertNoOverlappingSources(validatedSources);
   const wellFormedDestination = wellFormed(destination);
   const destNoSlash = validatePath(stripTrailingSlash(wellFormedDestination));
@@ -361,7 +362,7 @@ const NO_INDEX: Pick<GitIndex, 'entries' | 'indexMtime'> = { entries: [] };
 
 const readIndexForMove = async (ctx: Context): Promise<IndexAsRead> => {
   const index = await readIndex(ctx).catch((err: unknown) => {
-    if (err instanceof TsgitError && isIndexMissingCode(err.data.code)) return NO_INDEX;
+    if (err instanceof TsgitError && err.data.code === 'FILE_NOT_FOUND') return NO_INDEX;
     throw err;
   });
   const byPath = new Map<IndexPathKey, StageZeroEntry>();
