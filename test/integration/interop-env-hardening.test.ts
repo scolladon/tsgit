@@ -2,7 +2,8 @@
  * Regression tripwire for the interop spawn env. Proves that `git` spawned
  * through the shared helper reads NO ambient config across the vectors the
  * helper closes — the developer's global `~/.gitconfig`, system config, the
- * XDG config root, and any inherited `GIT_*` runner state.
+ * XDG config root, and any inherited `GIT_*` runner state — and answers in
+ * English whatever the host's language.
  *
  * Each vector is guarded independently so dropping any one of the helper's
  * isolation moves trips a test: the config-discovery keys (`HOME`,
@@ -96,6 +97,23 @@ describe.skipIf(!GIT_AVAILABLE)('interop-env-hardening', () => {
 
         // Assert
         expect(env.XDG_CONFIG_HOME).toBe(path.join(env.HOME as string, '.config'));
+      });
+    });
+
+    describe('When git refuses under a host whose language is not English', () => {
+      it('Then its message is still in English (language vector closed)', () => {
+        // Arrange
+        const french = { LANG: 'fr_FR.UTF-8', LC_ALL: 'fr_FR.UTF-8' };
+        const sut = tryRunGitWithExit;
+
+        // Act
+        const result = sut(['rev-parse', '--verify', 'nope'], {
+          env: { ...runGitEnv(), ...french },
+        });
+
+        // Assert
+        expect(result.stderr).toBe('fatal: Needed a single revision\n');
+        expect(runGitEnv().LANGUAGE).toBe('en');
       });
     });
 

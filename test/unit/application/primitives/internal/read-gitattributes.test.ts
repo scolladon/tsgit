@@ -855,7 +855,7 @@ describe('buildCheckinAttributeProvider', () => {
 
   describe('Given a corrupt index header', () => {
     describe('When buildCheckinAttributeProvider runs', () => {
-      it('Then it tolerates the index as empty, as add does', async () => {
+      it('Then it tolerates the index as empty', async () => {
         // Arrange
         const ctx = createMemoryContext();
         await ctx.fs.write(`${ctx.layout.gitDir}/index`, new Uint8Array(40));
@@ -889,7 +889,7 @@ describe('buildCheckinAttributeProvider', () => {
 
   describe('Given a valid index header followed by an entry with a rejected path', () => {
     describe('When buildCheckinAttributeProvider runs', () => {
-      it('Then it tolerates the garbage index as empty, as add does', async () => {
+      it('Then it tolerates the garbage index as empty', async () => {
         // Arrange
         const ctx = createMemoryContext();
         await seedIndex(ctx, [indexEntry('../escape', '1'.repeat(40) as ObjectId)]);
@@ -930,7 +930,9 @@ describe('buildCheckinAttributeProvider', () => {
         // Arrange
         const base = createMemoryContext();
         const boom = new Error('disk on fire');
-        const ctx = { ...base, fs: { ...base.fs, exists: () => Promise.reject(boom) } } as Context;
+        const stat = (path: string) =>
+          path.endsWith('/index') ? Promise.reject(boom) : base.fs.stat(path);
+        const ctx: Context = { ...base, fs: { ...base.fs, stat } };
 
         // Act
         const act = buildCheckinAttributeProvider(ctx);
@@ -944,16 +946,12 @@ describe('buildCheckinAttributeProvider', () => {
 
 const INDEX_READERS = new Set<string | symbol>(['stat', 'tryStat', 'read', 'readUtf8']);
 
-/** The index file reports as present, and every read of it fails with `error`; other files behave. */
+/** Every look at the index file and every read of it fails with `error`; other files behave. */
 const withFailingIndexReads = (base: Context, error: TsgitError): Context => {
   const isIndex = (path: unknown): boolean => String(path).endsWith('/index');
   const fs = new Proxy(base.fs, {
     get(target, prop, receiver) {
       const original = Reflect.get(target, prop, receiver);
-      if (prop === 'exists') {
-        return (path: string) =>
-          isIndex(path) ? Promise.resolve(true) : original.call(target, path);
-      }
       if (!INDEX_READERS.has(prop)) return original;
       return (path: string, ...rest: unknown[]) =>
         isIndex(path) ? Promise.reject(error) : original.call(target, path, ...rest);

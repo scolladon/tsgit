@@ -1596,11 +1596,11 @@ describe('maintenance', () => {
           readCalls.push(path);
           return originalReadUtf8(path);
         });
-        const existsCalls: string[] = [];
-        const originalExists = ctx.fs.exists.bind(ctx.fs);
-        vi.spyOn(ctx.fs, 'exists').mockImplementation(async (path: string) => {
-          existsCalls.push(path);
-          return originalExists(path);
+        const statCalls: string[] = [];
+        const originalStat = ctx.fs.stat.bind(ctx.fs);
+        vi.spyOn(ctx.fs, 'stat').mockImplementation(async (path: string) => {
+          statCalls.push(path);
+          return originalStat(path);
         });
         const sut = maintenance;
 
@@ -1610,9 +1610,10 @@ describe('maintenance', () => {
         // Assert — gc's worktree-prune step reads every admin entry's gitdir as
         // git's `should_prune_worktree` does, and the retention scan's listing
         // reads it once more for the skip rule; the scan never re-walks the
-        // admin dir itself, whose index is probed once.
+        // admin dir itself, whose index is looked at once for its age by the prune step and once
+        // by the direct read.
         expect(readCalls.filter((p) => p === selfGitdirPath).length).toBe(2);
-        expect(existsCalls.filter((p) => p === selfIndexPath).length).toBe(1);
+        expect(statCalls.filter((p) => p === selfIndexPath).length).toBe(2);
       });
     });
   });

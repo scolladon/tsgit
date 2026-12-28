@@ -126,6 +126,9 @@ const buildSafeEnv = (): NodeJS.ProcessEnv => {
   env.GIT_CONFIG_NOSYSTEM = '1';
   env.XDG_CONFIG_HOME = path.join(ISOLATED_HOME, '.config');
   env.GIT_CONFIG_GLOBAL = publishIdentityConfig();
+  // Rows compare git's messages. Only their language is fixed: `LC_ALL` would change the character
+  // type too, which git's matching reads.
+  env.LANGUAGE = 'en';
   // Same guarantee `disableAutoMaintenance` gives one repo, given to every
   // repo any interop test spawns git against — including the ones that never
   // call it. A detached `gc --auto` / `maintenance run --auto` mutates

@@ -85,12 +85,6 @@ import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
 
 const GITMODULES_FILE = '.gitmodules' as FilePath;
 
-// A predicate (not a static Set) so Stryker attributes per-test coverage to
-// each literal — a module-level `new Set([...])` initializer runs before any
-// test, leaving its string mutants unattributed under `coverageAnalysis`.
-const isIndexMissingCode = (code: string): boolean =>
-  code === 'FILE_NOT_FOUND' || code === 'INVALID_INDEX_HEADER' || code === 'INVALID_INDEX_ENTRY';
-
 export interface RmOptions {
   readonly cached?: boolean;
   /** Override the safety valve (`-f`) — remove even staged / locally-modified paths. */
@@ -119,7 +113,7 @@ export const rm = async (
   const lock = await acquireIndexLock(ctx);
   try {
     const index = await readIndex(ctx).catch((err: unknown) => {
-      if (err instanceof TsgitError && isIndexMissingCode(err.data.code)) {
+      if (err instanceof TsgitError && err.data.code === 'FILE_NOT_FOUND') {
         return {
           entries: [] as ReadonlyArray<IndexEntry>,
           indexMtime: undefined as GitIndex['indexMtime'],
