@@ -3,6 +3,7 @@ import { createMemoryContext } from '../../../../src/adapters/memory/memory-adap
 import { __resetConfigCacheForTests } from '../../../../src/application/primitives/config-read.js';
 import { __resetSectionsCacheForTests } from '../../../../src/application/primitives/config-scoped-read.js';
 import {
+  loadSparseLookup,
   loadSparseMatcher,
   MAX_SPARSE_PATTERN_FILE_BYTES,
   readSparseMatchOptions,
@@ -436,6 +437,87 @@ describe('primitives/read-sparse-checkout', () => {
           // Assert
           expect(result?.('B/f' as FilePath)).toBe(accepts);
           expect(result?.('b/f' as FilePath)).toBe(true);
+        });
+      });
+    });
+  });
+
+  describe('Given a cone file that names a directory three levels deep and no parent', () => {
+    const DEEP_FILE = '/*\n!/*/\n/a/b/c/\n';
+
+    describe.each([
+      { reading: 'loadSparseMatcher', sut: loadSparseMatcher, holds: false },
+      { reading: 'loadSparseLookup', sut: loadSparseLookup, holds: true },
+    ])('When $reading judges a path of that directory', ({ sut, holds }) => {
+      it(`Then the path is ${holds ? 'in' : 'out'}`, async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seedConfig(ctx, '[core]\n\tsparseCheckout = true\n\tsparseCheckoutCone = true\n');
+        await seedPatternFile(ctx, DEEP_FILE);
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result?.('a/b/c/f' as FilePath)).toBe(holds);
+      });
+    });
+  });
+
+  describe('loadSparseLookup', () => {
+    describe('Given sparse checkout off', () => {
+      describe('When loadSparseLookup', () => {
+        it('Then returns undefined', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seedPatternFile(ctx, '/src/\n');
+          const sut = loadSparseLookup;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result).toBeUndefined();
+        });
+      });
+    });
+
+    describe('Given patterns read without a cone', () => {
+      describe('When loadSparseLookup', () => {
+        it('Then the patterns decide', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seedConfig(ctx, '[core]\n\tsparseCheckout = true\n');
+          await seedPatternFile(ctx, '/src/\n');
+          const sut = loadSparseLookup;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result?.('src/f' as FilePath)).toBe(true);
+          expect(result?.('docs/f' as FilePath)).toBe(false);
+        });
+      });
+    });
+
+    describe('Given core.ignorecase and a cone', () => {
+      describe('When loadSparseLookup', () => {
+        it('Then a path in another case is in', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seedConfig(
+            ctx,
+            '[core]\n\tsparseCheckout = true\n\tsparseCheckoutCone = true\n\tignorecase = true\n',
+          );
+          await seedPatternFile(ctx, '/*\n!/*/\n/src/\n');
+          const sut = loadSparseLookup;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result?.('SRC/f' as FilePath)).toBe(true);
         });
       });
     });

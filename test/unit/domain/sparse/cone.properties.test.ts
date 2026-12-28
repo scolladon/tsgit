@@ -11,6 +11,7 @@ import {
   parseCone,
   serializeCone,
 } from '../../../../src/domain/sparse/cone.js';
+import type { SparseSpec } from '../../../../src/domain/sparse/sparse-pattern.js';
 import { arbCaseMask, flipAsciiCase } from '../path/arbitraries.js';
 
 const NUM_RUNS = 100;
@@ -23,6 +24,7 @@ const arbPath = fc
 const arbMask = arbCaseMask();
 
 const ROUND_TRIP_RUNS = 200;
+const WALK_RUNS = 500;
 const STAR = '*';
 const arbGlobSegment = fc.stringMatching(/^[ab*?[\]\\!#]{1,3}$/);
 /** A star alone below a directory is left out: git reads it back as that directory. */
@@ -39,10 +41,16 @@ const arbShuffledDirs = arbGlobDirs.chain((dirs) =>
 );
 
 const arbBlank = fc.stringMatching(/^[ \t\n]{0,2}$/);
+const DOTS: ReadonlyArray<string | undefined> = ['.', '..'];
+/** A final `.` or `..` is left out: the separator it leaves is cut by the next pass. */
+const endsWithName = (segments: ReadonlyArray<string>): boolean =>
+  !DOTS.includes(segments.filter((segment) => segment !== '').at(-1));
 const arbDirectoryText = fc
   .tuple(
     arbBlank,
-    fc.array(fc.constantFrom('a', '.', '..', '', 'a\\b', 'b[1]'), { minLength: 1, maxLength: 4 }),
+    fc
+      .array(fc.constantFrom('a', '.', '..', '', 'a\\b', 'b[1]'), { minLength: 1, maxLength: 4 })
+      .filter(endsWithName),
     arbBlank,
   )
   .map(([before, segments, after]) => `${before}${segments.join('/')}${after}`);
@@ -116,6 +124,68 @@ describe('coneMatcher properties', () => {
   });
 });
 
+type HandWritten = Extract<SparseSpec, { mode: 'cone' }>;
+
+/** A cone as a hand can write it: no directory is the parent of another by rule. */
+const arbHandWritten = fc
+  .tuple(fc.uniqueArray(arbDir, { maxLength: 4 }), fc.uniqueArray(arbDir, { maxLength: 4 }))
+  .map(
+    ([recursive, parents]): HandWritten => ({
+      mode: 'cone',
+      recursive: new Set(recursive),
+      parents: new Set(parents.filter((dir) => !recursive.includes(dir))),
+    }),
+  );
+
+/**
+ * git's walk of the index: a directory is entered when the cone holds it, or
+ * when the directory above it is a parent or the root, and one that is not
+ * entered hides everything below it.
+ */
+const walkedVerdict = ({ recursive, parents }: HandWritten, p: string): boolean => {
+  const directories = p.split('/').slice(0, -1);
+  let above = '';
+  for (const name of directories) {
+    const directory = above === '' ? name : `${above}/${name}`;
+    if (recursive.has(directory)) return true;
+    if (above !== '' && !parents.has(above)) return false;
+    above = directory;
+  }
+  return above === '' || parents.has(above);
+};
+
+describe('coneMatcher properties over a cone written by hand', () => {
+  describe('Given directories and parents drawn apart', () => {
+    describe('When a path of one of them is matched', () => {
+      it('Then the verdict is the one of a walk from the root, directory by directory', () => {
+        fc.assert(
+          fc.property(
+            arbHandWritten.chain((spec) =>
+              fc.tuple(
+                fc.constant(spec),
+                fc.constantFrom('a', ...spec.recursive, ...spec.parents),
+                arbPath,
+              ),
+            ),
+            ([spec, directory, below]) => {
+              // Arrange
+              const sut = coneMatcher;
+              const judged = `${directory}/${below}`;
+
+              // Act
+              const result = sut(spec)(FilePath.from(judged));
+
+              // Assert
+              expect(result).toBe(walkedVerdict(spec, judged));
+            },
+          ),
+          { numRuns: WALK_RUNS },
+        );
+      });
+    });
+  });
+});
+
 describe('coneDirectoryMatcher properties', () => {
   describe.each([
     ['exact', {}],
@@ -183,7 +253,7 @@ describe('cone file properties', () => {
 });
 
 describe('normalizeConeDirs properties', () => {
-  describe('Given a directory text it accepts', () => {
+  describe('Given a directory text it accepts, whose last segment is a name', () => {
     describe('When its result is normalized again', () => {
       it('Then nothing changes', () => {
         fc.assert(

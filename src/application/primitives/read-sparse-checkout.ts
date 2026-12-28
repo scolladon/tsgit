@@ -13,7 +13,9 @@ import {
   parseSparseCheckout,
   type SparseMatcher,
   type SparseMatchOptions,
+  type SparseSpec,
 } from '../../domain/sparse/index.js';
+import { buildSparseLookup } from '../../domain/sparse/parse-sparse-checkout.js';
 import type { Context } from '../../ports/context.js';
 import { readConfig } from './config-read.js';
 import { sparseCheckoutPath } from './path-layout.js';
@@ -65,6 +67,23 @@ export const warnIfDegraded = (ctx: Context, parsed: ParsedSparseCheckout): void
   );
 };
 
+/** The patterns in force in the current repository, and how they compare paths. */
+interface SparsePatternsInForce {
+  readonly spec: SparseSpec;
+  readonly matchOptions: SparseMatchOptions;
+}
+
+const loadSparsePatterns = async (ctx: Context): Promise<SparsePatternsInForce | undefined> => {
+  const { enabled, cone: coneRequested } = await readSparseConfig(ctx);
+  if (!enabled) return undefined;
+  const text = await readSparsePatternText(ctx);
+  if (text === undefined) return undefined;
+  const matchOptions = await readSparseMatchOptions(ctx);
+  const parsed = parseSparseCheckout(text, coneRequested, matchOptions);
+  warnIfDegraded(ctx, parsed);
+  return { spec: parsed.spec, matchOptions };
+};
+
 /**
  * Build the sparse matcher for the current repository. Returns `undefined`
  * when the resolved `core.sparseCheckout` is falsy/absent, or when the pattern
@@ -75,12 +94,15 @@ export const warnIfDegraded = (ctx: Context, parsed: ParsedSparseCheckout): void
  * match ASCII case-insensitively.
  */
 export const loadSparseMatcher = async (ctx: Context): Promise<SparseMatcher | undefined> => {
-  const { enabled, cone: coneRequested } = await readSparseConfig(ctx);
-  if (!enabled) return undefined;
-  const text = await readSparsePatternText(ctx);
-  if (text === undefined) return undefined;
-  const matchOptions = await readSparseMatchOptions(ctx);
-  const parsed = parseSparseCheckout(text, coneRequested, matchOptions);
-  warnIfDegraded(ctx, parsed);
-  return buildSparseMatcher(parsed.spec, matchOptions);
+  const patterns = await loadSparsePatterns(ctx);
+  return patterns && buildSparseMatcher(patterns.spec, patterns.matchOptions);
+};
+
+/**
+ * `loadSparseMatcher` for a command that looks a path up on its own, as git's
+ * `add` and `reset --mixed` do, instead of walking the index from the root.
+ */
+export const loadSparseLookup = async (ctx: Context): Promise<SparseMatcher | undefined> => {
+  const patterns = await loadSparsePatterns(ctx);
+  return patterns && buildSparseLookup(patterns.spec, patterns.matchOptions);
 };

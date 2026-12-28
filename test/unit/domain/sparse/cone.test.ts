@@ -5,6 +5,7 @@ import {
   assertConeArguments,
   buildConeSpec,
   coneDirectoryMatcher,
+  coneLookup,
   coneMatcher,
   normalizeConeDirs,
   parseCone,
@@ -300,7 +301,11 @@ describe('normalizeConeDirs', () => {
         { dir: 'src/./app', normalized: 'src/app', label: 'a "." in the middle is dropped' },
         { dir: 'src/../etc', normalized: 'etc', label: '".." drops the segment before it' },
         { dir: 'a/b/../..//c', normalized: 'c', label: 'two ".." drop two segments' },
-        { dir: 'a/b/..', normalized: 'a', label: 'a final ".." leaves the parent' },
+        { dir: 'a/b/..', normalized: 'a/', label: 'a final ".." leaves its separator' },
+        { dir: 'a/b/../', normalized: 'a/', label: 'a slash after a final ".." adds nothing' },
+        { dir: 'a/b/.', normalized: 'a/b/', label: 'a final "." leaves its separator' },
+        { dir: '/a/b/..//', normalized: 'a/', label: 'the slashes around a final ".." are cut' },
+        { dir: 'a/b/.. ', normalized: 'a/', label: 'white space after a final ".." is cut first' },
         { dir: '...', normalized: '...', label: 'three dots are a name' },
       ])('Then $label', ({ dir, normalized }) => {
         // Arrange
@@ -374,6 +379,7 @@ describe('normalizeConeDirs', () => {
       it.each([
         { dir: '', label: 'the empty text' },
         { dir: '/', label: 'a slash' },
+        { dir: '//', label: 'two slashes' },
         { dir: '.', label: 'a dot' },
         { dir: 'a/..', label: 'a directory and back' },
         { dir: '  ', label: 'two spaces' },
@@ -387,6 +393,22 @@ describe('normalizeConeDirs', () => {
         // Assert
         expect(result).toEqual([]);
       });
+    });
+
+    describe('When normalized after a leading slash and a segment that adds nothing', () => {
+      it.each(['/.', '/./', '/a/..', '//.', ' /a/../'])(
+        'Then %j is kept as the nameless directory git writes',
+        (dir) => {
+          // Arrange
+          const sut = normalizeConeDirs;
+
+          // Act
+          const result = sut([dir]);
+
+          // Assert
+          expect(result).toEqual(['']);
+        },
+      );
     });
 
     describe('When normalized between two directories', () => {
@@ -469,6 +491,19 @@ describe('normalizeConeDirs', () => {
 
         // Assert
         expect(result).toEqual([normalized]);
+      });
+    });
+
+    describe('When that backslash is the last character and the Windows path syntax is on', () => {
+      it('Then it is cut as a trailing separator', () => {
+        // Arrange
+        const sut = normalizeConeDirs;
+
+        // Act
+        const result = sut(['src\\app\\'], { windowsPathSyntax: true });
+
+        // Assert
+        expect(result).toEqual(['src/app']);
       });
     });
 
@@ -562,7 +597,164 @@ describe('coneMatcher', () => {
   });
 });
 
+/** Cones no verb writes, for a line that would lead to a directory is missing. */
+const BROKEN_CHAINS = [
+  { text: '/a/b/c/\n', path: 'a/b/c/f', label: 'a directory three levels deep' },
+  { text: '/a/b/c/\n', path: 'a/b/c/k/f', label: 'what is below such a directory' },
+  { text: '/a/b/\n!/a/b/*/\n', path: 'a/b/f', label: 'a parent two levels deep' },
+  {
+    text: '/a/b/\n!/a/b/*/\n/a/b/c/\n',
+    path: 'a/b/c/f',
+    label: 'a directory whose parent is itself out of reach',
+  },
+  {
+    text: '/a/\n!/a/*/\n/a/b/c/k/\n',
+    path: 'a/b/c/k/f',
+    label: 'a directory two levels below the last parent',
+  },
+  {
+    text: '/a/b/c/k/\n/a/b/c/\n!/a/b/c/*/\n/a/b/\n!/a/b/*/\n',
+    path: 'a/b/c/f',
+    label: 'a chain of parents that lacks its first one',
+  },
+];
+
+const WHOLE_CHAINS = [
+  { text: '/a/b/\n', path: 'a/b/f', label: 'a directory two levels deep, alone' },
+  { text: '/a/b/\n', path: 'a/b/c/k/f', label: 'what is below such a directory' },
+  { text: '/a/\n!/a/*/\n/a/b/c/\n', path: 'a/b/c/f', label: 'one level without a line' },
+  { text: '/a/b/\n/a/b/c/k/\n', path: 'a/b/c/k/f', label: 'a directory another one covers' },
+  {
+    text: '/a/b/c/\n/a/b/\n!/a/b/*/\n/a/\n!/a/*/\n',
+    path: 'a/b/f',
+    label: 'a chain written from its end',
+  },
+  { text: '/a/b/c/\n/*\n', path: 'a/b/f', label: 'every path of a file whose last line is "/*"' },
+];
+
+const specOf = (text: string, options = {}): ConeSpec => {
+  const spec = parseCone(text, options);
+  if (spec === undefined) throw new Error(`not a cone: ${text}`);
+  return spec;
+};
+
+describe('coneMatcher over a cone file written by hand', () => {
+  describe('Given a file that names no line for a directory on the way', () => {
+    describe('When a path below the gap is matched', () => {
+      it.each(BROKEN_CHAINS)('Then $label is out', ({ text, path: judged }) => {
+        // Arrange
+        const sut = coneMatcher;
+
+        // Act
+        const result = sut(specOf(text))(path(judged));
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a file whose directories can all be reached', () => {
+    describe('When a path of one of them is matched', () => {
+      it.each(WHOLE_CHAINS)('Then $label is in', ({ text, path: judged }) => {
+        // Arrange
+        const sut = coneMatcher;
+
+        // Act
+        const result = sut(specOf(text))(path(judged));
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
+  describe('Given ignoreCase and a chain of parents that differ in case', () => {
+    describe('When a path of the last directory is matched', () => {
+      it('Then it is in', () => {
+        // Arrange
+        const sut = coneMatcher;
+        const options = { ignoreCase: true };
+        const spec = specOf('/A/\n!/A/*/\n/a/B/\n!/a/B/*/\n/a/b/c/\n', options);
+
+        // Act
+        const result = sut(spec, options)(path('a/b/c/f'));
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+});
+
+describe('coneLookup', () => {
+  describe('Given a file that names no line for a directory on the way', () => {
+    describe('When a path below the gap is looked up', () => {
+      it.each(BROKEN_CHAINS)(
+        'Then $label is in, for no directory is walked',
+        ({ text, path: p }) => {
+          // Arrange
+          const sut = coneLookup;
+
+          // Act
+          const result = sut(specOf(text))(path(p));
+
+          // Assert
+          expect(result).toBe(true);
+        },
+      );
+    });
+
+    describe('When a path of no line is looked up', () => {
+      it('Then it is out', () => {
+        // Arrange
+        const sut = coneLookup;
+
+        // Act
+        const result = sut(specOf('/a/b/c/\n'))(path('a/b/f'));
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
+  describe('Given ignoreCase', () => {
+    describe('When a path in another case is looked up', () => {
+      it('Then it is in', () => {
+        // Arrange
+        const sut = coneLookup;
+
+        // Act
+        const result = sut(specOf('/a/b/c/\n'), { ignoreCase: true })(path('A/B/C/f'));
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+});
+
 describe('serializeCone', () => {
+  describe('Given a directory whose name ends with a separator', () => {
+    describe('When serialized', () => {
+      it.each([
+        { dirs: ['a/'], text: '/*\n!/*/\n/a/\n!/a/*/\n/a//\n', label: 'its name is a parent' },
+        { dirs: ['a/', 'a'], text: '/*\n!/*/\n/a/\n', label: 'the plain name covers it' },
+        { dirs: ['', 'a'], text: '/*\n!/*/\n//\n/a/\n', label: 'a nameless one is two slashes' },
+      ])('Then $label', ({ dirs, text }) => {
+        // Arrange
+        const sut = serializeCone;
+
+        // Act
+        const result = sut(buildConeSpec(dirs));
+
+        // Assert
+        expect(result).toBe(text);
+      });
+    });
+  });
+
   describe('Given a directory whose name holds a character git escapes, or a closing bracket', () => {
     describe('When serialized', () => {
       it.each([

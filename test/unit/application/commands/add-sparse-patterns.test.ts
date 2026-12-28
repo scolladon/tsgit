@@ -272,3 +272,25 @@ describe('add over an untracked, ignored, out-of-pattern literal', () => {
     });
   });
 });
+
+const CONE_WITHOUT_PARENTS = '/*\n!/*/\n/x/y/z/\n';
+
+describe('add over a cone file written by hand', () => {
+  describe('Given a file that names "x/y/z" and none of its parents', () => {
+    describe('When add names a file of that directory', () => {
+      it('Then it is staged, for the path alone is looked up', async () => {
+        // Arrange
+        const ctx = await sparseRepo({ 'x/y/z/f': 'n\n' });
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, CONE_WITHOUT_PARENTS);
+        const sut = add;
+
+        // Act
+        const result = await sut(ctx, ['x/y/z/f']);
+
+        // Assert
+        expect(result.added).toEqual(['x/y/z/f']);
+        expect(result.sparse).toEqual([]);
+      });
+    });
+  });
+});

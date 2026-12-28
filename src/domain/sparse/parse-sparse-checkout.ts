@@ -1,6 +1,6 @@
 import { invalidOption } from '../commands/error.js';
 import { tokenizeIgnoreLine } from '../ignore/index.js';
-import { coneMatcher, parseCone } from './cone.js';
+import { coneLookup, coneMatcher, parseCone } from './cone.js';
 import { compileSparseRule, nonConeMatcher } from './non-cone.js';
 import type {
   SparseMatcher,
@@ -91,3 +91,14 @@ export const buildSparseMatcher = (
     parseNonCone(spec.rules.map((rule) => rule.source).join('\n'), { caseFold: true }),
   );
 };
+
+/**
+ * `buildSparseMatcher` for a path looked up on its own, outside any walk of the
+ * index: git's `path_in_sparse_checkout`. The two part ways only over a cone
+ * file written by hand, whose directories may lack their parents.
+ */
+export const buildSparseLookup = (
+  spec: SparseSpec,
+  options: SparseMatchOptions = {},
+): SparseMatcher =>
+  spec.mode === 'cone' ? coneLookup(spec, options) : buildSparseMatcher(spec, options);

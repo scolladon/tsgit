@@ -14,7 +14,6 @@
 import { invalidOption, sparsePatternsUnusable } from '../../domain/commands/error.js';
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
 import { pathBytesOf } from '../../domain/git-index/index-path-key.js';
-import { stripTrailingSpaces } from '../../domain/ignore/parse-gitignore.js';
 import { compareBytes, encodeEscaped } from '../../domain/objects/encoding.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
 import { compareRefNames } from '../../domain/refs/ref-name-order.js';
@@ -33,6 +32,7 @@ import {
   type SparseSpec,
   serializeCone,
 } from '../../domain/sparse/index.js';
+import { patternLines } from '../../domain/sparse/pattern-lines.js';
 import type { Context } from '../../ports/context.js';
 import { enableWorktreeConfig } from '../primitives/internal/enable-worktree-config.js';
 import { assertRepoSettingsValid } from '../primitives/internal/repo-settings-gate.js';
@@ -114,26 +114,12 @@ const assertSparseReady = async (ctx: Context): Promise<void> => {
   requireWorkTree(ctx, 'sparse-checkout');
 };
 
-const COMMENT_MARK = '#';
-
-/**
- * The non-cone pattern lines as git's `add_patterns_from_buffer` keeps them:
- * only an empty line or a `#` comment is skipped, a trailing `\r` is dropped
- * and unescaped trailing spaces are trimmed — so a whitespace-only line stays
- * as an empty pattern.
- */
-const nonConePatternLines = (text: string): ReadonlyArray<string> =>
-  text
-    .split('\n')
-    .filter((line) => line !== '' && !line.startsWith(COMMENT_MARK))
-    .map((line) => stripTrailingSpaces(line.replace(/\r$/, '')));
-
 /** Map a parsed spec onto the `list` output: recursive dirs in git's byte order, or the file's pattern lines. */
 const specToList = (spec: SparseSpec, text: string): SparseCheckoutListResult => {
   if (spec.mode === 'cone') {
     return { cone: true, patterns: [...spec.recursive].sort(compareRefNames) };
   }
-  return { cone: false, patterns: nonConePatternLines(text) };
+  return { cone: false, patterns: patternLines(text) };
 };
 
 export const sparseCheckoutList = async (ctx: Context): Promise<SparseCheckoutListResult> => {
@@ -353,7 +339,7 @@ const extendedPatterns = async (
   ctx: Context,
   added: ReadonlyArray<string>,
 ): Promise<SparsePatterns> =>
-  nonConePatterns([...nonConePatternLines(await requirePatternText(ctx)), ...added]);
+  nonConePatterns([...patternLines(await requirePatternText(ctx)), ...added]);
 
 const toApplied = (
   cone: boolean,

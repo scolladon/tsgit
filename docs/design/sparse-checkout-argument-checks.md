@@ -97,12 +97,16 @@ O(arguments × log entries), so no bench pair (R-1410). A linear pass measured 1
 
 ### What an accepted argument becomes
 
-git trims space, tab, CR and LF at both ends, then resolves the path. Nothing left means the root.
+git trims space, tab, CR and LF at both ends, then the final `/`s, then resolves the path. Nothing left means the root.
+The `/` a final `.` or `..` leaves comes after that cut, so it stays in the name.
 
 | Argument | git | main |
 |---|---|---|
 | `./d`, `d//x`, `d/./deep`, `d/../e`, `./top` | `/d/`, `/d/x/`, `/d/deep/`, `/e/`, `/top/` | refused |
 | `` (empty), `.`, `d/..`, two spaces | the root only | refused, but two spaces give `/  /` |
+| `d/deep/..`, `d/.` | the name `d/`: `/d/` `!/d/*/` `/d//`, so only the direct files of `d` | refused |
+| `d/deep/.` | the name `d/deep/`: the same, one level down | refused |
+| `/d/..`, `/.` with the checks skipped, ` /d/..` | a `//` line, which git then reads as not a cone | refused |
 | ` d `, `d` + LF | `/d/` | `/ d /`; refused |
 | ` d/x` | accepted, for the check reads the raw text | `/ d/x/` |
 | `..`, `../x`, `d/../../e` | refused, outside the repository, config written | refused, config not written |
@@ -156,6 +160,12 @@ The refusal of `add` depends on what git takes for a cone, so `parseCone` follow
 | empty; then `reapply`, `checkout`, `reset --hard` | the root files only | **no file at all** |
 | `/b\[1]/`, written by git; then `reapply`, `checkout`, `reset --hard`, `merge` | `b[1]/` kept | **`b[1]/` removed** |
 | `/!bang/` | a cone | read as patterns |
+
+**Which directories count.** `reapply`, `checkout`, `reset --hard`, `merge` and the others that rebuild the bits walk the index from the root. git
+enters a directory at any depth when it is in the cone or right below a parent, and skips the others whole. The verbs write every parent, so
+only a file written by hand tells the difference: `/a/b/c/` alone hides `a/b/c/f`. `coneMatcher` drops the names no walk reaches, once, when it is
+built. `list` and `add` read them, and `add` writes the parents back. `git add`, `reset --mixed` over a path the index lost, and the cleaning of
+directories look one path up without a walk: they use `coneLookup` and `coneDirectoryMatcher`, which keep every name.
 
 A name is unescaped once. git also cuts a final `/*` after that, so `/a/\*/` reads as `a`; the quirk is copied. The spec gets one optional member,
 `full?: true`, for a last `/*`: both matchers then answer true. It is tested when the matcher is built, so a path costs nothing more.
@@ -245,7 +255,8 @@ repository, pass on proto as they are.
 **Properties** (`cone.properties.test.ts`; a codec, so the round-trip lens fits).
 
 - `parseCone(serializeCone(spec))` equals `spec`, over segments with `* ? [ ] \ ! #`. The segment `*` below another directory is excluded: git reads it back as its parent.
-- Normalizing twice gives the same result as once.
+- Normalizing twice gives the same result as once, when the last segment is a name and not `.` or `..`.
+- The matcher of a cone written by hand agrees with a walk from the root, directory by directory.
 - `serializeCone` does not depend on the order of the arguments when `ignoreCase` is off.
 
 **Docs and gates.**

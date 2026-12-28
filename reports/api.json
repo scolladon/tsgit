@@ -56002,7 +56002,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Build a matcher for a cone spec. A path is included iff its parent\ndirectory is the root, OR is a parent dir, OR is under a recursive dir. A\n"
+										"text": "Build a matcher for a cone spec. A path is included iff its parent\ndirectory is the root, OR is a parent dir, OR is under a recursive dir, each\nreached from the root as git's walk of the index reaches it. A "
 									},
 									{
 										"kind": "code",
@@ -56010,7 +56010,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " spec includes every path, which is settled once, at build time.\n\nThe membership test is an in-place prefix walk — from the path's parent\ndirectory it walks up via "
+										"text": " spec\nincludes every path. All of it is settled once, at build time.\n\nThe membership test is an in-place prefix walk — from the path's parent\ndirectory it walks up via "
 									},
 									{
 										"kind": "code",
@@ -56026,7 +56026,7 @@
 									},
 									{
 										"kind": "text",
-										"text": "'s hot path). The exact matcher allocates\nnothing per call; with "
+										"text": "'s hot path). With "
 									},
 									{
 										"kind": "code",
@@ -56034,7 +56034,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " the sets are folded once at build time\nand each call allocates one lowercased directory."
+										"text": " each call\nallocates one lowercased directory."
 									}
 								]
 							},

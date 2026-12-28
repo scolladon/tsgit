@@ -31,7 +31,7 @@ import { withEntryKinds } from '../primitives/internal/sparse-entry-kinds.js';
 import { materializeTreeJudging } from '../primitives/materialize-tree.js';
 import { readIndex } from '../primitives/read-index.js';
 import { readObject } from '../primitives/read-object.js';
-import { loadSparseMatcher } from '../primitives/read-sparse-checkout.js';
+import { loadSparseLookup, loadSparseMatcher } from '../primitives/read-sparse-checkout.js';
 import { checkoutMetadataFor } from './internal/checkout-metadata.js';
 import { narrowedToFirstPath } from './internal/first-blocking-path.js';
 import { acquireIndexLock } from './internal/index-update.js';
@@ -114,10 +114,10 @@ const rebuildIndexFromCommit = async (ctx: Context, commitId: ObjectId): Promise
   if (commit.type !== 'commit') {
     throw unexpectedObjectType('commit', commit.type, commitId);
   }
-  // loadSparseMatcher is a pure config/pattern-file read — no index lock
+  // loadSparseLookup is a pure config/pattern-file read — no index lock
   // needed. A defined matcher decides the bit of a path the index did not hold;
   // `undefined` ⇒ sparse inactive.
-  const matcher = await loadSparseMatcher(ctx);
+  const matcher = await loadSparseLookup(ctx);
   // Acquire the index lock BEFORE reading the index. A concurrent writer
   // (another reset, add, rm…) between read and commit would otherwise let
   // the donor map go stale, producing a result that reflects neither the

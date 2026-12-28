@@ -45,7 +45,8 @@ const SETTLE_AGE_MS = 10_000;
 const TWIN_TIMEOUT_MS = 60_000;
 const FATAL_EXIT = 128;
 const TRACKED = ['d/x', 'd/y', 'd/deep/k', 'e/z', 'top'] as const;
-const SHAPE_TRACKED = ['a/m/f', 'a/n/f', 'a/q', 'b/c/f'] as const;
+const THIRD_LEVEL_FILE = 'a/m/o/f';
+const SHAPE_TRACKED = ['a/m/f', THIRD_LEVEL_FILE, 'a/n/f', 'a/q', 'b/c/f'] as const;
 const SHAPE_IGNORED_DIRECTORIES = ['d', 'a', 'a/m', 'b', 'e', 'z'] as const;
 const BRACKET_DIRECTORY = 'b[1]';
 const BRACKET_FILE = `${BRACKET_DIRECTORY}/f`;
@@ -565,6 +566,12 @@ const CONE_SHAPES: Readonly<Record<string, string>> = {
   NUL: `${HEADER}/d/\0x\n`,
   'child twice': `${HEADER}/a/\n!/a/*/\n/a/m/\n/a/m/\n`,
   'backslash before bracket': `${HEADER}/a\\\\[x/\n`,
+  'slash at the end': `${HEADER}/a/\n!/a/*/\n/a//\n`,
+  'third level, no parents': `${HEADER}/a/m/o/\n`,
+  'third level, first parent only': `${HEADER}/a/\n!/a/*/\n/a/m/o/\n`,
+  'third level, second parent only': `${HEADER}/a/m/\n!/a/m/*/\n/a/m/o/\n`,
+  'second level parent alone': `${HEADER}/a/m/\n!/a/m/*/\n`,
+  'third level, then the root line': `${HEADER}/a/m/o/\n/*\n`,
 };
 
 /** The pattern files git matches as patterns even in cone mode. */
@@ -683,6 +690,34 @@ const WITHOUT_CONE = shapeCases(
   PATTERNS_START,
   patternVerbsOf,
 );
+
+/** A cone file no verb writes: git's walk of the index stops at `a/m`, which no line names. */
+const THIRD_LEVEL_ALONE = [CONE_START, patternFileOf(`${HEADER}/a/m/o/\n`)];
+
+const THIRD_LEVEL_ROWS: ReadonlyArray<TwinRow> = [
+  ...consumerRows(THIRD_LEVEL_ALONE, 'top'),
+  {
+    label: 'add of an edited file the walk hides',
+    states: [
+      ...THIRD_LEVEL_ALONE,
+      git('sparse-checkout', 'reapply'),
+      ignoredEverywhere,
+      edit(THIRD_LEVEL_FILE),
+    ],
+    git: [['add', THIRD_LEVEL_FILE]],
+    tsgit: (repo) => repo.add([THIRD_LEVEL_FILE]),
+  },
+  {
+    label: 'reset --mixed over paths the index lost',
+    states: [
+      ...THIRD_LEVEL_ALONE,
+      git('sparse-checkout', 'reapply'),
+      git('rm', '-rq', '--cached', '--sparse', 'a'),
+    ],
+    git: [['reset', '-q', '--mixed', 'HEAD']],
+    tsgit: (repo) => repo.reset({ mode: 'mixed', rev: 'HEAD' }),
+  },
+];
 
 interface VerbEnd {
   readonly verb: ShapeVerb;
@@ -1043,6 +1078,21 @@ const RESOLVED_ARGUMENTS: ReadonlyArray<ArgumentCase> = [
   { patterns: ['"d"'], posixOnly: true },
 ];
 
+/** A final `.` or `..` leaves its separator in the name: `reapply` then reads the line back. */
+const SEPARATOR_KEPT_ARGUMENTS: ReadonlyArray<ArgumentCase> = [
+  { patterns: ['d/deep/..'] },
+  { patterns: ['d/deep/../'] },
+  { patterns: ['d/deep/.'] },
+  { patterns: ['d/deep/.. '] },
+  { patterns: ['d/deep/..', 'd/deep'] },
+  { patterns: ['d/deep/..', 'd'] },
+  { patterns: [' /d/..'] },
+  { patterns: [' /'] },
+];
+
+/** The root after a leading slash: git writes a line for it, unless nothing but slashes was given. */
+const ROOT_ARGUMENTS = ['/d/..', '/.', '/./', '//.', '//', '/d/deep/..'];
+
 /** Written over two lines: the file is no cone, and `reapply` matches its lines as patterns. */
 const NEWLINE_ARGUMENTS: ReadonlyArray<ArgumentCase> = [
   { patterns: ['d\ne'] },
@@ -1051,7 +1101,12 @@ const NEWLINE_ARGUMENTS: ReadonlyArray<ArgumentCase> = [
 
 const RESOLVED_ROWS: ReadonlyArray<TwinRow> = [
   ...RESOLVED_ARGUMENTS.flatMap((argumentCase) => underBothVerbs(argumentCase)),
-  ...NEWLINE_ARGUMENTS.flatMap((argumentCase) => underBothVerbs(argumentCase)).map(thenReapply),
+  ...[...SEPARATOR_KEPT_ARGUMENTS, ...NEWLINE_ARGUMENTS]
+    .flatMap((argumentCase) => underBothVerbs(argumentCase))
+    .map(thenReapply),
+  ...ROOT_ARGUMENTS.flatMap((name) =>
+    underBothVerbs({ patterns: [name] }, { skipChecks: true }),
+  ).map(thenReapply),
 ];
 
 const NO_ARGUMENT_ROWS: ReadonlyArray<TwinRow> = [
@@ -1594,7 +1649,10 @@ describe.skipIf(!GIT_AVAILABLE)('the shapes of a pattern file beside git', () =>
   let twins: TwinRunner;
 
   beforeAll(async () => {
-    twins = await createTwinRunner({ tracked: SHAPE_TRACKED });
+    twins = await createTwinRunner({
+      tracked: SHAPE_TRACKED,
+      editedAhead: [THIRD_LEVEL_FILE],
+    });
   }, TWIN_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -1622,6 +1680,25 @@ describe.skipIf(!GIT_AVAILABLE)('the shapes of a pattern file beside git', () =>
         );
       },
     );
+  });
+
+  describe('Given a cone file that names a third-level directory and no parent', () => {
+    describe.each(labelled(THIRD_LEVEL_ROWS))('When git and tsgit run %s', (_label, row) => {
+      it.runIf(runsHere(row))(
+        'Then both accept it and end in the same state',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expectSameEnd(result);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
   });
 
   describe('Given cone mode and a file git reads as patterns', () => {

@@ -86,7 +86,7 @@ import {
 } from '../primitives/internal/symlinked-leading-path.js';
 import { readExecutableBitTrust } from '../primitives/read-executable-bit-trust.js';
 import { readIndex } from '../primitives/read-index.js';
-import { loadSparseMatcher } from '../primitives/read-sparse-checkout.js';
+import { loadSparseLookup } from '../primitives/read-sparse-checkout.js';
 import { readStatCheck } from '../primitives/read-stat-check.js';
 import {
   IDENTITY_CONVERSION,
@@ -236,7 +236,7 @@ const buildConversionScope = async (ctx: Context): Promise<ConversionScope> => (
   settings: await readEolSettings(ctx),
   executableBit: await readExecutableBitTrust(ctx),
   statCheck: await readStatCheck(ctx),
-  exclusion: sparseExclusionOf(await loadSparseMatcher(ctx)),
+  exclusion: sparseExclusionOf(await loadSparseLookup(ctx)),
 });
 
 const WHOLE_TREE_PATHSPEC = '.';

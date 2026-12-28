@@ -4,6 +4,7 @@ import type { FilePath } from '../objects/object-id.js';
 import { normalizePathCopy } from '../path/normalize-path-copy.js';
 import { asciiLower } from '../pretty/ascii.js';
 import { compareRefNames } from '../refs/ref-name-order.js';
+import { patternLines } from './pattern-lines.js';
 import type { SparseMatcher, SparseMatchOptions, SparseSpec } from './sparse-pattern.js';
 
 type ConeSpec = Extract<SparseSpec, { mode: 'cone' }>;
@@ -49,33 +50,52 @@ const trimGitWhitespace = (text: string): string => {
 
 const NUL = '\0';
 
-/** The directory one argument names, from the root of the repository; empty for the root itself. */
-const normalizeConeDir = (raw: string, windowsPathSyntax: boolean): string => {
-  if (raw.includes(NUL)) throw sparseDirectoryInvalid(raw, 'nul-byte');
-  const trimmed = trimGitWhitespace(raw);
-  const resolved = normalizePathCopy(windowsPathSyntax ? trimmed.replaceAll('\\', '/') : trimmed);
-  if (resolved === undefined) throw sparseDirectoryInvalid(raw, 'outside-repository');
-  return resolved.replace(/\/$/, '');
+const SEPARATOR = '/';
+
+/** The text without the separators at its end: a scan, as for the white space. */
+const trimTrailingSeparators = (path: string): string => {
+  let end = path.length;
+  while (path.charAt(end - 1) === SEPARATOR) end -= 1;
+  return path.slice(0, end);
 };
 
 /**
+ * The directory one argument names, from the root of the repository, or
+ * `undefined` when it names the root. git cuts the final separators before it
+ * resolves the path, so the one a final `.` or `..` leaves is part of the name:
+ * `a/b/..` is `a/`. A leading one makes git write a line for the root, whose
+ * name is empty here.
+ */
+const normalizeConeDir = (
+  raw: string,
+  toSeparators: (text: string) => string,
+): string | undefined => {
+  if (raw.includes(NUL)) throw sparseDirectoryInvalid(raw, 'nul-byte');
+  const path = trimTrailingSeparators(toSeparators(trimGitWhitespace(raw)));
+  const resolved = normalizePathCopy(path);
+  if (resolved === undefined) throw sparseDirectoryInvalid(raw, 'outside-repository');
+  return resolved === '' && !path.startsWith(SEPARATOR) ? undefined : resolved;
+};
+
+const asWritten = (text: string): string => text;
+const backslashToSeparator = (text: string): string => text.replaceAll('\\', SEPARATOR);
+
+/**
  * The cone directories a user's arguments name, in the order given. As git
- * does, white space at both ends is cut, then the path is resolved; an argument
- * that names the root is left out, for every cone holds the root files. An
- * argument that climbs out of the repository is refused, and so is a NUL, which
- * no git command line can hold and which would cut the line of the pattern file.
- * With `windowsPathSyntax` a backslash is a separator, elsewhere it is a
- * character of the name.
+ * does, white space at both ends is cut, then the final separators, then the
+ * path is resolved; an argument that names the root is left out, for every cone
+ * holds the root files. An argument that climbs out of the repository is
+ * refused, and so is a NUL, which no git command line can hold and which would
+ * cut the line of the pattern file. With `windowsPathSyntax` a backslash is a
+ * separator, elsewhere it is a character of the name.
  */
 export const normalizeConeDirs = (
   dirs: ReadonlyArray<string>,
   options: { readonly windowsPathSyntax?: boolean } = {},
-): ReadonlyArray<string> =>
-  dirs
-    .map((dir) => normalizeConeDir(dir, options.windowsPathSyntax === true))
-    .filter((dir) => dir !== '');
-
-const sameCase = (dir: string): string => dir;
+): ReadonlyArray<string> => {
+  const toSeparators = options.windowsPathSyntax === true ? backslashToSeparator : asWritten;
+  return dirs.map((dir) => normalizeConeDir(dir, toSeparators)).filter((dir) => dir !== undefined);
+};
 
 /**
  * The proper ancestors of `dir`, shallowest first and the root left out:
@@ -121,7 +141,7 @@ export const buildConeSpec = (
   dirs: ReadonlyArray<string>,
   options: SparseMatchOptions = {},
 ): ConeSpec => {
-  const keyOf = options.ignoreCase === true ? asciiLower : sameCase;
+  const keyOf = options.ignoreCase === true ? asciiLower : asWritten;
   const coverage: ConeCoverage = { keyOf, listed: new Set(dirs.map(keyOf)), parents: new Map() };
   const recursive = new Set(dirs.filter((dir) => takeParents(coverage, dir)));
   return { mode: 'cone', recursive, parents: new Set(coverage.parents.values()) };
@@ -132,6 +152,9 @@ const dirname = (path: string): string => {
   const slash = path.lastIndexOf('/');
   return slash === -1 ? '' : path.slice(0, slash);
 };
+
+/** The directories of a cone, under the names they are compared by. */
+type ConeNames = Pick<ConeSpec, 'recursive' | 'parents'>;
 
 const inCone = (
   parents: ReadonlySet<string>,
@@ -149,44 +172,76 @@ const inCone = (
   }
 };
 
+const everything = (): boolean => true;
+
 const foldAll = (dirs: ReadonlySet<string>): ReadonlySet<string> =>
   new Set([...dirs].map(asciiLower));
 
-const everything = (): boolean => true;
+/** The names of a cone as they are compared: folded once here, not per path. */
+const comparedNames = (
+  { recursive, parents }: ConeSpec,
+  { ignoreCase }: SparseMatchOptions,
+): ConeNames =>
+  ignoreCase === true
+    ? { recursive: foldAll(recursive), parents: foldAll(parents) }
+    : { recursive, parents };
+
+/**
+ * The names a walk from the root can reach. git enters a directory that is in
+ * the cone or right below a parent, and skips the others whole, so a line below
+ * a skipped directory counts for nothing. Only a file written by hand holds
+ * one: the verbs write every parent. A directory below a reached one may go
+ * missing here, for that one already covers it.
+ */
+const reachedNames = ({ recursive, parents }: ConeNames): ConeNames => {
+  const entered = new Set(['']);
+  for (const dir of [...parents].sort((a, b) => a.length - b.length)) {
+    if (entered.has(dirname(dir))) entered.add(dir);
+  }
+  const isReached = (dir: string): boolean => entered.has(dirname(dirname(dir)));
+  return { recursive: new Set([...recursive].filter(isReached)), parents: entered };
+};
+
+const directoryTest = (
+  { recursive, parents }: ConeNames,
+  { ignoreCase }: SparseMatchOptions,
+): ((directory: string) => boolean) =>
+  ignoreCase === true
+    ? (directory) => inCone(parents, recursive, asciiLower(directory))
+    : (directory) => inCone(parents, recursive, directory);
 
 /**
  * Build a matcher for a cone spec. A path is included iff its parent
- * directory is the root, OR is a parent dir, OR is under a recursive dir. A
- * `full` spec includes every path, which is settled once, at build time.
+ * directory is the root, OR is a parent dir, OR is under a recursive dir, each
+ * reached from the root as git's walk of the index reaches it. A `full` spec
+ * includes every path. All of it is settled once, at build time.
  *
  * The membership test is an in-place prefix walk — from the path's parent
  * directory it walks up via `lastIndexOf('/')` (the matcher runs once per
- * target entry in `materializeTree`'s hot path). The exact matcher allocates
- * nothing per call; with `ignoreCase` the sets are folded once at build time
- * and each call allocates one lowercased directory.
+ * target entry in `materializeTree`'s hot path). With `ignoreCase` each call
+ * allocates one lowercased directory.
  */
 export const coneMatcher = (spec: ConeSpec, options: SparseMatchOptions = {}): SparseMatcher => {
   if (spec.full === true) return everything;
-  if (options.ignoreCase !== true) {
-    return (path: FilePath): boolean => inCone(spec.parents, spec.recursive, dirname(path));
-  }
-  const parents = foldAll(spec.parents);
-  const recursive = foldAll(spec.recursive);
-  return (path: FilePath): boolean => inCone(parents, recursive, asciiLower(dirname(path)));
+  const isInside = directoryTest(reachedNames(comparedNames(spec, options)), options);
+  return (path: FilePath): boolean => isInside(dirname(path));
 };
 
-/** Whether the cone holds a directory: the rule `coneMatcher` applies to a file's parent directory, `full` included. */
+/**
+ * Whether the cone holds a directory, looked up by its name alone: no directory
+ * above it has to be reached. git judges so when no walk of the index is under
+ * way, as when it cleans the directories the cone leaves.
+ */
 export const coneDirectoryMatcher = (
   spec: ConeSpec,
   options: SparseMatchOptions = {},
-): ((directory: string) => boolean) => {
-  if (spec.full === true) return everything;
-  if (options.ignoreCase !== true) {
-    return (directory) => inCone(spec.parents, spec.recursive, directory);
-  }
-  const parents = foldAll(spec.parents);
-  const recursive = foldAll(spec.recursive);
-  return (directory) => inCone(parents, recursive, asciiLower(directory));
+): ((directory: string) => boolean) =>
+  spec.full === true ? everything : directoryTest(comparedNames(spec, options), options);
+
+/** `coneDirectoryMatcher` for the directory of a path: git's `path_in_sparse_checkout`. */
+export const coneLookup = (spec: ConeSpec, options: SparseMatchOptions = {}): SparseMatcher => {
+  const isInside = coneDirectoryMatcher(spec, options);
+  return (path: FilePath): boolean => isInside(dirname(path));
 };
 
 const ROOT_LINE = '/*';
@@ -211,7 +266,6 @@ export const serializeCone = (spec: ConeSpec): string => {
   return [CONE_HEADER, ...parents, ...recursive].join('');
 };
 
-const COMMENT_MARK = '#';
 const CHILDREN = '/*';
 
 /**
@@ -231,16 +285,10 @@ interface ConeDraft {
   full: boolean;
 }
 
-/** The lines git keeps: an empty line or a comment is skipped before anything is cut from it. */
-const coneLines = (text: string): ReadonlyArray<string> =>
-  text
-    .split('\n')
-    .filter((line) => line !== '' && !line.startsWith(COMMENT_MARK))
-    .map((line) => stripTrailingSpaces(beforeNul(line.replace(/\r$/, ''))));
-
+/** The line up to its first NUL, where git's comparison of a cone line stops. */
 const beforeNul = (line: string): string => {
   const end = line.indexOf(NUL);
-  return end === -1 ? line : line.slice(0, end);
+  return end === -1 ? line : stripTrailingSpaces(line.slice(0, end));
 };
 
 /** Undo the escapes, then cut a final wildcard: in git's order, so an escaped star is cut as well. */
@@ -298,12 +346,12 @@ const turnIntoParent = ({ keyOf, recursive, parents }: ConeDraft, dir: string): 
  */
 export const parseCone = (text: string, options: SparseMatchOptions = {}): ConeSpec | undefined => {
   const draft: ConeDraft = {
-    keyOf: options.ignoreCase === true ? asciiLower : sameCase,
+    keyOf: options.ignoreCase === true ? asciiLower : asWritten,
     recursive: new Map(),
     parents: new Map(),
     full: false,
   };
-  if (!coneLines(text).every((line) => readConeLine(draft, line))) return undefined;
+  if (!patternLines(text).every((line) => readConeLine(draft, beforeNul(line)))) return undefined;
   return {
     mode: 'cone',
     recursive: new Set([...draft.recursive.values()].flat()),
