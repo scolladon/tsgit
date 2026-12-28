@@ -73,7 +73,7 @@ The code that comes out is the one `status` gives today:
 | zero-bytes, short-header | `INVALID_INDEX_HEADER`, `file is shorter than the hash trailer` |
 | many-files, skip-hash, bad-checksum, bad-signature, version-5, garbage, truncated | `INVALID_INDEX_HEADER`, `index trailer checksum mismatch` |
 | version-4 | `INVALID_INDEX_HEADER`, `unsupported version: 4` |
-| sparse-index | `INVALID_INDEX_ENTRY`; the reason is `mandatory extension 'sdir' not supported` in this fixture, and `empty segment rejected` in the ledger's |
+| sparse-index | `INVALID_INDEX_ENTRY`; the reason names a mandatory extension that is not supported in this fixture, and is `empty segment rejected` in the ledger's |
 | directory | `PERMISSION_DENIED` |
 
 ### Where each route reads the index
