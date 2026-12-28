@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
+    globalSetup: ['./tooling/vitest-temp-root.setup.ts'],
     // Boundary tests exercise genuinely large limits (1M tree entries,
     // multi-megabyte caps, million-iteration diff budgets). They finish in a
     // few seconds normally, but Stryker's per-statement coverage
