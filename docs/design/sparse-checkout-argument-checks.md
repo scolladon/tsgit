@@ -1,7 +1,7 @@
 # Design — sparse-checkout argument checks
 
 > Brief: in cone mode `sparseCheckout.set` and `add` accept a tracked file as a directory, and patterns git refuses; the cone is applied and ignored files outside it are deleted (backlog 32.122).
-> Status: draft → self-reviewed ×3
+> Status: self-reviewed ×3, accepted. Rulings R-1553 to R-1562, one per row, in order
 
 ## Context
 
@@ -37,7 +37,7 @@ below, except the ones listed under "Out of scope".
 4. `add` never drops the existing cone: it reads a file git reads as a cone, and refuses one git refuses.
 5. The state a refused `set` leaves (sparse on, no pattern file) removes nothing in the commands that follow.
 6. A directory whose name holds `*`, `?`, `[`, `]`, `\` or starts with `!` can be selected, written and read back.
-7. Non-cone mode does not change.
+7. Non-cone mode keeps its pattern semantics. It changes in two places: an empty argument list is accepted, and `add` refuses an absent pattern file.
 
 ## Design
 
@@ -199,7 +199,7 @@ In non-cone mode it changes nothing.
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
 |---|---|---|---|---|
-| 1 | Can a caller skip the checks | (a) `skipChecks?: boolean` on `set` and `add` · (b) no option · (c) an option on `set` only | (a) | Without it `b[1]` and `!bang`, which work on main and are common names (`app/[slug]`), can no longer be selected. The escaping is needed either way, for `d\x`. git has the flag on both verbs. `ASK(skipChecks on both \| no option \| set only)`: a new public option is outward-facing, and the backlog keeps it as a decision point |
+| 1 | Can a caller skip the checks | (a) `skipChecks?: boolean` on `set` and `add` · (b) no option · (c) an option on `set` only | (a) | Without it `b[1]` and `!bang`, which work on main and are common names (`app/[slug]`), can no longer be selected. The escaping is needed either way, for `d\x`. git has the flag on both verbs. Ruled by the owner: R-1553 |
 | 2 | Arguments git accepts and tsgit refuses (`./d`, `d/../e`, empty, no argument) | (a) fold · (b) keep the refusals · (c) fold all but the empty list | (a) | Same function, about ten lines, and the guards go away. An empty list then narrows to the root files, as in git: the PR states it. Trade-off: git-accepted-argument -> fold. Basis: R-226, D-5, D-13. |
 | 3 | `add` on an existing file | (a) git's grammar in `parseCone` · (b) refuse whatever today's parser calls not a cone · (c) keep the rebuild | (a) | (b) refuses a file with a comment, which git accepts. (c) loses data. Trade-off: cone-file-grammar -> as-git. Basis: R-226, D-5, D-11. |
 | 4 | Escapes in the cone file | (a) write and read them here · (b) write only · (c) their own change | (a) | `d\x` needs no option and already needs both halves. (b) makes tsgit remove the directory it just wrote. No port member and no separate codec, so D-14 does not fire. Trade-off: cone-file-escapes -> fold-both-halves. Basis: D-1, D-2, PIN. |
