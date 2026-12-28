@@ -25,9 +25,9 @@ import type { Context } from '../../ports/context.js';
 import { enableWorktreeConfig } from '../primitives/internal/enable-worktree-config.js';
 import { assertRepoSettingsValid } from '../primitives/internal/repo-settings-gate.js';
 import {
-  loadSparseMatcher,
   readSparseMatchOptions,
   readSparsePatternText,
+  warnIfDegraded,
 } from '../primitives/read-sparse-checkout.js';
 import { readSparseConfig, type SparseConfig } from '../primitives/read-sparse-config.js';
 import { updateScopedConfigEntries } from '../primitives/update-config.js';
@@ -227,16 +227,17 @@ export const sparseCheckoutReapply = async (
   input?: SparseCheckoutReapplyInput,
 ): Promise<SparseCheckoutAppliedResult> => {
   await assertSparseReady(ctx);
-  const matcher = await loadSparseMatcher(ctx);
-  if (matcher === undefined) {
+  const sparse = await readSparseConfig(ctx);
+  if (!sparse.enabled) {
     throw invalidOption('action', 'reapply requires sparse checkout to be enabled');
   }
-  const sparse = await readSparseConfig(ctx);
-  // Stryker disable next-line StringLiteral: equivalent — an absent file and the seeded text both parse as a degraded non-cone spec, so the cone options are empty either way
-  const { spec } = parseSparseCheckout((await readSparsePatternText(ctx)) ?? '', sparse.cone);
+  const text = await readSparsePatternText(ctx);
+  const parsed = parseSparseCheckout(text ?? '', sparse.cone);
+  if (text !== undefined) warnIfDegraded(ctx, parsed);
+  const matchOptions = await readSparseMatchOptions(ctx);
   const applied = await applySparseCheckout(ctx, {
-    ...applyOpts(matcher, input?.force),
-    ...coneOpts(spec, await readSparseMatchOptions(ctx)),
+    ...applyOpts(buildSparseMatcher(parsed.spec, matchOptions), input?.force),
+    ...(text === undefined ? {} : coneOpts(parsed.spec, matchOptions)),
   });
   return toApplied(sparse.cone, applied);
 };

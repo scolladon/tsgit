@@ -170680,7 +170680,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " is falsy/absent — sparse is inactive and callers\nbehave exactly as a non-sparse repo. When active, the matcher is parsed in\nthe mode "
+										"text": " is falsy/absent, or when the pattern\nfile is absent: git skips the sparse step when it cannot read the file, so\ncallers behave exactly as a non-sparse repo. Otherwise the matcher is parsed in\nthe mode "
 									},
 									{
 										"kind": "code",

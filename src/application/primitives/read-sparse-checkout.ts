@@ -9,6 +9,7 @@ import { decodeEscapingInvalid, markLength } from '../../domain/objects/encoding
 import type { FilePath } from '../../domain/objects/object-id.js';
 import {
   buildSparseMatcher,
+  type ParsedSparseCheckout,
   parseSparseCheckout,
   type SparseMatcher,
   type SparseMatchOptions,
@@ -56,10 +57,19 @@ export const readSparseMatchOptions = async (ctx: Context): Promise<SparseMatchO
   ignoreCase: (await readConfig(ctx)).core?.ignoreCase === true,
 });
 
+/** Log that a cone was asked for and the pattern file is not one: its lines are then matched as patterns. */
+export const warnIfDegraded = (ctx: Context, parsed: ParsedSparseCheckout): void => {
+  if (!parsed.degraded) return;
+  ctx.logger?.warn?.(
+    '.git/info/sparse-checkout is not cone-shaped; falling back to non-cone matching',
+  );
+};
+
 /**
  * Build the sparse matcher for the current repository. Returns `undefined`
- * when the resolved `core.sparseCheckout` is falsy/absent — sparse is inactive and callers
- * behave exactly as a non-sparse repo. When active, the matcher is parsed in
+ * when the resolved `core.sparseCheckout` is falsy/absent, or when the pattern
+ * file is absent: git skips the sparse step when it cannot read the file, so
+ * callers behave exactly as a non-sparse repo. Otherwise the matcher is parsed in
  * the mode `core.sparseCheckoutCone` dictates; a cone file that degrades to
  * non-cone matching logs one warning. Under `core.ignorecase` the patterns
  * match ASCII case-insensitively.
@@ -68,13 +78,8 @@ export const loadSparseMatcher = async (ctx: Context): Promise<SparseMatcher | u
   const { enabled, cone: coneRequested } = await readSparseConfig(ctx);
   if (!enabled) return undefined;
   const text = await readSparsePatternText(ctx);
-  const parsed = parseSparseCheckout(text ?? '', coneRequested);
-  // Only an actual pattern file can be "not cone-shaped" — an absent file
-  // (`text === undefined`) is not degraded, so it must not warn.
-  if (parsed.degraded && text !== undefined) {
-    ctx.logger?.warn?.(
-      '.git/info/sparse-checkout is not cone-shaped; falling back to non-cone matching',
-    );
-  }
+  if (text === undefined) return undefined;
+  const parsed = parseSparseCheckout(text, coneRequested);
+  warnIfDegraded(ctx, parsed);
   return buildSparseMatcher(parsed.spec, await readSparseMatchOptions(ctx));
 };

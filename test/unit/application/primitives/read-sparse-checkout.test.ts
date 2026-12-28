@@ -282,20 +282,16 @@ describe('primitives/read-sparse-checkout', () => {
 
     describe('Given core.sparseCheckout = true with no pattern file', () => {
       describe('When loadSparseMatcher (non-cone)', () => {
-        it('Then an includes-nothing matcher is built', async () => {
-          // Arrange — absent file is treated as the empty string; non-cone parse
-          // of `''` yields zero rules, so the matcher selects nothing.
+        it('Then returns undefined, for git skips the sparse step', async () => {
+          // Arrange
           const ctx = createMemoryContext();
           await seedConfig(ctx, '[core]\n\tsparseCheckout = true\n');
 
           // Act
           const result = await loadSparseMatcher(ctx);
 
-          // Assert — nothing is in the sparse set. The literal `Stryker was here!`
-          // pins the `?? ''` fallback: a non-empty fallback would compile that
-          // string into a rule and this path would flip to `true`.
-          expect(result?.('src/main.ts' as FilePath)).toBe(false);
-          expect(result?.('Stryker was here!' as FilePath)).toBe(false);
+          // Assert
+          expect(result).toBeUndefined();
         });
       });
     });
@@ -382,7 +378,7 @@ describe('primitives/read-sparse-checkout', () => {
 
     describe('Given cone mode with no pattern file', () => {
       describe('When loadSparseMatcher', () => {
-        it('Then a matcher is built and NO warning is logged', async () => {
+        it('Then returns undefined and logs no warning', async () => {
           // Arrange — `core.sparseCheckout` and `sparseCheckoutCone` are both true
           // but `.git/info/sparse-checkout` is absent. An absent file is NOT a
           // degraded cone file, so it must not emit the degraded warning.
@@ -393,8 +389,8 @@ describe('primitives/read-sparse-checkout', () => {
           // Act
           const result = await loadSparseMatcher(ctx);
 
-          // Assert — a callable matcher is returned, and no warning was logged.
-          expect(typeof result).toBe('function');
+          // Assert
+          expect(result).toBeUndefined();
           expect(warn).not.toHaveBeenCalled();
         });
       });

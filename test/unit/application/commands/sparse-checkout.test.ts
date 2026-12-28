@@ -1099,6 +1099,23 @@ describe('sparseCheckout command', () => {
           // Assert
           expect(await fileExists(ctx, 'docs/x.log')).toBe(true);
         });
+
+        it('Then it logs once that the file is not cone-shaped', async () => {
+          // Arrange
+          const warn = vi.fn();
+          const ctx: Context = { ...(await seedRepoWithTree()), logger: { warn } };
+          await enableSparse(ctx, true);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, '/src/\n!/src/b\n');
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(warn.mock.calls).toEqual([
+            ['.git/info/sparse-checkout is not cone-shaped; falling back to non-cone matching'],
+          ]);
+        });
       });
     });
 
@@ -1115,6 +1132,35 @@ describe('sparseCheckout command', () => {
 
           // Assert
           expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+
+        it('Then it logs nothing', async () => {
+          // Arrange
+          const warn = vi.fn();
+          const ctx: Context = { ...(await seedRepoWithTree()), logger: { warn } };
+          await enableSparse(ctx, true);
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(warn).not.toHaveBeenCalled();
+        });
+
+        it('Then the ignored docs/x.log stays', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, true);
+          await ignoreLogs(ctx);
+          await seedWorkFile(ctx, 'docs/x.log', 'x');
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'docs/x.log')).toBe(true);
         });
       });
     });
