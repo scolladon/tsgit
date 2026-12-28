@@ -14,10 +14,12 @@ evidence:
   - test/integration/merge-abort-interop.test.ts
   - test/integration/skip-worktree-present-files-status-interop.test.ts:246
   - test/integration/merge-tracked-dirty-conflict-refusal-interop.test.ts
+  - test/integration/merge-virtual-base-interop.test.ts
+  - test/integration/merge-file-directory-rename-interop.test.ts
 source: { run: lift-delta-chain-read-cap, phase: review, date: 2026-10-20 }
 status: active
 supersedes: []
-last-verified: 2026-12-25
+last-verified: 2026-12-28
 ---
 # 003 — Wall-clock budget tests fail under foreign load
 
@@ -86,3 +88,9 @@ Refreshed 2026-12-25: on the commit text encoding change, the first full gate we
 `test:perf` alone: five budgets in files the change does not touch (regex, reftable seek, two
 archive rows, attributes), 1.05 to 3 times over at load 15 to 22. The second run, at load 5, was
 green on all five.
+
+Refreshed 2026-12-28: two full gates in a row went red at load 20 and 34 from other sessions. The
+first lost the size-cap row of `add.test.ts` to its 120 s timeout (1.9 s alone) and two rows to
+`spawnSync git ETIMEDOUT`, one in `test/integration/merge-virtual-base-interop.test.ts`; the second lost one row of
+`test/integration/merge-file-directory-rename-interop.test.ts` the same way. Every file passed alone,
+and the third gate, started on a quiet machine, was green.
