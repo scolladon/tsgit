@@ -69,6 +69,7 @@ export interface SparseCheckoutAppliedResult {
 }
 
 export interface SparseCheckoutSetInput {
+  /** Directories in cone mode, patterns otherwise. An empty list keeps the files at the root and nothing else, as git does. */
   readonly patterns: ReadonlyArray<string>;
   readonly cone?: boolean;
   readonly force?: boolean;
@@ -81,6 +82,7 @@ export interface SparseCheckoutSetInput {
 }
 
 export interface SparseCheckoutAddInput {
+  /** Directories in cone mode, patterns otherwise. An empty list adds nothing: the pattern file is rewritten from what it holds. */
   readonly patterns: ReadonlyArray<string>;
   readonly force?: boolean;
   /**
@@ -213,11 +215,12 @@ const isTrackedIn =
 
 /** The directories the arguments of a cone verb name, once git's checks passed or were skipped. */
 const coneDirsOf = (
+  ctx: Context,
   { patterns, skipChecks }: SparseCheckoutAddInput,
   index: GitIndex,
 ): ReadonlyArray<string> => {
   if (skipChecks !== true) assertConeArguments(patterns, isTrackedIn(index));
-  return normalizeConeDirs(patterns);
+  return normalizeConeDirs(patterns, { windowsPathSyntax: ctx.windowsPathSyntax === true });
 };
 
 /**
@@ -238,22 +241,22 @@ const applyAndPersist = async (
   return toApplied(spec.mode === 'cone', applied);
 };
 
+/** What git's `set` writes in non-cone mode when it is given no pattern. */
+const ROOT_FILES_ONLY = ['/*', '!/*/'] as const;
+
 export const sparseCheckoutSet = async (
   ctx: Context,
   input: SparseCheckoutSetInput,
 ): Promise<SparseCheckoutAppliedResult> => {
   await assertSparseReady(ctx);
-  if (input.patterns.length === 0) {
-    throw invalidOption('patterns', 'set requires at least one pattern');
-  }
   const startConfig = await readSparseConfig(ctx);
   const useCone = input.cone ?? (startConfig.enabled ? startConfig.cone : true);
   const index = await readRawIndex(ctx);
   if (input.cone !== undefined || !startConfig.enabled) await recordSparseMode(ctx, useCone);
   const matchOptions = await readSparseMatchOptions(ctx);
   const patterns = useCone
-    ? conePatterns(coneDirsOf(input, index), matchOptions)
-    : nonConePatterns(input.patterns);
+    ? conePatterns(coneDirsOf(ctx, input, index), matchOptions)
+    : nonConePatterns(input.patterns.length === 0 ? ROOT_FILES_ONLY : input.patterns);
   return applyAndPersist(ctx, patterns, { force: input.force, startConfig, matchOptions });
 };
 
@@ -262,9 +265,6 @@ export const sparseCheckoutAdd = async (
   input: SparseCheckoutAddInput,
 ): Promise<SparseCheckoutAppliedResult> => {
   await assertSparseReady(ctx);
-  if (input.patterns.length === 0) {
-    throw invalidOption('patterns', 'add requires at least one pattern');
-  }
   const startConfig = await readSparseConfig(ctx);
   if (!startConfig.enabled) {
     throw invalidOption('action', 'add requires sparse checkout to be enabled');
@@ -272,7 +272,7 @@ export const sparseCheckoutAdd = async (
   const index = await readRawIndex(ctx);
   const matchOptions = await readSparseMatchOptions(ctx);
   const patterns = startConfig.cone
-    ? await extendedCone(ctx, coneDirsOf(input, index), matchOptions)
+    ? await extendedCone(ctx, coneDirsOf(ctx, input, index), matchOptions)
     : await extendedPatterns(ctx, input.patterns);
   return applyAndPersist(ctx, patterns, { force: input.force, startConfig, matchOptions });
 };

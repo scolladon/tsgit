@@ -242,57 +242,153 @@ describe('buildConeSpec', () => {
 });
 
 describe('normalizeConeDirs', () => {
-  describe('Given a directory needing separator normalisation', () => {
+  const NO_BREAK_SPACE = String.fromCodePoint(0xa0);
+  const VERTICAL_TAB = '\v';
+  const FORM_FEED = '\f';
+  const NUL = '\0';
+
+  describe('Given a directory with segments that add nothing to its path', () => {
     describe('When normalized', () => {
       it.each([
-        {
-          dirs: ['/src/app/'],
-          normalized: ['src/app'],
-          label: 'leading and trailing slashes are stripped',
-        },
-        {
-          dirs: ['src\\app'],
-          normalized: ['src/app'],
-          label: 'backslash separators become POSIX slashes',
-        },
-        // Pins the `+` quantifier in the `/^\/+/` strip regex.
-        { dirs: ['//src'], normalized: ['src'], label: 'every leading slash is stripped' },
-        // Pins the `+` quantifier in the `/\/+$/` strip regex.
-        { dirs: ['src//'], normalized: ['src'], label: 'every trailing slash is stripped' },
-      ])('Then $label', ({ dirs, normalized }) => {
-        // Arrange + Act
-        const result = normalizeConeDirs(dirs);
+        { dir: '/src/app/', normalized: 'src/app', label: 'the outer slashes are dropped' },
+        { dir: '//src', normalized: 'src', label: 'every leading slash is dropped' },
+        { dir: 'src//', normalized: 'src', label: 'every trailing slash is dropped' },
+        { dir: 'src//app', normalized: 'src/app', label: 'an empty segment is dropped' },
+        { dir: './src', normalized: 'src', label: 'a leading "." is dropped' },
+        { dir: 'src/./app', normalized: 'src/app', label: 'a "." in the middle is dropped' },
+        { dir: 'src/../etc', normalized: 'etc', label: '".." drops the segment before it' },
+        { dir: 'a/b/../..//c', normalized: 'c', label: 'two ".." drop two segments' },
+        { dir: 'a/b/..', normalized: 'a', label: 'a final ".." leaves the parent' },
+        { dir: '...', normalized: '...', label: 'three dots are a name' },
+      ])('Then $label', ({ dir, normalized }) => {
+        // Arrange
+        const sut = normalizeConeDirs;
+
+        // Act
+        const result = sut([dir]);
 
         // Assert
-        expect(result).toEqual(normalized);
+        expect(result).toEqual([normalized]);
       });
     });
   });
 
-  describe('Given a directory string rejected with a specific reason', () => {
+  describe('Given a directory with white space around or inside it', () => {
     describe('When normalized', () => {
       it.each([
+        { dir: ' d/x', normalized: 'd/x', label: 'a leading space is cut' },
+        { dir: 'd ', normalized: 'd', label: 'a trailing space is cut' },
+        { dir: '\td\t', normalized: 'd', label: 'the outer tabs are cut' },
+        { dir: '\rd\r', normalized: 'd', label: 'the outer carriage returns are cut' },
+        { dir: '\nd\n', normalized: 'd', label: 'the outer newlines are cut' },
+        { dir: ' \t\r\nd\n\r\t ', normalized: 'd', label: 'a run of them is cut' },
+        { dir: 'd /x', normalized: 'd /x', label: 'a space before a slash is kept' },
+        { dir: 'd\ne', normalized: 'd\ne', label: 'a newline inside is kept' },
         {
-          // `/` normalises to `''`, which splits to a single empty segment.
-          dirs: ['/'],
-          reason: 'cone directory has an invalid segment: /',
-          label: 'a directory that normalises to empty throws an invalid-segment INVALID_OPTION',
+          dir: `${NO_BREAK_SPACE}d${NO_BREAK_SPACE}`,
+          normalized: `${NO_BREAK_SPACE}d${NO_BREAK_SPACE}`,
+          label: 'a no-break space is kept',
         },
         {
-          dirs: ['src/./app'],
-          reason: 'cone directory has an invalid segment: src/./app',
-          label: 'a "." segment throws an invalid-segment INVALID_OPTION',
+          dir: `${VERTICAL_TAB}d${VERTICAL_TAB}`,
+          normalized: `${VERTICAL_TAB}d${VERTICAL_TAB}`,
+          label: 'a vertical tab is kept',
         },
         {
-          dirs: ['srcdir*'],
-          reason: 'cone directory must not contain glob metacharacters: srcdir*',
-          label: 'a "*" metacharacter throws a glob-metacharacter INVALID_OPTION',
+          dir: `${FORM_FEED}d${FORM_FEED}`,
+          normalized: `${FORM_FEED}d${FORM_FEED}`,
+          label: 'a form feed is kept',
         },
-      ])('Then $label', ({ dirs, reason }) => {
-        // Arrange + Act
+      ])('Then $label', ({ dir, normalized }) => {
+        // Arrange
+        const sut = normalizeConeDirs;
+
+        // Act
+        const result = sut([dir]);
+
+        // Assert
+        expect(result).toEqual([normalized]);
+      });
+    });
+  });
+
+  describe('Given a name that holds a glob character', () => {
+    describe('When normalized', () => {
+      it.each(['srcdir*', 'sr?c', 'b[1]'])('Then %s stays as it is', (dir) => {
+        // Arrange
+        const sut = normalizeConeDirs;
+
+        // Act
+        const result = sut([dir]);
+
+        // Assert
+        expect(result).toEqual([dir]);
+      });
+    });
+  });
+
+  describe('Given an argument that names the root', () => {
+    describe('When normalized alone', () => {
+      it.each([
+        { dir: '', label: 'the empty text' },
+        { dir: '/', label: 'a slash' },
+        { dir: '.', label: 'a dot' },
+        { dir: 'a/..', label: 'a directory and back' },
+        { dir: '  ', label: 'two spaces' },
+      ])('Then $label gives an empty list', ({ dir }) => {
+        // Arrange
+        const sut = normalizeConeDirs;
+
+        // Act
+        const result = sut([dir]);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+
+    describe('When normalized between two directories', () => {
+      it('Then it is left out and the others keep their order', () => {
+        // Arrange
+        const sut = normalizeConeDirs;
+
+        // Act
+        const result = sut(['b', '.', 'a']);
+
+        // Assert
+        expect(result).toEqual(['b', 'a']);
+      });
+    });
+  });
+
+  describe('Given an argument no cone directory can come from', () => {
+    describe('When normalized', () => {
+      it.each([
+        { dir: '..', reason: 'outside-repository', label: '".." alone' },
+        { dir: '../x', reason: 'outside-repository', label: '".." first' },
+        { dir: '/..', reason: 'outside-repository', label: '".." after the leading slash' },
+        { dir: ' .. ', reason: 'outside-repository', label: '".." between spaces' },
+        {
+          dir: 'd/../../e',
+          reason: 'outside-repository',
+          label: '".." once everything is dropped',
+        },
+        {
+          dir: `${'a'.repeat(2000)}/../..`,
+          reason: 'outside-repository',
+          label: 'a long name, whole',
+        },
+        { dir: `s${NUL}rc`, reason: 'nul-byte', label: 'a NUL inside a name' },
+        { dir: `src${NUL}`, reason: 'nul-byte', label: 'a NUL at the end' },
+        { dir: `src${NUL}/..`, reason: 'nul-byte', label: 'a NUL in a segment ".." drops' },
+      ])('Then $label is refused with the argument as given', ({ dir, reason }) => {
+        // Arrange
+        const sut = normalizeConeDirs;
+
+        // Act
         let caught: unknown;
         try {
-          normalizeConeDirs(dirs);
+          sut(['kept', dir]);
         } catch (error) {
           caught = error;
         }
@@ -300,89 +396,59 @@ describe('normalizeConeDirs', () => {
         // Assert
         expect(caught).toBeInstanceOf(TsgitError);
         expect((caught as TsgitError).data).toEqual({
-          code: 'INVALID_OPTION',
-          option: 'patterns',
+          code: 'SPARSE_DIRECTORY_INVALID',
+          directory: dir,
           reason,
         });
       });
     });
   });
 
-  describe('Given a directory string rejected by the segment grammar', () => {
+  describe('Given a name that holds a backslash', () => {
     describe('When normalized', () => {
       it.each([
-        { dirs: ['src/../etc'], label: 'a ".." segment throws INVALID_OPTION' },
-        { dirs: ['sr?c'], label: 'a "?" metacharacter throws INVALID_OPTION' },
-        // A doubled internal slash leaves an empty segment.
-        { dirs: ['src//app'], label: 'an empty segment in the middle throws INVALID_OPTION' },
-      ])('Then $label', ({ dirs }) => {
-        // Arrange + Act
+        { options: undefined, normalized: 'src\\app\\x', label: 'it is one name by default' },
+        {
+          options: { windowsPathSyntax: false },
+          normalized: 'src\\app\\x',
+          label: 'it is one name without the Windows path syntax',
+        },
+        {
+          options: { windowsPathSyntax: true },
+          normalized: 'src/app/x',
+          label: 'each backslash is a separator with the Windows path syntax',
+        },
+      ])('Then $label', ({ options, normalized }) => {
+        // Arrange
+        const sut = normalizeConeDirs;
+
+        // Act
+        const result = sut(['src\\app\\x'], options);
+
+        // Assert
+        expect(result).toEqual([normalized]);
+      });
+    });
+
+    describe('When normalized with the Windows path syntax and a climbing segment', () => {
+      it('Then the refusal names the argument as given', () => {
+        // Arrange
+        const sut = normalizeConeDirs;
+
+        // Act
         let caught: unknown;
         try {
-          normalizeConeDirs(dirs);
+          sut(['d\\..\\..'], { windowsPathSyntax: true });
         } catch (error) {
           caught = error;
         }
 
         // Assert
-        expect(caught).toBeInstanceOf(TsgitError);
-        expect((caught as TsgitError).data).toMatchObject({
-          code: 'INVALID_OPTION',
-          option: 'patterns',
+        expect((caught as TsgitError).data).toEqual({
+          code: 'SPARSE_DIRECTORY_INVALID',
+          directory: 'd\\..\\..',
+          reason: 'outside-repository',
         });
-      });
-    });
-  });
-
-  describe('Given a 2000-char cone directory with a bad segment', () => {
-    describe('When normalized', () => {
-      it('Then the reflected name in the error reason is clamped to 128 chars', () => {
-        // Arrange — a pathologically long directory name; the error reason must
-        // not amplify it into a megabyte-class payload.
-        const dirs = [`${'a'.repeat(2000)}/..`];
-
-        // Act
-        let caught: unknown;
-        try {
-          normalizeConeDirs(dirs);
-        } catch (error) {
-          caught = error;
-        }
-
-        // Assert — the reason embeds at most the first 128 chars of the input.
-        expect(caught).toBeInstanceOf(TsgitError);
-        const data = (caught as TsgitError).data;
-        expect(data.code).toBe('INVALID_OPTION');
-        if (data.code === 'INVALID_OPTION') {
-          expect(data.reason).toBe(`cone directory has an invalid segment: ${'a'.repeat(128)}`);
-        }
-      });
-    });
-  });
-
-  describe('Given a cone directory containing a newline', () => {
-    describe('When normalized', () => {
-      it('Then it throws a control-character INVALID_OPTION', () => {
-        // Arrange — a newline in a cone dir would inject extra lines into the
-        // serialised `.git/info/sparse-checkout` file.
-        const dirs = ['src\napp'];
-
-        // Act
-        let caught: unknown;
-        try {
-          normalizeConeDirs(dirs);
-        } catch (error) {
-          caught = error;
-        }
-
-        // Assert
-        expect(caught).toBeInstanceOf(TsgitError);
-        const data = (caught as TsgitError).data;
-        expect(data.code).toBe('INVALID_OPTION');
-        if (data.code === 'INVALID_OPTION') {
-          expect(data.option).toBe('patterns');
-          expect(data.reason).toBe('cone directory must not contain control characters: src\napp');
-        }
       });
     });
   });

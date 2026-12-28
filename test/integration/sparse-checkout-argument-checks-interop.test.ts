@@ -603,7 +603,7 @@ const FOLDED_OTHER_SHAPES: Readonly<Record<string, string>> = {
   'parent, then directory in another case': `${HEADER}/D/\n!/D/*/\n/d/\n`,
 };
 
-type ShapeVerb = 'list' | 'reapply' | 'set b' | 'add e';
+type ShapeVerb = 'list' | 'reapply' | 'set b' | 'add e' | 'add';
 type VerbRun = Pick<TwinRow, 'git' | 'tsgit'>;
 
 const SHAPE_VERBS: Readonly<Record<ShapeVerb, VerbRun>> = {
@@ -616,6 +616,10 @@ const SHAPE_VERBS: Readonly<Record<ShapeVerb, VerbRun>> = {
   'add e': {
     git: [['sparse-checkout', 'add', '--end-of-options', 'e']],
     tsgit: (repo) => repo.sparseCheckout.add({ patterns: ['e'] }),
+  },
+  add: {
+    git: [['sparse-checkout', 'add']],
+    tsgit: (repo) => repo.sparseCheckout.add({ patterns: [] }),
   },
 };
 
@@ -660,10 +664,11 @@ const shapeCases = (
 const patternVerbsOf = (label: string): ReadonlyArray<ShapeVerb> => {
   if (label === 'NUL') return ['set b'];
   if (label === 'CR then space') return ['reapply', 'set b'];
-  return ['reapply', 'set b', 'add e'];
+  return ['reapply', 'set b', 'add e', 'add'];
 };
 
-const coneVerbs = (): ReadonlyArray<ShapeVerb> => ['list', 'reapply', 'set b', 'add e'];
+const coneVerbs = (): ReadonlyArray<ShapeVerb> => ['list', 'reapply', 'set b', 'add e', 'add'];
+const ADDING_VERBS: ReadonlyArray<ShapeVerb> = ['add e', 'add'];
 
 const READ_AS_CONE = [
   ...shapeCases(CONE_SHAPES, CONE_START, coneVerbs),
@@ -751,18 +756,25 @@ interface VerbArguments {
   readonly skipChecks?: true;
 }
 
+const endOfOptions = (patterns: ReadonlyArray<string>): ReadonlyArray<string> =>
+  patterns.length === 0 ? [] : ['--end-of-options', ...patterns];
+
 const modeFlag = (cone: boolean | undefined): ReadonlyArray<string> => {
   if (cone === undefined) return [];
   return [cone ? '--cone' : '--no-cone'];
 };
+
+/** An argument as a title shows it: quoted when a blank or nothing would not be seen. */
+const shownArgument = (argument: string): string =>
+  /^\S+$/.test(argument) ? argument : JSON.stringify(argument);
 
 /** One verb with its arguments, spelled for git and for tsgit. */
 const verbRun = (verb: ArgumentVerb, input: VerbArguments): VerbRun & { readonly name: string } => {
   const flags = [...modeFlag(input.cone), ...(input.skipChecks === true ? ['--skip-checks'] : [])];
   const { cone: _cone, ...addInput } = input;
   return {
-    name: [verb, ...flags, ...input.patterns].join(' '),
-    git: [['sparse-checkout', verb, ...flags, '--end-of-options', ...input.patterns]],
+    name: [verb, ...flags, ...input.patterns.map(shownArgument)].join(' '),
+    git: [['sparse-checkout', verb, ...flags, ...endOfOptions(input.patterns)]],
     tsgit: (repo) =>
       verb === 'set' ? repo.sparseCheckout.set(input) : repo.sparseCheckout.add(addInput),
   };
@@ -888,6 +900,14 @@ const ARGUMENT_FAULTS: ReadonlyArray<RefusedRow> = [
   ...[['d['], ['d]'], ['d*'], ['d?']].flatMap((patterns) =>
     refusedCase('glob-character')({ patterns }),
   ),
+  ...[['..'], ['../x'], ['d/../../e']].flatMap((patterns) =>
+    refusedCase('outside-repository')({ patterns }),
+  ),
+  ...['..', '/..'].flatMap((name) =>
+    underBothVerbs({ patterns: [name] }, { skipChecks: true }).map(
+      refusedAs(directoryRefused(name, 'outside-repository')),
+    ),
+  ),
 ];
 
 /** Two arguments: which one git names, and for what. */
@@ -900,6 +920,8 @@ const PAIR_FAULTS: ReadonlyArray<RefusedRow> = [
   ...refusedCase('leading-exclamation-mark', '!d')({ patterns: ['!d', 'd*'] }),
   ...refusedCase('glob-character', 'd*')({ patterns: ['d*', '/d'] }),
   ...refusedCase('tracked-path', 'd/x')({ patterns: ['d/x', '..'] }),
+  ...refusedCase('outside-repository', '..')({ patterns: ['d', '..'] }),
+  ...refusedCase('outside-repository', '..')({ patterns: ['..', '../x'] }),
 ];
 
 const FAULTY_ARGUMENTS = [
@@ -956,7 +978,7 @@ const PATTERN_MODE_ROWS: ReadonlyArray<TwinRow> = [
   ),
 ];
 
-const SKIPPED_ROWS = [['/d'], ['!d'], ['d/x']].flatMap((patterns) =>
+const SKIPPED_ROWS = [['/d'], ['!d'], ['d/x'], ['d*'], ['/']].flatMap((patterns) =>
   underBothVerbs({ patterns }, { skipChecks: true }),
 );
 
@@ -986,6 +1008,61 @@ const UNTRACKED_ARGUMENTS: ReadonlyArray<ArgumentCase> = [
   { patterns: ['d/x'], over: 'an absent index', made: [absentIndex] },
 ];
 
+/** The row, then `reapply`: the verb leaves what it holds in memory, `reapply` what the file says. */
+const thenReapply = (row: TwinRow): TwinRow => ({
+  ...row,
+  label: `${row.label}, then reapply`,
+  git: [...row.git, ...REAPPLY.git],
+  tsgit: async (repo) => {
+    await row.tsgit(repo);
+    await REAPPLY.tsgit(repo);
+  },
+});
+
+/** Arguments git resolves to a directory, or to the root, which it leaves out. */
+const RESOLVED_ARGUMENTS: ReadonlyArray<ArgumentCase> = [
+  { patterns: ['./d'] },
+  { patterns: ['./d/x'] },
+  { patterns: ['d//x'] },
+  { patterns: ['d/./deep'] },
+  { patterns: ['d/../e'] },
+  { patterns: ['./top'] },
+  { patterns: [''] },
+  { patterns: ['.'] },
+  { patterns: ['d/..'] },
+  { patterns: ['  '] },
+  { patterns: ['', 'd'] },
+  { patterns: ['.', 'e'] },
+  { patterns: ['e', 'd/..'] },
+  { patterns: [' d '] },
+  { patterns: ['d\n'] },
+  { patterns: [' d/x'] },
+  { patterns: ['d\\x'] },
+  { patterns: ['d\\'], posixOnly: true },
+  { patterns: ['#c'] },
+  { patterns: ['"d"'], posixOnly: true },
+];
+
+/** Written over two lines: the file is no cone, and `reapply` matches its lines as patterns. */
+const NEWLINE_ARGUMENTS: ReadonlyArray<ArgumentCase> = [
+  { patterns: ['d\ne'] },
+  { patterns: ['d\n/e'] },
+];
+
+const RESOLVED_ROWS: ReadonlyArray<TwinRow> = [
+  ...RESOLVED_ARGUMENTS.flatMap((argumentCase) => underBothVerbs(argumentCase)),
+  ...NEWLINE_ARGUMENTS.flatMap((argumentCase) => underBothVerbs(argumentCase)).map(thenReapply),
+];
+
+const NO_ARGUMENT_ROWS: ReadonlyArray<TwinRow> = [
+  namedRow('set', { patterns: [], cone: true }, 'a full work tree', []),
+  namedRow('set', { patterns: [], cone: false }, 'a full work tree', []),
+  namedRow('set', { patterns: [] }, 'cone mode', CONE_ON_D),
+  namedRow('set', { patterns: [] }, 'non-cone mode', [PATTERNS_OF_D, ignoredOutside]),
+  namedRow('add', { patterns: [] }, 'cone mode', CONE_ON_D),
+  namedRow('add', { patterns: [] }, 'non-cone mode', [PATTERNS_OF_D, ignoredOutside]),
+].map(thenReapply);
+
 const ORDER_ROWS: ReadonlyArray<RefusedRow> = [
   ...[['d'], ['d/x']]
     .flatMap((patterns) =>
@@ -1009,6 +1086,11 @@ const ORDER_ROWS: ReadonlyArray<RefusedRow> = [
     over: 'a locked index',
     made: [lockedIndex],
   }),
+  ...refusedCase('outside-repository')({
+    patterns: ['..'],
+    over: 'a locked index',
+    made: [lockedIndex],
+  }),
 ];
 
 const NOT_CONE_FILE = [...CONE_ON_D, patternFileOf(`${HEADER}/d/\n*.c\n`)];
@@ -1021,23 +1103,27 @@ const PATTERN_FILE_ROWS: ReadonlyArray<RefusedRow> = [
   ...[
     namedRow('add', { patterns: ['e'] }, 'an absent file, cone mode', DELETED_CONE),
     namedRow('add', { patterns: ['e'] }, 'an absent file, non-cone mode', DELETED_PATTERNS),
+    namedRow('add', { patterns: [] }, 'an absent file, cone mode', DELETED_CONE),
+    namedRow('add', { patterns: [] }, 'an absent file, non-cone mode', DELETED_PATTERNS),
     namedRow('add', { patterns: ['e'] }, 'an absent file and a locked index', [
       ...DELETED_CONE,
       lockedIndex,
     ]),
   ].map(refusedAs(NO_PATTERN_FILE)),
   ...UNUSABLE_FILES.flatMap(({ over, states }) =>
-    [directoryRefused('e/z', 'tracked-path'), directoryRefused('/e', 'leading-slash')].map(
-      (refusal) => ({
-        row: namedRow(
-          'add',
-          { patterns: ['directory' in refusal ? String(refusal.directory) : ''] },
-          over,
-          states,
-        ),
-        refusal,
-      }),
-    ),
+    [
+      directoryRefused('e/z', 'tracked-path'),
+      directoryRefused('/e', 'leading-slash'),
+      directoryRefused('..', 'outside-repository'),
+    ].map((refusal) => ({
+      row: namedRow(
+        'add',
+        { patterns: ['directory' in refusal ? String(refusal.directory) : ''] },
+        over,
+        states,
+      ),
+      refusal,
+    })),
   ),
 ];
 
@@ -1304,6 +1390,44 @@ describe.skipIf(!GIT_AVAILABLE)('the arguments of a cone verb beside git', () =>
     });
   });
 
+  describe('Given an argument git resolves before it writes it', () => {
+    describe.each(labelled(RESOLVED_ROWS))('When git and tsgit run %s', (_label, row) => {
+      it.runIf(runsHere(row))(
+        'Then both accept it and end in the same state',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expectSameEnd(result);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
+  });
+
+  describe('Given no argument', () => {
+    describe.each(labelled(NO_ARGUMENT_ROWS))('When git and tsgit run %s', (_label, row) => {
+      it(
+        'Then both accept it and end in the same state',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expectSameEnd(result);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
+  });
+
   describe('Given an argument that is no entry at stage 0', () => {
     describe.each(
       labelled(UNTRACKED_ARGUMENTS.flatMap((argumentCase) => underBothVerbs(argumentCase))),
@@ -1404,6 +1528,68 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)(
   },
 );
 
+/** Each name git writes with care, beside a directory the same text would match as a glob. */
+const SPECIAL_NAMES: ReadonlyArray<readonly [name: string, decoy: string]> = [
+  ['d*', 'dd'],
+  ['s*r', 'star'],
+  ['q?', 'qq'],
+  ['b[1]', 'b1'],
+  ['c]', 'c'],
+  ['w\\s', 'ws'],
+  ['!bang', 'bang'],
+];
+const SPECIAL_FILES = SPECIAL_NAMES.flat().map((directory) => `${directory}/f`);
+
+/** The row, then `reapply` and `list`: what was written is read back as the same cone. */
+const thenListed = (row: TwinRow): TwinRow => {
+  const reapplied = thenReapply(row);
+  return {
+    ...reapplied,
+    label: `${reapplied.label} and list`,
+    git: [...reapplied.git, ...LIST_ROW.git],
+    tsgit: async (repo) => {
+      await reapplied.tsgit(repo);
+      return repo.sparseCheckout.list();
+    },
+  };
+};
+
+const SPECIAL_ROWS = SPECIAL_NAMES.flatMap(([name]) =>
+  underBothVerbs({ patterns: [name] }, { skipChecks: true }),
+).map(thenListed);
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('a cone of a name that reads as a pattern', () => {
+  let twins: TwinRunner;
+
+  beforeAll(async () => {
+    twins = await createTwinRunner({ tracked: SPECIAL_FILES });
+  }, TWIN_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await twins.dispose();
+  });
+
+  describe('Given the checks skipped and that directory tracked', () => {
+    describe.each(labelled(SPECIAL_ROWS))('When git and tsgit run %s', (_label, row) => {
+      it(
+        'Then both keep that directory, write it escaped and list it plain',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expectSameEnd(result);
+          expect(result.answer).toEqual({ cone: true, patterns: printedLines(result.gitStdout) });
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
+  });
+});
+
 describe.skipIf(!GIT_AVAILABLE)('the shapes of a pattern file beside git', () => {
   let twins: TwinRunner;
 
@@ -1454,9 +1640,9 @@ describe.skipIf(!GIT_AVAILABLE)('the shapes of a pattern file beside git', () =>
             // Assert
             expect(result.tsgit).toEqual(result.git);
             expect(result.git.map((end) => end.refused)).toEqual(
-              shape.verbs.map((verb) => verb === 'add e'),
+              shape.verbs.map((verb) => ADDING_VERBS.includes(verb)),
             );
-            expect(result.refusals).toEqual({ 'add e': NOT_A_CONE });
+            expect(result.refusals).toEqual({ 'add e': NOT_A_CONE, add: NOT_A_CONE });
           },
           TWIN_TIMEOUT_MS,
         );

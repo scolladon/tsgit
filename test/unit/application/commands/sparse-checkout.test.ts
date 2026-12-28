@@ -464,21 +464,78 @@ describe('sparseCheckout command', () => {
   });
 
   describe('set', () => {
-    describe('Given empty patterns', () => {
-      describe('When set', () => {
-        it('Then throws INVALID_OPTION for patterns', async () => {
+    describe('Given a full work tree with a file at its root', () => {
+      describe.each([
+        { mode: 'cone', cone: true },
+        { mode: 'non-cone', cone: false },
+      ])('When set runs with no pattern in $mode mode', ({ cone }) => {
+        it('Then the header alone is written and only the root file stays', async () => {
           // Arrange
+          const sut = sparseCheckoutSet;
+          const ctx = await seedRepoWithRootFile();
+
+          // Act
+          const result = await sut(ctx, { patterns: [], cone });
+
+          // Assert
+          expect(result).toEqual({ cone, materialized: 0, removed: 3, retained: [] });
+          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n');
+          expect(await fileExists(ctx, 'top.md')).toBe(true);
+          expect(await fileExists(ctx, 'src')).toBe(false);
+          expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+      });
+    });
+
+    describe('Given an argument that climbs out of the repository', () => {
+      describe('When set', () => {
+        it('Then it is refused, the mode is recorded and no pattern file is written', async () => {
+          // Arrange
+          const sut = sparseCheckoutSet;
           const ctx = await seedRepoWithTree();
 
           // Act
-          const err = await expectError(() => sparseCheckoutSet(ctx, { patterns: [] }));
+          const err = await expectError(() => sut(ctx, { patterns: ['..'] }));
 
-          // Assert — try/catch + direct `.data` field assertions.
-          expect(err.data.code).toBe('INVALID_OPTION');
-          if (err.data.code === 'INVALID_OPTION') {
-            expect(err.data.option).toBe('patterns');
-            expect(err.data.reason).toContain('at least one pattern');
-          }
+          // Assert
+          expect(err.data).toEqual({
+            code: 'SPARSE_DIRECTORY_INVALID',
+            directory: '..',
+            reason: 'outside-repository',
+          });
+          expect(await readWorktreeConfigText(ctx)).toBe(WORKTREE_CONE);
+          expect(await hasSparseFile(ctx)).toBe(false);
+          expect(await fileExists(ctx, 'src/util.ts')).toBe(true);
+        });
+      });
+    });
+
+    describe('Given a name that holds a backslash', () => {
+      describe.each([
+        {
+          host: 'a host with the Windows path syntax',
+          over: { windowsPathSyntax: true },
+          reading: 'a separator',
+          written: '/*\n!/*/\n/docs/\n!/docs/*/\n/src/\n!/src/*/\n/docs/x/\n/src/app/\n',
+        },
+        {
+          host: 'a host without it',
+          over: {},
+          reading: 'part of the name',
+          written: '/*\n!/*/\n/docs\\\\x/\n/src\\\\app/\n',
+        },
+      ])('When set and add run on $host', ({ over, reading, written }) => {
+        it(`Then the backslash is ${reading}`, async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx: Context = { ...(await seedRepoWithTree()), ...over };
+          await sparseCheckoutSet(ctx, { patterns: ['src\\app'], cone: true });
+
+          // Act
+          await sut(ctx, { patterns: ['docs\\x'] });
+
+          // Assert
+          expect(await readSparseFile(ctx)).toBe(written);
         });
       });
     });
@@ -657,23 +714,68 @@ describe('sparseCheckout command', () => {
   });
 
   describe('add', () => {
-    describe('Given empty patterns', () => {
-      describe('When add', () => {
-        it('Then throws INVALID_OPTION for patterns', async () => {
-          // Arrange — sparse enabled so the empty-pattern guard, not the
-          // sparse-disabled guard, is the one that fires.
+    describe('Given a cone file out of order that repeats a directory', () => {
+      describe('When add runs with no pattern', () => {
+        it('Then the file is rewritten from its directories and nothing is added', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
           const ctx = await seedRepoWithTree();
           await sparseCheckoutSet(ctx, { patterns: ['src/app'], cone: true });
+          await ctx.fs.writeUtf8(
+            `${ctx.layout.gitDir}/info/sparse-checkout`,
+            '/src/app/\n# c\n/src/app/\n',
+          );
 
           // Act
-          const err = await expectError(() => sparseCheckoutAdd(ctx, { patterns: [] }));
+          const result = await sut(ctx, { patterns: [] });
 
-          // Assert — try/catch + direct `.data` field assertions.
-          expect(err.data.code).toBe('INVALID_OPTION');
-          if (err.data.code === 'INVALID_OPTION') {
-            expect(err.data.option).toBe('patterns');
-            expect(err.data.reason).toBe('add requires at least one pattern');
-          }
+          // Assert
+          expect(result).toEqual({ cone: true, materialized: 0, removed: 0, retained: [] });
+          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/src/\n!/src/*/\n/src/app/\n');
+          expect(await fileExists(ctx, 'src/util.ts')).toBe(true);
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(false);
+        });
+      });
+    });
+
+    describe('Given a non-cone file with a comment and a blank line', () => {
+      describe('When add runs with no pattern', () => {
+        it('Then the kept lines are rewritten and nothing is added', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedRepoWithTree();
+          await sparseCheckoutSet(ctx, { patterns: ['/src/'], cone: false });
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, '# c\n\n/src/\nfoo');
+
+          // Act
+          const result = await sut(ctx, { patterns: [] });
+
+          // Assert
+          expect(result).toEqual({ cone: false, materialized: 0, removed: 0, retained: [] });
+          expect(await readSparseFile(ctx)).toBe('/src/\nfoo\n');
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(false);
+        });
+      });
+    });
+
+    describe('Given cone mode, no pattern file and an argument that climbs out', () => {
+      describe('When add', () => {
+        it('Then the argument is refused, not the absent file', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, true);
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['..'] }));
+
+          // Assert
+          expect(err.data).toEqual({
+            code: 'SPARSE_DIRECTORY_INVALID',
+            directory: '..',
+            reason: 'outside-repository',
+          });
+          expect(await hasSparseFile(ctx)).toBe(false);
         });
       });
     });

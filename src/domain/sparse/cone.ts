@@ -1,10 +1,7 @@
-import {
-  invalidOption,
-  type SparseDirectoryFault,
-  sparseDirectoryInvalid,
-} from '../commands/error.js';
+import { type SparseDirectoryFault, sparseDirectoryInvalid } from '../commands/error.js';
 import { stripTrailingSpaces } from '../ignore/parse-gitignore.js';
 import type { FilePath } from '../objects/object-id.js';
+import { normalizePathCopy } from '../path/normalize-path-copy.js';
 import { asciiLower } from '../pretty/ascii.js';
 import { compareRefNames } from '../refs/ref-name-order.js';
 import type { SparseMatcher, SparseMatchOptions, SparseSpec } from './sparse-pattern.js';
@@ -52,44 +49,45 @@ export const assertConeArguments = (
   if (tracked !== undefined) throw sparseDirectoryInvalid(tracked, 'tracked-path');
 };
 
+/** git's `isspace`: a vertical tab, a form feed and a no-break space belong to the name. */
+const GIT_WHITESPACE = ' \t\r\n';
+
+/** The text without the white space at its ends: a scan, since a regex is quadratic on a long inner run. */
+const trimGitWhitespace = (text: string): string => {
+  let start = 0;
+  let end = text.length;
+  while (start < end && GIT_WHITESPACE.includes(text.charAt(start))) start += 1;
+  while (end > start && GIT_WHITESPACE.includes(text.charAt(end - 1))) end -= 1;
+  return text.slice(start, end);
+};
+
+const NUL = '\0';
+
+/** The directory one argument names, from the root of the repository; empty for the root itself. */
+const normalizeConeDir = (raw: string, windowsPathSyntax: boolean): string => {
+  if (raw.includes(NUL)) throw sparseDirectoryInvalid(raw, 'nul-byte');
+  const trimmed = trimGitWhitespace(raw);
+  const resolved = normalizePathCopy(windowsPathSyntax ? trimmed.replaceAll('\\', '/') : trimmed);
+  if (resolved === undefined) throw sparseDirectoryInvalid(raw, 'outside-repository');
+  return resolved.replace(/\/$/, '');
+};
+
 /**
- * Normalise a user-supplied cone directory: POSIX separators, strip leading
- * and trailing `/`. Rejects `.`/`..`/empty segments and the glob
- * metacharacters `*`/`?` — a cone input is a directory, not a pattern. A
- * directory that normalises to the empty string splits to a single empty
- * segment, so the empty-segment guard rejects it.
+ * The cone directories a user's arguments name, in the order given. As git
+ * does, white space at both ends is cut, then the path is resolved; an argument
+ * that names the root is left out, for every cone holds the root files. An
+ * argument that climbs out of the repository is refused, and so is a NUL, which
+ * no git command line can hold and which would cut the line of the pattern file.
+ * With `windowsPathSyntax` a backslash is a separator, elsewhere it is a
+ * character of the name.
  */
-const normalizeConeDir = (raw: string): string => {
-  const posix = raw.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
-  for (const segment of posix.split('/')) {
-    rejectBadSegment(segment, raw);
-  }
-  return posix;
-};
-
-const rejectBadSegment = (segment: string, raw: string): void => {
-  // Clamp the reflected directory name: a pathologically long input must not
-  // amplify into a megabyte-sized error payload when the caller logs the error.
-  const shown = raw.slice(0, 128);
-  if (segment === '' || segment === '.' || segment === '..') {
-    throw invalidOption('patterns', `cone directory has an invalid segment: ${shown}`);
-  }
-  if (segment.includes('*') || segment.includes('?')) {
-    throw invalidOption(
-      'patterns',
-      `cone directory must not contain glob metacharacters: ${shown}`,
-    );
-  }
-  // A newline/NUL in a cone directory would corrupt the serialised pattern
-  // file — `serializeCone` emits one directory per line.
-  if (/[\n\r\0]/.test(segment)) {
-    throw invalidOption('patterns', `cone directory must not contain control characters: ${shown}`);
-  }
-};
-
-/** The cone directories a user's arguments name, in the order given. */
-export const normalizeConeDirs = (dirs: ReadonlyArray<string>): ReadonlyArray<string> =>
-  dirs.map(normalizeConeDir);
+export const normalizeConeDirs = (
+  dirs: ReadonlyArray<string>,
+  options: { readonly windowsPathSyntax?: boolean } = {},
+): ReadonlyArray<string> =>
+  dirs
+    .map((dir) => normalizeConeDir(dir, options.windowsPathSyntax === true))
+    .filter((dir) => dir !== '');
 
 const sameCase = (dir: string): string => dir;
 
@@ -216,7 +214,6 @@ export const serializeCone = (spec: ConeSpec): string => {
 };
 
 const COMMENT_MARK = '#';
-const NUL = '\0';
 const CHILDREN = '/*';
 
 /**

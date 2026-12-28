@@ -134223,6 +134223,14 @@
 							"flags": {
 								"isReadonly": true
 							},
+							"comment": {
+								"summary": [
+									{
+										"kind": "text",
+										"text": "Directories in cone mode, patterns otherwise. An empty list adds nothing: the pattern file is rewritten from what it holds."
+									}
+								]
+							},
 							"type": {
 								"type": "typeOperator",
 								"operator": "readonly",
@@ -134964,6 +134972,14 @@
 							"kind": 1024,
 							"flags": {
 								"isReadonly": true
+							},
+							"comment": {
+								"summary": [
+									{
+										"kind": "text",
+										"text": "Directories in cone mode, patterns otherwise. An empty list keeps the files at the root and nothing else, as git does."
+									}
+								]
 							},
 							"type": {
 								"type": "typeOperator",
