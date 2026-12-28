@@ -60,6 +60,7 @@ beforeEach(async () => {
  */
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   if (ON_WINDOWS) {
     await rm(base, { recursive: true, force: true });
     return;
@@ -210,6 +211,37 @@ describe('findDeadRunRoots', () => {
 
         // Assert
         expect(result).toEqual([]);
+      });
+    });
+
+    describe('When this process runs under another account than the root', () => {
+      it.skipIf(ON_WINDOWS)('Then nothing is dead', async () => {
+        // Arrange
+        const root = await makeRoot('tsgit-run-7-aaaaaa');
+        const { uid } = await lstat(root);
+        vi.spyOn(process, 'getuid').mockReturnValue(uid + 1);
+        const sut = findDeadRunRoots;
+
+        // Act
+        const result = await sut(base, { isAlive: dead });
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+
+    describe('When the owner of the run root cannot be read', () => {
+      it.skipIf(CANNOT_BE_REFUSED)('Then the refusal is reported', async () => {
+        // Arrange
+        const root = await makeRoot('tsgit-run-7-aaaaaa');
+        await chmod(base, 0o600);
+        const sut = findDeadRunRoots;
+
+        // Act
+        const caught = await rejectionOf(sut(base, { isAlive: dead }));
+
+        // Assert
+        expect(caught).toMatchObject({ code: 'EACCES', path: root });
       });
     });
 
@@ -444,7 +476,7 @@ describe('removeRunRoot', () => {
 
           // Assert
           const error = caught as Error;
-          expect(error.message).toContain(`could not remove ${root}: `);
+          expect(error.message).toContain(`could not remove ${root}: Command failed: rm -rf`);
           expect((error.cause as NodeJS.ErrnoException).code).toBe('EACCES');
         },
       );
@@ -515,6 +547,24 @@ describe('sweepDeadRunRoots', () => {
         // Assert
         expect(warnings).toHaveLength(1);
         expect(warnings[0]).toContain(`[temp-root] could not sweep ${missing}: ENOENT`);
+      });
+    });
+
+    describe('When sweepDeadRunRoots runs with its default report', () => {
+      it('Then one line on stderr gives the path and the reason', async () => {
+        // Arrange
+        const missing = path.join(base, 'missing');
+        const reason = (await rejectionOf(readdir(missing))) as Error;
+        const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+        const sut = sweepDeadRunRoots;
+
+        // Act
+        await sut(missing);
+
+        // Assert
+        expect(write.mock.calls).toEqual([
+          [`[temp-root] could not sweep ${missing}: ${reason.message}\n`],
+        ]);
       });
     });
   });

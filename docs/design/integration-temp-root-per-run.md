@@ -202,7 +202,7 @@ Integration, `tooling/test/integration/vitest-temp-root.test.ts`, following `ben
 | a run killed with `SIGKILL` while its test waits | its root remains; the next run removes it |
 | a root named after a live child process, and a symlink with a matching name | the next run keeps both, and the symlink's target |
 
-The waiting fixture test ends by itself after a few seconds, because the kill leaves its worker alive.
+The waiting fixture test ends by itself after 20 seconds, because the kill can leave its worker alive.
 
 Final check, by hand and quoted in the PR: list `tsgit-run-*` under the temp directory after `npm run validate`; none may belong to a dead process.
 

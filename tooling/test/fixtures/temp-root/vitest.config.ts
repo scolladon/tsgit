@@ -11,6 +11,8 @@ const project = (name: string) => ({
 export default defineConfig({
   test: {
     root: import.meta.dirname,
+    // The results cache would land in the source tree, next to this file.
+    cache: false,
     globalSetup: [path.resolve(import.meta.dirname, '../../../vitest-temp-root.setup.ts')],
     projects: [project('passing'), project('failing'), project('waiting')],
   },

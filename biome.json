@@ -62,6 +62,7 @@
       "tooling/temp-run-root.ts",
       "tooling/test/unit/temp-run-root.test.ts",
       "tooling/vitest-temp-root.setup.ts",
+      "tooling/test/unit/vitest-temp-root.setup.test.ts",
       "tooling/test/integration/vitest-temp-root.test.ts",
       "tooling/test/fixtures/temp-root/*.ts"
     ]
