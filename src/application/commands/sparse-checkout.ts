@@ -11,7 +11,8 @@
 import { invalidOption } from '../../domain/commands/error.js';
 import { stripTrailingSpaces } from '../../domain/ignore/parse-gitignore.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
-import { coneDirectoryMatcher } from '../../domain/sparse/cone.js';
+import { compareRefNames } from '../../domain/refs/ref-name-order.js';
+import { coneDirectoryMatcher, normalizeConeDirs } from '../../domain/sparse/cone.js';
 import {
   buildConeSpec,
   buildSparseMatcher,
@@ -101,10 +102,10 @@ const nonConePatternLines = (text: string): ReadonlyArray<string> =>
     .filter((line) => line !== '' && !line.startsWith(COMMENT_MARK))
     .map((line) => stripTrailingSpaces(line.replace(/\r$/, '')));
 
-/** Map a parsed spec onto the `list` output: sorted recursive dirs, or the file's pattern lines. */
+/** Map a parsed spec onto the `list` output: recursive dirs in git's byte order, or the file's pattern lines. */
 const specToList = (spec: SparseSpec, text: string): SparseCheckoutListResult => {
   if (spec.mode === 'cone') {
-    return { cone: true, patterns: [...spec.recursive].sort() };
+    return { cone: true, patterns: [...spec.recursive].sort(compareRefNames) };
   }
   return { cone: false, patterns: nonConePatternLines(text) };
 };
@@ -140,6 +141,7 @@ interface PersistOptions {
   readonly recordMode: boolean;
   /** The sparse config read before the mode was recorded: the apply reads the index under it, as git does. */
   readonly startConfig: SparseConfig;
+  readonly matchOptions: SparseMatchOptions;
 }
 
 const DISABLE_ENTRIES = [
@@ -172,10 +174,9 @@ const applyAndPersist = async (
   if (options.recordMode) {
     await recordSparseMode(ctx, spec.mode === 'cone');
   }
-  const matchOptions = await readSparseMatchOptions(ctx);
   const applied = await applySparseCheckout(ctx, {
-    ...applyOpts(buildSparseMatcher(spec, matchOptions), options.force),
-    ...coneOpts(spec, matchOptions),
+    ...applyOpts(buildSparseMatcher(spec, options.matchOptions), options.force),
+    ...coneOpts(spec, options.matchOptions),
     startConfig: options.startConfig,
   });
   await writeSparsePatternText(ctx, text);
@@ -192,12 +193,14 @@ export const sparseCheckoutSet = async (
   }
   const sparse = await readSparseConfig(ctx);
   const useCone = input.cone ?? (sparse.enabled ? sparse.cone : true);
-  const { spec, text } = buildSpecAndText(useCone, input.patterns);
+  const matchOptions = await readSparseMatchOptions(ctx);
+  const { spec, text } = buildSpecAndText(useCone, input.patterns, matchOptions);
   const recordMode = input.cone !== undefined || !sparse.enabled;
   return applyAndPersist(ctx, spec, text, {
     force: input.force,
     recordMode,
     startConfig: sparse,
+    matchOptions,
   });
 };
 
@@ -214,11 +217,13 @@ export const sparseCheckoutAdd = async (
     throw invalidOption('action', 'add requires sparse checkout to be enabled');
   }
   const existing = (await readSparsePatternText(ctx)) ?? '';
-  const { spec, text } = combineSpecAndText(sparse.cone, existing, input.patterns);
+  const matchOptions = await readSparseMatchOptions(ctx);
+  const { spec, text } = combineSpecAndText(sparse.cone, existing, input.patterns, matchOptions);
   return applyAndPersist(ctx, spec, text, {
     force: input.force,
     recordMode: false,
     startConfig: sparse,
+    matchOptions,
   });
 };
 
@@ -261,9 +266,10 @@ const nonConeText = (patterns: ReadonlyArray<string>): string =>
 const buildSpecAndText = (
   useCone: boolean,
   patterns: ReadonlyArray<string>,
+  matchOptions: SparseMatchOptions,
 ): { readonly spec: SparseSpec; readonly text: string } => {
   if (useCone) {
-    const spec = buildConeSpec(patterns);
+    const spec = buildConeSpec(normalizeConeDirs(patterns), matchOptions);
     return { spec, text: serializeCone(spec) };
   }
   const text = nonConeText(patterns);
@@ -278,11 +284,14 @@ const combineSpecAndText = (
   useCone: boolean,
   existing: string,
   added: ReadonlyArray<string>,
+  matchOptions: SparseMatchOptions,
 ): { readonly spec: SparseSpec; readonly text: string } => {
   if (useCone) {
     const current = parseSparseCheckout(existing, true).spec;
-    const dirs = current.mode === 'cone' ? [...current.recursive, ...added] : added;
-    const spec = buildConeSpec(dirs);
+    const kept = current.mode === 'cone' ? [...current.recursive] : [];
+    // git takes the added directories first, so a parent they share with a kept
+    // one in another case is written in their spelling.
+    const spec = buildConeSpec([...normalizeConeDirs(added), ...kept], matchOptions);
     return { spec, text: serializeCone(spec) };
   }
   const kept = specToList(parseSparseCheckout(existing, false).spec, existing).patterns;

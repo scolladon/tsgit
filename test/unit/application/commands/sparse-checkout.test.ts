@@ -99,6 +99,15 @@ const enableSparse = async (ctx: Context, cone: boolean): Promise<void> => {
   invalidateConfigCache(ctx);
 };
 
+/** Append `core.ignorecase = true` to the local config. */
+const ignoreCase = async (ctx: Context): Promise<void> => {
+  await ctx.fs.writeUtf8(
+    `${ctx.layout.gitDir}/config`,
+    `${await readConfigText(ctx)}[core]\n\tignorecase = true\n`,
+  );
+  invalidateConfigCache(ctx);
+};
+
 /** Turn the worktree layer on and seed `config.worktree` with `text`. */
 const seedWorktreeSparse = async (ctx: Context, text: string): Promise<void> => {
   const config = `${ctx.layout.gitDir}/config`;
@@ -397,6 +406,29 @@ describe('sparseCheckout command', () => {
       });
     });
 
+    describe('Given a cone of two directories whose byte order is not their UTF-16 order', () => {
+      describe('When list', () => {
+        it('Then they are in byte order', async () => {
+          // Arrange
+          const sut = sparseCheckoutList;
+          const abovePlaneZero = String.fromCodePoint(0x1f600);
+          const fullWidthTilde = String.fromCodePoint(0xff5e);
+          const ctx = await seedRepoWithTree();
+          await enableSparse(ctx, true);
+          await ctx.fs.writeUtf8(
+            `${ctx.layout.gitDir}/info/sparse-checkout`,
+            `/*\n!/*/\n/${abovePlaneZero}/\n/${fullWidthTilde}/\n`,
+          );
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result).toEqual({ cone: true, patterns: [fullWidthTilde, abovePlaneZero] });
+        });
+      });
+    });
+
     describe('Given a hand-written unsorted cone file', () => {
       describe('When list', () => {
         it('Then the recursive dirs are sorted', async () => {
@@ -509,6 +541,23 @@ describe('sparseCheckout command', () => {
           expect(await readWorktreeConfigText(ctx)).toBe(WORKTREE_CONE);
           expect(await readConfigText(ctx)).toBe(localBefore + EXTENSION_TEXT);
           expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/src/\n!/src/*/\n/src/app/\n');
+        });
+      });
+    });
+
+    describe('Given core.ignorecase true', () => {
+      describe('When set runs in cone mode with a directory and its child in another case', () => {
+        it('Then only the covering directory is written', async () => {
+          // Arrange
+          const sut = sparseCheckoutSet;
+          const ctx = await seedRepoWithTree();
+          await ignoreCase(ctx);
+
+          // Act
+          await sut(ctx, { patterns: ['src', 'SRC/app'], cone: true });
+
+          // Assert
+          expect(await readSparseFile(ctx)).toBe(CONE_SRC_FILE);
         });
       });
     });
@@ -649,7 +698,27 @@ describe('sparseCheckout command', () => {
           // Assert — docs/guide.md re-materialised; cone file now lists docs.
           expect(result.materialized).toBe(1);
           expect(await fileExists(ctx, 'docs/guide.md')).toBe(true);
-          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/docs/\n/src/\n!/src/*/\n/src/app/\n');
+          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/src/\n!/src/*/\n/docs/\n/src/app/\n');
+        });
+      });
+    });
+
+    describe('Given core.ignorecase true and a cone of src/app', () => {
+      describe('When add runs with a sibling whose parent is in another case', () => {
+        it('Then the parent takes the spelling of the added directory', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedRepoWithTree();
+          await ignoreCase(ctx);
+          await sparseCheckoutSet(ctx, { patterns: ['src/app'], cone: true });
+
+          // Act
+          await sut(ctx, { patterns: ['SRC/lib'] });
+
+          // Assert
+          expect(await readSparseFile(ctx)).toBe(
+            '/*\n!/*/\n/SRC/\n!/SRC/*/\n/SRC/lib/\n/src/app/\n',
+          );
         });
       });
     });

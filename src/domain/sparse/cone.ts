@@ -1,6 +1,7 @@
 import { invalidOption } from '../commands/error.js';
 import type { FilePath } from '../objects/object-id.js';
 import { asciiLower } from '../pretty/ascii.js';
+import { compareRefNames } from '../refs/ref-name-order.js';
 import type { SparseMatcher, SparseMatchOptions, SparseSpec } from './sparse-pattern.js';
 
 type ConeSpec = Extract<SparseSpec, { mode: 'cone' }>;
@@ -13,7 +14,6 @@ type ConeSpec = Extract<SparseSpec, { mode: 'cone' }>;
 const properAncestors = (dir: string): ReadonlyArray<string> => {
   const segments = dir.split('/');
   const ancestors: string[] = [];
-  // Stryker disable next-line ArithmeticOperator: equivalent — starting `count` at `length + 1` only prepends `dir` itself (`slice(0, count > length)` returns the whole array), which the sole caller `buildConeSpec` already filters via `recursive.has`.
   for (let count = segments.length - 1; count > 0; count -= 1) {
     ancestors.push(segments.slice(0, count).join('/'));
   }
@@ -55,20 +55,48 @@ const rejectBadSegment = (segment: string, raw: string): void => {
   }
 };
 
-/**
- * Build a cone spec from the user's directory list. `R` (recursive) is the
- * normalised directories; `P` (parents) is every proper ancestor of an `R`
- * directory that is not itself in `R`.
- */
-export const buildConeSpec = (dirs: ReadonlyArray<string>): ConeSpec => {
-  const recursive = new Set(dirs.map(normalizeConeDir));
-  const parents = new Set<string>();
-  for (const dir of recursive) {
-    for (const ancestor of properAncestors(dir)) {
-      if (!recursive.has(ancestor)) parents.add(ancestor);
-    }
+/** The cone directories a user's arguments name, in the order given. */
+export const normalizeConeDirs = (dirs: ReadonlyArray<string>): ReadonlyArray<string> =>
+  dirs.map(normalizeConeDir);
+
+const sameCase = (dir: string): string => dir;
+
+/** Each proper ancestor of `dirs` once under `keyOf`, in its first spelling. */
+const firstSpelledAncestors = (
+  dirs: ReadonlyArray<string>,
+  keyOf: (dir: string) => string,
+): ReadonlyArray<string> => {
+  const spellings = new Map<string, string>();
+  for (const ancestor of dirs.flatMap(properAncestors)) {
+    const key = keyOf(ancestor);
+    if (!spellings.has(key)) spellings.set(key, ancestor);
   }
-  return { mode: 'cone', recursive, parents };
+  return [...spellings.values()];
+};
+
+/**
+ * Build a cone spec from normalized directories. As git does, a directory with
+ * a proper ancestor in the list is dropped, for that ancestor covers it, and
+ * the parents are the ancestors no listed directory covers. With `ignoreCase`
+ * the coverage folds ASCII case and a parent keeps its first spelling, but two
+ * spellings of one listed directory both stay.
+ */
+export const buildConeSpec = (
+  dirs: ReadonlyArray<string>,
+  options: SparseMatchOptions = {},
+): ConeSpec => {
+  const keyOf = options.ignoreCase === true ? asciiLower : sameCase;
+  const listed = new Set(dirs.map(keyOf));
+  const isListed = (dir: string): boolean => listed.has(keyOf(dir));
+  const isUncovered = (dir: string): boolean => !properAncestors(dir).some(isListed);
+  const parents = firstSpelledAncestors(dirs, keyOf).filter(
+    (dir) => !isListed(dir) && isUncovered(dir),
+  );
+  return {
+    mode: 'cone',
+    recursive: new Set(dirs.filter(isUncovered)),
+    parents: new Set(parents),
+  };
 };
 
 /** Directory portion of a path; `''` for a root-level file. */
@@ -132,17 +160,13 @@ const CONE_HEADER = '/*\n!/*/\n';
 
 /**
  * Serialize a cone spec into git's exact cone-file shape: the header pair,
- * then every dir in `sort(P union R)` — a parent dir emits its `/d/` line
- * plus the negated wildcard line, a recursive dir emits only `/d/`.
+ * then the parents, each as its `/d/` line and the negated wildcard line, then
+ * the recursive directories as `/d/`. Each list is in git's byte order.
  */
 export const serializeCone = (spec: ConeSpec): string => {
-  const all = [...spec.parents, ...spec.recursive].sort();
-  let body = '';
-  for (const dir of all) {
-    body += `/${dir}/\n`;
-    if (spec.parents.has(dir)) body += `!/${dir}/*/\n`;
-  }
-  return CONE_HEADER + body;
+  const parents = [...spec.parents].sort(compareRefNames).map((dir) => `/${dir}/\n!/${dir}/*/\n`);
+  const recursive = [...spec.recursive].sort(compareRefNames).map((dir) => `/${dir}/\n`);
+  return [CONE_HEADER, ...parents, ...recursive].join('');
 };
 
 /**

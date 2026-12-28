@@ -73,9 +73,19 @@ interface TwinState {
   readonly headTree: string;
 }
 
-interface TwinOutcome {
+interface GitRun {
   readonly gitExit: number;
+  /** What the last command run printed. */
+  readonly gitStdout: string;
+}
+
+interface TsgitRun {
+  /** What the row's call resolved to; `undefined` when it was refused. */
+  readonly answer: unknown;
   readonly refusal: TsgitErrorData | undefined;
+}
+
+interface TwinOutcome extends GitRun, TsgitRun {
   readonly gitState: TwinState;
   readonly tsgitState: TwinState;
 }
@@ -163,12 +173,14 @@ const stateOf = async (repo: string): Promise<TwinState> => ({
   headTree: tryGitIn(repo, ['rev-parse', 'HEAD^{tree}']).stdout,
 });
 
-const runGitSteps = (repo: string, commands: TwinRow['git']): number => {
+const runGitSteps = (repo: string, commands: TwinRow['git']): GitRun => {
+  let last: GitRun = { gitExit: 0, gitStdout: '' };
   for (const args of commands) {
-    const { exitCode } = tryGitIn(repo, args);
-    if (exitCode !== 0) return exitCode;
+    const { exitCode, stdout } = tryGitIn(repo, args);
+    last = { gitExit: exitCode, gitStdout: stdout };
+    if (exitCode !== 0) return last;
   }
-  return 0;
+  return last;
 };
 
 /** The peer has no real host: its name resolves to this machine, which the transport guard must allow. */
@@ -180,13 +192,12 @@ const servedOptions = (repo: string) => ({
 const openTwin = (repo: string, served: boolean): Promise<Repository> =>
   openRepository({ cwd: repo, ...(served ? servedOptions(repo) : {}) });
 
-const refusalOf = async (repo: string, row: TwinRow): Promise<TsgitErrorData | undefined> => {
+const runTsgit = async (repo: string, row: TwinRow): Promise<TsgitRun> => {
   const opened = await openTwin(repo, row.served === true);
   try {
-    await row.tsgit(opened);
-    return undefined;
+    return { answer: await row.tsgit(opened), refusal: undefined };
   } catch (error) {
-    if (error instanceof TsgitError) return error.data;
+    if (error instanceof TsgitError) return { answer: undefined, refusal: error.data };
     throw error;
   } finally {
     await opened.dispose();
@@ -216,12 +227,12 @@ const createTwinRunner = async (): Promise<TwinRunner> => {
       counter += 1;
       const gitRepo = await makeTwin(`git-${counter}`, row);
       const tsgitRepo = await makeTwin(`tsgit-${counter}`, row);
-      const gitExit = runGitSteps(gitRepo, row.git);
+      const gitRun = runGitSteps(gitRepo, row.git);
       if (row.served === true) servePeer(tsgitRepo);
-      const refusal = await refusalOf(tsgitRepo, row);
+      const tsgitRun = await runTsgit(tsgitRepo, row);
       return {
-        gitExit,
-        refusal,
+        ...gitRun,
+        ...tsgitRun,
         gitState: await stateOf(gitRepo),
         tsgitState: await stateOf(tsgitRepo),
       };
@@ -381,6 +392,57 @@ const VERB_ROWS: ReadonlyArray<TwinRow> = [
   },
 ];
 
+interface ConeOrder {
+  readonly label: string;
+  readonly directories: ReadonlyArray<string>;
+  readonly ignoreCase?: boolean;
+}
+
+/** Two names whose order by UTF-16 unit is the reverse of their order by byte. */
+const ABOVE_PLANE_ZERO = String.fromCodePoint(0x1f600);
+const FULL_WIDTH_TILDE = String.fromCodePoint(0xff5e);
+const BYTE_ORDER_NAMES = [ABOVE_PLANE_ZERO, FULL_WIDTH_TILDE];
+
+const CONE_ORDERS: ReadonlyArray<ConeOrder> = [
+  { label: 'a and b/c', directories: ['a', 'b/c'] },
+  { label: 'd and d/deep', directories: ['d', 'd/deep'] },
+  { label: 'd and D/deep, case ignored', directories: ['d', 'D/deep'], ignoreCase: true },
+  { label: 'd and D/deep, case kept', directories: ['d', 'D/deep'], ignoreCase: false },
+  { label: 'd/deep and D/m, case ignored', directories: ['d/deep', 'D/m'], ignoreCase: true },
+  { label: 'D/m/n and d/m, case ignored', directories: ['D/m/n', 'd/m'], ignoreCase: true },
+  { label: 'two names above U+D7FF', directories: BYTE_ORDER_NAMES },
+];
+
+const caseStates = ({ ignoreCase }: ConeOrder): ReadonlyArray<Step> =>
+  ignoreCase === undefined ? [] : [git('config', 'core.ignorecase', String(ignoreCase))];
+
+const setRow = (order: ConeOrder): TwinRow => ({
+  label: `set --cone with ${order.label}`,
+  states: caseStates(order),
+  git: [['sparse-checkout', 'set', '--cone', '--end-of-options', ...order.directories]],
+  tsgit: (repo) => repo.sparseCheckout.set({ patterns: order.directories, cone: true }),
+});
+
+const addRow = (order: ConeOrder, start = 'nope'): TwinRow => ({
+  label: `add with ${order.label}, after set --cone ${start}`,
+  states: [...caseStates(order), git('sparse-checkout', 'set', '--cone', start)],
+  git: [['sparse-checkout', 'add', '--end-of-options', ...order.directories]],
+  tsgit: (repo) => repo.sparseCheckout.add({ patterns: order.directories }),
+});
+
+const WRITTEN_ROWS: ReadonlyArray<TwinRow> = [
+  ...CONE_ORDERS.map(setRow),
+  ...CONE_ORDERS.map((order) => addRow(order)),
+  addRow({ label: 'D/m, case ignored', directories: ['D/m'], ignoreCase: true }, 'd/deep'),
+];
+
+const LIST_ROW: TwinRow = {
+  label: 'list',
+  states: [git('sparse-checkout', 'set', '--cone', ...BYTE_ORDER_NAMES)],
+  git: [['-c', 'core.quotePath=false', 'sparse-checkout', 'list']],
+  tsgit: (repo) => repo.sparseCheckout.list(),
+};
+
 const labelled = (rows: ReadonlyArray<TwinRow>) => rows.map((row) => [row.label, row] as const);
 
 const runsHere = (row: TwinRow): boolean => POSIX || row.posixOnly !== true;
@@ -441,5 +503,47 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout beside git', () => {
         );
       },
     );
+  });
+
+  describe('Given a full work tree or a narrow cone', () => {
+    describe.each(labelled(WRITTEN_ROWS))('When git and tsgit run %s', (_label, row) => {
+      it(
+        'Then both write the same pattern file and end in the same state',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expectSameEnd(result);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
+  });
+
+  describe('Given a cone of two directories named above U+D7FF', () => {
+    describe('When git and tsgit list it', () => {
+      it(
+        'Then both list them in the same order',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(LIST_ROW);
+
+          // Assert
+          expectSameEnd(result);
+          expect(result.answer).toEqual({
+            cone: true,
+            patterns: result.gitStdout.trimEnd().split('\n'),
+          });
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
   });
 });

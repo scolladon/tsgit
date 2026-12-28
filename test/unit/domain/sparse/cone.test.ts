@@ -5,12 +5,16 @@ import {
   buildConeSpec,
   coneDirectoryMatcher,
   coneMatcher,
+  normalizeConeDirs,
   parseCone,
   serializeCone,
 } from '../../../../src/domain/sparse/cone.js';
 import type { SparseSpec } from '../../../../src/domain/sparse/sparse-pattern.js';
 
 type ConeSpec = Extract<SparseSpec, { mode: 'cone' }>;
+
+const ABOVE_PLANE_ZERO = String.fromCodePoint(0x1f600);
+const FULL_WIDTH_TILDE = String.fromCodePoint(0xff5e);
 
 const path = (p: string): FilePath => FilePath.from(p);
 
@@ -31,14 +35,6 @@ describe('buildConeSpec', () => {
           label: 'sibling directories: parents is their shared ancestor',
         },
         {
-          // `src` is asked for and is an ancestor of `src/app`.
-          dirs: ['src', 'src/app'],
-          recursive: ['src', 'src/app'],
-          parents: [],
-          label:
-            'a directory that is also an ancestor of another: it stays recursive and is not a parent',
-        },
-        {
           dirs: ['docs'],
           recursive: ['docs'],
           parents: [],
@@ -55,40 +51,130 @@ describe('buildConeSpec', () => {
     });
   });
 
-  describe('Given a directory needing separator/dedup normalisation', () => {
+  describe('Given directories one of which covers another', () => {
+    describe('When built', () => {
+      it.each([
+        { dirs: ['src', 'src/app'], label: 'the covering directory first: only it is kept' },
+        { dirs: ['src/app', 'src'], label: 'the covering directory last: only it is kept' },
+        { dirs: ['src', 'src/app/lib'], label: 'the covering directory two levels up' },
+        { dirs: ['src', 'src'], label: 'the same directory twice: it is kept once' },
+      ])('Then $label', ({ dirs }) => {
+        // Arrange
+        const sut = buildConeSpec;
+
+        // Act
+        const result = sut(dirs);
+
+        // Assert
+        expect(result).toEqual({ mode: 'cone', recursive: new Set(['src']), parents: new Set() });
+      });
+    });
+  });
+
+  describe('Given two directories where one name starts with the other', () => {
+    describe('When built', () => {
+      it('Then both are kept', () => {
+        // Arrange
+        const sut = buildConeSpec;
+
+        // Act
+        const result = sut(['a-b', 'a']);
+
+        // Assert
+        expect([...result.recursive]).toEqual(['a-b', 'a']);
+        expect([...result.parents]).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given directories that differ in case and ignoreCase', () => {
     describe('When built', () => {
       it.each([
         {
+          dirs: ['d', 'D/deep'],
+          recursive: ['d'],
+          parents: [],
+          label: 'a directory covered in another case is dropped',
+        },
+        {
+          dirs: ['d', 'D'],
+          recursive: ['d', 'D'],
+          parents: [],
+          label: 'two spellings of one directory are both kept',
+        },
+        {
+          dirs: ['d/deep', 'D/x'],
+          recursive: ['d/deep', 'D/x'],
+          parents: ['d'],
+          label: 'a parent keeps its first spelling only',
+        },
+        {
+          dirs: ['D/x/y', 'd/x'],
+          recursive: ['d/x'],
+          parents: ['D'],
+          label: 'a parent keeps the spelling of a covered directory that came first',
+        },
+      ])('Then $label', ({ dirs, recursive, parents }) => {
+        // Arrange
+        const sut = buildConeSpec;
+
+        // Act
+        const result = sut(dirs, { ignoreCase: true });
+
+        // Assert
+        expect([...result.recursive]).toEqual(recursive);
+        expect([...result.parents]).toEqual(parents);
+      });
+    });
+  });
+
+  describe('Given directories that differ in case and no ignoreCase', () => {
+    describe('When built', () => {
+      it('Then both are kept, with the parent of each', () => {
+        // Arrange
+        const sut = buildConeSpec;
+
+        // Act
+        const result = sut(['d', 'D/deep']);
+
+        // Assert
+        expect([...result.recursive]).toEqual(['d', 'D/deep']);
+        expect([...result.parents]).toEqual(['D']);
+      });
+    });
+  });
+});
+
+describe('normalizeConeDirs', () => {
+  describe('Given a directory needing separator normalisation', () => {
+    describe('When normalized', () => {
+      it.each([
+        {
           dirs: ['/src/app/'],
-          recursive: ['src/app'],
+          normalized: ['src/app'],
           label: 'leading and trailing slashes are stripped',
         },
         {
           dirs: ['src\\app'],
-          recursive: ['src/app'],
+          normalized: ['src/app'],
           label: 'backslash separators become POSIX slashes',
         },
-        {
-          dirs: ['src', 'src'],
-          recursive: ['src'],
-          label: 'duplicate directories are deduped',
-        },
         // Pins the `+` quantifier in the `/^\/+/` strip regex.
-        { dirs: ['//src'], recursive: ['src'], label: 'every leading slash is stripped' },
+        { dirs: ['//src'], normalized: ['src'], label: 'every leading slash is stripped' },
         // Pins the `+` quantifier in the `/\/+$/` strip regex.
-        { dirs: ['src//'], recursive: ['src'], label: 'every trailing slash is stripped' },
-      ])('Then $label', ({ dirs, recursive }) => {
+        { dirs: ['src//'], normalized: ['src'], label: 'every trailing slash is stripped' },
+      ])('Then $label', ({ dirs, normalized }) => {
         // Arrange + Act
-        const result = buildConeSpec(dirs);
+        const result = normalizeConeDirs(dirs);
 
         // Assert
-        expect([...result.recursive]).toEqual(recursive);
+        expect(result).toEqual(normalized);
       });
     });
   });
 
   describe('Given a directory string rejected with a specific reason', () => {
-    describe('When built', () => {
+    describe('When normalized', () => {
       it.each([
         {
           // `/` normalises to `''`, which splits to a single empty segment.
@@ -110,7 +196,7 @@ describe('buildConeSpec', () => {
         // Arrange + Act
         let caught: unknown;
         try {
-          buildConeSpec(dirs);
+          normalizeConeDirs(dirs);
         } catch (error) {
           caught = error;
         }
@@ -127,7 +213,7 @@ describe('buildConeSpec', () => {
   });
 
   describe('Given a directory string rejected by the segment grammar', () => {
-    describe('When built', () => {
+    describe('When normalized', () => {
       it.each([
         { dirs: ['src/../etc'], label: 'a ".." segment throws INVALID_OPTION' },
         { dirs: ['sr?c'], label: 'a "?" metacharacter throws INVALID_OPTION' },
@@ -137,7 +223,7 @@ describe('buildConeSpec', () => {
         // Arrange + Act
         let caught: unknown;
         try {
-          buildConeSpec(dirs);
+          normalizeConeDirs(dirs);
         } catch (error) {
           caught = error;
         }
@@ -153,7 +239,7 @@ describe('buildConeSpec', () => {
   });
 
   describe('Given a 2000-char cone directory with a bad segment', () => {
-    describe('When built', () => {
+    describe('When normalized', () => {
       it('Then the reflected name in the error reason is clamped to 128 chars', () => {
         // Arrange — a pathologically long directory name; the error reason must
         // not amplify it into a megabyte-class payload.
@@ -162,7 +248,7 @@ describe('buildConeSpec', () => {
         // Act
         let caught: unknown;
         try {
-          buildConeSpec(dirs);
+          normalizeConeDirs(dirs);
         } catch (error) {
           caught = error;
         }
@@ -179,7 +265,7 @@ describe('buildConeSpec', () => {
   });
 
   describe('Given a cone directory containing a newline', () => {
-    describe('When built', () => {
+    describe('When normalized', () => {
       it('Then it throws a control-character INVALID_OPTION', () => {
         // Arrange — a newline in a cone dir would inject extra lines into the
         // serialised `.git/info/sparse-checkout` file.
@@ -188,7 +274,7 @@ describe('buildConeSpec', () => {
         // Act
         let caught: unknown;
         try {
-          buildConeSpec(dirs);
+          normalizeConeDirs(dirs);
         } catch (error) {
           caught = error;
         }
@@ -256,7 +342,7 @@ describe('coneMatcher', () => {
 describe('serializeCone', () => {
   describe('Given the cone for "src/app" and "docs"', () => {
     describe('When serialized', () => {
-      it("Then it emits git's exact cone-file text", () => {
+      it('Then the parents come before the directories', () => {
         // Arrange
         const cone = buildConeSpec(['src/app', 'docs']);
 
@@ -264,7 +350,47 @@ describe('serializeCone', () => {
         const result = serializeCone(cone);
 
         // Assert
-        expect(result).toBe('/*\n!/*/\n/docs/\n/src/\n!/src/*/\n/src/app/\n');
+        expect(result).toBe('/*\n!/*/\n/src/\n!/src/*/\n/docs/\n/src/app/\n');
+      });
+    });
+  });
+
+  describe('Given directories whose byte order is not their UTF-16 order', () => {
+    describe('When serialized', () => {
+      it('Then the directories are in byte order', () => {
+        // Arrange
+        const cone: ConeSpec = {
+          mode: 'cone',
+          recursive: new Set([ABOVE_PLANE_ZERO, FULL_WIDTH_TILDE, 'a']),
+          parents: new Set(),
+        };
+
+        // Act
+        const result = serializeCone(cone);
+
+        // Assert
+        expect(result).toBe(`/*\n!/*/\n/a/\n/${FULL_WIDTH_TILDE}/\n/${ABOVE_PLANE_ZERO}/\n`);
+      });
+    });
+  });
+
+  describe('Given parents whose byte order is not their UTF-16 order', () => {
+    describe('When serialized', () => {
+      it('Then the parents are in byte order', () => {
+        // Arrange
+        const cone: ConeSpec = {
+          mode: 'cone',
+          recursive: new Set(),
+          parents: new Set([ABOVE_PLANE_ZERO, FULL_WIDTH_TILDE]),
+        };
+
+        // Act
+        const result = serializeCone(cone);
+
+        // Assert
+        expect(result).toBe(
+          `/*\n!/*/\n/${FULL_WIDTH_TILDE}/\n!/${FULL_WIDTH_TILDE}/*/\n/${ABOVE_PLANE_ZERO}/\n!/${ABOVE_PLANE_ZERO}/*/\n`,
+        );
       });
     });
   });
