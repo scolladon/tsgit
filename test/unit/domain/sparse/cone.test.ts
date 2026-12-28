@@ -293,6 +293,25 @@ describe('normalizeConeDirs', () => {
 });
 
 describe('coneMatcher', () => {
+  describe('Given a cone that includes everything', () => {
+    describe('When it asks about a deep path outside every directory', () => {
+      it.each([
+        { label: 'exact matching', options: {} },
+        { label: 'ignoreCase', options: { ignoreCase: true } },
+      ])('Then the path is in, with $label', ({ options }) => {
+        // Arrange
+        const sut = coneMatcher;
+        const spec: ConeSpec = { ...buildConeSpec(['a']), full: true };
+
+        // Act
+        const result = sut(spec, options)(path('x/y/z'));
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
   describe('Given a matcher built for the cone `["src/app"]`, and a path', () => {
     describe('When matched', () => {
       it.each([
@@ -340,6 +359,58 @@ describe('coneMatcher', () => {
 });
 
 describe('serializeCone', () => {
+  describe('Given a directory whose name holds a character git escapes, or a closing bracket', () => {
+    describe('When serialized', () => {
+      it.each([
+        { directory: 's*r', line: '/s\\*r/' },
+        { directory: 'q?', line: '/q\\?/' },
+        { directory: 'b[1]', line: '/b\\[1]/' },
+        { directory: 'w\\s', line: '/w\\\\s/' },
+        { directory: '**', line: '/\\*\\*/' },
+        { directory: 'c]', line: '/c]/' },
+      ])('Then $directory is written as $line', ({ directory, line }) => {
+        // Arrange
+        const sut = serializeCone;
+
+        // Act
+        const result = sut(buildConeSpec([directory]));
+
+        // Assert
+        expect(result).toBe(`/*\n!/*/\n${line}\n`);
+      });
+    });
+  });
+
+  describe('Given a parent whose name holds a character git escapes', () => {
+    describe('When serialized', () => {
+      it('Then it is escaped on both of its lines', () => {
+        // Arrange
+        const sut = serializeCone;
+
+        // Act
+        const result = sut(buildConeSpec(['b[1]/c']));
+
+        // Assert
+        expect(result).toBe('/*\n!/*/\n/b\\[1]/\n!/b\\[1]/*/\n/b\\[1]/c/\n');
+      });
+    });
+  });
+
+  describe('Given names whose order changes once they are escaped', () => {
+    describe('When serialized', () => {
+      it('Then they are in the order of the plain names', () => {
+        // Arrange
+        const sut = serializeCone;
+
+        // Act
+        const result = sut(buildConeSpec(['A', '*']));
+
+        // Assert
+        expect(result).toBe('/*\n!/*/\n/\\*/\n/A/\n');
+      });
+    });
+  });
+
   describe('Given the cone for "src/app" and "docs"', () => {
     describe('When serialized', () => {
       it('Then the parents come before the directories', () => {
@@ -446,6 +517,137 @@ describe('parseCone', () => {
     });
   });
 
+  describe('Given the lines git reads as a cone', () => {
+    describe('When parsed', () => {
+      it.each([
+        { text: '', label: 'an empty file is a cone of the root files' },
+        { text: '!/*/\n', label: 'the negated root line alone is a cone of the root files' },
+        { text: '/*\n', full: true, label: 'the root line alone includes everything' },
+        { text: '!/*/\n/*\n/d/\n', recursive: ['d'], full: true, label: 'the last root line wins' },
+        { text: '/*\n/d/\n!/*/\n', recursive: ['d'], label: 'a later negated root line narrows' },
+        { text: '/d/\n', recursive: ['d'], label: 'the header may be absent' },
+        { text: '/d/\n/*\n!/*/\n', recursive: ['d'], label: 'the header may come last' },
+        { text: '#c\n/d/\n', recursive: ['d'], label: 'a comment is skipped' },
+        { text: '\n/d/\n\n/e/\n', recursive: ['d', 'e'], label: 'an empty line is skipped' },
+        { text: '/d/', recursive: ['d'], label: 'the final newline may be absent' },
+        { text: '/d/\r\n', recursive: ['d'], label: 'a trailing CR is cut' },
+        { text: '/d/\0x/\n', recursive: ['d'], label: 'the text after a NUL is cut' },
+        { text: '/d/  \n', recursive: ['d'], label: 'trailing spaces are cut' },
+        { text: '/*  \n', full: true, label: 'trailing spaces are cut from a root line' },
+        { text: '/d/  \0x\n', recursive: ['d'], label: 'the spaces before a NUL are cut' },
+        { text: '/d/  \r\n', recursive: ['d'], label: 'the spaces before a trailing CR are cut' },
+        { text: '/d/\n/d/\n', recursive: ['d'], label: 'a repeated directory is kept once' },
+        { text: '/a/m/\n', recursive: ['a/m'], label: 'a nested directory needs no parent line' },
+        { text: '/!weird/\n', recursive: ['!weird'], label: 'a name may start with "!"' },
+        { text: '/#x/\n', recursive: ['#x'], label: 'a name may start with "#"' },
+        { text: '/a//m/\n', recursive: ['a//m'], label: 'a double slash is kept' },
+        { text: '/./d/\n', recursive: ['./d'], label: 'a dot segment is kept' },
+        { text: '/*/\n', recursive: ['*'], label: 'a star alone is a directory' },
+        { text: '/c]/\n', recursive: ['c]'], label: 'a closing bracket needs no escape' },
+        { text: '/\\*/\n', recursive: ['*'], label: 'an escaped star alone is a directory' },
+        { text: '/s\\*r/\n', recursive: ['s*r'], label: 'an escaped star is a name' },
+        { text: '/q\\?/\n', recursive: ['q?'], label: 'an escaped question mark is a name' },
+        { text: '/b\\[1]/\n', recursive: ['b[1]'], label: 'an escaped bracket is a name' },
+        { text: '/w\\\\s/\n', recursive: ['w\\s'], label: 'an escaped backslash is a name' },
+        {
+          text: '/w\\\\\\*/\n',
+          recursive: ['w\\*'],
+          label: 'the escapes are undone left to right',
+        },
+        {
+          text: '/a\\\\[x/\n',
+          recursive: ['a\\[x'],
+          label: 'only the character before a bracket is judged',
+        },
+        { text: '/a/\\*/\n', recursive: ['a'], label: 'an escaped star below a directory is cut' },
+        { text: '/a/\n!/a/*/\n', parents: ['a'], label: 'the negated line makes a parent' },
+        {
+          text: '/a/\n/b/\n!/a/*/\n/a/m/\n',
+          recursive: ['b', 'a/m'],
+          parents: ['a'],
+          label: 'the negated line may be far from its directory',
+        },
+        {
+          text: '/a/m/\n/a/\n!/a/*/\n',
+          recursive: ['a/m'],
+          parents: ['a'],
+          label: 'a directory may come before its parent',
+        },
+        {
+          text: '/b\\[1]/\n!/b\\[1]/*/\n',
+          parents: ['b[1]'],
+          label: 'the name of a parent is unescaped on both lines',
+        },
+      ])('Then $label', ({ text, recursive = [], parents = [], full }) => {
+        // Arrange
+        const sut = parseCone;
+
+        // Act
+        const result = sut(text);
+
+        // Assert
+        expect(result).toStrictEqual({
+          mode: 'cone',
+          recursive: new Set(recursive),
+          parents: new Set(parents),
+          ...(full === undefined ? {} : { full }),
+        });
+      });
+    });
+  });
+
+  describe('Given a line git does not read as a cone', () => {
+    describe('When parsed', () => {
+      it.each([
+        { text: '/d\n', label: 'a line with no closing slash' },
+        { text: 'd/\n', label: 'a line with no opening slash' },
+        { text: '/\n', label: 'a slash alone' },
+        { text: '//\n', label: 'two slashes' },
+        { text: '!/*\n', label: 'a negated root line with no closing slash' },
+        { text: '!\n', label: 'an exclamation mark alone' },
+        { text: '!/d/\n', label: 'a negated directory' },
+        { text: '!/a/*/\n', label: 'a parent line with no directory line' },
+        { text: '!/a/*/\n/a/\n', label: 'a parent line before its directory line' },
+        { text: '/a/\n!/a/*/\n!/a/*/\n', label: 'a parent line twice' },
+        { text: '/a/\n!/a/*/\n/a/\n', label: 'a directory that is already a parent' },
+        { text: '/a/*/\n', label: 'a star below a directory' },
+        { text: '/a/\n/a/*/\n', label: 'a star below a directory already listed' },
+        { text: '/d/*\n', label: 'a star with no closing slash' },
+        { text: '/d/**/\n', label: 'two stars' },
+        { text: '/d/\n!/d/**/\n', label: 'two stars on a parent line' },
+        { text: '/**/\n', label: 'two stars alone' },
+        { text: '/s\\**r/\n', label: 'an escaped star before another star' },
+        { text: '/s*r/\n', label: 'a bare star' },
+        { text: '/q?/\n', label: 'a bare question mark' },
+        { text: '/d[/\n', label: 'a bare bracket' },
+        { text: '/a/b*/\n', label: 'a bare star that ends a name' },
+        { text: '/d\\x/\n', label: 'a backslash before a letter' },
+        { text: '/d\\]/\n', label: 'a backslash before a closing bracket' },
+        { text: '/d\\/\n', label: 'a backslash at the end of a name' },
+        { text: '/d\\x\\\\/\n', label: 'a backslash before a letter, then an escaped one' },
+        { text: '   \n', label: 'a line of spaces' },
+        { text: '\r\n', label: 'a line of one CR' },
+        { text: '\0\n', label: 'a line of one NUL' },
+        { text: ' #c\n', label: 'a space before a comment mark' },
+        { text: '\\#x\n', label: 'an escaped comment mark' },
+        { text: '/d/\\ \n', label: 'an escaped trailing space' },
+        { text: '/d/\t\n', label: 'a trailing tab' },
+        { text: '/d/\r \n', label: 'a CR before a trailing space' },
+        { text: '/d/\r\r\n', label: 'a second trailing CR' },
+        { text: ' /d/\n', label: 'a leading space' },
+      ])('Then $label makes the file no cone', ({ text }) => {
+        // Arrange
+        const sut = parseCone;
+
+        // Act
+        const result = sut(`/*\n!/*/\n${text}`);
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+  });
+
   describe('Given malformed cone-file text', () => {
     describe('When parsed', () => {
       it.each([
@@ -474,12 +676,6 @@ describe('parseCone', () => {
           // `!/src/*/` not preceded by its `/src/` line.
           text: '/*\n!/*/\n!/src/*/\n',
           label: 'an orphan negated wildcard line returns undefined',
-        },
-        {
-          // `/!weird/` starts and ends with `/`, but the inner `!weird` is
-          // rejected because it begins with `!` (an exclusion marker, not a dir).
-          text: '/*\n!/*/\n/!weird/\n',
-          label: 'a slash-bounded line whose inner part starts with "!" returns undefined',
         },
       ])('Then $label', ({ text }) => {
         // Arrange + Act
@@ -625,6 +821,25 @@ describe('coneMatcher with ignoreCase', () => {
 });
 
 describe('coneDirectoryMatcher', () => {
+  describe('Given a cone that includes everything', () => {
+    describe('When it asks about a deep path outside every directory', () => {
+      it.each([
+        { label: 'exact matching', options: {} },
+        { label: 'ignoreCase', options: { ignoreCase: true } },
+      ])('Then the path is in, with $label', ({ options }) => {
+        // Arrange
+        const sut = coneDirectoryMatcher;
+        const spec: ConeSpec = { ...buildConeSpec(['a']), full: true };
+
+        // Act
+        const result = sut(spec, options)('x/y');
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
   describe('Given the cone of a/b', () => {
     describe('When it asks about a/b, a, a/b/c and z', () => {
       it.each([

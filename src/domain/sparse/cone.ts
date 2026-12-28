@@ -1,4 +1,5 @@
 import { invalidOption } from '../commands/error.js';
+import { stripTrailingSpaces } from '../ignore/parse-gitignore.js';
 import type { FilePath } from '../objects/object-id.js';
 import { asciiLower } from '../pretty/ascii.js';
 import { compareRefNames } from '../refs/ref-name-order.js';
@@ -124,9 +125,12 @@ const inCone = (
 const foldAll = (dirs: ReadonlySet<string>): ReadonlySet<string> =>
   new Set([...dirs].map(asciiLower));
 
+const everything = (): boolean => true;
+
 /**
  * Build a matcher for a cone spec. A path is included iff its parent
- * directory is the root, OR is a parent dir, OR is under a recursive dir.
+ * directory is the root, OR is a parent dir, OR is under a recursive dir. A
+ * `full` spec includes every path, which is settled once, at build time.
  *
  * The membership test is an in-place prefix walk — from the path's parent
  * directory it walks up via `lastIndexOf('/')` (the matcher runs once per
@@ -135,6 +139,7 @@ const foldAll = (dirs: ReadonlySet<string>): ReadonlySet<string> =>
  * and each call allocates one lowercased directory.
  */
 export const coneMatcher = (spec: ConeSpec, options: SparseMatchOptions = {}): SparseMatcher => {
+  if (spec.full === true) return everything;
   if (options.ignoreCase !== true) {
     return (path: FilePath): boolean => inCone(spec.parents, spec.recursive, dirname(path));
   }
@@ -143,11 +148,12 @@ export const coneMatcher = (spec: ConeSpec, options: SparseMatchOptions = {}): S
   return (path: FilePath): boolean => inCone(parents, recursive, asciiLower(dirname(path)));
 };
 
-/** Whether the cone holds a directory: the rule `coneMatcher` applies to a file's parent directory. */
+/** Whether the cone holds a directory: the rule `coneMatcher` applies to a file's parent directory, `full` included. */
 export const coneDirectoryMatcher = (
   spec: ConeSpec,
   options: SparseMatchOptions = {},
 ): ((directory: string) => boolean) => {
+  if (spec.full === true) return everything;
   if (options.ignoreCase !== true) {
     return (directory) => inCone(spec.parents, spec.recursive, directory);
   }
@@ -156,55 +162,105 @@ export const coneDirectoryMatcher = (
   return (directory) => inCone(parents, recursive, asciiLower(directory));
 };
 
-const CONE_HEADER = '/*\n!/*/\n';
+const ROOT_LINE = '/*';
+const NEGATED_ROOT_LINE = '!/*/';
+const CONE_HEADER = `${ROOT_LINE}\n${NEGATED_ROOT_LINE}\n`;
+
+/** Put a backslash before what git reads as a glob; `]` alone opens nothing and stays bare. */
+const escapeConeDir = (dir: string): string => dir.replace(/[*?[\\]/g, '\\$&');
+
+const writtenNames = (dirs: ReadonlySet<string>): ReadonlyArray<string> =>
+  [...dirs].sort(compareRefNames).map(escapeConeDir);
 
 /**
  * Serialize a cone spec into git's exact cone-file shape: the header pair,
  * then the parents, each as its `/d/` line and the negated wildcard line, then
- * the recursive directories as `/d/`. Each list is in git's byte order.
+ * the recursive directories as `/d/`. Each list is in git's byte order of the
+ * plain names, and each name is escaped after the sort. `full` is not written.
  */
 export const serializeCone = (spec: ConeSpec): string => {
-  const parents = [...spec.parents].sort(compareRefNames).map((dir) => `/${dir}/\n!/${dir}/*/\n`);
-  const recursive = [...spec.recursive].sort(compareRefNames).map((dir) => `/${dir}/\n`);
+  const parents = writtenNames(spec.parents).map((dir) => `/${dir}/\n!/${dir}/*/\n`);
+  const recursive = writtenNames(spec.recursive).map((dir) => `/${dir}/\n`);
   return [CONE_HEADER, ...parents, ...recursive].join('');
 };
 
+const NEGATION = '!';
+const COMMENT_MARK = '#';
+const NUL = '\0';
+const CHILDREN = '/*';
+
 /**
- * Recognise git's cone-file grammar back into a cone spec. Returns
- * `undefined` for any text that is not exactly cone-shaped — the caller then
- * falls back to non-cone matching of the same text.
+ * What makes a pattern no directory name: a glob character the character right
+ * before it does not escape, or a backslash that escapes no such character.
+ * git looks one character back only, so the bracket of `\\[` counts as escaped.
  */
-export const parseCone = (text: string): ConeSpec | undefined => {
-  // A CRLF-terminated file leaves a trailing `\r` on every line; strip it
-  // before the cone-grammar checks so a valid cone file is not misclassified.
-  const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
-  if (lines[0] !== '/*' || lines[1] !== '!/*/') return undefined;
-  const recursive = new Set<string>();
-  const parents = new Set<string>();
-  let index = 2;
-  while (index < lines.length) {
-    const line = lines[index] as string;
-    if (line === '') {
-      index += 1;
-      continue;
-    }
-    const dir = parseConeDirLine(line);
-    if (dir === undefined) return undefined;
-    index += 1;
-    if (lines[index] === `!/${dir}/*/`) {
-      parents.add(dir);
-      index += 1;
-    } else {
-      recursive.add(dir);
-    }
-  }
-  return { mode: 'cone', recursive, parents };
+const NOT_A_DIRECTORY = /[^\\](?:[*?[]|\\(?![*?[\\]))/;
+
+/** What each line of a cone file read so far adds up to; local to one parse. */
+interface ConeDraft {
+  readonly recursive: Set<string>;
+  readonly parents: Set<string>;
+  full: boolean;
+}
+
+/** The lines git keeps: an empty line or a comment is skipped before anything is cut from it. */
+const coneLines = (text: string): ReadonlyArray<string> =>
+  text
+    .split('\n')
+    .filter((line) => line !== '' && !line.startsWith(COMMENT_MARK))
+    .map((line) => stripTrailingSpaces(beforeNul(line.replace(/\r$/, ''))));
+
+const beforeNul = (line: string): string => {
+  const end = line.indexOf(NUL);
+  return end === -1 ? line : line.slice(0, end);
 };
 
-/** Extract `<d>` from a `/<d>/` line, or `undefined` when it is not one. */
-const parseConeDirLine = (line: string): string | undefined => {
-  if (!line.startsWith('/') || !line.endsWith('/')) return undefined;
-  const inner = line.slice(1, -1);
-  if (inner === '' || inner.startsWith('!')) return undefined;
-  return inner;
+/** Undo the escapes, then cut a final wildcard: in git's order, so an escaped star is cut as well. */
+const unescapeConePath = (pattern: string): string => {
+  const plain = pattern.replace(/\\(.)/g, '$1');
+  const isBelow = plain.length > CHILDREN.length && plain.endsWith(CHILDREN);
+  return plain.slice(1, isBelow ? -CHILDREN.length : undefined);
+};
+
+const isDirectoryPattern = (pattern: string): boolean => {
+  if (pattern === '/' || !pattern.startsWith('/')) return false;
+  const judged = pattern.endsWith(CHILDREN) ? pattern.slice(0, -1) : pattern;
+  return !NOT_A_DIRECTORY.test(judged);
+};
+
+/** Take one line into the draft; `false` when the line is not of a cone file. */
+const readConeLine = (draft: ConeDraft, line: string): boolean => {
+  if (line === ROOT_LINE || line === NEGATED_ROOT_LINE) {
+    draft.full = line === ROOT_LINE;
+    return true;
+  }
+  const negated = line.startsWith(NEGATION);
+  const pattern = line.slice(negated ? NEGATION.length : 0, -1);
+  if (!line.endsWith('/') || !isDirectoryPattern(pattern)) return false;
+  const dir = unescapeConePath(pattern);
+  const isParentLine = pattern.length > CHILDREN.length && pattern.endsWith(CHILDREN);
+  if (isParentLine) return negated && turnIntoParent(draft, dir);
+  if (negated || draft.parents.has(dir)) return false;
+  draft.recursive.add(dir);
+  return true;
+};
+
+const turnIntoParent = ({ recursive, parents }: ConeDraft, dir: string): boolean => {
+  if (!recursive.delete(dir)) return false;
+  parents.add(dir);
+  return true;
+};
+
+/**
+ * Read a pattern file as a cone, with git's grammar. The header is optional and
+ * its last root line decides whether everything is in. `/d/` adds a directory,
+ * whose name has a backslash before `*`, `?`, `[` and `\`; a later negated
+ * wildcard line below it turns it into a parent. Returns `undefined` when one
+ * line is of another form — the caller then matches the same text as patterns.
+ */
+export const parseCone = (text: string): ConeSpec | undefined => {
+  const draft: ConeDraft = { recursive: new Set(), parents: new Set(), full: false };
+  if (!coneLines(text).every((line) => readConeLine(draft, line))) return undefined;
+  const { recursive, parents, full } = draft;
+  return { mode: 'cone', recursive, parents, ...(full ? { full } : {}) };
 };

@@ -149,6 +149,16 @@ const seedRepoWithTree = async (): Promise<Context> => {
   return ctx;
 };
 
+/** The same repo with a tracked file at its root. */
+const seedRepoWithRootFile = async (): Promise<Context> => {
+  const ctx = await seedRepoWithTree();
+  const topId = await writeBlob(ctx, 'ddd');
+  await seedWorkFile(ctx, 'top.md', 'ddd');
+  const { entries } = await readRawIndex(ctx);
+  await seedIndex(ctx, [...entries, await cleanEntry(ctx, 'top.md', topId)]);
+  return ctx;
+};
+
 /** Set the skip-worktree bit on `path` by hand, as `git update-index --skip-worktree` does. */
 const flagByHand = async (ctx: Context, path: string): Promise<ReadonlyArray<IndexEntry>> => {
   const { entries } = await readRawIndex(ctx);
@@ -1190,6 +1200,20 @@ describe('sparseCheckout command', () => {
 
     describe('Given sparse on in cone mode and no pattern file', () => {
       describe('When reapply runs', () => {
+        it('Then the root file top.md stays', async () => {
+          // Arrange
+          const ctx = await seedRepoWithRootFile();
+          await enableSparse(ctx, true);
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'top.md')).toBe(true);
+          expect(await fileExists(ctx, 'src')).toBe(false);
+        });
+
         it('Then every directory is outside the cone and docs is removed', async () => {
           // Arrange
           const ctx = await seedRepoWithTree();

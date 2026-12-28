@@ -24,6 +24,8 @@ export type SparseSpec =
       readonly recursive: ReadonlySet<string>;
       /** Navigable-only directories — only their direct files are in the set. */
       readonly parents: ReadonlySet<string>;
+      /** The file's last root line is the one that includes everything: no directory limits the cone. */
+      readonly full?: true;
     }
   | {
       readonly mode: 'no-cone';
