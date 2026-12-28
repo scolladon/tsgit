@@ -60,8 +60,7 @@ const trailingSpaceStart = (line: string): number | undefined => {
 };
 
 /** `slice(0, undefined)` keeps the whole line when there is nothing to trim. */
-export const stripTrailingSpaces = (line: string): string =>
-  line.slice(0, trailingSpaceStart(line));
+const stripTrailingSpaces = (line: string): string => line.slice(0, trailingSpaceStart(line));
 
 /** The text a C string holds: what stands before its first NUL. */
 const beforeNul = (text: string): string => {
@@ -98,22 +97,6 @@ export const tokenizeIgnorePattern = (pattern: string): TokenizedIgnoreLine => {
     directoryOnly,
     cleanPattern: stripped,
   };
-};
-
-/**
- * Decompose a single `.gitignore`-syntax line into its semantic parts.
- *
- * Returns `undefined` for comment (`#`) and blank lines — the caller drops
- * them. Shared by `parseGitignore` and the sparse-checkout non-cone parser so
- * the comment/blank/escape/`!`-/`/`-handling lives in exactly one place.
- */
-export const tokenizeIgnoreLine = (rawLine: string): TokenizedIgnoreLine | undefined => {
-  // Stryker disable next-line ConditionalExpression,StringLiteral: equivalent — the next guard `/^\s*$/.test(rawLine)` also skips the empty string, so removing/altering this fast-path guard cannot change which lines are kept.
-  if (rawLine === '') return undefined;
-  if (/^\s*$/.test(rawLine)) return undefined;
-  // Comments start with `#` (unescaped) at line start.
-  if (rawLine.startsWith('#')) return undefined;
-  return tokenizeIgnorePattern(stripTrailingSpaces(rawLine));
 };
 
 export const parseGitignore = (

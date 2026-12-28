@@ -10,6 +10,5 @@ export {
   type IgnoreRuleset,
   parseGitignore,
   type TokenizedIgnoreLine,
-  tokenizeIgnoreLine,
   tokenizeIgnorePattern,
 } from './parse-gitignore.js';

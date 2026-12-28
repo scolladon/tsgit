@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   parseGitignore,
   patternOfLine,
-  tokenizeIgnoreLine,
   tokenizeIgnorePattern,
 } from '../../../../src/domain/ignore/parse-gitignore.js';
 
@@ -579,39 +578,6 @@ describe('tokenizeIgnorePattern', () => {
           directoryOnly: true,
           cleanPattern: 'src',
         });
-      });
-    });
-  });
-});
-
-describe('tokenizeIgnoreLine', () => {
-  describe('Given a line with no effective pattern', () => {
-    describe('When tokenized', () => {
-      it.each([
-        { input: '', label: 'an empty line yields undefined' },
-        { input: '   ', label: 'a whitespace-only line yields undefined' },
-        { input: '# a comment', label: 'a comment line yields undefined' },
-      ])('Then $label', ({ input }) => {
-        // Arrange + Act
-        const result = tokenizeIgnoreLine(input);
-
-        // Assert
-        expect(result).toBeUndefined();
-      });
-    });
-  });
-
-  describe('Given a trailing-space pattern', () => {
-    describe('When tokenized', () => {
-      it('Then the trailing space is stripped', () => {
-        // Arrange
-        const input = 'foo   ';
-
-        // Act
-        const result = tokenizeIgnoreLine(input);
-
-        // Assert
-        expect(result?.cleanPattern).toBe('foo');
       });
     });
   });

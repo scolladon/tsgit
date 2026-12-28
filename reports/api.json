@@ -25816,7 +25816,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "The line as written, after git's trailing-space trim (escapes kept)."
+										"text": "The pattern git keeps of the line, escapes kept; empty for a line of spaces alone."
 									}
 								]
 							},
@@ -31886,7 +31886,7 @@
 							},
 							{
 								"kind": "text",
-								"text": "-syntax line decomposed into its semantic parts."
+								"text": "-syntax pattern decomposed into its semantic parts."
 							}
 						]
 					},
@@ -31998,7 +31998,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "True when the line started with "
+										"text": "True when the pattern started with "
 									},
 									{
 										"kind": "code",
@@ -53704,7 +53704,7 @@
 						"summary": [
 							{
 								"kind": "text",
-								"text": "Maximum UTF-8 byte length of a single sparse-checkout pattern line."
+								"text": "Maximum UTF-8 byte length of a single sparse-checkout pattern, as kept from its line."
 							}
 						]
 					},
@@ -53726,7 +53726,7 @@
 						"summary": [
 							{
 								"kind": "text",
-								"text": "Maximum number of pattern lines in a sparse-checkout file."
+								"text": "Maximum number of patterns in a sparse-checkout file, the empty ones left out."
 							}
 						]
 					},
@@ -69654,14 +69654,14 @@
 				},
 				{
 					"id": 9266,
-					"name": "tokenizeIgnoreLine",
+					"name": "tokenizeIgnorePattern",
 					"variant": "declaration",
 					"kind": 64,
 					"flags": {},
 					"signatures": [
 						{
 							"id": 9267,
-							"name": "tokenizeIgnoreLine",
+							"name": "tokenizeIgnorePattern",
 							"variant": "signature",
 							"kind": 4096,
 							"flags": {},
@@ -69669,62 +69669,22 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Decompose a single "
+										"text": "Decompose a pattern, as "
 									},
 									{
 										"kind": "code",
-										"text": "`.gitignore`"
+										"text": "`patternOfLine`"
 									},
 									{
 										"kind": "text",
-										"text": "-syntax line into its semantic parts.\n\nReturns "
-									},
-									{
-										"kind": "code",
-										"text": "`undefined`"
-									},
-									{
-										"kind": "text",
-										"text": " for comment ("
-									},
-									{
-										"kind": "code",
-										"text": "`#`"
-									},
-									{
-										"kind": "text",
-										"text": ") and blank lines — the caller drops\nthem. Shared by "
-									},
-									{
-										"kind": "code",
-										"text": "`parseGitignore`"
-									},
-									{
-										"kind": "text",
-										"text": " and the sparse-checkout non-cone parser so\nthe comment/blank/escape/"
-									},
-									{
-										"kind": "code",
-										"text": "`!`"
-									},
-									{
-										"kind": "text",
-										"text": "-/"
-									},
-									{
-										"kind": "code",
-										"text": "`/`"
-									},
-									{
-										"kind": "text",
-										"text": "-handling lives in exactly one place."
+										"text": " keeps it, into its semantic parts."
 									}
 								]
 							},
 							"parameters": [
 								{
 									"id": 9268,
-									"name": "rawLine",
+									"name": "pattern",
 									"variant": "param",
 									"kind": 32768,
 									"flags": {},
@@ -69735,19 +69695,10 @@
 								}
 							],
 							"type": {
-								"type": "union",
-								"types": [
-									{
-										"type": "reference",
-										"target": 9261,
-										"name": "TokenizedIgnoreLine",
-										"package": "@scolladon/tsgit"
-									},
-									{
-										"type": "intrinsic",
-										"name": "undefined"
-									}
-								]
+								"type": "reference",
+								"target": 9261,
+								"name": "TokenizedIgnoreLine",
+								"package": "@scolladon/tsgit"
 							}
 						}
 					]
@@ -242569,17 +242520,17 @@
 		"9266": {
 			"packageName": "@scolladon/tsgit",
 			"packagePath": "src/domain/ignore/parse-gitignore.ts",
-			"qualifiedName": "tokenizeIgnoreLine"
+			"qualifiedName": "tokenizeIgnorePattern"
 		},
 		"9267": {
 			"packageName": "@scolladon/tsgit",
 			"packagePath": "src/domain/ignore/parse-gitignore.ts",
-			"qualifiedName": "tokenizeIgnoreLine"
+			"qualifiedName": "tokenizeIgnorePattern"
 		},
 		"9268": {
 			"packageName": "@scolladon/tsgit",
 			"packagePath": "src/domain/ignore/parse-gitignore.ts",
-			"qualifiedName": "rawLine"
+			"qualifiedName": "pattern"
 		},
 		"9269": {
 			"packageName": "@scolladon/tsgit",

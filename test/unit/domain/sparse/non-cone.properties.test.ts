@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { tokenizeIgnoreLine } from '../../../../src/domain/ignore/index.js';
+import { tokenizeIgnorePattern } from '../../../../src/domain/ignore/index.js';
 import { FilePath } from '../../../../src/domain/objects/object-id.js';
 import { compileSparseRule, nonConeMatcher } from '../../../../src/domain/sparse/non-cone.js';
 import type { SparseRule } from '../../../../src/domain/sparse/sparse-pattern.js';
@@ -12,11 +12,7 @@ const arbLine = fc.stringMatching(/^\/[aAbB]{1,3}(\/[aAbB]{1,3})?\/?$/);
 const arbPath = fc.stringMatching(/^[aAbB]{1,3}(\/[aAbB]{1,3}){0,2}$/);
 const arbMask = arbCaseMask();
 
-const tokenized = (line: string) => {
-  const tokens = tokenizeIgnoreLine(line);
-  if (tokens === undefined) throw new Error(`unexpected skipped line: ${line}`);
-  return tokens;
-};
+const tokenized = tokenizeIgnorePattern;
 
 describe('compileSparseRule properties', () => {
   describe('Given a folding rule', () => {
