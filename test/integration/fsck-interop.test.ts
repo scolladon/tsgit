@@ -116,6 +116,7 @@ function buildSafeEnv(): NodeJS.ProcessEnv {
   env.HOME = isolatedHome;
   env.GIT_CONFIG_NOSYSTEM = '1';
   env.XDG_CONFIG_HOME = path.join(isolatedHome, '.config');
+  env.LANGUAGE = 'en';
   return env;
 }
 
