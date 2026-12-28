@@ -98,6 +98,7 @@ await repo.rm(['*.log']);
 ## Throws
 
 - `PATHSPEC_NO_MATCH { pattern, patterns }` — a positive pathspec, literal or glob, matched no index entry; the first failing pathspec in argument order wins. Nothing is removed.
+- `INVALID_INDEX_HEADER` / `INVALID_INDEX_ENTRY` — the index cannot be read (see [`add`](add.md#throws)). Nothing is removed and the index is left as it is.
 - `RM_RECURSIVE_WITHOUT_R` — a pathspec reached only paths beneath a directory (a literal, or a glob matching a directory through the verbatim-prefix rule) and `recursive` was not set; `data.pattern` is the pathspec as given. Nothing is removed.
 - `WORK_TREE_REQUIRED` — the repository has no work tree (bare, or opened without one).
 - `GITMODULES_NOT_STAGED` — a submodule is being removed while the working `.gitmodules` carries unstaged changes. Nothing is removed.

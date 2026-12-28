@@ -112,6 +112,7 @@ console.log(result.added.length, result.modified.length, result.removed.length);
 - `NO_COMMIT_CHECKED_OUT { path }` — a selected untracked repository has no resolvable HEAD; `path` is git's spelling with a trailing slash (`sub/`). Nothing is staged or written.
 - `GITFILE_TOO_LARGE { path }` — a tracked gitlink's `.git` is a regular file over 1 MiB; `path` is `<sub>/.git`. Nothing is staged.
 - `PATHSPEC_BEYOND_SYMLINK` — a literal or glob pathspec whose leading directory is a symbolic link. Not raised in bulk (`all: true`) mode.
+- `INVALID_INDEX_HEADER` / `INVALID_INDEX_ENTRY` — the index cannot be read: it is damaged, or it has a form this library does not read (version 4, no trailer hash, which `feature.manyFiles` sets, a sparse index, a split index). No object is written and the index is left as it is. Only an absent index counts as an empty one.
 - `INVALID_INDEX_ENTRY` — a path this call would stage fails git's own index-entry name rules. Aborts the whole call; nothing is staged.
 - `INVALID_OPTION { option: 'all' }` — `all: true` with a non-empty pathspec.
 - `WORKING_TREE_FILE_TOO_LARGE` — a file exceeds `MAX_WORKING_TREE_BLOB_BYTES` (256 MiB).
