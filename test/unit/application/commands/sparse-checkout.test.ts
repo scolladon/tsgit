@@ -1502,6 +1502,102 @@ describe('sparseCheckout command', () => {
       });
     });
 
+    describe('Given a pattern file that is a symbolic link', () => {
+      const LINK_TARGET = '../shared';
+      const sharedOf = (ctx: Context): string => `${ctx.layout.gitDir}/shared`;
+      const patternFileOf = (ctx: Context): string => `${ctx.layout.gitDir}/info/sparse-checkout`;
+
+      /** A cone on src, read through a link, over a work tree that still holds docs. */
+      const seedLinkedCone = async (): Promise<Context> => {
+        const ctx = await seedRepoWithTree();
+        await enableSparse(ctx, true);
+        await ctx.fs.writeUtf8(sharedOf(ctx), CONE_SRC_FILE);
+        await ctx.fs.symlink(LINK_TARGET, patternFileOf(ctx));
+        return ctx;
+      };
+
+      describe.each([
+        { verb: 'set', sut: sparseCheckoutSet },
+        { verb: 'add', sut: sparseCheckoutAdd },
+      ])('When $verb runs with a directory', ({ sut }) => {
+        it('Then it refuses and the work tree, the index, the link and its target stay', async () => {
+          // Arrange
+          const ctx = await seedLinkedCone();
+          const untouched = await treeAndIndex(ctx);
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['src/app'] }));
+
+          // Assert
+          expect(err.data).toEqual({ code: 'PERMISSION_DENIED', path: patternFileOf(ctx) });
+          expect(await treeAndIndex(ctx)).toEqual(untouched);
+          expect(await ctx.fs.readlink(patternFileOf(ctx))).toBe(LINK_TARGET);
+          expect(await ctx.fs.readUtf8(sharedOf(ctx))).toBe(CONE_SRC_FILE);
+          expect(await hasPatternLock(ctx)).toBe(false);
+        });
+
+        it('Then an argument at fault is refused first', async () => {
+          // Arrange
+          const ctx = await seedLinkedCone();
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['/src'] }));
+
+          // Assert
+          expect(err.data).toEqual({
+            code: 'SPARSE_DIRECTORY_INVALID',
+            directory: '/src',
+            reason: 'leading-slash',
+          });
+        });
+      });
+
+      describe('When add runs and the link leads to no file', () => {
+        it('Then the patterns it cannot read are refused first', async () => {
+          // Arrange
+          const ctx = await seedLinkedCone();
+          await ctx.fs.rm(sharedOf(ctx));
+          const sut = sparseCheckoutAdd;
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['docs'] }));
+
+          // Assert
+          expect(err.data).toEqual({ code: 'SPARSE_PATTERNS_UNUSABLE', reason: 'absent' });
+        });
+      });
+
+      describe('When list runs', () => {
+        it('Then the patterns are read through the link', async () => {
+          // Arrange
+          const ctx = await seedLinkedCone();
+          const sut = sparseCheckoutList;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result).toEqual({ cone: true, patterns: ['src'] });
+        });
+      });
+
+      describe('When reapply runs', () => {
+        it('Then the patterns are applied through the link, which stays', async () => {
+          // Arrange
+          const ctx = await seedLinkedCone();
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(false);
+          expect(await fileExists(ctx, 'src/util.ts')).toBe(true);
+          expect(await ctx.fs.readlink(patternFileOf(ctx))).toBe(LINK_TARGET);
+        });
+      });
+    });
+
     describe('Given a pattern file that cannot be replaced', () => {
       describe('When set runs', () => {
         it('Then the error comes out, the file keeps its text and no lock stays', async () => {

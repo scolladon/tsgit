@@ -184712,7 +184712,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ", created with its directory\nwhen absent. The text is written under the file's lock and renamed into\nplace, so a reader sees the old text or the new one; a held lock refuses with\n"
+										"text": ", created with its directory\nwhen absent. The text is written under the file's lock and renamed into\nplace, so a reader sees the old text or the new one. A held lock refuses with\n"
 									},
 									{
 										"kind": "code",
@@ -184720,7 +184720,15 @@
 									},
 									{
 										"kind": "text",
-										"text": "."
+										"text": ", and a pattern file that is a symbolic link with\n"
+									},
+									{
+										"kind": "code",
+										"text": "`PERMISSION_DENIED`"
+									},
+									{
+										"kind": "text",
+										"text": ": git writes through the link."
 									}
 								]
 							},

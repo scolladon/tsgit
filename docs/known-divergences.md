@@ -1085,6 +1085,22 @@ A well-formed repository, but a configuration, layout or argument shape few call
   ```
   Not folded: out of scope.
 
+- **(sparse-checkout)** `sparseCheckout.set` and `add` refuse a pattern file that is a symbolic link, where git writes through it — pinned against git 2.56.1 (POSIX). tsgit throws `PERMISSION_DENIED` on the link and touches nothing; before this change it threw the same once the ignored files outside the cone were gone. Reads go through the link in both tools. The file system port has no physical path resolution, and a target resolved as text can name another file of the git directory. Locus: `refuseLinked` in `src/application/primitives/write-sparse-checkout.ts`.
+  ```
+  cone on d, ignored e/keep.log, .git/info/sparse-checkout -> ../shared
+  git sparse-checkout set d     exit 0, .git/shared written, the link stays, e/keep.log gone
+  tsgit sparseCheckout.set      PERMISSION_DENIED .git/info/sparse-checkout, all kept
+
+  .git/info -> deep/info, .git/info/sparse-checkout -> ../HEAD
+  git sparse-checkout set d     exit 0, .git/deep/HEAD written; as text the link names .git/HEAD
+  tsgit sparseCheckout.set      PERMISSION_DENIED .git/info/sparse-checkout, all kept
+
+  .git/info/sparse-checkout -> ../absent/pat
+  git sparse-checkout set d     exit 128 "Unable to create '…/sparse-checkout.lock'", all kept
+  tsgit sparseCheckout.set      PERMISSION_DENIED .git/info/sparse-checkout, all kept
+  ```
+  Not folded: needs a physical path resolution in the file system port.
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.

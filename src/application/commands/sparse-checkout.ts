@@ -11,8 +11,10 @@
  * `applySparseCheckout` runs under it, with the index lock inside, and the lock
  * is renamed onto the pattern file. So a refused `set` leaves its mode recorded,
  * a refused `add` leaves nothing, and a held lock or a failed apply leaves the
- * pattern file untouched. `reapply` and `disable` write no pattern file and take
- * the index lock alone; `disable` applies, then writes its config.
+ * pattern file untouched. A pattern file that is a symbolic link is refused where
+ * the lock is taken, though git writes through it; it is still read. `reapply`
+ * and `disable` write no pattern file and take the index lock alone; `disable`
+ * applies, then writes its config.
  */
 import { invalidOption, sparsePatternsUnusable } from '../../domain/commands/error.js';
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';

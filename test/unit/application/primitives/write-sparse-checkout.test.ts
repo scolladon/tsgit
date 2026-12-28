@@ -9,6 +9,7 @@ import type { Context } from '../../../../src/ports/context.js';
 import { instrumentedContext } from './fixtures.js';
 
 const sparsePath = (ctx: Context): string => `${ctx.layout.gitDir}/info/sparse-checkout`;
+const sharedPath = (ctx: Context): string => `${ctx.layout.gitDir}/shared`;
 const lockPath = (ctx: Context): string => `${sparsePath(ctx)}.lock`;
 
 const refusalOf = async (run: () => Promise<unknown>): Promise<unknown> => {
@@ -151,67 +152,69 @@ describe('primitives/write-sparse-checkout', () => {
     });
   });
 
-  describe('Given a pattern file that is a relative link', () => {
-    describe('When writeSparsePatternText', () => {
-      it('Then the file it leads to is replaced and the link stays', async () => {
+  describe.each([
+    { leads: 'to a file, by a relative path', target: () => '../shared' },
+    { leads: 'to a file, by an absolute path', target: (ctx: Context) => sharedPath(ctx) },
+    { leads: 'to no file', target: () => '../gone' },
+    { leads: 'into a directory that is not there', target: () => '../absent/pat' },
+    { leads: 'to a directory', target: () => '../refs' },
+    { leads: 'to another link', target: () => 'hop' },
+    { leads: 'to itself', target: () => 'sparse-checkout' },
+  ])('Given a pattern file that is a link $leads', ({ target }) => {
+    const seedLinked = async (): Promise<Context> => {
+      const ctx = createMemoryContext();
+      await ctx.fs.writeUtf8(sharedPath(ctx), '/old/\n');
+      await ctx.fs.mkdir(`${ctx.layout.gitDir}/refs`);
+      await ctx.fs.mkdir(`${ctx.layout.gitDir}/info`);
+      await ctx.fs.symlink('../shared', `${ctx.layout.gitDir}/info/hop`);
+      await ctx.fs.symlink(target(ctx), sparsePath(ctx));
+      return ctx;
+    };
+
+    describe('When withSparsePatternLock runs', () => {
+      it('Then it refuses, runs nothing and writes nothing', async () => {
         // Arrange
-        const ctx = createMemoryContext();
-        const target = `${ctx.layout.gitDir}/shared`;
-        await ctx.fs.writeUtf8(target, '/old/\n');
-        await ctx.fs.mkdir(`${ctx.layout.gitDir}/info`);
-        await ctx.fs.symlink('../shared', sparsePath(ctx));
-        const sut = writeSparsePatternText;
+        const { ctx, calls } = instrumentedContext(await seedLinked());
+        const body = vi.fn(async () => undefined);
+        const sut = withSparsePatternLock;
 
         // Act
-        await sut(ctx, '/new/\n');
-
-        // Assert
-        expect(await ctx.fs.readUtf8(target)).toBe('/new/\n');
-        expect(await ctx.fs.readlink(sparsePath(ctx))).toBe('../shared');
-      });
-
-      it('Then a held lock beside its target is the one named', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        const target = `${ctx.layout.gitDir}/shared`;
-        await ctx.fs.writeUtf8(`${target}.lock`, 'held');
-        await ctx.fs.mkdir(`${ctx.layout.gitDir}/info`);
-        await ctx.fs.symlink(target, sparsePath(ctx));
-        const sut = writeSparsePatternText;
-
-        // Act
-        const result = await refusalOf(() => sut(ctx, '/new/\n'));
+        const result = await refusalOf(() => sut(ctx, body));
 
         // Assert
         expect((result as TsgitError).data).toEqual({
-          code: 'RESOURCE_LOCKED',
-          resource: 'sparse-checkout',
-          path: `${target}.lock`,
+          code: 'PERMISSION_DENIED',
+          path: sparsePath(ctx),
         });
+        expect(body).not.toHaveBeenCalled();
+        expect(
+          calls().filter(({ method }) => ['writeExclusive', 'write', 'rename'].includes(method)),
+        ).toEqual([]);
+        expect(await ctx.fs.readlink(sparsePath(ctx))).toBe(target(ctx));
+        expect(await ctx.fs.readUtf8(sharedPath(ctx))).toBe('/old/\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/absent`)).toBe(false);
       });
     });
   });
 
-  describe('Given a chain of six links', () => {
-    describe('When writeSparsePatternText', () => {
-      it('Then five are followed and the sixth is replaced, as git does', async () => {
+  describe('Given a pattern file that is a link, and a lock another process holds', () => {
+    describe('When withSparsePatternLock runs', () => {
+      it('Then the link is the fault named and the lock stays', async () => {
         // Arrange
         const ctx = createMemoryContext();
-        const info = `${ctx.layout.gitDir}/info`;
-        await ctx.fs.writeUtf8(`${info}/end`, '/old/\n');
-        await ctx.fs.symlink('end', `${info}/l5`);
-        for (const hop of [4, 3, 2, 1]) await ctx.fs.symlink(`l${hop + 1}`, `${info}/l${hop}`);
-        await ctx.fs.symlink('l1', sparsePath(ctx));
-        const sut = writeSparsePatternText;
+        await ctx.fs.writeUtf8(lockPath(ctx), 'held');
+        await ctx.fs.symlink('../shared', sparsePath(ctx));
+        const sut = withSparsePatternLock;
 
         // Act
-        await sut(ctx, '/new/\n');
+        const result = await refusalOf(() => sut(ctx, async () => undefined));
 
         // Assert
-        expect((await ctx.fs.lstat(`${info}/l4`)).isSymbolicLink).toBe(true);
-        expect((await ctx.fs.lstat(`${info}/l5`)).isSymbolicLink).toBe(false);
-        expect(await ctx.fs.readUtf8(`${info}/l5`)).toBe('/new/\n');
-        expect(await ctx.fs.readUtf8(`${info}/end`)).toBe('/old/\n');
+        expect((result as TsgitError).data).toEqual({
+          code: 'PERMISSION_DENIED',
+          path: sparsePath(ctx),
+        });
+        expect(await ctx.fs.readUtf8(lockPath(ctx))).toBe('held');
       });
     });
   });

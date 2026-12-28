@@ -255,7 +255,14 @@ const runTsgit = async (repo: string, row: TwinRow): Promise<TsgitRun> => {
   }
 };
 
+interface Twins {
+  readonly gitRepo: string;
+  readonly tsgitRepo: string;
+}
+
 interface TwinRunner {
+  /** The two copies of a row, in its state, before any verb runs. */
+  readonly make: (row: TwinRow) => Promise<Twins>;
   readonly run: (row: TwinRow) => Promise<TwinOutcome>;
   readonly dispose: () => Promise<void>;
 }
@@ -293,11 +300,15 @@ const createTwinRunner = async (content: SeedContent = {}): Promise<TwinRunner> 
     for (const step of shared ? rest : row.states) await step(repo);
     return repo;
   };
+  const make = async (row: TwinRow): Promise<Twins> => {
+    counter += 1;
+    const gitRepo = await makeTwin(`git-${counter}`, row);
+    return { gitRepo, tsgitRepo: await makeTwin(`tsgit-${counter}`, row) };
+  };
   return {
+    make,
     run: async (row) => {
-      counter += 1;
-      const gitRepo = await makeTwin(`git-${counter}`, row);
-      const tsgitRepo = await makeTwin(`tsgit-${counter}`, row);
+      const { gitRepo, tsgitRepo } = await make(row);
       const gitRun = runGitSteps(gitRepo, row.git);
       if (row.served === true) servePeer(tsgitRepo);
       const tsgitRun = await runTsgit(tsgitRepo, row);
@@ -1266,11 +1277,31 @@ const lockBeside =
     write(repo, `${GIT_DIRECTORY}/${name}.lock`, 'held by another process\n');
 const lockedPatterns = lockBeside(PATTERN_FILE);
 
-const LINK_TARGET = 'shared-patterns';
-const linkedPatterns: Step = async (repo) => {
+/** Move the pattern file to `target`, and leave a link that says `link` in its place. */
+const patternFileLinked = async (repo: string, target: string, link: string): Promise<void> => {
   const file = path.join(repo, GIT_DIRECTORY, PATTERN_FILE);
-  await rename(file, path.join(repo, GIT_DIRECTORY, LINK_TARGET));
-  await symlink(`../${LINK_TARGET}`, file);
+  await rename(file, target);
+  await symlink(link, file);
+};
+
+const SHARED_PATTERNS = 'shared-patterns';
+const sharedPatternsOf = (repo: string): string => path.join(repo, GIT_DIRECTORY, SHARED_PATTERNS);
+const outsidePatternsOf = (repo: string): string => `${repo}-patterns`;
+
+const linkedPatterns: Step = (repo) =>
+  patternFileLinked(repo, sharedPatternsOf(repo), `../${SHARED_PATTERNS}`);
+
+/** `info` is a link to `deep/info`, so `..` from there is `deep` on disk, where its text says `.git`. */
+const linkedInfo: Step = async (repo) => {
+  const info = path.join(repo, GIT_DIRECTORY, 'info');
+  await mkdir(path.join(repo, GIT_DIRECTORY, 'deep'));
+  await rename(info, path.join(repo, GIT_DIRECTORY, 'deep', 'info'));
+  await symlink('deep/info', info);
+};
+const deepHeadOf = (repo: string): string => path.join(repo, GIT_DIRECTORY, 'deep', 'HEAD');
+const linkedToDeepHead: Step = async (repo) => {
+  await linkedInfo(repo);
+  await patternFileLinked(repo, deepHeadOf(repo), '../HEAD');
 };
 
 /** `info` stands as a file, so no lock can be made in it. */
@@ -1336,17 +1367,6 @@ const READ_ONLY_ROWS: ReadonlyArray<HeldBackRow> = [
   .map((row) => ({ ...row, after: patternDirectoryAt(WRITABLE_DIRECTORY) }))
   .map(heldBack({ code: 'PERMISSION_DENIED' }, `${PATTERN_LOCK}': Permission denied`));
 
-/** git's message names the link, whichever file it locks. */
-const LINK_LOCKED_ROWS: ReadonlyArray<HeldBackRow> = [
-  PATTERNS_LOCKED(
-    namedRow('set', { patterns: ['d'] }, 'a linked file whose target is locked', [
-      ...CONE_ON_D,
-      linkedPatterns,
-      lockBeside(LINK_TARGET),
-    ]),
-  ),
-];
-
 /** What git refuses before it asks for the lock. */
 const BEFORE_THE_LOCK_ROWS: ReadonlyArray<RefusedRow> = [
   ...refusedCase('tracked-path')({
@@ -1392,17 +1412,145 @@ const LOCK_FREE_ROWS: ReadonlyArray<TwinRow> = [
   { ...LIST_ROW, states: [...CONE_ON_D, lockedPatterns] },
 ];
 
-/** The lock is taken beside the file a link leads to, and the link stays. */
-const LINKED_ROWS: ReadonlyArray<TwinRow> = [
-  ...(['set', 'add'] as const).map((verb) =>
-    namedRow(verb, { patterns: ['e'] }, 'a linked pattern file', [...CONE_ON_D, linkedPatterns]),
-  ),
-  namedRow('set', { patterns: ['e'] }, 'a linked pattern file and a lock beside the link', [
-    ...CONE_ON_D,
-    linkedPatterns,
-    lockedPatterns,
-  ]),
+interface LinkShape {
+  readonly leads: string;
+  readonly made: Step;
+  /** The file the link reaches on disk. */
+  readonly target: (repo: string) => string;
+}
+
+const READABLE_LINKS: ReadonlyArray<LinkShape> = [
+  { leads: 'a relative link', made: linkedPatterns, target: sharedPatternsOf },
+  {
+    leads: 'an absolute link',
+    made: (repo) => patternFileLinked(repo, sharedPatternsOf(repo), sharedPatternsOf(repo)),
+    target: sharedPatternsOf,
+  },
+  {
+    leads: 'a link that leaves the repository',
+    made: (repo) => patternFileLinked(repo, outsidePatternsOf(repo), outsidePatternsOf(repo)),
+    target: outsidePatternsOf,
+  },
+  { leads: 'a linked info and a link to ../HEAD', made: linkedToDeepHead, target: deepHeadOf },
 ];
+
+const DANGLING_LINK: LinkShape = {
+  leads: 'a dangling link',
+  made: (repo) => patternFileLinked(repo, sharedPatternsOf(repo), '../absent-patterns'),
+  target: (repo) => path.join(repo, GIT_DIRECTORY, 'absent-patterns'),
+};
+
+const LINK_INTO_NO_DIRECTORY: LinkShape = {
+  leads: 'a link into a missing directory',
+  made: (repo) => patternFileLinked(repo, sharedPatternsOf(repo), '../absent/patterns'),
+  target: (repo) => path.join(repo, GIT_DIRECTORY, 'absent', 'patterns'),
+};
+
+interface LinkedRow {
+  readonly row: TwinRow;
+  readonly target: LinkShape['target'];
+}
+
+/** `d` is in the cone already: what the verb does is delete the ignored file outside it. */
+const linkedRow = (
+  verb: ArgumentVerb,
+  directory: string,
+  { leads, made, target }: LinkShape,
+): LinkedRow => ({
+  row: namedRow(verb, { patterns: [directory] }, leads, [...CONE_ON_D, made]),
+  target,
+});
+
+const WRITTEN_THROUGH_ROWS: ReadonlyArray<LinkedRow> = [
+  ...[...READABLE_LINKS, DANGLING_LINK].map((shape) => linkedRow('set', 'd', shape)),
+  ...READABLE_LINKS.map((shape) => linkedRow('add', 'nope', shape)),
+];
+
+const UNREADABLE_LINK_ROWS: ReadonlyArray<RefusedRow> = [DANGLING_LINK, LINK_INTO_NO_DIRECTORY].map(
+  (shape) => refusedAs(NO_PATTERN_FILE)(linkedRow('add', 'd', shape).row),
+);
+
+/** Only the pattern file itself is asked whether it is a link. */
+const LINKED_INFO_ROWS: ReadonlyArray<TwinRow> = [
+  namedRow('set', { patterns: ['e'] }, 'a linked info', [...CONE_ON_D, linkedInfo]),
+  namedRow('add', { patterns: ['e'] }, 'a linked info', [...CONE_ON_D, linkedInfo]),
+];
+
+const LINK_READER_STATES = [
+  { over: 'a relative link', states: [...CONE_ON_D, linkedPatterns] },
+  { over: 'a linked info and a link to ../HEAD', states: [...CONE_ON_D, linkedToDeepHead] },
+  { over: 'a dangling link', states: [...CONE_ON_D, DANGLING_LINK.made] },
+];
+
+const LINK_READER_ROWS: ReadonlyArray<TwinRow> = LINK_READER_STATES.flatMap(({ over, states }) =>
+  [{ ...REAPPLY, states }, { ...LIST_ROW, states }, ...sameCommitRows(states)].map((row) => ({
+    ...row,
+    label: `${row.label}, over ${over}`,
+  })),
+);
+
+interface LinkedOutcome extends GitRun, TsgitRun {
+  readonly gitState: TwinState;
+  /** What git left in the file the link reaches. */
+  readonly gitTarget: string | null;
+  readonly tsgitRepo: string;
+  readonly before: Readonly<Record<string, string>>;
+  readonly after: Readonly<Record<string, string>>;
+}
+
+const contentOf = async (file: string): Promise<string | null> => {
+  try {
+    return await readFile(file, 'latin1');
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+};
+
+/** Every file with its bytes, every link with what it says and every directory, `.git` and the link's target included. */
+const everythingOf = async (
+  repo: string,
+  target: string,
+): Promise<Readonly<Record<string, string>>> => {
+  const seen: Record<string, string> = { target: String(await contentOf(target)) };
+  for (const entry of await readdir(repo, { recursive: true, withFileTypes: true })) {
+    const file = path.join(entry.parentPath, entry.name);
+    const name = path.relative(repo, file);
+    if (entry.isDirectory()) seen[name] = 'directory';
+    else if (entry.isSymbolicLink()) seen[name] = `link to ${await readlink(file)}`;
+    else seen[name] = await readFile(file, 'latin1');
+  }
+  return seen;
+};
+
+const runLinked = async (
+  { make }: TwinRunner,
+  { row, target }: LinkedRow,
+): Promise<LinkedOutcome> => {
+  const { gitRepo, tsgitRepo } = await make(row);
+  const before = await everythingOf(tsgitRepo, target(tsgitRepo));
+  return {
+    ...runGitSteps(gitRepo, row.git),
+    ...(await runTsgit(tsgitRepo, row)),
+    gitState: await stateOf(gitRepo),
+    gitTarget: await contentOf(target(gitRepo)),
+    tsgitRepo,
+    before,
+    after: await everythingOf(tsgitRepo, target(tsgitRepo)),
+  };
+};
+
+/** tsgit names the link and leaves every byte and every name of the repository. */
+const expectLinkRefused = ({ refusal, tsgitRepo, before, after }: LinkedOutcome): void => {
+  expect(refusal).toEqual({
+    code: 'PERMISSION_DENIED',
+    path: path.join(tsgitRepo, GIT_DIRECTORY, PATTERN_FILE),
+  });
+  expect(after).toEqual(before);
+};
+
+const holdsLog = (disk: Readonly<Record<string, string>>): boolean =>
+  Object.hasOwn(disk, path.normalize(KEPT_LOG));
 
 const labelledHeldBack = (rows: ReadonlyArray<HeldBackRow>) =>
   rows.map((held) => [held.row.label, held] as const);
@@ -1450,8 +1598,7 @@ const expectHeldBack = (outcome: TwinOutcome, { refusal, gitSays }: HeldBackRow)
   expect(outcome.tsgitState).toEqual(outcome.gitState);
 };
 
-const logSurvives = (outcome: TwinOutcome): boolean =>
-  Object.hasOwn(outcome.tsgitState.disk, path.normalize(KEPT_LOG));
+const logSurvives = (outcome: TwinOutcome): boolean => holdsLog(outcome.tsgitState.disk);
 
 describe.skipIf(!GIT_AVAILABLE)('sparse-checkout beside git', () => {
   let twins: TwinRunner;
@@ -1861,27 +2008,6 @@ describe.skipIf(!GIT_AVAILABLE)('the arguments of a cone verb beside git', () =>
         TWIN_TIMEOUT_MS,
       );
     });
-
-    describe.each(labelledHeldBack(LINK_LOCKED_ROWS))(
-      'When git and tsgit run %s',
-      (_label, held) => {
-        it.runIf(POSIX)(
-          'Then both refuse it, and the ignored file outside the cone survives',
-          async () => {
-            // Arrange
-            const sut = twins.run;
-
-            // Act
-            const result = await sut(held.row);
-
-            // Assert
-            expectHeldBack(result, held);
-            expect(logSurvives(result)).toBe(true);
-          },
-          TWIN_TIMEOUT_MS,
-        );
-      },
-    );
   });
 
   describe('Given a held pattern lock and another fault', () => {
@@ -1926,9 +2052,96 @@ describe.skipIf(!GIT_AVAILABLE)('the arguments of a cone verb beside git', () =>
   });
 
   describe('Given a pattern file that is a symbolic link', () => {
-    describe.each(labelled(LINKED_ROWS))('When git and tsgit run %s', (_label, row) => {
+    describe.each(WRITTEN_THROUGH_ROWS.map((linked) => [linked.row.label, linked] as const))(
+      'When git and tsgit run %s',
+      (_label, linked) => {
+        it.runIf(POSIX)(
+          'Then git writes through the link, and tsgit refuses with everything untouched',
+          async () => {
+            // Arrange
+            const sut = runLinked;
+
+            // Act
+            const result = await sut(twins, linked);
+
+            // Assert
+            expect(result.gitExit).toBe(0);
+            expect(result.gitState.patternLink).not.toBeNull();
+            expect(result.gitTarget).toContain('/d/\n');
+            expect(holdsLog(result.gitState.disk)).toBe(false);
+            expectLinkRefused(result);
+            expect(holdsLog(result.after)).toBe(true);
+          },
+          TWIN_TIMEOUT_MS,
+        );
+      },
+    );
+
+    describe('When git and tsgit run set over a link into a missing directory', () => {
       it.runIf(POSIX)(
-        'Then both write through the link and end in the same state',
+        'Then git cannot make its lock, and both leave everything untouched',
+        async () => {
+          // Arrange
+          const sut = runLinked;
+
+          // Act
+          const result = await sut(twins, linkedRow('set', 'd', LINK_INTO_NO_DIRECTORY));
+
+          // Assert
+          expect(result.gitExit).toBe(FATAL_EXIT);
+          expect(result.gitStderr).toContain(`${PATTERN_LOCK}': No such file or directory`);
+          expect(result.gitTarget).toBeNull();
+          expect(holdsLog(result.gitState.disk)).toBe(true);
+          expectLinkRefused(result);
+          expect(holdsLog(result.after)).toBe(true);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
+
+    describe.each(labelledRefusals(UNREADABLE_LINK_ROWS))(
+      'When git and tsgit run %s',
+      (_label, { row, refusal }) => {
+        it.runIf(POSIX)(
+          'Then both refuse the patterns they cannot read and leave the same state',
+          async () => {
+            // Arrange
+            const sut = twins.run;
+
+            // Act
+            const result = await sut(row);
+
+            // Assert
+            expectSameRefusal(result, refusal);
+            expect(logSurvives(result)).toBe(true);
+          },
+          TWIN_TIMEOUT_MS,
+        );
+      },
+    );
+
+    describe.each(labelled(LINK_READER_ROWS))('When git and tsgit run %s', (_label, row) => {
+      it.runIf(POSIX)(
+        'Then both read through the link and end in the same state',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expectSameEnd(result);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
+  });
+
+  describe('Given an info directory that is a symbolic link', () => {
+    describe.each(labelled(LINKED_INFO_ROWS))('When git and tsgit run %s', (_label, row) => {
+      it.runIf(POSIX)(
+        'Then both write the pattern file in it and end in the same state',
         async () => {
           // Arrange
           const sut = twins.run;
