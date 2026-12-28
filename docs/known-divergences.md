@@ -1189,6 +1189,28 @@ A well-formed repository, but a configuration, layout or argument shape few call
   git sparse-checkout list         exit 0, "warning: this worktree is not sparse (sparse-checkout file may not exist)"
   tsgit reapply, and list          PERMISSION_DENIED info/sparse-checkout; index H d/f  H e/f  S h/f
   ```
+- **(rm, bare repository)** `rm` with `cached` refuses a repository that has no work tree, where git removes the entry — pre-existing, pinned against git 2.56.1. It takes an index in a bare repository: `core.bare = true` set on a normal one, or `read-tree` run in a bare one. `clone --bare` makes no index, and there git refuses too. Without `cached` both tools refuse. In a linked worktree of a repository marked bare the two agree. tsgit throws before the lock, and the index stays as it was. Locus: the `requireWorkTree` call of `rm` in `src/application/commands/rm.ts`. Not folded: adds feature behaviour.
+  ```
+  tracked t, u; core.bare=true, or a bare clone after git read-tree HEAD
+  git rm --cached t                exit 0; index: u
+  git rm t                         exit 128 "fatal: this operation must be run in a work tree"
+  tsgit rm(['t'], { cached })      WORK_TREE_REQUIRED { operation: 'rm' }; index: t u
+  ```
+- **(index, symbolic link)** An index write replaces a symbolic link at `.git/index`, where git writes through it — pre-existing, pinned against git 2.56.1 (POSIX). Every command that writes the index does it, `status` included when it refreshes. The index left in the link's place is right, so the repository loses nothing; the target keeps the old index, and another reader of that file sees the old entries. `init`, `clone`, `worktree add` and `submodule add` never make such a link. Before a dangling link `add` throws `FILE_NOT_FOUND` once the blob is written, and leaves the link and no lock; git creates the target when its directory exists. The file system port has no physical path resolution. Loci: `publishLock` in `src/application/primitives/internal/index-lock.ts`, `readPreviousIndex` in `src/application/primitives/internal/smudge-racily-clean.ts`. Not folded: out of scope.
+  ```
+  tracked t, an untracked n; .git/index -> real; add n
+                   at .git/index       .git/real
+  git              link, n t           n t
+  tsgit            file, n t           t
+  the same for a link to deep/real, and for an absolute one to a file outside .git
+
+  .git/index -> real, .git/real absent; add n
+  git              exit 0; link; .git/real: n
+  tsgit            FILE_NOT_FOUND .git/index; link; .git/real absent; one unreferenced blob
+  .git/index -> gone/real, no directory gone
+  git              exit 128 "fatal: Unable to create '…/.git/index.lock': No such file or directory"
+  tsgit            FILE_NOT_FOUND .git/index; link; one unreferenced blob
+  ```
 
 ## Performance off the hot path
 
