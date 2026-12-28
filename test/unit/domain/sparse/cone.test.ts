@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { TsgitError } from '../../../../src/domain/error.js';
 import { FilePath } from '../../../../src/domain/objects/object-id.js';
 import {
+  assertConeArguments,
   buildConeSpec,
   coneDirectoryMatcher,
   coneMatcher,
@@ -17,6 +18,101 @@ const ABOVE_PLANE_ZERO = String.fromCodePoint(0x1f600);
 const FULL_WIDTH_TILDE = String.fromCodePoint(0xff5e);
 
 const path = (p: string): FilePath => FilePath.from(p);
+
+describe('assertConeArguments', () => {
+  const trackedAmong =
+    (...tracked: ReadonlyArray<string>) =>
+    (dir: string): boolean =>
+      tracked.includes(dir);
+
+  const dataOf = (run: () => void): unknown => {
+    try {
+      run();
+    } catch (error) {
+      if (error instanceof TsgitError) return error.data;
+      throw error;
+    }
+    return undefined;
+  };
+
+  describe('Given a list with an argument at fault', () => {
+    describe('When checked', () => {
+      it.each([
+        { dirs: ['/d'], directory: '/d', reason: 'leading-slash', label: 'a leading slash' },
+        {
+          dirs: ['!d'],
+          directory: '!d',
+          reason: 'leading-exclamation-mark',
+          label: 'a leading exclamation mark',
+        },
+        { dirs: ['a*b'], directory: 'a*b', reason: 'glob-character', label: 'a star' },
+        { dirs: ['a?b'], directory: 'a?b', reason: 'glob-character', label: 'a question mark' },
+        { dirs: ['a[b'], directory: 'a[b', reason: 'glob-character', label: 'an opening bracket' },
+        { dirs: ['a]b'], directory: 'a]b', reason: 'glob-character', label: 'a closing bracket' },
+        {
+          dirs: ['/d*'],
+          directory: '/d*',
+          reason: 'leading-slash',
+          label: 'a slash before a star',
+        },
+        {
+          dirs: ['!d*'],
+          directory: '!d*',
+          reason: 'leading-exclamation-mark',
+          label: 'an exclamation mark before a star',
+        },
+        { dirs: ['d', 'f'], directory: 'f', reason: 'tracked-path', label: 'a tracked file' },
+        {
+          dirs: ['d*', '!d'],
+          directory: 'd*',
+          reason: 'glob-character',
+          label: 'the first of two patterns',
+        },
+        {
+          dirs: ['f', '/d'],
+          directory: '/d',
+          reason: 'leading-slash',
+          label: 'a pattern after a tracked file',
+        },
+        {
+          dirs: ['g', 'f'],
+          directory: 'g',
+          reason: 'tracked-path',
+          label: 'the first of two tracked files',
+        },
+      ])('Then $label is refused under its own name', ({ dirs, directory, reason }) => {
+        // Arrange
+        const sut = assertConeArguments;
+
+        // Act
+        const result = dataOf(() => sut(dirs, trackedAmong('f', 'g')));
+
+        // Assert
+        expect(result).toEqual({ code: 'SPARSE_DIRECTORY_INVALID', directory, reason });
+      });
+    });
+  });
+
+  describe('Given names a cone can hold', () => {
+    describe('When checked', () => {
+      it.each([
+        { dirs: ['d'], label: 'a plain name' },
+        { dirs: ['d!'], label: 'an exclamation mark that does not lead' },
+        { dirs: ['d/'], label: 'a trailing slash' },
+        { dirs: [' f', 'f/'], label: 'a tracked file spelled another way' },
+      ])('Then $label is accepted', ({ dirs }) => {
+        // Arrange
+        const sut = assertConeArguments;
+
+        // Act
+        const result = dataOf(() => sut(dirs, trackedAmong('f')));
+
+        // Assert
+        expect(result).toBeUndefined();
+      });
+    });
+  });
+});
 
 describe('buildConeSpec', () => {
   describe('Given a set of requested directories', () => {

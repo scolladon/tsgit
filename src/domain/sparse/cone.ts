@@ -1,4 +1,8 @@
-import { invalidOption } from '../commands/error.js';
+import {
+  invalidOption,
+  type SparseDirectoryFault,
+  sparseDirectoryInvalid,
+} from '../commands/error.js';
 import { stripTrailingSpaces } from '../ignore/parse-gitignore.js';
 import type { FilePath } from '../objects/object-id.js';
 import { asciiLower } from '../pretty/ascii.js';
@@ -6,6 +10,8 @@ import { compareRefNames } from '../refs/ref-name-order.js';
 import type { SparseMatcher, SparseMatchOptions, SparseSpec } from './sparse-pattern.js';
 
 type ConeSpec = Extract<SparseSpec, { mode: 'cone' }>;
+
+const NEGATION = '!';
 
 /**
  * Non-empty proper ancestor directory paths of `dir`, deepest first.
@@ -19,6 +25,31 @@ const properAncestors = (dir: string): ReadonlyArray<string> => {
     ancestors.push(segments.slice(0, count).join('/'));
   }
   return ancestors;
+};
+
+const GLOB_CHARACTER = /[*?[\]]/;
+
+const patternFaultOf = (dir: string): SparseDirectoryFault | undefined => {
+  if (dir.startsWith('/')) return 'leading-slash';
+  if (dir.startsWith(NEGATION)) return 'leading-exclamation-mark';
+  return GLOB_CHARACTER.test(dir) ? 'glob-character' : undefined;
+};
+
+/**
+ * Refuse what git refuses as a cone directory, judging each argument as given.
+ * git looks at the characters of every argument before it looks one up in the
+ * index, so a pattern is refused ahead of a tracked path that stands before it.
+ */
+export const assertConeArguments = (
+  dirs: ReadonlyArray<string>,
+  isTracked: (dir: string) => boolean,
+): void => {
+  for (const dir of dirs) {
+    const fault = patternFaultOf(dir);
+    if (fault !== undefined) throw sparseDirectoryInvalid(dir, fault);
+  }
+  const tracked = dirs.find(isTracked);
+  if (tracked !== undefined) throw sparseDirectoryInvalid(tracked, 'tracked-path');
 };
 
 /**
@@ -184,7 +215,6 @@ export const serializeCone = (spec: ConeSpec): string => {
   return [CONE_HEADER, ...parents, ...recursive].join('');
 };
 
-const NEGATION = '!';
 const COMMENT_MARK = '#';
 const NUL = '\0';
 const CHILDREN = '/*';
