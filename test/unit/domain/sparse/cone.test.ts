@@ -1155,6 +1155,10 @@ describe('parseCone', () => {
           text: '/*\n!/*/\n!/src/*/\n',
           label: 'an orphan negated wildcard line returns undefined',
         },
+        {
+          text: '/*\n!/*/\n/s\\*r/\n!/s*r/*/\n',
+          label: 'a parent line whose name holds an unescaped star returns undefined',
+        },
       ])('Then $label', ({ text }) => {
         // Arrange + Act
         const result = parseCone(text);

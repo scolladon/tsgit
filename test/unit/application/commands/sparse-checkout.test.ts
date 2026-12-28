@@ -1666,6 +1666,63 @@ describe('sparseCheckout command', () => {
     });
   });
 
+  describe('what add passes on to the apply', () => {
+    describe('Given a cone of src and a modified docs/guide.md kept outside it', () => {
+      describe('When add runs with force', () => {
+        it('Then the file is removed', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedRepoWithTree();
+          await seedWorkFile(ctx, 'docs/guide.md', 'edited');
+          await sparseCheckoutSet(ctx, { patterns: ['src'], cone: true });
+
+          // Act
+          const result = await sut(ctx, { patterns: ['src/app'], force: true });
+
+          // Assert
+          expect(result.retained).toEqual([]);
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(false);
+        });
+      });
+
+      describe('When add runs without force', () => {
+        it('Then the file stays and is reported', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedRepoWithTree();
+          await seedWorkFile(ctx, 'docs/guide.md', 'edited');
+          await sparseCheckoutSet(ctx, { patterns: ['src'], cone: true });
+
+          // Act
+          const result = await sut(ctx, { patterns: ['src/app'] });
+
+          // Assert
+          expect(result.retained).toEqual(['docs/guide.md']);
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(true);
+        });
+      });
+    });
+
+    describe('Given core.ignorecase true and a cone of src', () => {
+      describe('When add runs with docs in another case', () => {
+        it('Then the files of docs come back', async () => {
+          // Arrange
+          const sut = sparseCheckoutAdd;
+          const ctx = await seedRepoWithTree();
+          await ignoreCase(ctx);
+          await sparseCheckoutSet(ctx, { patterns: ['src'], cone: true });
+
+          // Act
+          const result = await sut(ctx, { patterns: ['DOCS'] });
+
+          // Assert
+          expect(result.materialized).toBe(1);
+          expect(await fileExists(ctx, 'docs/guide.md')).toBe(true);
+        });
+      });
+    });
+  });
+
   describe('directories outside the cone', () => {
     const ignoreLogs = (ctx: Context): Promise<void> =>
       ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/exclude`, '*.log\n');

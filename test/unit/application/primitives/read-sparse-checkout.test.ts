@@ -377,6 +377,24 @@ describe('primitives/read-sparse-checkout', () => {
       });
     });
 
+    describe('Given a degraded cone parse and a logger that takes no warning', () => {
+      describe('When loadSparseMatcher', () => {
+        it('Then it still builds a matcher without throwing', async () => {
+          // Arrange
+          const sut = loadSparseMatcher;
+          const ctx: Context = { ...createMemoryContext(), logger: {} };
+          await seedConfig(ctx, '[core]\n\tsparseCheckout = true\n\tsparseCheckoutCone = true\n');
+          await seedPatternFile(ctx, '*.ts\n');
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result?.('src/main.ts' as FilePath)).toBe(true);
+        });
+      });
+    });
+
     describe('Given cone mode with no pattern file', () => {
       describe('When loadSparseMatcher', () => {
         it('Then returns undefined and logs no warning', async () => {
