@@ -1102,6 +1102,17 @@ describe('parseCone', () => {
         });
       });
 
+      it('Then a parent takes the spelling of its own line, not of its directory line', () => {
+        // Arrange
+        const sut = parseCone;
+
+        // Act
+        const result = sut('/d/\n!/D/*/\n', { ignoreCase: true });
+
+        // Assert
+        expect([...(result?.parents ?? [])]).toEqual(['D']);
+      });
+
       it('Then a directory that is already a parent in another case makes the file no cone', () => {
         // Arrange
         const sut = parseCone;

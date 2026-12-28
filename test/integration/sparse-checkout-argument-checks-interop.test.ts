@@ -29,7 +29,7 @@ import { TsgitError, type TsgitErrorData } from '../../src/domain/error.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
 import { backendTransport } from './http-backend-transport.js';
-import { GIT_AVAILABLE, runGit } from './interop-helpers.js';
+import { GIT_AVAILABLE, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
 import { POSIX } from './merge-twin-fixtures.js';
 import {
   diskOf,
@@ -83,6 +83,8 @@ interface GitRun {
   readonly gitExit: number;
   /** What the last command run printed. */
   readonly gitStdout: string;
+  /** What it said, untranslated. */
+  readonly gitStderr: string;
 }
 
 interface TsgitRun {
@@ -194,11 +196,15 @@ const stateOf = async (repo: string): Promise<TwinState> => ({
   headTree: tryGitIn(repo, ['rev-parse', 'HEAD^{tree}']).stdout,
 });
 
+const untranslated = (): NodeJS.ProcessEnv => ({ ...runGitEnv(), LC_ALL: 'C' });
+
 const runGitSteps = (repo: string, commands: TwinRow['git']): GitRun => {
-  let last: GitRun = { gitExit: 0, gitStdout: '' };
+  let last: GitRun = { gitExit: 0, gitStdout: '', gitStderr: '' };
   for (const args of commands) {
-    const { exitCode, stdout } = tryGitIn(repo, args);
-    last = { gitExit: exitCode, gitStdout: stdout };
+    const { exitCode, stdout, stderr } = tryRunGitWithExit(['-C', repo, ...args], {
+      env: untranslated(),
+    });
+    last = { gitExit: exitCode, gitStdout: stdout, gitStderr: stderr };
     if (exitCode !== 0) return last;
   }
   return last;
@@ -446,6 +452,16 @@ const EMPTY_FILE_ROWS = sameCommitRows([
   patternFileOf(''),
 ]);
 
+/** A cone only once the case of its lines is folded: read apart, `D` is no directory of the file. */
+const FOLDED_PARENT_ROWS: ReadonlyArray<TwinRow> = consumerRows(
+  [
+    CONE_OF_D,
+    git('config', 'core.ignorecase', 'true'),
+    patternFileOf('/*\n!/*/\n/d/deep/\n/d/\n!/D/*/\n'),
+  ],
+  'top',
+).filter(({ label }) => label === 'checkout of a branch ahead' || label === 'reset --hard');
+
 const VERB_ROWS: ReadonlyArray<TwinRow> = [
   { ...REAPPLY, label: 'reapply in non-cone mode', states: DELETED_PATTERNS },
   {
@@ -627,16 +643,12 @@ const FOLDED_OTHER_SHAPES: Readonly<Record<string, string>> = {
   'parent, then directory in another case': `${HEADER}/D/\n!/D/*/\n/d/\n`,
 };
 
-type ShapeVerb = 'list' | 'reapply' | 'set b' | 'add e' | 'add';
+type ShapeVerb = 'list' | 'reapply' | 'add e' | 'add';
 type VerbRun = Pick<TwinRow, 'git' | 'tsgit'>;
 
 const SHAPE_VERBS: Readonly<Record<ShapeVerb, VerbRun>> = {
   list: LIST_ROW,
   reapply: REAPPLY,
-  'set b': {
-    git: [['sparse-checkout', 'set', '--end-of-options', 'b']],
-    tsgit: (repo) => repo.sparseCheckout.set({ patterns: ['b'] }),
-  },
   'add e': {
     git: [['sparse-checkout', 'add', '--end-of-options', 'e']],
     tsgit: (repo) => repo.sparseCheckout.add({ patterns: ['e'] }),
@@ -684,14 +696,11 @@ const shapeCases = (
 ): ReadonlyArray<ShapeCase> =>
   Object.entries(shapes).map(([label, text]) => ({ label, text, start, verbs: verbsOf(label) }));
 
-/** Without a cone, a NUL is matched as a character by tsgit, and a CR before a space is kept. */
-const patternVerbsOf = (label: string): ReadonlyArray<ShapeVerb> => {
-  if (label === 'NUL') return ['set b'];
-  if (label === 'CR then space') return ['reapply', 'set b'];
-  return ['reapply', 'set b', 'add e', 'add'];
-};
+/** Without a cone, tsgit keeps a CR before a space. */
+const patternVerbsOf = (label: string): ReadonlyArray<ShapeVerb> =>
+  label === 'CR then space' ? ['reapply'] : ['reapply', 'add e', 'add'];
 
-const coneVerbs = (): ReadonlyArray<ShapeVerb> => ['list', 'reapply', 'set b', 'add e', 'add'];
+const coneVerbs = (): ReadonlyArray<ShapeVerb> => ['list', 'reapply', 'add e', 'add'];
 const ADDING_VERBS: ReadonlyArray<ShapeVerb> = ['add e', 'add'];
 
 const READ_AS_CONE = [
@@ -702,11 +711,21 @@ const READ_AS_PATTERNS = [
   ...shapeCases(OTHER_SHAPES, CONE_START, coneVerbs),
   ...shapeCases(FOLDED_OTHER_SHAPES, FOLDED_CONE_START, coneVerbs),
 ];
-const WITHOUT_CONE = shapeCases(
-  { ...CONE_SHAPES, ...OTHER_SHAPES },
-  PATTERNS_START,
-  patternVerbsOf,
-);
+/** A NUL is left out: without a cone, tsgit matches it as a character. */
+const { NUL: _nul, ...SHAPES_WITHOUT_NUL } = { ...CONE_SHAPES, ...OTHER_SHAPES };
+const WITHOUT_CONE = shapeCases(SHAPES_WITHOUT_NUL, PATTERNS_START, patternVerbsOf);
+
+/** `set` never reads the file it replaces, so one file no cone can come from stands for all. */
+const SET_OVER_FILE_ROWS: ReadonlyArray<TwinRow> = [
+  { mode: 'cone mode', start: CONE_START },
+  { mode: 'cone mode, case ignored', start: FOLDED_CONE_START },
+  { mode: 'non-cone mode', start: PATTERNS_START },
+].map(({ mode, start }) => ({
+  label: `set b, from ${mode}`,
+  states: [start, patternFileOf(`${HEADER}/d/\n*.c\n`), ignoredEverywhere],
+  git: [['sparse-checkout', 'set', '--end-of-options', 'b']],
+  tsgit: (repo) => repo.sparseCheckout.set({ patterns: ['b'] }),
+}));
 
 /** A cone file no verb writes: git's walk of the index stops at `a/m`, which no line names. */
 const THIRD_LEVEL_ALONE = [CONE_START, patternFileOf(`${HEADER}/a/m/o/\n`)];
@@ -1108,7 +1127,14 @@ const SEPARATOR_KEPT_ARGUMENTS: ReadonlyArray<ArgumentCase> = [
 ];
 
 /** The root after a leading slash: git writes a line for it, unless nothing but slashes was given. */
-const ROOT_ARGUMENTS = ['/d/..', '/.', '/./', '//.', '//', '/d/deep/..'];
+const ROOT_ARGUMENTS: ReadonlyArray<ArgumentCase> = [
+  { patterns: ['/d/..'] },
+  { patterns: ['/.'] },
+  { patterns: ['/./'] },
+  { patterns: ['/d/deep/..'] },
+  { patterns: ['//.'], posixOnly: true },
+  { patterns: ['//'], posixOnly: true },
+];
 
 /** Written over two lines: the file is no cone, and `reapply` matches its lines as patterns. */
 const NEWLINE_ARGUMENTS: ReadonlyArray<ArgumentCase> = [
@@ -1121,8 +1147,8 @@ const RESOLVED_ROWS: ReadonlyArray<TwinRow> = [
   ...[...SEPARATOR_KEPT_ARGUMENTS, ...NEWLINE_ARGUMENTS]
     .flatMap((argumentCase) => underBothVerbs(argumentCase))
     .map(thenReapply),
-  ...ROOT_ARGUMENTS.flatMap((name) =>
-    underBothVerbs({ patterns: [name] }, { skipChecks: true }),
+  ...ROOT_ARGUMENTS.flatMap((argumentCase) =>
+    underBothVerbs(argumentCase, { skipChecks: true }),
   ).map(thenReapply),
 ];
 
@@ -1202,9 +1228,35 @@ const PATTERN_FILE_ROWS: ReadonlyArray<RefusedRow> = [
 const labelledRefusals = (rows: ReadonlyArray<RefusedRow>) =>
   rows.map((refused) => [refused.row.label, refused] as const);
 
-/** The refusal twin of `expectSameEnd`: git dies, tsgit throws, and both leave the same state. */
+type JudgedFault = Exclude<DirectoryFault, 'nul-byte'>;
+
+/** The words of git's message that tell one fault from the others; no git argument holds a NUL. */
+const FAULT_MESSAGES: Readonly<Record<JudgedFault, (directory: string) => string>> = {
+  'leading-slash': () => '(no leading slash)',
+  'leading-exclamation-mark': () => "starts with a '!'",
+  'glob-character': () => "any of '*?[]",
+  'tracked-path': (directory) => `'${directory}' is not a directory`,
+  'outside-repository': (directory) => `could not normalize path ${directory}\n`,
+};
+
+/** What git says where tsgit throws `refusal`. */
+const gitMessageOf = (refusal: TsgitErrorData): string => {
+  if (refusal.code === 'SPARSE_DIRECTORY_INVALID') {
+    return FAULT_MESSAGES[refusal.reason as JudgedFault](refusal.directory);
+  }
+  if (refusal.code === 'SPARSE_PATTERNS_UNUSABLE') {
+    return refusal.reason === 'absent'
+      ? 'unable to load existing sparse-checkout patterns'
+      : 'existing sparse-checkout patterns do not use cone mode';
+  }
+  if (refusal.code === 'INVALID_INDEX_HEADER') return 'index file smaller than expected';
+  throw new Error(`no message of git is known for ${refusal.code}`);
+};
+
+/** The refusal twin of `expectSameEnd`: git dies and tsgit throws for one cause, and both leave the same state. */
 const expectSameRefusal = (outcome: TwinOutcome, refusal: TsgitErrorData): void => {
   expect(outcome.gitExit).toBe(FATAL_EXIT);
+  expect(outcome.gitStderr).toContain(gitMessageOf(refusal));
   expect(outcome.refusal).toEqual(refusal);
   expect(outcome.tsgitState).toEqual(outcome.gitState);
 };
@@ -1310,6 +1362,25 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout beside git', () => {
     describe.each(labelled(EMPTY_FILE_ROWS))('When git and tsgit run %s', (_label, row) => {
       it(
         'Then both accept it and end in the same state',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expectSameEnd(result);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
+  });
+
+  describe('Given core.ignorecase and a parent line in another case than its directory', () => {
+    describe.each(labelled(FOLDED_PARENT_ROWS))('When git and tsgit run %s', (_label, row) => {
+      it(
+        'Then both read a cone and end in the same state',
         async () => {
           // Arrange
           const sut = twins.run;
@@ -1588,39 +1659,36 @@ describe.skipIf(!GIT_AVAILABLE)('the arguments of a cone verb beside git', () =>
   });
 });
 
-describe.skipIf(!GIT_AVAILABLE || !POSIX)(
-  'a cone git wrote for a name that holds a bracket',
-  () => {
-    let twins: TwinRunner;
+describe.skipIf(!GIT_AVAILABLE)('a cone git wrote for a name that holds a bracket', () => {
+  let twins: TwinRunner;
 
-    beforeAll(async () => {
-      twins = await createTwinRunner({ tracked: [BRACKET_FILE], editedAhead: [BRACKET_FILE] });
-    }, TWIN_TIMEOUT_MS);
+  beforeAll(async () => {
+    twins = await createTwinRunner({ tracked: [BRACKET_FILE], editedAhead: [BRACKET_FILE] });
+  }, TWIN_TIMEOUT_MS);
 
-    afterAll(async () => {
-      await twins.dispose();
+  afterAll(async () => {
+    await twins.dispose();
+  });
+
+  describe('Given the work tree narrowed to that directory', () => {
+    describe.each(labelled(BRACKET_ROWS))('When git and tsgit run %s', (_label, row) => {
+      it.runIf(runsHere(row))(
+        'Then both accept it and end in the same state',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expectSameEnd(result);
+        },
+        TWIN_TIMEOUT_MS,
+      );
     });
-
-    describe('Given the work tree narrowed to that directory', () => {
-      describe.each(labelled(BRACKET_ROWS))('When git and tsgit run %s', (_label, row) => {
-        it(
-          'Then both accept it and end in the same state',
-          async () => {
-            // Arrange
-            const sut = twins.run;
-
-            // Act
-            const result = await sut(row);
-
-            // Assert
-            expectSameEnd(result);
-          },
-          TWIN_TIMEOUT_MS,
-        );
-      });
-    });
-  },
-);
+  });
+});
 
 /** Each name git writes with care, beside a directory the same text would match as a glob. */
 const SPECIAL_NAMES: ReadonlyArray<readonly [name: string, decoy: string]> = [
@@ -1632,7 +1700,10 @@ const SPECIAL_NAMES: ReadonlyArray<readonly [name: string, decoy: string]> = [
   ['w\\s', 'ws'],
   ['!bang', 'bang'],
 ];
-const SPECIAL_FILES = SPECIAL_NAMES.flat().map((directory) => `${directory}/f`);
+/** Windows refuses these in a file name; a bracket and an exclamation mark are legal there. */
+const isNameHere = (name: string): boolean => POSIX || !/[*?\\]/.test(name);
+const SPECIAL_NAMES_HERE = SPECIAL_NAMES.filter(([name]) => isNameHere(name));
+const SPECIAL_FILES = SPECIAL_NAMES_HERE.flat().map((directory) => `${directory}/f`);
 
 /** The row, then `reapply` and `list`: what was written is read back as the same cone. */
 const thenListed = (row: TwinRow): TwinRow => {
@@ -1648,11 +1719,11 @@ const thenListed = (row: TwinRow): TwinRow => {
   };
 };
 
-const SPECIAL_ROWS = SPECIAL_NAMES.flatMap(([name]) =>
+const SPECIAL_ROWS = SPECIAL_NAMES_HERE.flatMap(([name]) =>
   underBothVerbs({ patterns: [name] }, { skipChecks: true }),
 ).map(thenListed);
 
-describe.skipIf(!GIT_AVAILABLE || !POSIX)('a cone of a name that reads as a pattern', () => {
+describe.skipIf(!GIT_AVAILABLE)('a cone of a name that reads as a pattern', () => {
   let twins: TwinRunner;
 
   beforeAll(async () => {
@@ -1719,6 +1790,25 @@ describe.skipIf(!GIT_AVAILABLE)('the shapes of a pattern file beside git', () =>
         );
       },
     );
+  });
+
+  describe('Given a pattern file that is no cone', () => {
+    describe.each(labelled(SET_OVER_FILE_ROWS))('When git and tsgit run %s', (_label, row) => {
+      it(
+        'Then both replace it and end in the same state',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expectSameEnd(result);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
   });
 
   describe('Given a cone file that names a third-level directory and no parent', () => {

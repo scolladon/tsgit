@@ -1383,6 +1383,66 @@ describe('sparseCheckout command', () => {
     });
   });
 
+  describe('a cone file whose lines agree only once their case is folded', () => {
+    /** `SRC` is made a parent under another spelling: with the case kept, no cone. */
+    const FOLDED_CONE_FILE = '/*\n!/*/\n/SRC/\n!/src/*/\n/src/app/\n';
+
+    const seedFoldedCone = async (warn = vi.fn()): Promise<Context> => {
+      const ctx: Context = { ...(await seedRepoWithTree()), logger: { warn } };
+      await enableSparse(ctx, true);
+      await ignoreCase(ctx);
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, FOLDED_CONE_FILE);
+      return ctx;
+    };
+
+    describe('Given core.ignorecase and such a file', () => {
+      describe('When list runs', () => {
+        it('Then it lists the directory of the cone', async () => {
+          // Arrange
+          const ctx = await seedFoldedCone();
+          const sut = sparseCheckoutList;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result).toEqual({ cone: true, patterns: ['src/app'] });
+        });
+      });
+
+      describe('When reapply runs', () => {
+        it('Then the file is applied as a cone and nothing is logged', async () => {
+          // Arrange
+          const warn = vi.fn();
+          const ctx = await seedFoldedCone(warn);
+          const sut = sparseCheckoutReapply;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(warn).not.toHaveBeenCalled();
+          expect(await fileExists(ctx, 'src/util.ts')).toBe(true);
+          expect(await fileExists(ctx, 'docs')).toBe(false);
+        });
+      });
+
+      describe('When add runs with docs', () => {
+        it('Then the directory joins the cone', async () => {
+          // Arrange
+          const ctx = await seedFoldedCone();
+          const sut = sparseCheckoutAdd;
+
+          // Act
+          await sut(ctx, { patterns: ['docs'] });
+
+          // Assert
+          expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/src/\n!/src/*/\n/docs/\n/src/app/\n');
+        });
+      });
+    });
+  });
+
   describe('dirty-file retention', () => {
     describe('Given a modified out-of-cone file and no force', () => {
       describe('When set', () => {

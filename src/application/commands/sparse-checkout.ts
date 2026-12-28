@@ -275,7 +275,7 @@ export const sparseCheckoutReapply = async (
   const text = await readSparsePatternText(ctx);
   const matchOptions = await readSparseMatchOptions(ctx);
   const parsed = parseSparseCheckout(text ?? '', sparse.cone, matchOptions);
-  if (text !== undefined) warnIfDegraded(ctx, parsed);
+  warnIfDegraded(ctx, parsed);
   const applied = await applySparseCheckout(ctx, {
     ...applyOpts(buildSparseMatcher(parsed.spec, matchOptions), input?.force),
     ...(text === undefined ? {} : coneOpts(parsed.spec, matchOptions)),

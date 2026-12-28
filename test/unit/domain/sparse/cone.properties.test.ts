@@ -75,6 +75,7 @@ const DOTS: ReadonlyArray<string | undefined> = ['.', '..'];
 /** A final `.` or `..` is left out: the separator it leaves is cut by the next pass. */
 const endsWithName = (segments: ReadonlyArray<string>): boolean =>
   !DOTS.includes(segments.filter((segment) => segment !== '').at(-1));
+/** A blank in a segment is left out too: `a/../ d` gives ` d`, whose blank the next pass cuts. */
 const arbDirectoryText = fc
   .tuple(
     arbBlank,
@@ -302,7 +303,7 @@ describe('cone file properties', () => {
 });
 
 describe('normalizeConeDirs properties', () => {
-  describe('Given a directory text it accepts, whose last segment is a name', () => {
+  describe('Given a directory text it accepts, with no blank in a segment and a name as the last one', () => {
     describe('When its result is normalized again', () => {
       it('Then nothing changes', () => {
         fc.assert(

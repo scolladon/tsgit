@@ -442,6 +442,29 @@ describe('primitives/read-sparse-checkout', () => {
     });
   });
 
+  describe('Given core.ignorecase and a parent line in another case than its directory', () => {
+    describe('When loadSparseMatcher', () => {
+      it('Then the file is read as a cone and nothing is logged', async () => {
+        // Arrange
+        const warn = vi.fn();
+        const ctx: Context = { ...createMemoryContext(), logger: { warn } };
+        await seedConfig(
+          ctx,
+          '[core]\n\tsparseCheckout = true\n\tsparseCheckoutCone = true\n\tignorecase = true\n',
+        );
+        await seedPatternFile(ctx, '/*\n!/*/\n/d/deep/\n/d/\n!/D/*/\n');
+        const sut = loadSparseMatcher;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result?.('d/deep/k' as FilePath)).toBe(true);
+        expect(warn).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   describe('Given a cone file that names a directory three levels deep and no parent', () => {
     const DEEP_FILE = '/*\n!/*/\n/a/b/c/\n';
 

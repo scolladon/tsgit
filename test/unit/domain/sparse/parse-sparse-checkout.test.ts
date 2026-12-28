@@ -50,6 +50,24 @@ describe('parseSparseCheckout', () => {
     });
   });
 
+  describe('Given a cone file whose parent line is in another case than its directory', () => {
+    describe('When parsed', () => {
+      it.each([
+        { options: { ignoreCase: true }, degraded: false, label: 'a cone with ignoreCase' },
+        { options: {}, degraded: true, label: 'no cone without it' },
+      ])('Then it is $label', ({ options, degraded }) => {
+        // Arrange
+        const sut = parseSparseCheckout;
+
+        // Act
+        const result = sut('/D/\n!/d/*/\n', true, options);
+
+        // Assert
+        expect(result.degraded).toBe(degraded);
+      });
+    });
+  });
+
   describe('Given a non-cone file with comment and blank lines', () => {
     describe('When parsed', () => {
       it('Then those lines are skipped', () => {
