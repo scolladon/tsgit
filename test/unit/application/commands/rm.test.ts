@@ -41,7 +41,12 @@ import type { Context } from '../../../../src/ports/context.js';
 import { withExecutableWorkFile } from '../../support/executable-work-file.js';
 import { serializeIndexFixtureAsync } from '../primitives/fixtures.js';
 import { indexExtensionsOf } from '../primitives/helpers/index-extensions.js';
-import { seedIndex, stagesOf, UNREADABLE_INDEXES } from './add-index-fixtures.js';
+import {
+  seedIndex,
+  stagesOf,
+  UNREADABLE_INDEXES,
+  withIndexFaultUnderLock,
+} from './add-index-fixtures.js';
 import { asBareContext, seedRepo, snapshotFiles } from './fixtures.js';
 import {
   advanceSubmodule,
@@ -596,6 +601,23 @@ describe('rm', () => {
 
         // Assert
         expect(err.data).toEqual(pathspecNoMatch('*.nope').data);
+      });
+    });
+  });
+
+  describe('Given a read of the index that fails with an error of another kind', () => {
+    describe('When rm', () => {
+      it('Then that same error is thrown', async () => {
+        // Arrange
+        const fault = new Error('boom');
+        const ctx = withIndexFaultUnderLock(await seedAndStage({ 'a.txt': 'a' }), fault);
+        const sut = rm;
+
+        // Act
+        const result = await sut(ctx, ['a.txt']).catch((error: unknown) => error);
+
+        // Assert
+        expect(result).toBe(fault);
       });
     });
   });

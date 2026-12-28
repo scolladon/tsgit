@@ -42,7 +42,7 @@ import {
 } from '../../support/executable-work-file.js';
 import { instrumentedContext, serializeIndexFixtureAsync } from '../primitives/fixtures.js';
 import { stubCommandRunner } from '../primitives/helpers/stub-command-runner.js';
-import { UNREADABLE_INDEXES } from './add-index-fixtures.js';
+import { UNREADABLE_INDEXES, withIndexFaultUnderLock } from './add-index-fixtures.js';
 import { asBareContext, seedRepo, snapshotFiles } from './fixtures.js';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
@@ -2396,6 +2396,23 @@ describe('add', () => {
           expect(idx.entries.map((e) => e.path)).toEqual(expectedEntries);
         },
       );
+    });
+  });
+
+  describe('Given a read of the index that fails with an error of another kind', () => {
+    describe('When add', () => {
+      it('Then that same error is thrown', async () => {
+        // Arrange
+        const fault = new Error('boom');
+        const ctx = withIndexFaultUnderLock(await seedFreshRepo({ 'a.txt': 'a' }), fault);
+        const sut = add;
+
+        // Act
+        const result = await sut(ctx, ['a.txt']).catch((error: unknown) => error);
+
+        // Assert
+        expect(result).toBe(fault);
+      });
     });
   });
 

@@ -79,6 +79,16 @@ const writeUnterminatedEntry = async (ctx: Context): Promise<void> => {
   await ctx.fs.write(`${ctx.layout.gitDir}/index`, new Uint8Array([...payload, ...checksum]));
 };
 
+/** Every look at the index fails with `fault` while its lock is held: the command's own read alone. */
+export const withIndexFaultUnderLock = (ctx: Context, fault: Error): Context => {
+  const index = `${ctx.layout.gitDir}/index`;
+  const stat = async (path: string) => {
+    if (path === index && (await ctx.fs.exists(`${index}.lock`))) throw fault;
+    return ctx.fs.stat(path);
+  };
+  return { ...ctx, fs: { ...ctx.fs, stat } };
+};
+
 /** Index files the reader refuses, each with the data of its refusal. */
 export const UNREADABLE_INDEXES = [
   {

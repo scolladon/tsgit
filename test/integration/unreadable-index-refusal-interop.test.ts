@@ -36,6 +36,7 @@ import { GIT_AVAILABLE, runGit, runGitEnv, tryRunGitWithExit } from './interop-h
 const PINNED_DATE = '@1700000000 +0000';
 const GIT_REFUSAL = 128;
 const GIT_USAGE = 129;
+const GIT_TOO_SHORT = 'index file smaller than expected';
 const TOO_SHORT = 'file is shorter than the hash trailer';
 const CHECKSUM_MISMATCH = 'index trailer checksum mismatch';
 const VERSION_OFFSET = 4;
@@ -109,12 +110,24 @@ const linkIndexThroughFile: Setup = (repo) => symlink('HEAD/x', indexOf(repo));
 const holdLock: Setup = (repo) => writeFile(lockOf(repo), '');
 const makeBare: Setup = withGit(['config', 'core.bare', 'true']);
 
+/** Each damaged shape, what git says of it, and the reason of the refusal. */
 const DAMAGED = [
-  { shape: 'an empty file', setup: withIndexBytes(() => ''), reason: TOO_SHORT },
-  { shape: 'a header cut short', setup: withIndexBytes(() => 'DIRC\0'), reason: TOO_SHORT },
+  {
+    shape: 'an empty file',
+    setup: withIndexBytes(() => ''),
+    report: GIT_TOO_SHORT,
+    reason: TOO_SHORT,
+  },
+  {
+    shape: 'a header cut short',
+    setup: withIndexBytes(() => 'DIRC\0'),
+    report: GIT_TOO_SHORT,
+    reason: TOO_SHORT,
+  },
   {
     shape: 'a bad signature',
     setup: withIndexBytes((current) => patched(current, 0, [...Buffer.from('XXXX')])),
+    report: 'bad signature 0x58585858',
     reason: CHECKSUM_MISMATCH,
   },
   {
@@ -122,11 +135,13 @@ const DAMAGED = [
     setup: withIndexBytes((current) =>
       patched(current, VERSION_OFFSET, [0, 0, 0, UNKNOWN_VERSION]),
     ),
+    report: 'bad index version 5',
     reason: CHECKSUM_MISMATCH,
   },
   {
     shape: 'plain text',
     setup: withIndexBytes(() => 'not an index at all, only some text that is long enough\n'),
+    report: 'bad signature 0x20746f6e',
     reason: CHECKSUM_MISMATCH,
   },
 ];
@@ -194,6 +209,15 @@ const OPERATIONS: ReadonlyArray<Operation> = [
   ...MV_OPERATIONS,
 ];
 
+/** Over a link through a file, git's lock follows the link and fails first; `status` reads. */
+const THROUGH_A_FILE = [
+  ...OPERATIONS.map((operation) => ({
+    ...operation,
+    report: "index.lock': Not a directory",
+  })),
+  { ...STATUS, report: '.git/index: index file open failed' },
+];
+
 /** What each tool reports when a second fault stands beside the index. */
 interface Verdict {
   readonly report: string;
@@ -209,7 +233,7 @@ interface SecondFault extends Operation {
 }
 
 const INDEX: Verdict = {
-  report: 'index file smaller than expected',
+  report: GIT_TOO_SHORT,
   refusal: { code: 'INVALID_INDEX_HEADER', reason: TOO_SHORT },
 };
 const LOCK: Verdict = {
@@ -431,7 +455,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
       return { gitRepo, tsgitRepo };
     };
 
-    describe.each(DAMAGED)('Given an index holding $shape', ({ setup, reason }) => {
+    describe.each(DAMAGED)('Given an index holding $shape', ({ setup, report, reason }) => {
       describe.each(OPERATIONS)('When git and tsgit run $args', ({ args, run }) => {
         it('Then both refuse at the read and leave no trace', async () => {
           // Arrange
@@ -445,6 +469,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
 
           // Assert
           expect(gitRun.exitCode).toBe(GIT_REFUSAL);
+          expect(gitRun.stderr).toContain(report);
           expect(refusal).toEqual({ code: 'INVALID_INDEX_HEADER', reason });
           expect([await snapshotOf(gitRepo), await snapshotOf(tsgitRepo)]).toEqual(before);
         });
@@ -514,6 +539,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
 
           // Assert
           expect(gitRun.exitCode).toBe(GIT_REFUSAL);
+          expect(gitRun.stderr).toContain('.git/index: ');
           expect(refusal?.code).toBe('PERMISSION_DENIED');
           expect([await snapshotOf(gitRepo), await snapshotOf(tsgitRepo)]).toEqual(before);
         });
@@ -521,7 +547,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
     });
 
     describe('Given an index that is a link to a path through a file', () => {
-      describe.each([...OPERATIONS, STATUS])('When git and tsgit run $args', ({ args, run }) => {
+      describe.each(THROUGH_A_FILE)('When git and tsgit run $args', ({ args, run, report }) => {
         it('Then both refuse and leave no trace', async () => {
           // Arrange
           const { gitRepo, tsgitRepo } = await twins(moveIndexAway, linkIndexThroughFile);
@@ -534,6 +560,7 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
 
           // Assert
           expect(gitRun.exitCode).toBe(GIT_REFUSAL);
+          expect(gitRun.stderr).toContain(report);
           expect(refusal?.code).toBe('NOT_A_DIRECTORY');
           expect([await snapshotOf(gitRepo), await snapshotOf(tsgitRepo)]).toEqual(before);
         });

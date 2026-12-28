@@ -18,7 +18,7 @@ import type { FileMode, FilePath, ObjectId } from '../../../../src/domain/object
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { serializeIndexFixtureAsync } from '../primitives/fixtures.js';
-import { UNREADABLE_INDEXES } from './add-index-fixtures.js';
+import { UNREADABLE_INDEXES, withIndexFaultUnderLock } from './add-index-fixtures.js';
 import { asBareContext, seedRepo, snapshotFiles } from './fixtures.js';
 
 const MS_PER_SECOND = 1000;
@@ -920,6 +920,46 @@ describe('mv', () => {
     });
   });
 
+  describe('Given a second source path that escapes the repository', () => {
+    describe('When mv', () => {
+      it('Then throws PATHSPEC_OUTSIDE_REPO naming it', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'a.txt': 'a', 'e/z.txt': 'z' });
+        const sut = mv;
+
+        // Act
+        const err = await expectError(
+          () => sut(ctx, ['a.txt', '../x'], 'e'),
+          'PATHSPEC_OUTSIDE_REPO',
+        );
+
+        // Assert
+        expect(err.data).toEqual({ code: 'PATHSPEC_OUTSIDE_REPO', path: '../x' });
+      });
+    });
+  });
+
+  describe('Given a second source that is a directory with a trailing slash', () => {
+    describe('When mv moves both sources into a directory', () => {
+      it('Then both move', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'a.txt': 'a', 'd/x.txt': 'x', 'e/z.txt': 'z' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a.txt', 'd/'], 'e');
+
+        // Assert
+        expect(result.moved).toEqual([
+          { from: 'a.txt', to: 'e/a.txt' },
+          { from: 'd/x.txt', to: 'e/d/x.txt' },
+        ]);
+        expect(await readWork(ctx, 'e/a.txt')).toBe('a');
+        expect(await readWork(ctx, 'e/d/x.txt')).toBe('x');
+      });
+    });
+  });
+
   describe('Given a destination path that escapes the repository', () => {
     describe('When mv', () => {
       it('Then throws PATHSPEC_OUTSIDE_REPO', async () => {
@@ -1085,6 +1125,23 @@ describe('mv', () => {
 
         // Act / Assert
         await expectError(() => mv(racingCtx, ['a.txt'], 'b.txt'), 'MV_SOURCE_NOT_TRACKED');
+      });
+    });
+  });
+
+  describe('Given a read of the index that fails with an error of another kind', () => {
+    describe('When mv', () => {
+      it('Then that same error is thrown', async () => {
+        // Arrange
+        const fault = new Error('boom');
+        const ctx = withIndexFaultUnderLock(await seedAndStage({ 'a.txt': 'a' }), fault);
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a.txt'], 'b.txt').catch((error: unknown) => error);
+
+        // Assert
+        expect(result).toBe(fault);
       });
     });
   });
