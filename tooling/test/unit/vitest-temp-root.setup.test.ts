@@ -64,10 +64,11 @@ describe('the vitest temp root setup', () => {
     describe('When its teardown runs', () => {
       it('Then the three temp variables are back and the root is gone', async () => {
         // Arrange
-        const sut = await setUpTempRoot(rootProject);
+        const sut = setUpTempRoot;
+        const teardown = await sut(rootProject);
 
         // Act
-        await sut?.();
+        await teardown?.();
 
         // Assert
         expect(tempVariables()).toEqual([base, base, base]);
@@ -80,12 +81,13 @@ describe('the vitest temp root setup', () => {
         'Then it rejects with the path of the root, and the variables are already back',
         async () => {
           // Arrange
-          const sut = await setUpTempRoot(rootProject);
+          const sut = setUpTempRoot;
+          const teardown = await sut(rootProject);
           const root = process.env.TMPDIR;
           await chmod(base, 0o555);
 
           // Act
-          const caught = await rejectionOf(sut?.());
+          const caught = await rejectionOf(teardown?.());
 
           // Assert
           expect((caught as Error).message).toContain(`could not remove ${root}: `);
