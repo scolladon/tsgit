@@ -6,10 +6,13 @@
  *
  * Order of the steps, as git's: `set` and `add` read the index first, so an
  * unreadable one leaves no trace; `set` then records its mode; the arguments
- * are checked next, before the index lock; then `applySparseCheckout` runs and
- * the pattern file is written. So a refused `set` leaves its mode recorded, a
- * refused `add` leaves nothing, and a failed apply leaves the pattern file
- * untouched. `disable` applies, then writes its config.
+ * are checked next, and `add` reads the pattern file; both then take the lock of
+ * the pattern file, before anything of the work tree or the index changes;
+ * `applySparseCheckout` runs under it, with the index lock inside, and the lock
+ * is renamed onto the pattern file. So a refused `set` leaves its mode recorded,
+ * a refused `add` leaves nothing, and a held lock or a failed apply leaves the
+ * pattern file untouched. `reapply` and `disable` write no pattern file and take
+ * the index lock alone; `disable` applies, then writes its config.
  */
 import { invalidOption, sparsePatternsUnusable } from '../../domain/commands/error.js';
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
@@ -44,7 +47,7 @@ import {
 } from '../primitives/read-sparse-checkout.js';
 import { readSparseConfig, type SparseConfig } from '../primitives/read-sparse-config.js';
 import { updateScopedConfigEntries } from '../primitives/update-config.js';
-import { writeSparsePatternText } from '../primitives/write-sparse-checkout.js';
+import { withSparsePatternLock } from '../primitives/write-sparse-checkout.js';
 import {
   type ApplySparseCheckoutOpts,
   type ApplySparseCheckoutResult,
@@ -210,22 +213,24 @@ const coneDirsOf = (
 };
 
 /**
- * Apply the patterns, then persist their text. The apply reads the index under
- * the config read before any mode was recorded.
+ * Apply the patterns, then persist their text, all under the lock of the
+ * pattern file: when it cannot be had, nothing has been removed yet. The apply
+ * reads the index under the config read before any mode was recorded.
  */
-const applyAndPersist = async (
+const applyAndPersist = (
   ctx: Context,
   { spec, text }: SparsePatterns,
   options: PersistOptions,
-): Promise<SparseCheckoutAppliedResult> => {
-  const applied = await applySparseCheckout(ctx, {
-    ...applyOpts(buildSparseMatcher(spec, options.matchOptions), options.force),
-    ...coneOpts(spec, options.matchOptions),
-    startConfig: options.startConfig,
+): Promise<SparseCheckoutAppliedResult> =>
+  withSparsePatternLock(ctx, async (replace) => {
+    const applied = await applySparseCheckout(ctx, {
+      ...applyOpts(buildSparseMatcher(spec, options.matchOptions), options.force),
+      ...coneOpts(spec, options.matchOptions),
+      startConfig: options.startConfig,
+    });
+    await replace(text);
+    return toApplied(spec.mode === 'cone', applied);
   });
-  await writeSparsePatternText(ctx, text);
-  return toApplied(spec.mode === 'cone', applied);
-};
 
 /** What git's `set` writes in non-cone mode when it is given no pattern. */
 const ROOT_FILES_ONLY = ['/*', '!/*/'] as const;

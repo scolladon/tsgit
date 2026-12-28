@@ -44,9 +44,10 @@ below, except the ones listed under "Out of scope".
 ### Order of the steps
 
 ```
-set   config -> index read -> record mode -> checks -> normalize -> apply (lock) -> write patterns
-add   config -> on? -> index read -> checks -> normalize -> read pattern file -> apply (lock) -> write patterns
+set   config -> index read -> record mode -> checks -> normalize -> [ apply ] -> rename the lock onto the pattern file
+add   config -> on? -> index read -> checks -> normalize -> read pattern file -> [ apply ] -> rename the lock
                                     ^ skipped by skipChecks and in non-cone mode
+[ ]   info/sparse-checkout.lock is held; the apply takes index.lock inside it
 ```
 
 Pinned by what wins when two things are wrong:
@@ -59,6 +60,13 @@ Pinned by what wins when two things are wrong:
 | `index.lock` held, `d/x`, `/d` or `..` | the argument refusal | `RESOURCE_LOCKED`, or the segment refusal without the config |
 | `add ..`, pattern file absent or not a cone | the `..` refusal | the segment refusal |
 | `add e/z` or `/e` (both wrong), pattern file absent or not a cone | the argument refusal | **cone applied, existing patterns lost** |
+| `info/sparse-checkout.lock` held, alone or with `index.lock` | that lock, nothing touched, the mode recorded by `set` | **applied, the ignored files gone, the file written under the other's lock** |
+| the same, and `d/x`, `..`, an unreadable index, or for `add` a pattern file absent or not a cone | the other fault | the other fault |
+| `info/` not writable | the lock cannot be created, nothing touched | **`PERMISSION_DENIED` once the ignored files are gone** |
+
+`withSparsePatternLock` holds the lock around the apply. A held one is `RESOURCE_LOCKED { resource: 'sparse-checkout' }`. The lock goes on every
+failure, and the pattern file then keeps its text. `reapply` and `disable` write no pattern file and take no such lock. When the pattern file is a
+link, git locks and replaces the file it leads to, after five links at most, and the link stays; so does tsgit.
 
 ### The checks
 

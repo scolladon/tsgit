@@ -11,12 +11,15 @@
  */
 import {
   access,
+  chmod,
   cp,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
+  readlink,
   realpath,
+  rename,
   rm,
   symlink,
   utimes,
@@ -41,6 +44,7 @@ import {
 
 const GIT_DIRECTORY = '.git';
 const PATTERN_FILE = 'info/sparse-checkout';
+const PATTERN_LOCK = `${PATTERN_FILE}.lock`;
 const SETTLE_AGE_MS = 10_000;
 const TWIN_TIMEOUT_MS = 60_000;
 const FATAL_EXIT = 128;
@@ -64,6 +68,8 @@ interface TwinRow {
   /** Run in turn on the git copy, up to the first that exits non-zero. */
   readonly git: ReadonlyArray<ReadonlyArray<string>>;
   readonly tsgit: (repo: Repository) => Promise<unknown>;
+  /** Run in both copies before their end is read: it gives back the rights a state took away. */
+  readonly after?: Step;
   /** tsgit reaches the bare peer of its copy over HTTP. */
   readonly served?: true;
   readonly posixOnly?: true;
@@ -73,6 +79,9 @@ interface TwinState {
   readonly config: string | null;
   readonly worktreeConfig: string;
   readonly patterns: string | null;
+  readonly patternLock: string | null;
+  /** Where the pattern file leads when it is a link. */
+  readonly patternLink: string | null;
   readonly disk: Readonly<Record<string, string>>;
   readonly bits: string;
   readonly locked: boolean;
@@ -164,13 +173,26 @@ const settle: Step = async (repo) => {
   await utimes(path.join(repo, GIT_DIRECTORY, 'index'), now, now);
 };
 
-const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT';
+const ABSENT_CODES: ReadonlyArray<string | undefined> = ['ENOENT', 'ENOTDIR'];
+const isMissing = (error: unknown): boolean =>
+  ABSENT_CODES.includes((error as NodeJS.ErrnoException).code);
 
 const gitFile = async (repo: string, name: string): Promise<string | null> => {
   try {
     return await readFile(path.join(repo, GIT_DIRECTORY, name), 'latin1');
   } catch (error) {
     if (isMissing(error)) return null;
+    throw error;
+  }
+};
+
+/** `EINVAL`: the file is there and is no link. Windows says `UNKNOWN`. */
+const patternLinkOf = async (repo: string): Promise<string | null> => {
+  try {
+    return await readlink(path.join(repo, GIT_DIRECTORY, PATTERN_FILE));
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (isMissing(error) || code === 'EINVAL' || code === 'UNKNOWN') return null;
     throw error;
   }
 };
@@ -190,6 +212,8 @@ const stateOf = async (repo: string): Promise<TwinState> => ({
   config: await gitFile(repo, 'config.worktree'),
   worktreeConfig: tryGitIn(repo, ['config', '--get', 'extensions.worktreeConfig']).stdout,
   patterns: await gitFile(repo, PATTERN_FILE),
+  patternLock: await gitFile(repo, PATTERN_LOCK),
+  patternLink: await patternLinkOf(repo),
   disk: await diskOf(repo),
   bits: tryGitIn(repo, STORED_BITS).stdout,
   locked: await isLocked(repo),
@@ -277,6 +301,7 @@ const createTwinRunner = async (content: SeedContent = {}): Promise<TwinRunner> 
       const gitRun = runGitSteps(gitRepo, row.git);
       if (row.served === true) servePeer(tsgitRepo);
       const tsgitRun = await runTsgit(tsgitRepo, row);
+      for (const repo of [gitRepo, tsgitRepo]) await row.after?.(repo);
       return {
         ...gitRun,
         ...tsgitRun,
@@ -1225,6 +1250,163 @@ const PATTERN_FILE_ROWS: ReadonlyArray<RefusedRow> = [
   ),
 ];
 
+/** Permission bits stop nobody on Windows, nor root anywhere. */
+const RIGHTS_ENFORCED = POSIX && process.getuid?.() !== 0;
+const READ_ONLY_DIRECTORY = 0o555;
+const WRITABLE_DIRECTORY = 0o755;
+
+const patternDirectoryAt =
+  (mode: number): Step =>
+  (repo) =>
+    chmod(path.join(repo, GIT_DIRECTORY, 'info'), mode);
+
+const lockBeside =
+  (name: string): Step =>
+  (repo) =>
+    write(repo, `${GIT_DIRECTORY}/${name}.lock`, 'held by another process\n');
+const lockedPatterns = lockBeside(PATTERN_FILE);
+
+const LINK_TARGET = 'shared-patterns';
+const linkedPatterns: Step = async (repo) => {
+  const file = path.join(repo, GIT_DIRECTORY, PATTERN_FILE);
+  await rename(file, path.join(repo, GIT_DIRECTORY, LINK_TARGET));
+  await symlink(`../${LINK_TARGET}`, file);
+};
+
+/** `info` stands as a file, so no lock can be made in it. */
+const patternDirectoryIsFile: Step = async (repo) => {
+  const info = path.join(repo, GIT_DIRECTORY, 'info');
+  await rename(info, `${info}-moved`);
+  await writeFile(info, 'x\n');
+};
+
+/** Verbs whose apply would delete the ignored file of `e`. */
+const NARROWING = [
+  { verb: 'set', input: { patterns: ['d'], cone: true }, states: [] },
+  { verb: 'set', input: { patterns: ['d'] }, states: CONE_ON_D },
+  { verb: 'add', input: { patterns: ['nope'] }, states: CONE_ON_D },
+] as const;
+
+const narrowingRows = (over: string, made: ReadonlyArray<Step>): ReadonlyArray<TwinRow> =>
+  NARROWING.map(({ verb, input, states }) =>
+    namedRow(verb, input, `${states.length === 0 ? 'a full work tree' : 'a cone'}, ${over}`, [
+      ...states,
+      ...made,
+    ]),
+  );
+
+interface HeldBackRow {
+  readonly row: TwinRow;
+  /** The fields of tsgit's refusal that no temporary path is part of. */
+  readonly refusal: Partial<TsgitErrorData>;
+  readonly gitSays: string;
+}
+
+const heldBack =
+  (refusal: Partial<TsgitErrorData>, gitSays: string) =>
+  (row: TwinRow): HeldBackRow => ({ row, refusal, gitSays });
+
+const PATTERNS_LOCKED = heldBack(
+  { code: 'RESOURCE_LOCKED', resource: 'sparse-checkout' },
+  `${PATTERN_LOCK}': File exists`,
+);
+
+const HELD_BACK_ROWS: ReadonlyArray<HeldBackRow> = [
+  ...narrowingRows('a held pattern lock', [lockedPatterns]).map(PATTERNS_LOCKED),
+  ...narrowingRows('both locks held', [lockedPatterns, lockedIndex]).map(PATTERNS_LOCKED),
+  PATTERNS_LOCKED(
+    namedRow('set', { patterns: ['/d/'], cone: false }, 'a held pattern lock', [lockedPatterns]),
+  ),
+  ...narrowingRows('a held index lock', [lockedIndex]).map(
+    heldBack({ code: 'RESOURCE_LOCKED', resource: 'index' }, "index.lock': File exists"),
+  ),
+  heldBack(
+    { code: 'FILE_EXISTS' },
+    'failed to create directory for sparse-checkout file',
+  )(namedRow('set', { patterns: ['d'], cone: true }, 'a file at info', [patternDirectoryIsFile])),
+];
+
+const READ_ONLY_ROWS: ReadonlyArray<HeldBackRow> = [
+  ...narrowingRows('a read-only info', [patternDirectoryAt(READ_ONLY_DIRECTORY)]),
+  ...narrowingRows('a read-only info and a held index lock', [
+    lockedIndex,
+    patternDirectoryAt(READ_ONLY_DIRECTORY),
+  ]),
+]
+  .map((row) => ({ ...row, after: patternDirectoryAt(WRITABLE_DIRECTORY) }))
+  .map(heldBack({ code: 'PERMISSION_DENIED' }, `${PATTERN_LOCK}': Permission denied`));
+
+/** git's message names the link, whichever file it locks. */
+const LINK_LOCKED_ROWS: ReadonlyArray<HeldBackRow> = [
+  PATTERNS_LOCKED(
+    namedRow('set', { patterns: ['d'] }, 'a linked file whose target is locked', [
+      ...CONE_ON_D,
+      linkedPatterns,
+      lockBeside(LINK_TARGET),
+    ]),
+  ),
+];
+
+/** What git refuses before it asks for the lock. */
+const BEFORE_THE_LOCK_ROWS: ReadonlyArray<RefusedRow> = [
+  ...refusedCase('tracked-path')({
+    patterns: ['d/x'],
+    over: 'a held pattern lock',
+    made: [lockedPatterns],
+  }),
+  ...refusedCase('outside-repository')({
+    patterns: ['..'],
+    over: 'a held pattern lock',
+    made: [lockedPatterns],
+  }),
+  ...underBothVerbs({
+    patterns: ['d'],
+    over: 'a held pattern lock and an unreadable index',
+    made: [lockedPatterns, garbageIndex],
+  }).map(
+    refusedAs({ code: 'INVALID_INDEX_HEADER', reason: 'file is shorter than the hash trailer' }),
+  ),
+  refusedAs(NO_PATTERN_FILE)(
+    namedRow('add', { patterns: ['e'] }, 'an absent file and a held pattern lock', [
+      ...DELETED_CONE,
+      lockedPatterns,
+    ]),
+  ),
+  refusedAs(NOT_A_CONE)(
+    namedRow('add', { patterns: ['e'] }, 'a file that is not a cone and a held pattern lock', [
+      ...NOT_CONE_FILE,
+      lockedPatterns,
+    ]),
+  ),
+];
+
+/** Verbs that write no pattern file ask for no lock. */
+const LOCK_FREE_ROWS: ReadonlyArray<TwinRow> = [
+  { ...REAPPLY, states: [...CONE_ON_D, lockedPatterns] },
+  {
+    label: 'disable',
+    states: [...CONE_ON_D, lockedPatterns],
+    git: [['sparse-checkout', 'disable']],
+    tsgit: (repo) => repo.sparseCheckout.disable(),
+  },
+  { ...LIST_ROW, states: [...CONE_ON_D, lockedPatterns] },
+];
+
+/** The lock is taken beside the file a link leads to, and the link stays. */
+const LINKED_ROWS: ReadonlyArray<TwinRow> = [
+  ...(['set', 'add'] as const).map((verb) =>
+    namedRow(verb, { patterns: ['e'] }, 'a linked pattern file', [...CONE_ON_D, linkedPatterns]),
+  ),
+  namedRow('set', { patterns: ['e'] }, 'a linked pattern file and a lock beside the link', [
+    ...CONE_ON_D,
+    linkedPatterns,
+    lockedPatterns,
+  ]),
+];
+
+const labelledHeldBack = (rows: ReadonlyArray<HeldBackRow>) =>
+  rows.map((held) => [held.row.label, held] as const);
+
 const labelledRefusals = (rows: ReadonlyArray<RefusedRow>) =>
   rows.map((refused) => [refused.row.label, refused] as const);
 
@@ -1258,6 +1440,13 @@ const expectSameRefusal = (outcome: TwinOutcome, refusal: TsgitErrorData): void 
   expect(outcome.gitExit).toBe(FATAL_EXIT);
   expect(outcome.gitStderr).toContain(gitMessageOf(refusal));
   expect(outcome.refusal).toEqual(refusal);
+  expect(outcome.tsgitState).toEqual(outcome.gitState);
+};
+
+const expectHeldBack = (outcome: TwinOutcome, { refusal, gitSays }: HeldBackRow): void => {
+  expect(outcome.gitExit).toBe(FATAL_EXIT);
+  expect(outcome.gitStderr).toContain(gitSays);
+  expect(outcome.refusal).toMatchObject(refusal);
   expect(outcome.tsgitState).toEqual(outcome.gitState);
 };
 
@@ -1634,6 +1823,125 @@ describe.skipIf(!GIT_AVAILABLE)('the arguments of a cone verb beside git', () =>
         );
       },
     );
+  });
+
+  describe('Given a lock or a right that is missing', () => {
+    describe.each(labelledHeldBack(HELD_BACK_ROWS))('When git and tsgit run %s', (_label, held) => {
+      it(
+        'Then both refuse it, and the ignored file outside the cone survives',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(held.row);
+
+          // Assert
+          expectHeldBack(result, held);
+          expect(logSurvives(result)).toBe(true);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
+
+    describe.each(labelledHeldBack(READ_ONLY_ROWS))('When git and tsgit run %s', (_label, held) => {
+      it.runIf(RIGHTS_ENFORCED)(
+        'Then both refuse it, and the ignored file outside the cone survives',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(held.row);
+
+          // Assert
+          expectHeldBack(result, held);
+          expect(logSurvives(result)).toBe(true);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
+
+    describe.each(labelledHeldBack(LINK_LOCKED_ROWS))(
+      'When git and tsgit run %s',
+      (_label, held) => {
+        it.runIf(POSIX)(
+          'Then both refuse it, and the ignored file outside the cone survives',
+          async () => {
+            // Arrange
+            const sut = twins.run;
+
+            // Act
+            const result = await sut(held.row);
+
+            // Assert
+            expectHeldBack(result, held);
+            expect(logSurvives(result)).toBe(true);
+          },
+          TWIN_TIMEOUT_MS,
+        );
+      },
+    );
+  });
+
+  describe('Given a held pattern lock and another fault', () => {
+    describe.each(labelledRefusals(BEFORE_THE_LOCK_ROWS))(
+      'When git and tsgit run %s',
+      (_label, { row, refusal }) => {
+        it(
+          'Then both refuse it for the other fault and leave the lock',
+          async () => {
+            // Arrange
+            const sut = twins.run;
+
+            // Act
+            const result = await sut(row);
+
+            // Assert
+            expectSameRefusal(result, refusal);
+          },
+          TWIN_TIMEOUT_MS,
+        );
+      },
+    );
+  });
+
+  describe('Given a held pattern lock and a verb that writes no pattern', () => {
+    describe.each(labelled(LOCK_FREE_ROWS))('When git and tsgit run %s', (_label, row) => {
+      it(
+        'Then both accept it and end in the same state',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expectSameEnd(result);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
+  });
+
+  describe('Given a pattern file that is a symbolic link', () => {
+    describe.each(labelled(LINKED_ROWS))('When git and tsgit run %s', (_label, row) => {
+      it.runIf(POSIX)(
+        'Then both write through the link and end in the same state',
+        async () => {
+          // Arrange
+          const sut = twins.run;
+
+          // Act
+          const result = await sut(row);
+
+          // Assert
+          expectSameEnd(result);
+        },
+        TWIN_TIMEOUT_MS,
+      );
+    });
   });
 
   describe('Given a pattern file add cannot extend', () => {

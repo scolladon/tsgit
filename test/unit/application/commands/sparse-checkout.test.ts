@@ -91,6 +91,9 @@ const readSparseFile = (ctx: Context): Promise<string> =>
 const hasSparseFile = (ctx: Context): Promise<boolean> =>
   ctx.fs.exists(`${ctx.layout.gitDir}/info/sparse-checkout`);
 
+const patternLockOf = (ctx: Context): string => `${ctx.layout.gitDir}/info/sparse-checkout.lock`;
+const hasPatternLock = (ctx: Context): Promise<boolean> => ctx.fs.exists(patternLockOf(ctx));
+
 /** Overwrite `.git/config` to flip sparse on directly (no pattern file written). */
 const enableSparse = async (ctx: Context, cone: boolean): Promise<void> => {
   await ctx.fs.writeUtf8(
@@ -1308,6 +1311,7 @@ describe('sparseCheckout command', () => {
           expect(await readConfigText(ctx)).toContain(EXTENSION_TEXT);
           expect(await readWorktreeConfigText(ctx)).toBe(WORKTREE_CONE);
           expect(await ctx.fs.exists(`${ctx.layout.gitDir}/info/sparse-checkout`)).toBe(false);
+          expect(await hasPatternLock(ctx)).toBe(false);
         });
       });
     });
@@ -1438,6 +1442,87 @@ describe('sparseCheckout command', () => {
 
           // Assert
           expect(await readSparseFile(ctx)).toBe('/*\n!/*/\n/src/\n!/src/*/\n/docs/\n/src/app/\n');
+        });
+      });
+    });
+  });
+
+  describe('the lock on the pattern file', () => {
+    const treeAndIndex = async (ctx: Context): Promise<unknown> => ({
+      files: await Promise.all(
+        ['src/app/main.ts', 'src/util.ts', 'docs/guide.md'].map((file) => fileExists(ctx, file)),
+      ),
+      flags: (await readRawIndex(ctx)).entries.map((entry) => entry.flags.skipWorktree),
+    });
+
+    describe('Given a lock another process holds', () => {
+      describe.each([
+        { verb: 'set', sut: sparseCheckoutSet, before: undefined },
+        { verb: 'add', sut: sparseCheckoutAdd, before: CONE_SRC_FILE },
+      ])('When $verb runs with a directory', ({ sut, before }) => {
+        it('Then it refuses and the work tree, the index and the pattern file stay', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          if (before !== undefined) {
+            await enableSparse(ctx, true);
+            await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, before);
+          }
+          await ctx.fs.writeUtf8(patternLockOf(ctx), 'held');
+          const untouched = await treeAndIndex(ctx);
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['src/app'] }));
+
+          // Assert
+          expect(err.data).toEqual({
+            code: 'RESOURCE_LOCKED',
+            resource: 'sparse-checkout',
+            path: patternLockOf(ctx),
+          });
+          expect(await treeAndIndex(ctx)).toEqual(untouched);
+          expect(await ctx.fs.readUtf8(patternLockOf(ctx))).toBe('held');
+          expect(await hasSparseFile(ctx)).toBe(before !== undefined);
+        });
+      });
+
+      describe('When the index is locked too', () => {
+        it('Then the pattern lock is the one named', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await ctx.fs.writeUtf8(patternLockOf(ctx), 'held');
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/index.lock`, '');
+          const sut = sparseCheckoutSet;
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['src'] }));
+
+          // Assert
+          expect(err.data).toMatchObject({ resource: 'sparse-checkout' });
+        });
+      });
+    });
+
+    describe('Given a pattern file that cannot be replaced', () => {
+      describe('When set runs', () => {
+        it('Then the error comes out, the file keeps its text and no lock stays', async () => {
+          // Arrange
+          const ctx = await seedRepoWithTree();
+          await sparseCheckoutSet(ctx, { patterns: ['src'], cone: true });
+          const denied = new TsgitError({ code: 'PERMISSION_DENIED', path: '/x' });
+          const { rename } = ctx.fs;
+          vi.spyOn(ctx.fs, 'rename').mockImplementation(async (from, to) => {
+            if (from === patternLockOf(ctx)) throw denied;
+            await rename(from, to);
+          });
+          const sut = sparseCheckoutSet;
+
+          // Act
+          const err = await expectError(() => sut(ctx, { patterns: ['docs'] }));
+
+          // Assert
+          expect(err).toBe(denied);
+          expect(await readSparseFile(ctx)).toBe(CONE_SRC_FILE);
+          expect(await hasPatternLock(ctx)).toBe(false);
         });
       });
     });

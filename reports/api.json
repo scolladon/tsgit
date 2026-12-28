@@ -34204,6 +34204,10 @@
 													{
 														"type": "literal",
 														"value": "commit-graph"
+													},
+													{
+														"type": "literal",
+														"value": "sparse-checkout"
 													}
 												]
 											}
@@ -184708,31 +184712,15 @@
 									},
 									{
 										"kind": "text",
-										"text": ". The "
+										"text": ", created with its directory\nwhen absent. The text is written under the file's lock and renamed into\nplace, so a reader sees the old text or the new one; a held lock refuses with\n"
 									},
 									{
 										"kind": "code",
-										"text": "`.git/info`"
+										"text": "`RESOURCE_LOCKED`"
 									},
 									{
 										"kind": "text",
-										"text": " directory is\ncreated defensively first — "
-									},
-									{
-										"kind": "code",
-										"text": "`writeUtf8`"
-									},
-									{
-										"kind": "text",
-										"text": " creates parents on every adapter,\nbut an explicit "
-									},
-									{
-										"kind": "code",
-										"text": "`mkdir`"
-									},
-									{
-										"kind": "text",
-										"text": " keeps the contract clear and survives adapters that\ntighten that guarantee."
+										"text": "."
 									}
 								]
 							},

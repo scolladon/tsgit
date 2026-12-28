@@ -38,7 +38,7 @@ export type ApplicationError =
   | { readonly code: 'OPERATION_ABORTED' }
   | {
       readonly code: 'RESOURCE_LOCKED';
-      readonly resource: 'index' | 'ref' | 'commit-graph';
+      readonly resource: 'index' | 'ref' | 'commit-graph' | 'sparse-checkout';
       readonly path: string;
       readonly mtimeMs?: number;
     }
