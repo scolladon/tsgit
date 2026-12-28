@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type IgnoreRuleset,
   parseGitignore,
-  stripTrailingSpaces,
+  patternOfLine,
 } from '../../../../src/domain/ignore/parse-gitignore.js';
 import { arbGitignorePattern, arbGitignoreText } from './arbitraries.js';
 
@@ -126,22 +126,47 @@ describe('parse-gitignore properties', () => {
     });
   });
 
-  describe('Given an arbitrary line of spaces, backslashes and letters', () => {
-    describe('When its trailing spaces are trimmed', () => {
-      it('Then the result is a prefix, only spaces are removed and a second trim is a no-op', () => {
+  describe('Given arbitrary non-empty lines that end in no CR', () => {
+    describe('When joined by CRLF and by LF', () => {
+      it('Then both texts give the same rules on the same lines', () => {
         // Arrange
-        const sut = stripTrailingSpaces;
+        const sut = parseGitignore;
         const arbLine = fc
-          .array(fc.constantFrom(' ', '\\', 'a'), { maxLength: 12 })
+          .array(fc.constantFrom(' ', '\\', '\r', '\0', '\t', '#', '!', '/', '*', 'a'), {
+            minLength: 1,
+            maxLength: 8,
+          })
+          .map((chars) => chars.join(''))
+          .filter((line) => !line.endsWith('\r'));
+        const plain = (text: string) => sut(text).map(({ compiled: _compiled, ...rule }) => rule);
+
+        // Act + Assert
+        fc.assert(
+          fc.property(fc.array(arbLine, { maxLength: 8 }), (lines) => {
+            expect(plain(lines.join('\r\n'))).toEqual(plain(lines.join('\n')));
+          }),
+          { numRuns: 200 },
+        );
+      });
+    });
+  });
+
+  describe('Given an arbitrary line of spaces, backslashes and letters', () => {
+    describe('When read', () => {
+      it('Then the pattern is a prefix, only spaces are removed and a second read is a no-op', () => {
+        // Arrange
+        const sut = patternOfLine;
+        const arbLine = fc
+          .array(fc.constantFrom(' ', '\\', 'a'), { minLength: 1, maxLength: 12 })
           .map((chars) => chars.join(''));
 
         // Act + Assert
         fc.assert(
           fc.property(arbLine, (line) => {
-            const result = sut(line);
+            const result = sut(line) as string;
             expect(line.startsWith(result)).toBe(true);
             expect(line.slice(result.length).replaceAll(' ', '')).toBe('');
-            expect(sut(result)).toBe(result);
+            expect(sut(result) ?? '').toBe(result);
           }),
           { numRuns: 200 },
         );

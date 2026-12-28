@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   parseGitignore,
-  stripTrailingSpaces,
+  patternOfLine,
   tokenizeIgnoreLine,
+  tokenizeIgnorePattern,
 } from '../../../../src/domain/ignore/parse-gitignore.js';
+
+const NO_BREAK_SPACE = String.fromCodePoint(0xa0);
+const LINE_SEPARATOR = String.fromCodePoint(0x2028);
 
 describe('parseGitignore', () => {
   describe('Given input containing no effective rule', () => {
@@ -12,18 +16,80 @@ describe('parseGitignore', () => {
       it.each([
         { input: '', label: 'empty input yields zero rules' },
         { input: '# this is a comment\n', label: 'a comment-only line yields zero rules' },
-        { input: '\n   \n\n', label: 'a blank-only line yields zero rules' },
-        // A line of only spaces (no escape) → stripTrailingSpaces returns ''.
-        {
-          input: '   \n',
-          label: 'a line that becomes empty after trailing-space strip yields zero rules',
-        },
+        { input: '\n\n\n', label: 'empty lines yield zero rules' },
       ])('Then $label', ({ input }) => {
         // Arrange + Act
         const result = parseGitignore(input);
 
         // Assert
         expect(result).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a line that leaves an empty pattern', () => {
+    describe('When parsed', () => {
+      it.each([
+        { input: '\n   \n\n', lineNumber: 2, label: 'a line of spaces between empty lines' },
+        { input: '   \n', lineNumber: 1, label: 'a line of spaces' },
+        { input: '\r\n', lineNumber: 1, label: 'a line of one CR' },
+        { input: '\0#\n', lineNumber: 1, label: 'a line that starts with a NUL' },
+      ])(
+        'Then $label gives one rule that matches the root and no name',
+        ({ input, lineNumber }) => {
+          // Arrange
+          const sut = parseGitignore;
+
+          // Act
+          const result = sut(input);
+
+          // Assert
+          expect(result).toMatchObject([
+            { pattern: '', negated: false, directoryOnly: false, anchored: false, lineNumber },
+          ]);
+          expect(result[0]?.compiled.test('')).toBe(true);
+          expect(result[0]?.compiled.test('foo')).toBe(false);
+          expect(result[0]?.compiled.test(' ')).toBe(false);
+        },
+      );
+    });
+  });
+
+  describe('Given a text whose lines end in CRLF', () => {
+    describe('When parsed', () => {
+      it('Then each rule has its source line number and no CR', () => {
+        // Arrange
+        const sut = parseGitignore;
+
+        // Act
+        const result = sut('\r\n# note\r\n*\r\n!foo\r\nbuild/\r\n/a/b\r\n');
+
+        // Assert
+        expect(result).toMatchObject([
+          { pattern: '', negated: false, directoryOnly: false, anchored: false, lineNumber: 1 },
+          { pattern: '*', negated: false, directoryOnly: false, anchored: false, lineNumber: 3 },
+          { pattern: '!foo', negated: true, directoryOnly: false, anchored: false, lineNumber: 4 },
+          {
+            pattern: 'build/',
+            negated: false,
+            directoryOnly: true,
+            anchored: false,
+            lineNumber: 5,
+          },
+          { pattern: '/a/b', negated: false, directoryOnly: false, anchored: true, lineNumber: 6 },
+        ]);
+      });
+
+      it('Then the rule matches the name without the CR and not the name with it', () => {
+        // Arrange
+        const sut = parseGitignore;
+
+        // Act
+        const result = sut('foo\r\n')[0]?.compiled;
+
+        // Assert
+        expect(result?.test('foo')).toBe(true);
+        expect(result?.test('foo\r')).toBe(false);
       });
     });
   });
@@ -376,23 +442,7 @@ describe('parseGitignore', () => {
   });
 });
 
-describe('tokenizeIgnoreLine', () => {
-  describe('Given a line with no effective pattern', () => {
-    describe('When tokenized', () => {
-      it.each([
-        { input: '', label: 'an empty line yields undefined' },
-        { input: '   ', label: 'a whitespace-only line yields undefined' },
-        { input: '# a comment', label: 'a comment line yields undefined' },
-      ])('Then $label', ({ input }) => {
-        // Arrange + Act
-        const result = tokenizeIgnoreLine(input);
-
-        // Assert
-        expect(result).toBeUndefined();
-      });
-    });
-  });
-
+describe('tokenizeIgnorePattern', () => {
   describe('Given a plain pattern', () => {
     describe('When tokenized', () => {
       it('Then no flags are set', () => {
@@ -400,7 +450,7 @@ describe('tokenizeIgnoreLine', () => {
         const input = 'plain';
 
         // Act
-        const result = tokenizeIgnoreLine(input);
+        const result = tokenizeIgnorePattern(input);
 
         // Assert
         expect(result).toEqual({
@@ -420,11 +470,11 @@ describe('tokenizeIgnoreLine', () => {
         const input = '!keep.txt';
 
         // Act
-        const result = tokenizeIgnoreLine(input);
+        const result = tokenizeIgnorePattern(input);
 
         // Assert
-        expect(result?.negated).toBe(true);
-        expect(result?.cleanPattern).toBe('keep.txt');
+        expect(result.negated).toBe(true);
+        expect(result.cleanPattern).toBe('keep.txt');
       });
     });
   });
@@ -436,11 +486,11 @@ describe('tokenizeIgnoreLine', () => {
         const input = '/dist';
 
         // Act
-        const result = tokenizeIgnoreLine(input);
+        const result = tokenizeIgnorePattern(input);
 
         // Assert
-        expect(result?.anchored).toBe(true);
-        expect(result?.cleanPattern).toBe('dist');
+        expect(result.anchored).toBe(true);
+        expect(result.cleanPattern).toBe('dist');
       });
     });
   });
@@ -452,11 +502,11 @@ describe('tokenizeIgnoreLine', () => {
         const input = 'a/b';
 
         // Act
-        const result = tokenizeIgnoreLine(input);
+        const result = tokenizeIgnorePattern(input);
 
         // Assert
-        expect(result?.anchored).toBe(true);
-        expect(result?.cleanPattern).toBe('a/b');
+        expect(result.anchored).toBe(true);
+        expect(result.cleanPattern).toBe('a/b');
       });
     });
   });
@@ -468,11 +518,11 @@ describe('tokenizeIgnoreLine', () => {
         const input = 'build/';
 
         // Act
-        const result = tokenizeIgnoreLine(input);
+        const result = tokenizeIgnorePattern(input);
 
         // Assert
-        expect(result?.directoryOnly).toBe(true);
-        expect(result?.cleanPattern).toBe('build');
+        expect(result.directoryOnly).toBe(true);
+        expect(result.cleanPattern).toBe('build');
       });
     });
   });
@@ -484,10 +534,10 @@ describe('tokenizeIgnoreLine', () => {
         const input = '\\#literal';
 
         // Act
-        const result = tokenizeIgnoreLine(input);
+        const result = tokenizeIgnorePattern(input);
 
         // Assert
-        expect(result?.cleanPattern).toBe('\\#literal');
+        expect(result.cleanPattern).toBe('\\#literal');
       });
     });
   });
@@ -501,14 +551,52 @@ describe('tokenizeIgnoreLine', () => {
         { line: 'a\\ ', cleanPattern: 'a\\ ', negated: false },
       ])('Then cleanPattern keeps the escape of $line', ({ line, cleanPattern, negated }) => {
         // Arrange
-        const sut = tokenizeIgnoreLine;
+        const sut = tokenizeIgnorePattern;
 
         // Act
         const result = sut(line);
 
         // Assert
-        expect(result?.cleanPattern).toBe(cleanPattern);
-        expect(result?.negated).toBe(negated);
+        expect(result.cleanPattern).toBe(cleanPattern);
+        expect(result.negated).toBe(negated);
+      });
+    });
+  });
+
+  describe('Given a negated directory-only anchored pattern', () => {
+    describe('When tokenized', () => {
+      it('Then all three flags are set', () => {
+        // Arrange
+        const input = '!/src/';
+
+        // Act
+        const result = tokenizeIgnorePattern(input);
+
+        // Assert
+        expect(result).toEqual({
+          negated: true,
+          anchored: true,
+          directoryOnly: true,
+          cleanPattern: 'src',
+        });
+      });
+    });
+  });
+});
+
+describe('tokenizeIgnoreLine', () => {
+  describe('Given a line with no effective pattern', () => {
+    describe('When tokenized', () => {
+      it.each([
+        { input: '', label: 'an empty line yields undefined' },
+        { input: '   ', label: 'a whitespace-only line yields undefined' },
+        { input: '# a comment', label: 'a comment line yields undefined' },
+      ])('Then $label', ({ input }) => {
+        // Arrange + Act
+        const result = tokenizeIgnoreLine(input);
+
+        // Assert
+        expect(result).toBeUndefined();
       });
     });
   });
@@ -527,44 +615,86 @@ describe('tokenizeIgnoreLine', () => {
       });
     });
   });
+});
 
-  describe('Given a negated directory-only anchored pattern', () => {
-    describe('When tokenized', () => {
-      it('Then all three flags are set', () => {
+describe('patternOfLine', () => {
+  describe('Given a line git skips', () => {
+    describe('When read', () => {
+      it.each([
+        { line: '', label: 'an empty line' },
+        { line: '#', label: 'a comment mark alone' },
+        { line: '#foo', label: 'a comment' },
+        { line: '#foo\r', label: 'a comment in CRLF' },
+      ])('Then $label gives no pattern', ({ line }) => {
         // Arrange
-        const input = '!/src/';
+        const sut = patternOfLine;
 
         // Act
-        const result = tokenizeIgnoreLine(input);
+        const result = sut(line);
 
         // Assert
-        expect(result).toEqual({
-          negated: true,
-          anchored: true,
-          directoryOnly: true,
-          cleanPattern: 'src',
-        });
+        expect(result).toBeUndefined();
       });
     });
   });
-});
 
-describe('stripTrailingSpaces', () => {
-  describe('Given a line', () => {
-    describe('When its trailing spaces are trimmed as git trims them', () => {
+  describe('Given a line git keeps', () => {
+    describe('When read', () => {
       it.each([
+        { label: 'a line with nothing to cut', line: 'plain', expected: 'plain' },
+        { label: 'an escaped comment mark', line: '\\#x', expected: '\\#x' },
+        { label: 'a comment mark after a space', line: ' #x', expected: ' #x' },
+        { label: 'a final CR', line: 'foo\r', expected: 'foo' },
+        { label: 'two final CRs', line: 'foo\r\r', expected: 'foo\r' },
+        { label: 'an inner CR', line: 'fo\ro', expected: 'fo\ro' },
+        { label: 'an escaped final CR', line: 'foo\\\r', expected: 'foo\\' },
+        { label: 'an escaped CR, then a final one', line: 'foo\\\r\r', expected: 'foo\\\r' },
+        { label: 'spaces before a final CR', line: 'foo  \r', expected: 'foo' },
+        { label: 'spaces after a CR', line: 'foo\r  ', expected: 'foo\r' },
+        { label: 'an escaped space before a final CR', line: 'foo\\ \r', expected: 'foo\\ ' },
+        { label: 'a tab before a final CR', line: 'foo\t\r', expected: 'foo\t' },
+        { label: 'a text after a NUL', line: 'foo\0x', expected: 'foo' },
+        { label: 'a text after the first of two NULs', line: 'foo\0a\0b', expected: 'foo' },
+        { label: 'a text after a NUL, then a final CR', line: 'foo\0x\r', expected: 'foo' },
+        { label: 'spaces before a NUL', line: 'foo \0x', expected: 'foo' },
+        { label: 'a CR before a NUL', line: 'foo\r\0x\r', expected: 'foo\r' },
         { label: 'plain trailing spaces', line: 'foo  ', expected: 'foo' },
         { label: 'an escaped space', line: 'bar\\ ', expected: 'bar\\ ' },
-        { label: 'an escaped space then spaces', line: 'bar\\   ', expected: 'bar\\ ' },
-        { label: 'an escaped backslash then spaces', line: 'esc\\\\  ', expected: 'esc\\\\' },
+        { label: 'an escaped space, then spaces', line: 'bar\\   ', expected: 'bar\\ ' },
+        { label: 'an escaped backslash, then spaces', line: 'esc\\\\  ', expected: 'esc\\\\' },
         { label: 'inner spaces', line: 'a b ', expected: 'a b' },
-        { label: 'a trailing lone backslash after spaces', line: 'a  \\', expected: 'a  \\' },
-        { label: 'a trailing lone backslash only', line: 'x \\', expected: 'x \\' },
-        { label: 'only spaces', line: '   ', expected: '' },
-        { label: 'no trailing space', line: 'plain', expected: 'plain' },
-      ])('Then $label is trimmed to the expected text', ({ line, expected }) => {
+        { label: 'a final lone backslash after spaces', line: 'a  \\', expected: 'a  \\' },
+        { label: 'a final lone backslash after one space', line: 'x \\', expected: 'x \\' },
+      ])('Then $label is read as git reads it', ({ line, expected }) => {
         // Arrange
-        const sut = stripTrailingSpaces;
+        const sut = patternOfLine;
+
+        // Act
+        const result = sut(line);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given a line of blanks', () => {
+    describe('When read', () => {
+      it.each([
+        { label: 'a tab', line: '\t', expected: '\t' },
+        { label: 'a vertical tab', line: '\v', expected: '\v' },
+        { label: 'a form feed', line: '\f', expected: '\f' },
+        { label: 'a no-break space', line: NO_BREAK_SPACE, expected: NO_BREAK_SPACE },
+        { label: 'a line separator', line: LINE_SEPARATOR, expected: LINE_SEPARATOR },
+        { label: 'a CR, then a space', line: '\r ', expected: '\r' },
+        { label: 'two CRs', line: '\r\r', expected: '\r' },
+        { label: 'one CR', line: '\r', expected: '' },
+        { label: 'spaces', line: '   ', expected: '' },
+        { label: 'spaces, then a CR', line: '  \r', expected: '' },
+        { label: 'a NUL, then a comment mark', line: '\0#', expected: '' },
+      ])('Then $label gives the pattern git keeps, empty or not', ({ line, expected }) => {
+        // Arrange
+        const sut = patternOfLine;
 
         // Act
         const result = sut(line);

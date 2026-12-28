@@ -1,7 +1,8 @@
 /**
  * Cross-tool interop — a .gitignore flagged skip-worktree and absent from the work tree gives
  * its rules from the index, for every command that reads ignore rules: the reporting commands
- * and the judges that overwrite or remove ignored files alike.
+ * and the judges that overwrite or remove ignored files alike. One state has the file on disk
+ * with CRLF line ends, as git writes it under core.autocrlf: its rules are the same.
  *
  * @proves
  *   surface:        status, isIgnored, add, stash, checkout, merge
@@ -77,7 +78,8 @@ const buildSeed = (dir: string): void => {
   gitDated(dir, 'checkout', '-q', 'main');
 };
 
-type StateName = 'flagged-absent' | 'deleted' | 'differing' | 'flagged-present' | 'plain';
+type StateName =
+  'flagged-absent' | 'deleted' | 'differing' | 'flagged-present' | 'plain' | 'autocrlf';
 
 interface GitignoreState {
   readonly name: StateName;
@@ -88,6 +90,13 @@ interface GitignoreState {
 
 const flagIt = (dir: string): void => {
   gitDated(dir, 'update-index', '--skip-worktree', GITIGNORE);
+};
+
+/** git writes the file again under `core.autocrlf`, so each of its lines ends in CRLF. */
+const checkedOutInCrlf = (dir: string): void => {
+  gitDated(dir, 'config', 'core.autocrlf', 'true');
+  rmSync(join(dir, GITIGNORE));
+  gitDated(dir, 'checkout', '-q', '--', GITIGNORE);
 };
 
 const STATES: ReadonlyArray<GitignoreState> = [
@@ -110,6 +119,7 @@ const STATES: ReadonlyArray<GitignoreState> = [
   },
   { name: 'flagged-present', rules: true, prepare: flagIt },
   { name: 'plain', rules: true, prepare: () => undefined },
+  { name: 'autocrlf', rules: true, prepare: checkedOutInCrlf },
 ];
 
 interface GitRun {
@@ -406,6 +416,11 @@ describe.skipIf(!GIT_AVAILABLE)('skip-worktree .gitignore interop', { timeout: 6
           expect(outcome.value.listed).toEqual(command.listing(pair.peer, run));
         }
         expect(afterRun(pair.ours)).toEqual(afterRun(pair.peer));
+        if (state.name === 'autocrlf') {
+          for (const dir of [pair.peer, pair.ours]) {
+            expect(readIfFile(dir, GITIGNORE)).toBe('*.tmp\r\n');
+          }
+        }
         if (state.name === 'flagged-absent') {
           for (const [name, text] of DESTROYED[command.name] ?? []) {
             expect(readIfFile(pair.peer, name)).toBe(text);
