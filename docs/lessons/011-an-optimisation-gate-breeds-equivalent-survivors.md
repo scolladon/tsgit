@@ -16,7 +16,7 @@ evidence:
 source: { run: status-gitlink-parity, phase: validation, date: 2026-10-24 }
 status: active
 supersedes: []
-last-verified: 2026-12-25
+last-verified: 2026-12-28
 ---
 # 011 — An optimisation gate breeds equivalent survivors
 

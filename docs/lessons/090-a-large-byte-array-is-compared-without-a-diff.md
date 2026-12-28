@@ -10,7 +10,7 @@ evidence:
 source: { run: conflict-label-abbreviation, phase: validation, date: 2026-12-23 }
 status: active
 supersedes: []
-last-verified: 2026-12-27
+last-verified: 2026-12-28
 ---
 # 090 — A large byte array is compared without a diff
 

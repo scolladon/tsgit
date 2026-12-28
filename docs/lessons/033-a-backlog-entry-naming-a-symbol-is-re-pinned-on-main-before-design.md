@@ -13,7 +13,7 @@ evidence:
 source: { run: commit-graph-chain-strict-parse, phase: design, date: 2026-11-10 }
 status: active
 supersedes: []
-last-verified: 2026-12-25
+last-verified: 2026-12-28
 ---
 # 033 — A backlog entry naming a symbol is re-pinned on main before any design
 

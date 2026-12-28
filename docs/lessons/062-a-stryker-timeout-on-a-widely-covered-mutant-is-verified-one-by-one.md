@@ -16,7 +16,7 @@ evidence:
 source: { run: whole-second-stat-match, phase: validation, date: 2026-11-25 }
 status: active
 supersedes: []
-last-verified: 2026-12-27
+last-verified: 2026-12-28
 ---
 # 062 — A Stryker timeout on a widely covered mutant is verified one by one
 
