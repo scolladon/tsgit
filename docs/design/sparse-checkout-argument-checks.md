@@ -67,7 +67,7 @@ Pinned by what wins when two things are wrong:
 `withSparsePatternLock` holds the lock around the apply. A held one is `RESOURCE_LOCKED { resource: 'sparse-checkout' }`. The lock goes on every
 failure, and the pattern file then keeps its text. `reapply` and `disable` write no pattern file and take no such lock. When the pattern file is a
 link, git locks and replaces the file it leads to, after five links at most, and the link stays. tsgit refuses it with `PERMISSION_DENIED` on the
-link, where the lock is taken and before it, so nothing is touched: the file system port has no physical path resolution, and a target resolved
+link, where the lock is taken and before it, so only the mode `set` records has changed: the file system port has no physical path resolution, and a target resolved
 as text can be another file of the git directory (`info` linked to `deep/info`, the file linked to `../HEAD`). `info` may be a link, and every
 read goes through a linked pattern file.
 
