@@ -111,7 +111,7 @@ A directory entry of `os.tmpdir()` is removed only if all of these hold:
 
 - **Reused pid.** The root is kept until the new owner of the pid exits. The error is on the safe side and bounded, so there is no age rule: an age rule could remove the root of a long watch session.
 - **Pid reused between the check and the removal.** The new run creates another name (random suffix), so the removal still hits only the dead root.
-- **Two sweeps on one root.** Three concurrent `fs.rm` calls on a 2,000-file tree all resolved and left nothing, three times out of three.
+- **Two sweeps on one root.** Three concurrent `fs.rm` calls on a 2,000-file tree all resolved and left nothing, three times out of three. In the second step (see below) the two runs can meet too: `chmod -R` fails as soon as the other run deletes an entry under it. Two removals of a root with 2,000 directories and one of mode 0 hit this in 92 of 120 calls. `rm -rf` ran anyway and none failed, 0 of 420 calls over all shapes and up to eight at once, and no root was left. So `rm` alone decides. 40 rounds of two and of four bare `rm -rf` on one tree did not fail either (macOS).
 - **Assumption.** Processes that share a temp directory share a pid namespace. A container that mounts the host's temp directory would break this. No script or workflow in the repo does it.
 
 ### Removing a root
@@ -125,7 +125,7 @@ Two shapes the suites really build defeat `fs.rm` when a killed run leaves them 
 | directory with mode 0 or 555 | `EACCES` | fails | removed |
 | path longer than `PATH_MAX` (`mv-interop.test.ts:723`) | `ENAMETOOLONG` | removed | removed |
 
-Without a second step such a root would never go away and every later run would warn. So on POSIX a failed `fs.rm` is followed by `chmod -R u+rwX` and `rm -rf`, called with an argument array. `chmod -R` did not change the mode of a file or a directory outside the tree that a symlink inside named. If this step fails too, the error is thrown with the first one as its `cause`. On Windows the first error is thrown.
+Without a second step such a root would never go away and every later run would warn. So on POSIX a failed `fs.rm` is followed by `chmod -R u+rwX` and `rm -rf`, called with an argument array. `rm -rf` runs whatever `chmod` answers. `chmod -R` did not change the mode of a file or a directory outside the tree that a symlink inside named. If `rm` fails too, the error is thrown with the first one as its `cause`, and its message also gives the reason of a failed `chmod`. On Windows the first error is thrown.
 
 Cost: `fs.rm` took 1.4 to 1.7 s for 40,000 files at load 25. A teardown of 13 s ran to its end in `vitest run`; Vitest's 10 s `teardownTimeout` did not cut it.
 

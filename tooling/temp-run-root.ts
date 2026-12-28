@@ -73,17 +73,26 @@ export const findDeadRunRoots = async (
   return dead;
 };
 
+const failureOf = async (action: Promise<unknown>): Promise<unknown> => {
+  try {
+    await action;
+    return undefined;
+  } catch (err) {
+    return err;
+  }
+};
+
 /**
  * `fs.rm` refuses a directory without owner permissions and a path longer than
- * PATH_MAX; the system tools remove both once the permissions are back.
+ * PATH_MAX; the system tools remove both once the permissions are back. Only `rm`
+ * decides: `chmod -R` also fails when another run deletes entries under it.
  */
 const removeWithSystemTools = async (root: string, firstError: unknown): Promise<void> => {
-  try {
-    await execFileAsync('chmod', ['-R', 'u+rwX', root]);
-    await execFileAsync('rm', ['-rf', root]);
-  } catch (err) {
-    throw new Error(`could not remove ${root}: ${reasonOf(err)}`, { cause: firstError });
-  }
+  const chmodError = await failureOf(execFileAsync('chmod', ['-R', 'u+rwX', root]));
+  const rmError = await failureOf(execFileAsync('rm', ['-rf', root]));
+  if (rmError === undefined) return;
+  const reasons = [rmError, chmodError].filter((err) => err !== undefined).map(reasonOf);
+  throw new Error(`could not remove ${root}: ${reasons.join('; ')}`, { cause: firstError });
 };
 
 export const removeRunRoot = async (root: string): Promise<void> => {

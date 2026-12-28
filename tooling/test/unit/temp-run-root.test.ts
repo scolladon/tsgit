@@ -14,7 +14,7 @@ import {
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createRunRoot,
@@ -30,6 +30,20 @@ const ON_WINDOWS = process.platform === 'win32';
 const CANNOT_BE_REFUSED = ON_WINDOWS || process.getuid?.() === 0;
 // Past every PATH_MAX in use: 1024 on macOS, 4096 on Linux.
 const LONG_PATH_SEGMENTS = Array.from({ length: 25 }, () => 'd'.repeat(200));
+// Orders two concurrent removals the way that hurts: both reach `chmod`, then one
+// of them deletes the root before the `chmod` of the other starts. Each wait is
+// bounded, so a removal that never comes cannot hang the suite.
+const RACING_CHMOD = `#!/bin/sh
+wait_until() { n=0; until eval "$1" || [ "$n" -ge 500 ]; do sleep 0.01; n=$((n + 1)); done; }
+if mkdir "$RACE_DIR/first" 2>/dev/null; then
+  wait_until '[ -e "$RACE_DIR/second" ]'
+else
+  mkdir "$RACE_DIR/second"
+  wait_until '[ ! -e "$ROOT_DIR" ]'
+fi
+PATH="$TOOLS_PATH" exec chmod "$@"
+`;
+const FAILING_CHMOD = '#!/bin/sh\necho "chmod refused" >&2\nexit 1\n';
 
 const alive = (): boolean => true;
 const dead = (): boolean => false;
@@ -45,6 +59,7 @@ beforeEach(async () => {
  * under test: some rows build trees `fs.rm` cannot remove.
  */
 afterEach(async () => {
+  vi.unstubAllEnvs();
   if (ON_WINDOWS) {
     await rm(base, { recursive: true, force: true });
     return;
@@ -58,6 +73,36 @@ const makeRoot = async (name: string): Promise<string> => {
   await mkdir(root);
   await writeFile(path.join(root, 'left.txt'), 'left');
   return root;
+};
+
+const makeLongPath = (root: string): void => {
+  execFileSync(
+    'sh',
+    [
+      '-c',
+      'for c in "$@"; do mkdir "$c" && cd -P "$c" || exit 1; done',
+      'sh',
+      ...LONG_PATH_SEGMENTS,
+    ],
+    { cwd: root },
+  );
+};
+
+const makeLockedDirectory = async (root: string): Promise<void> => {
+  const locked = path.join(root, 'locked');
+  await mkdir(locked);
+  await writeFile(path.join(locked, 'f'), 'x');
+  await chmod(locked, 0);
+};
+
+/** Puts a `chmod` of its own before the one of the system; `rm` stays the real one. */
+const replaceChmod = async (script: string): Promise<string> => {
+  const tools = path.join(base, 'tools');
+  await mkdir(tools);
+  await writeFile(path.join(tools, 'chmod'), script, { mode: 0o755 });
+  vi.stubEnv('TOOLS_PATH', process.env.PATH);
+  vi.stubEnv('PATH', `${tools}${path.delimiter}${process.env.PATH}`);
+  return tools;
 };
 
 const rejectionOf = async (action: Promise<unknown>): Promise<unknown> => {
@@ -261,10 +306,7 @@ describe('removeRunRoot', () => {
       it.skipIf(ON_WINDOWS)('Then the root is gone', async () => {
         // Arrange
         const root = await makeRoot('root');
-        const locked = path.join(root, 'locked');
-        await mkdir(locked);
-        await writeFile(path.join(locked, 'f'), 'x');
-        await chmod(locked, 0);
+        await makeLockedDirectory(root);
         const sut = removeRunRoot;
 
         // Act
@@ -281,16 +323,7 @@ describe('removeRunRoot', () => {
       it.skipIf(ON_WINDOWS)('Then the root is gone', async () => {
         // Arrange
         const root = await makeRoot('root');
-        execFileSync(
-          'sh',
-          [
-            '-c',
-            'for c in "$@"; do mkdir "$c" && cd -P "$c" || exit 1; done',
-            'sh',
-            ...LONG_PATH_SEGMENTS,
-          ],
-          { cwd: root },
-        );
+        makeLongPath(root);
         const sut = removeRunRoot;
 
         // Act
@@ -311,10 +344,7 @@ describe('removeRunRoot', () => {
         await chmod(outside, 0o400);
         const root = await makeRoot('root');
         await symlink(outside, path.join(root, 'link'));
-        const locked = path.join(root, 'locked');
-        await mkdir(locked);
-        await writeFile(path.join(locked, 'f'), 'x');
-        await chmod(locked, 0);
+        await makeLockedDirectory(root);
         const sut = removeRunRoot;
 
         // Act
@@ -325,6 +355,75 @@ describe('removeRunRoot', () => {
         expect((await lstat(outside)).mode & 0o777).toBe(0o400);
         await expect(readFile(outside, 'utf8')).resolves.toBe('keep me');
       });
+    });
+  });
+
+  describe('Given a root that needs the second step', () => {
+    describe('When two removals of it run at once and one finishes first', () => {
+      it.skipIf(ON_WINDOWS)('Then both succeed and the root is gone', async () => {
+        // Arrange
+        const root = await makeRoot('root');
+        await makeLockedDirectory(root);
+        makeLongPath(root);
+        const race = await replaceChmod(RACING_CHMOD);
+        vi.stubEnv('RACE_DIR', race);
+        vi.stubEnv('ROOT_DIR', root);
+        const sut = removeRunRoot;
+
+        // Act
+        const result = await Promise.all([rejectionOf(sut(root)), rejectionOf(sut(root))]);
+
+        // Assert
+        expect(result).toEqual([undefined, undefined]);
+        expect((await readdir(race)).sort()).toEqual(['chmod', 'first', 'second']);
+        await expect(readdir(base)).resolves.toEqual(['tools']);
+      });
+    });
+  });
+
+  describe('Given a root only the second step can remove and a chmod that fails', () => {
+    describe('When removeRunRoot is called', () => {
+      it.skipIf(ON_WINDOWS)('Then the root is gone and nothing is reported', async () => {
+        // Arrange
+        const root = await makeRoot('root');
+        makeLongPath(root);
+        await replaceChmod(FAILING_CHMOD);
+        const sut = removeRunRoot;
+
+        // Act
+        const result = await rejectionOf(sut(root));
+
+        // Assert
+        expect(result).toBeUndefined();
+        await expect(readdir(base)).resolves.toEqual(['tools']);
+      });
+    });
+  });
+
+  describe('Given a root that neither rm nor chmod can change', () => {
+    describe('When removeRunRoot is called', () => {
+      it.skipIf(CANNOT_BE_REFUSED)(
+        'Then the error gives the reason of both tools and carries the first refusal as its cause',
+        async () => {
+          // Arrange
+          const parent = await makeRoot('parent');
+          const root = path.join(parent, 'root');
+          await mkdir(root);
+          await chmod(parent, 0o555);
+          await replaceChmod(FAILING_CHMOD);
+          const sut = removeRunRoot;
+
+          // Act
+          const caught = await rejectionOf(sut(root));
+
+          // Assert
+          const error = caught as Error;
+          expect(error.message).toContain(`could not remove ${root}: `);
+          expect(error.message).toContain(`Command failed: rm -rf ${root}`);
+          expect(error.message).toContain('chmod refused');
+          expect((error.cause as NodeJS.ErrnoException).code).toBe('EACCES');
+        },
+      );
     });
   });
 
