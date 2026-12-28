@@ -22,12 +22,7 @@ import {
   type IndexEntry,
   STAGE0_FLAGS,
 } from '../../../../src/domain/git-index/index.js';
-import {
-  fileNotFound,
-  pathspecNoMatch,
-  permissionDenied,
-  TsgitError,
-} from '../../../../src/domain/index.js';
+import { pathspecNoMatch, permissionDenied, TsgitError } from '../../../../src/domain/index.js';
 import { FILE_MODE, type FileMode } from '../../../../src/domain/objects/index.js';
 import { type FilePath, ObjectId } from '../../../../src/domain/objects/object-id.js';
 import type {
@@ -42,7 +37,11 @@ import {
 } from '../../support/executable-work-file.js';
 import { instrumentedContext, serializeIndexFixtureAsync } from '../primitives/fixtures.js';
 import { stubCommandRunner } from '../primitives/helpers/stub-command-runner.js';
-import { UNREADABLE_INDEXES, withIndexFaultUnderLock } from './add-index-fixtures.js';
+import {
+  UNREADABLE_INDEXES,
+  withIndexFaultUnderLock,
+  withIndexGoneAtRead,
+} from './add-index-fixtures.js';
 import { asBareContext, seedRepo, snapshotFiles } from './fixtures.js';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
@@ -1674,22 +1673,11 @@ describe('add', () => {
       it('Then it stages the path as into an absent index', async () => {
         // Arrange
         const ctx = await seedFreshRepo({ 'a.txt': 'a' });
-        const indexFile = `${ctx.layout.gitDir}/index`;
-        await ctx.fs.write(indexFile, new Uint8Array(32));
-        const racingCtx: Context = {
-          ...ctx,
-          fs: {
-            ...ctx.fs,
-            stat: async (path: string) => {
-              if (path === indexFile) throw fileNotFound(indexFile);
-              return ctx.fs.stat(path);
-            },
-          },
-        };
+        await ctx.fs.write(`${ctx.layout.gitDir}/index`, new Uint8Array(32));
         const sut = add;
 
         // Act
-        const result = await sut(racingCtx, ['a.txt']);
+        const result = await sut(withIndexGoneAtRead(ctx), ['a.txt']);
 
         // Assert
         expect(result.added).toEqual(['a.txt']);

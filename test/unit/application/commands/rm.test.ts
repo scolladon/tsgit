@@ -46,6 +46,7 @@ import {
   stagesOf,
   UNREADABLE_INDEXES,
   withIndexFaultUnderLock,
+  withIndexGoneAtRead,
 } from './add-index-fixtures.js';
 import { asBareContext, seedRepo, snapshotFiles } from './fixtures.js';
 import {
@@ -575,29 +576,20 @@ describe('rm', () => {
     );
   });
 
-  describe('Given readIndex stat racing to FILE_NOT_FOUND and a glob', () => {
+  describe('Given an index file that goes away after the reader saw it and a glob', () => {
     describe('When rm', () => {
       it('Then the error is tolerated and the glob refuses as unmatched', async () => {
-        // Arrange — index file exists (so readIndex passes the exists() guard) but
-        // ctx.fs.stat throws FILE_NOT_FOUND, simulating the file vanishing between
-        // exists() and stat(). readIndex propagates FILE_NOT_FOUND.
+        // Arrange
         const ctx = createMemoryContext();
         await seedRepo(ctx, {});
         await ctx.fs.write(`${ctx.layout.gitDir}/index`, new Uint8Array(32));
-        const indexFile = `${ctx.layout.gitDir}/index`;
-        const racingCtx = {
-          ...ctx,
-          fs: {
-            ...ctx.fs,
-            stat: async (path: string) => {
-              if (path === indexFile) throw fileNotFound(indexFile);
-              return ctx.fs.stat(path);
-            },
-          },
-        };
+        const sut = rm;
 
         // Act
-        const err = await expectError(() => rm(racingCtx, ['*.nope']), 'PATHSPEC_NO_MATCH');
+        const err = await expectError(
+          () => sut(withIndexGoneAtRead(ctx), ['*.nope']),
+          'PATHSPEC_NO_MATCH',
+        );
 
         // Assert
         expect(err.data).toEqual(pathspecNoMatch('*.nope').data);

@@ -13,12 +13,16 @@ import {
   unsupportedOperation,
 } from '../../../../src/domain/error.js';
 import type { IndexEntry } from '../../../../src/domain/git-index/index.js';
-import { fileNotFound, TsgitError } from '../../../../src/domain/index.js';
+import { TsgitError } from '../../../../src/domain/index.js';
 import type { FileMode, FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { serializeIndexFixtureAsync } from '../primitives/fixtures.js';
-import { UNREADABLE_INDEXES, withIndexFaultUnderLock } from './add-index-fixtures.js';
+import {
+  UNREADABLE_INDEXES,
+  withIndexFaultUnderLock,
+  withIndexGoneAtRead,
+} from './add-index-fixtures.js';
 import { asBareContext, seedRepo, snapshotFiles } from './fixtures.js';
 
 const MS_PER_SECOND = 1000;
@@ -1103,28 +1107,20 @@ describe('mv', () => {
     });
   });
 
-  describe('Given readIndex racing to FILE_NOT_FOUND', () => {
+  describe('Given an index file that goes away after the reader saw it', () => {
     describe('When mv', () => {
       it('Then the error is tolerated and the source reads as untracked', async () => {
-        // Arrange — index exists (passes readIndex's exists() guard) but stat throws
-        // FILE_NOT_FOUND, simulating the file vanishing between the two calls.
+        // Arrange
         const ctx = createMemoryContext();
         await seedRepo(ctx, { workingTree: { 'a.txt': 'a' } });
-        const indexFile = `${ctx.layout.gitDir}/index`;
-        await ctx.fs.write(indexFile, new Uint8Array(32));
-        const racingCtx: Context = {
-          ...ctx,
-          fs: {
-            ...ctx.fs,
-            stat: async (path: string) => {
-              if (path === indexFile) throw fileNotFound(indexFile);
-              return ctx.fs.stat(path);
-            },
-          },
-        };
+        await ctx.fs.write(indexFile(ctx), new Uint8Array(32));
+        const sut = mv;
 
         // Act / Assert
-        await expectError(() => mv(racingCtx, ['a.txt'], 'b.txt'), 'MV_SOURCE_NOT_TRACKED');
+        await expectError(
+          () => sut(withIndexGoneAtRead(ctx), ['a.txt'], 'b.txt'),
+          'MV_SOURCE_NOT_TRACKED',
+        );
       });
     });
   });

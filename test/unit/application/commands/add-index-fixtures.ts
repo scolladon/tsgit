@@ -89,6 +89,16 @@ export const withIndexFaultUnderLock = (ctx: Context, fault: Error): Context => 
   return { ...ctx, fs: { ...ctx.fs, stat } };
 };
 
+/** The index is removed between the stat and the read the command makes while it holds the lock. */
+export const withIndexGoneAtRead = (ctx: Context): Context => {
+  const index = `${ctx.layout.gitDir}/index`;
+  const read = async (path: string) => {
+    if (path === index && (await ctx.fs.exists(`${index}.lock`))) await ctx.fs.rm(index);
+    return ctx.fs.read(path);
+  };
+  return { ...ctx, fs: { ...ctx.fs, read } };
+};
+
 /** Index files the reader refuses, each with the data of its refusal. */
 export const UNREADABLE_INDEXES = [
   {
