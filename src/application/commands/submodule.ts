@@ -12,9 +12,16 @@
 import {
   invalidOption,
   pathspecNoMatch,
+  targetDirectoryNotEmpty,
   workingTreeFileTooLarge,
 } from '../../domain/commands/error.js';
-import { TsgitError, unsupportedOperation } from '../../domain/error.js';
+import {
+  dirname,
+  fileExists,
+  fileNotFound,
+  TsgitError,
+  unsupportedOperation,
+} from '../../domain/error.js';
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
 import {
   type IndexPathKey,
@@ -59,6 +66,7 @@ import { type ParsedConfig, readConfig } from '../primitives/config-read.js';
 import { assertValidBooleanConfigInSection } from '../primitives/internal/boolean-config-guard.js';
 import { assertDiffConfigValid } from '../primitives/internal/diff-config-gate.js';
 import { readEscapedText, writeEscapedText } from '../primitives/internal/escaped-text-file.js';
+import { lstatIfReachable } from '../primitives/internal/fs-probes.js';
 import { probeGitlinkCheckout } from '../primitives/internal/gitlink-head.js';
 import { indexEntryFromStat } from '../primitives/internal/index-entry-from-stat.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
@@ -68,6 +76,7 @@ import {
   deriveSubmoduleCloneContext,
   deriveSubmoduleContext,
 } from '../primitives/internal/submodule-context.js';
+import { createLeadingPathScanner } from '../primitives/internal/symlinked-leading-path.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { materializeWorktreeFromHead } from '../primitives/materialize-worktree-from-head.js';
 import { type GitmodulesRow, parseGitmodules } from '../primitives/parse-gitmodules.js';
@@ -96,8 +105,17 @@ import {
   currentBranchRef,
   requireWorkTree,
 } from './internal/repo-state.js';
+import {
+  isPopulated,
+  refuseNestedModuleDir,
+  validateSubmodulePath,
+} from './internal/submodule-absorb.js';
 import { hasActivePathspecs, isSubmoduleActive } from './internal/submodule-active.js';
-import { readGitmodulesRows } from './internal/submodule-state.js';
+import {
+  type GitmodulesSource,
+  headGitmodulesBlob,
+  readGitmodulesRows,
+} from './internal/submodule-state.js';
 import { mergeRun } from './merge.js';
 import { rebaseRun } from './rebase.js';
 import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
@@ -697,10 +715,59 @@ const assertAddInputs = (name: string, path: string, url: string): void => {
     throw invalidOption('submodule.add.path', `unsafe path '${path}'`);
 };
 
-/** Refuse when the target path is already tracked in the superproject index. */
-const assertPathFree = async (ctx: Context, path: string): Promise<void> => {
-  const index = await readIndex(ctx);
-  if (index.entries.some((entry) => entry.path === path)) throw submodulePathExists(path);
+/** Refuse when the index tracks the target path, or anything below it. */
+const assertPathFree = (entries: ReadonlyArray<IndexEntry>, path: string): void => {
+  const below = `${path}/`;
+  if (entries.some((entry) => entry.path === path || entry.path.startsWith(below))) {
+    throw submodulePathExists(path);
+  }
+};
+
+/** git's `is_writing_gitmodules_ok`: a `.gitmodules` recorded in the index or in HEAD but gone from the work tree would be written anew, without its rows. */
+const assertGitmodulesWritable = async (
+  ctx: Context,
+  { workDir, entries }: GitmodulesSource,
+): Promise<void> => {
+  if (await ctx.fs.exists(joinPath(workDir, GITMODULES_FILE))) return;
+  const staged = entries.some((entry) => entry.path === GITMODULES_FILE && isStageZero(entry));
+  if (staged || (await headGitmodulesBlob(ctx)) !== undefined) {
+    throw fileNotFound(GITMODULES_FILE);
+  }
+};
+
+/** A directory at the target, whatever it holds, is not cloned into. */
+const assertNoDirectory = async (ctx: Context, workDir: string, path: string): Promise<void> => {
+  const found = await lstatIfReachable(ctx.fs, joinPath(workDir, path));
+  if (found?.isDirectory === true) throw fileExists(path);
+};
+
+/** git keeps the first `path` a name is given; a name it holds for another path is taken. */
+const assertNameFree = async (
+  ctx: Context,
+  source: GitmodulesSource,
+  name: string,
+  path: string,
+): Promise<void> => {
+  const rows = await readGitmodulesRows(ctx, source);
+  const used = rows.find((row) => row.name === name && row.path !== undefined)?.path;
+  if (used !== undefined && used !== path) {
+    throw invalidOption('submodule.add.name', `'${name}' already used for path '${used}'`);
+  }
+};
+
+/** git's checks on the target of `add`, in git's order, all before anything is requested. */
+const assertAddTarget = async (
+  ctx: Context,
+  workDir: string,
+  name: string,
+  path: FilePath,
+): Promise<void> => {
+  const source = { workDir, entries: (await readIndex(ctx)).entries };
+  await assertGitmodulesWritable(ctx, source);
+  await validateSubmodulePath(ctx, createLeadingPathScanner(ctx), path);
+  assertPathFree(source.entries, path);
+  await assertNoDirectory(ctx, workDir, path);
+  await assertNameFree(ctx, source, name, path);
 };
 
 /**
@@ -810,6 +877,12 @@ const cloneSubmoduleInto = async (
   name: string,
   path: string,
 ): Promise<void> => {
+  await refuseNestedModuleDir(ctx, name);
+  // git makes this before its clone looks at the target, so a refused target leaves it behind.
+  await ctx.fs.mkdir(dirname(child.layout.gitDir));
+  if (await isPopulated(ctx, joinPath(workDir, path))) {
+    throw targetDirectoryNotEmpty(path as FilePath);
+  }
   const cloned = await clone(child, { url: resolvedUrl });
   assertSameObjectFormat(ctx, cloned);
   await updateConfigOperations(child, [
@@ -861,7 +934,8 @@ const checkoutTrackingBranch = async (child: Context, branch: string): Promise<v
  * `core.worktree` + the `.git` gitfile, materialises the working tree on the
  * remote default branch, writes `.gitmodules`, stages the gitlink +
  * `.gitmodules` blob, and records `submodule.<name>.{url,active}` in
- * `.git/config`. Refuses an unsafe/empty name/path/url or an already-tracked path.
+ * `.git/config`. Refuses, before anything is requested, an unsafe or empty
+ * name/path/url, a target git would not write to and a name already used.
  */
 export const submoduleAdd = async (
   ctx: Context,
@@ -875,7 +949,7 @@ export const submoduleAdd = async (
   // and written as a file, so an unchecked `../`-laden value could traverse out
   // of the module gitdir.
   if (opts.branch !== undefined) validateRefName(`${HEADS_PREFIX}${opts.branch}`);
-  await assertPathFree(ctx, opts.path);
+  await assertAddTarget(ctx, workDir, name, opts.path as FilePath);
   const resolved = await createSubmoduleUrlResolver(ctx, workDir)(opts.url);
   const child = deriveSubmoduleCloneContext(ctx, name, opts.path as FilePath);
   await cloneSubmoduleInto(ctx, workDir, child, resolved, name, opts.path);

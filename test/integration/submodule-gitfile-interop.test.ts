@@ -3,19 +3,21 @@
  * control characters.
  *
  * @proves
- *   surface:        rm, fsck, submodule init
+ *   surface:        rm, fsck, submodule init, submodule add, submodule update
  *   bucket:         cross-tool-interop
- *   unique:         removing and registering submodules leaves git's directories, index, config and module repositories
+ *   unique:         removing, registering, adding and cloning submodules leaves git's directories, index, config and module repositories
  *   interopSurface: submodule
  */
-import { readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { fsck } from '../../src/application/commands/fsck.js';
 import { type RmOptions, rm } from '../../src/application/commands/rm.js';
 import {
   type SubmoduleInitResult,
+  submoduleAdd,
   submoduleInit,
+  submoduleUpdate,
 } from '../../src/application/commands/submodule.js';
 import type { Context } from '../../src/ports/context.js';
 import { GIT_AVAILABLE, runGit } from './interop-helpers.js';
@@ -23,6 +25,7 @@ import { POSIX } from './merge-twin-fixtures.js';
 import { write } from './rebase-patch-fixtures.js';
 import {
   type Attempt,
+  based,
   embedded,
   FIRST,
   NAMES,
@@ -606,6 +609,309 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule init interop', () => {
           // Assert
           expect(result.git.exitCodes).toEqual([INIT_OK]);
           expect(registeredPaths(result.ours.attempts[0])).toEqual([sub.path]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+const add =
+  (at: string, name?: string) =>
+  (ctx: Context): Promise<unknown> =>
+    submoduleAdd(ctx, { url: PEER_URL, path: at, ...(name === undefined ? {} : { name }) });
+
+const addArgs = (at: string, name?: string): ReadonlyArray<string> => [
+  'submodule',
+  '-q',
+  'add',
+  ...(name === undefined ? [] : ['--name', name]),
+  '--',
+  PEER_URL,
+  at,
+];
+
+const ADD_FATAL = 128;
+const AT = 'libs/sub';
+
+const plain =
+  (change: (dir: string) => void) =>
+  (dir: string): void => {
+    based(dir);
+    change(dir);
+  };
+
+const makeDirectory = (dir: string, at: string): void => {
+  mkdirSync(path.join(dir, at), { recursive: true });
+};
+
+const writeBelow = (dir: string, at: string, content: string): void => {
+  makeDirectory(dir, path.dirname(at));
+  write(dir, at, content);
+};
+
+const linkAt = (dir: string, at: string, target: string): void => {
+  makeDirectory(dir, path.dirname(at));
+  symlinkSync(target, path.join(dir, at));
+};
+
+/** `AT/x` recorded in the index, and nothing on disk. */
+const trackedBelow = (dir: string): void => {
+  writeBelow(dir, `${AT}/x`, 'x\n');
+  theirs(dir, 'add', `${AT}/x`);
+  rmSync(path.join(dir, 'libs'), { recursive: true });
+};
+
+const namedElsewhere = (name: string): Sub => ({ name, path: 'other' });
+
+const occupied = (code: string) => ({ error: { code, path: AT } });
+const usedName = {
+  error: {
+    code: 'INVALID_OPTION',
+    option: 'submodule.add.name',
+    reason: "'m' already used for path 'other'",
+  },
+};
+const unwritable = { error: { code: 'FILE_NOT_FOUND', path: '.gitmodules' } };
+const nested = { error: { code: 'SUBMODULE_GIT_DIR_NESTED', name: 'a/b', inside: 'a' } };
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule add target interop', () => {
+  describe.each([
+    {
+      given: 'an empty directory at the path',
+      seed: plain((dir) => makeDirectory(dir, AT)),
+      refusal: occupied('FILE_EXISTS'),
+    },
+    {
+      given: 'a directory holding a file at the path',
+      seed: plain((dir) => writeBelow(dir, `${AT}/a`, 'local\n')),
+      refusal: occupied('FILE_EXISTS'),
+    },
+    {
+      given: 'a directory holding ignored files only at the path',
+      seed: plain((dir) => {
+        write(dir, '.gitignore', '*.log\n');
+        writeBelow(dir, `${AT}/x.log`, 'log\n');
+      }),
+      refusal: occupied('FILE_EXISTS'),
+    },
+    {
+      given: 'a repository without a commit at the path',
+      seed: plain((dir) => {
+        makeDirectory(dir, AT);
+        theirs(path.join(dir, AT), 'init', '-q', '-b', 'main');
+      }),
+      refusal: occupied('FILE_EXISTS'),
+    },
+    {
+      given: 'a file at the path',
+      seed: plain((dir) => writeBelow(dir, AT, 'file\n')),
+      refusal: occupied('TARGET_DIRECTORY_NOT_EMPTY'),
+    },
+    {
+      given: 'a live symbolic link at the path',
+      seed: plain((dir) => {
+        makeDirectory(dir, 'elsewhere');
+        linkAt(dir, AT, '../elsewhere');
+      }),
+      refusal: occupied('SUBMODULE_PATH_IS_SYMLINK'),
+    },
+    {
+      given: 'a dangling symbolic link at the path',
+      seed: plain((dir) => linkAt(dir, AT, '../nowhere')),
+      refusal: occupied('SUBMODULE_PATH_IS_SYMLINK'),
+    },
+    {
+      given: 'a symbolic link above the path',
+      seed: plain((dir) => {
+        makeDirectory(dir, 'real');
+        linkAt(dir, 'libs', 'real');
+      }),
+      refusal: { error: { code: 'SUBMODULE_PATH_IS_SYMLINK', path: AT, component: 'libs' } },
+    },
+    {
+      given: 'an entry tracked below the path, deleted',
+      seed: plain(trackedBelow),
+      refusal: occupied('SUBMODULE_PATH_EXISTS'),
+    },
+    {
+      given: 'an entry tracked below the path, there',
+      seed: plain((dir) => {
+        writeBelow(dir, `${AT}/x`, 'x\n');
+        theirs(dir, 'add', `${AT}/x`);
+      }),
+      refusal: occupied('SUBMODULE_PATH_EXISTS'),
+    },
+    {
+      given: 'the path tracked as a file',
+      seed: plain((dir) => {
+        writeBelow(dir, AT, 'file\n');
+        theirs(dir, 'add', AT);
+      }),
+      refusal: occupied('SUBMODULE_PATH_EXISTS'),
+    },
+  ])('Given $given', ({ seed, refusal }) => {
+    describe('When add names it', () => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, addArgs(AT), add(AT));
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([ADD_FATAL]);
+          expect(result.ours.attempts).toEqual([refusal]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    {
+      given: 'the name on another path, its module not there',
+      seed: (dir: string) => registered(dir, [namedElsewhere('m')]),
+      name: 'm',
+      refusal: usedName,
+    },
+    {
+      given: 'the name on another path, its module there',
+      seed: (dir: string) => updated(dir, [namedElsewhere('m')]),
+      name: 'm',
+      refusal: usedName,
+    },
+    {
+      given: 'a first section of the name without a path',
+      seed: plain((dir) => {
+        write(dir, '.gitmodules', `[submodule "m"]\n\turl = ${PEER_URL}\n${row('m', 'other')}`);
+        theirs(dir, 'add', '.gitmodules');
+      }),
+      name: 'm',
+      refusal: usedName,
+    },
+    {
+      given: '.gitmodules recorded and missing from the work tree',
+      seed: (dir: string) => {
+        registered(dir, [namedElsewhere('m')]);
+        rmSync(path.join(dir, '.gitmodules'));
+      },
+      name: 'fresh',
+      refusal: unwritable,
+    },
+    {
+      given: 'a module a beside the name a/b',
+      seed: (dir: string) => updated(dir, [{ name: 'a', path: 'p' }]),
+      name: 'a/b',
+      refusal: nested,
+    },
+  ])('Given $given', ({ seed, name, refusal }) => {
+    describe('When add takes the name', () => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, addArgs(AT, name), add(AT, name));
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([ADD_FATAL]);
+          expect(result.ours.attempts).toEqual([refusal]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+const UPDATE_REFUSED = 1;
+const updateArgs = ['submodule', '-q', 'update', '--init'];
+const update = (ctx: Context): Promise<unknown> => submoduleUpdate(ctx, { init: true });
+
+const neverCloned =
+  (change: (dir: string) => void) =>
+  (dir: string): void => {
+    registered(dir, [{ name: 'm', path: 'p' }]);
+    rmSync(path.join(dir, 'p'), { recursive: true, force: true });
+    change(dir);
+  };
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update target interop', () => {
+  describe.each([
+    {
+      given: 'a directory holding a file',
+      seed: neverCloned((dir) => writeBelow(dir, 'p/local', 'local\n')),
+    },
+    {
+      given: 'a directory holding a file the submodule also has',
+      seed: neverCloned((dir) => writeBelow(dir, 'p/a', 'local\n')),
+    },
+    {
+      given: 'a directory holding an empty directory',
+      seed: neverCloned((dir) => makeDirectory(dir, 'p/empty')),
+    },
+    {
+      given: 'a directory holding ignored files only',
+      seed: neverCloned((dir) => {
+        write(dir, '.gitignore', '*.log\n');
+        writeBelow(dir, 'p/x.log', 'log\n');
+      }),
+    },
+    {
+      given: 'an ignored directory holding a file',
+      seed: neverCloned((dir) => {
+        write(dir, '.gitignore', 'p\n');
+        writeBelow(dir, 'p/local', 'local\n');
+      }),
+    },
+    { given: 'a file', seed: neverCloned((dir) => write(dir, 'p', 'file\n')) },
+  ])('Given $given at the path of a submodule never cloned', ({ seed }) => {
+    describe('When update runs with init', () => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, updateArgs, update);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([UPDATE_REFUSED]);
+          expect(result.ours.attempts).toEqual([
+            { error: { code: 'TARGET_DIRECTORY_NOT_EMPTY', path: 'p' } },
+          ]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    { given: 'a missing directory', seed: neverCloned(() => {}) },
+    { given: 'an empty directory', seed: neverCloned((dir) => makeDirectory(dir, 'p')) },
+  ])('Given $given at the path of a submodule never cloned', ({ seed }) => {
+    describe('When update runs with init', () => {
+      it(
+        'Then the state is the one git leaves',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, updateArgs, update);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.attempts).toEqual([{ result: expect.anything() }]);
           expect(result.ours.state).toEqual(result.git.state);
         },
         ROW_TIMEOUT,

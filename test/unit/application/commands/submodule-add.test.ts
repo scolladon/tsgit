@@ -6,7 +6,7 @@ import { acquireIndexLock } from '../../../../src/application/primitives/interna
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
-import { TsgitError } from '../../../../src/domain/error.js';
+import { sanitizeForDisplay, TsgitError } from '../../../../src/domain/error.js';
 import { type IndexEntry, STAGE0_FLAGS } from '../../../../src/domain/git-index/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
 import type { FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
@@ -276,14 +276,19 @@ describe('Given a superproject and a submodule remote', () => {
       expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/libs/sub/lib.txt`)).toBe('lib dev\n');
     });
 
-    it('Then the checkout is forced over an untracked file already in the path', async () => {
+    it('Then it refuses over an untracked file already in the path, leaving it', async () => {
       // Arrange
       const { ctx } = await seedSuper();
       await ctx.fs.writeUtf8(`${ctx.layout.workDir}/libs/sub/lib.txt`, 'local\n');
+      const sut = submoduleAdd;
+
       // Act
-      await submoduleAdd(ctx, { url: SUB_URL, path: 'libs/sub', branch: 'dev' });
+      const result = await refusalOf(sut(ctx, { url: SUB_URL, path: 'libs/sub', branch: 'dev' }));
+
       // Assert
-      expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/libs/sub/lib.txt`)).toBe('lib dev\n');
+      expect(result).toEqual({ code: 'FILE_EXISTS', path: 'libs/sub' });
+      expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/libs/sub/lib.txt`)).toBe('local\n');
+      expect(await ctx.fs.exists(`${ctx.layout.gitDir}/modules`)).toBe(false);
     });
 
     it('Then the module keeps both local branches with the tracking-branch reflog', async () => {
@@ -473,6 +478,365 @@ describe('submodule add over an index holding unmerged paths', () => {
           stage.startsWith('.gitmodules'),
         );
         expect(gitmodules).toEqual(['.gitmodules@0']);
+      });
+    });
+  });
+});
+
+const TARGET = 'libs/sub';
+
+/** `ctx` with the urls its transport is asked for. */
+const observed = (ctx: Context): { ctx: Context; requests: ReadonlyArray<string> } => {
+  const requests: string[] = [];
+  const transport: HttpTransport = {
+    request: (req) => {
+      requests.push(req.url);
+      return ctx.transport.request(req);
+    },
+  };
+  return { ctx: withTransport(ctx, transport), requests };
+};
+
+const inWork = (ctx: Context, path: string): string => `${ctx.layout.workDir}/${path}`;
+
+const textIfThere = async (ctx: Context, path: string): Promise<string | undefined> =>
+  (await ctx.fs.exists(path)) ? ctx.fs.readUtf8(path) : undefined;
+
+/** What a refused `add` must leave as it found it. */
+const footprint = async (ctx: Context) => ({
+  index: await stagesOfIndex(ctx),
+  config: await textIfThere(ctx, `${ctx.layout.gitDir}/config`),
+  gitmodules: await textIfThere(ctx, inWork(ctx, '.gitmodules')),
+  module: await ctx.fs.exists(`${ctx.layout.gitDir}/modules/${TARGET}`),
+});
+
+const refusalOf = async (promise: Promise<unknown>): Promise<unknown> => {
+  try {
+    await promise;
+  } catch (err) {
+    return err instanceof TsgitError ? err.data : err;
+  }
+  return undefined;
+};
+
+const trackPaths = async (ctx: Context, paths: ReadonlyArray<string>): Promise<void> => {
+  const { entries } = await readIndex(ctx);
+  const added = paths.map((path) => indexEntry(path, 'a'.repeat(40) as ObjectId));
+  const lock = await acquireIndexLock(ctx);
+  await lock.commit([...entries, ...added], 'update');
+};
+
+const writeRepositoryAt = async (ctx: Context, dir: string): Promise<void> => {
+  await ctx.fs.writeUtf8(`${dir}/HEAD`, 'ref: refs/heads/main\n');
+  await ctx.fs.mkdir(`${dir}/objects`);
+  await ctx.fs.mkdir(`${dir}/refs`);
+};
+
+/** A commit on `main` whose tree holds `.gitmodules`, the index left without it. */
+const recordGitmodulesInHead = async (ctx: Context): Promise<void> => {
+  const blob = await writeObject(ctx, {
+    type: 'blob',
+    id: '' as ObjectId,
+    content: ENCODER.encode(''),
+  });
+  const tree = await writeTree(ctx, [
+    treeEntry(FILE_MODE.REGULAR, '.gitmodules' as FilePath, blob as ObjectId),
+  ]);
+  const commit = await writeObject(ctx, {
+    type: 'commit',
+    id: '' as ObjectId,
+    data: {
+      tree,
+      parents: [],
+      author: IDENTITY,
+      committer: IDENTITY,
+      message: 'modules',
+      extraHeaders: [],
+    },
+  });
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/refs/heads/main`, `${commit}\n`);
+};
+
+type Arrange = (ctx: Context) => Promise<unknown>;
+
+const DIRECTORY_STATES: ReadonlyArray<{ readonly given: string; readonly arrange: Arrange }> = [
+  { given: 'an empty directory', arrange: (ctx) => ctx.fs.mkdir(inWork(ctx, TARGET)) },
+  {
+    given: 'a directory holding a file',
+    arrange: (ctx) => ctx.fs.writeUtf8(inWork(ctx, `${TARGET}/lib.txt`), 'local\n'),
+  },
+  {
+    given: 'a directory holding ignored files only',
+    arrange: async (ctx) => {
+      await ctx.fs.writeUtf8(inWork(ctx, '.gitignore'), '*.log\n');
+      await ctx.fs.writeUtf8(inWork(ctx, `${TARGET}/x.log`), 'log\n');
+    },
+  },
+  {
+    given: 'a repository with a commit',
+    arrange: async (ctx) => {
+      await writeRepositoryAt(ctx, inWork(ctx, `${TARGET}/.git`));
+      await ctx.fs.writeUtf8(inWork(ctx, `${TARGET}/.git/refs/heads/main`), `${'a'.repeat(40)}\n`);
+    },
+  },
+  {
+    given: 'a repository without a commit',
+    arrange: (ctx) => writeRepositoryAt(ctx, inWork(ctx, `${TARGET}/.git`)),
+  },
+];
+
+const OCCUPANTS: ReadonlyArray<{
+  readonly given: string;
+  readonly arrange: Arrange;
+  readonly data: Readonly<Record<string, string>>;
+}> = [
+  ...DIRECTORY_STATES.map(({ given, arrange }) => ({
+    given,
+    arrange,
+    data: { code: 'FILE_EXISTS', path: TARGET },
+  })),
+  {
+    given: 'a file',
+    arrange: (ctx) => ctx.fs.writeUtf8(inWork(ctx, TARGET), 'file\n'),
+    data: { code: 'TARGET_DIRECTORY_NOT_EMPTY', path: TARGET },
+  },
+  {
+    given: 'a symbolic link',
+    arrange: async (ctx) => {
+      await ctx.fs.mkdir(inWork(ctx, 'libs'));
+      await ctx.fs.symlink('../elsewhere', inWork(ctx, TARGET));
+    },
+    data: { code: 'SUBMODULE_PATH_IS_SYMLINK', path: TARGET },
+  },
+  {
+    given: 'a symbolic link above the path',
+    arrange: async (ctx) => {
+      await ctx.fs.mkdir(inWork(ctx, 'real'));
+      await ctx.fs.symlink('real', inWork(ctx, 'libs'));
+    },
+    data: { code: 'SUBMODULE_PATH_IS_SYMLINK', path: TARGET, component: 'libs' },
+  },
+  {
+    given: 'a symbolic link at a tracked path',
+    arrange: async (ctx) => {
+      await ctx.fs.mkdir(inWork(ctx, 'libs'));
+      await ctx.fs.symlink('../elsewhere', inWork(ctx, TARGET));
+      await trackPaths(ctx, [TARGET]);
+    },
+    data: { code: 'SUBMODULE_PATH_IS_SYMLINK', path: TARGET },
+  },
+  {
+    given: 'an entry tracked below the path, deleted',
+    arrange: (ctx) => trackPaths(ctx, [`${TARGET}/x`]),
+    data: { code: 'SUBMODULE_PATH_EXISTS', path: TARGET },
+  },
+  {
+    given: 'an entry tracked below the path, there',
+    arrange: async (ctx) => {
+      await ctx.fs.writeUtf8(inWork(ctx, `${TARGET}/x`), 'x\n');
+      await trackPaths(ctx, [`${TARGET}/x`]);
+    },
+    data: { code: 'SUBMODULE_PATH_EXISTS', path: TARGET },
+  },
+  {
+    given: '.gitmodules in the index, missing from the work tree',
+    arrange: (ctx) => trackPaths(ctx, ['.gitmodules']),
+    data: { code: 'FILE_NOT_FOUND', path: '.gitmodules' },
+  },
+  {
+    given: '.gitmodules in HEAD alone, missing from the work tree',
+    arrange: recordGitmodulesInHead,
+    data: { code: 'FILE_NOT_FOUND', path: '.gitmodules' },
+  },
+];
+
+const USED_NAME: ReadonlyArray<{
+  readonly given: string;
+  readonly arrange: Arrange;
+}> = [
+  {
+    given: 'the name on another path, its module not there',
+    arrange: (ctx) =>
+      ctx.fs.writeUtf8(inWork(ctx, '.gitmodules'), '[submodule "n"]\n\tpath = other\n'),
+  },
+  {
+    given: 'the name on another path, its module there',
+    arrange: async (ctx) => {
+      await ctx.fs.writeUtf8(inWork(ctx, '.gitmodules'), '[submodule "n"]\n\tpath = other\n');
+      await writeRepositoryAt(ctx, `${ctx.layout.gitDir}/modules/n`);
+    },
+  },
+  {
+    given: 'a first section of the name without a path',
+    arrange: (ctx) =>
+      ctx.fs.writeUtf8(
+        inWork(ctx, '.gitmodules'),
+        '[submodule "n"]\n\turl = u\n[submodule "n"]\n\tpath = other\n',
+      ),
+  },
+];
+
+const UNSAFE_VALUES: ReadonlyArray<string> = [
+  'a\n/../../x',
+  '../x\r',
+  'a\r/../x',
+  'a\r/./x',
+  'a\r//x',
+  '/\r',
+  'C:\r',
+  'a\\b',
+  'a\r/',
+  '-\x01',
+  '..',
+  'a\0b',
+];
+
+describe('submodule add checking its target', () => {
+  describe.each(OCCUPANTS)('Given $given at the path', ({ arrange, data }) => {
+    describe('When add names it', () => {
+      it(`Then it refuses with ${data.code} and nothing is requested`, async () => {
+        // Arrange
+        const seeded = await seedSuper();
+        await arrange(seeded.ctx);
+        const { ctx, requests } = observed(seeded.ctx);
+        const before = await footprint(ctx);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: TARGET }));
+
+        // Assert
+        expect(result).toEqual(data);
+        expect(requests).toEqual([]);
+        expect(await footprint(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a file at the path', () => {
+    describe('When add refuses it', () => {
+      it('Then the directory that would hold the module stays, as git leaves it', async () => {
+        // Arrange
+        const { ctx } = await seedSuper();
+        await ctx.fs.writeUtf8(inWork(ctx, TARGET), 'file\n');
+        const sut = submoduleAdd;
+
+        // Act
+        await refusalOf(sut(ctx, { url: SUB_URL, path: TARGET }));
+
+        // Assert
+        expect(await ctx.fs.readdir(`${ctx.layout.gitDir}/modules/libs`)).toEqual([]);
+      });
+    });
+  });
+
+  describe.each(USED_NAME)('Given $given', ({ arrange }) => {
+    describe('When add names it', () => {
+      it('Then it refuses with INVALID_OPTION and nothing is requested', async () => {
+        // Arrange
+        const seeded = await seedSuper();
+        await arrange(seeded.ctx);
+        const { ctx, requests } = observed(seeded.ctx);
+        const before = await footprint(ctx);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: TARGET, name: 'n' }));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'submodule.add.name',
+          reason: "'n' already used for path 'other'",
+        });
+        expect(requests).toEqual([]);
+        expect(await footprint(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe.each([
+    {
+      given: 'a tracked path that only starts like the target',
+      arrange: (ctx: Context) => trackPaths(ctx, [`${TARGET}x`]),
+    },
+    {
+      given: 'the name already on the same path',
+      arrange: (ctx: Context) =>
+        ctx.fs.writeUtf8(inWork(ctx, '.gitmodules'), `[submodule "n"]\n\tpath = ${TARGET}\n`),
+    },
+    {
+      given: 'no .gitmodules anywhere',
+      arrange: (ctx: Context) => ctx.fs.mkdir(inWork(ctx, 'libs')),
+    },
+  ])('Given $given', ({ arrange }) => {
+    describe('When add names it', () => {
+      it('Then it clones the submodule', async () => {
+        // Arrange
+        const { ctx, remote } = await seedSuper();
+        await arrange(ctx);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await sut(ctx, { url: SUB_URL, path: TARGET, name: 'n' });
+
+        // Assert
+        expect(result.id).toBe(remote.commits.get('main'));
+      });
+    });
+  });
+
+  describe('Given a repository under the module directory a', () => {
+    describe('When add names a submodule a/b', () => {
+      it('Then it refuses with SUBMODULE_GIT_DIR_NESTED and nothing is requested', async () => {
+        // Arrange
+        const seeded = await seedSuper();
+        await writeRepositoryAt(seeded.ctx, `${seeded.ctx.layout.gitDir}/modules/a`);
+        const { ctx, requests } = observed(seeded.ctx);
+        const before = await footprint(ctx);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: TARGET, name: 'a/b' }));
+
+        // Assert
+        expect(result).toEqual({ code: 'SUBMODULE_GIT_DIR_NESTED', name: 'a/b', inside: 'a' });
+        expect(requests).toEqual([]);
+        expect(await footprint(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe.each(UNSAFE_VALUES)('Given the unsafe value %j', (value) => {
+    describe.each([
+      {
+        as: 'name',
+        opts: { url: SUB_URL, path: TARGET, name: value },
+        option: 'submodule.add.name',
+      },
+      {
+        as: 'path',
+        opts: { url: SUB_URL, path: value, name: 'safe' },
+        option: 'submodule.add.path',
+      },
+    ])('When add takes it as the $as', ({ as, opts, option }) => {
+      it('Then it refuses with INVALID_OPTION and writes nothing', async () => {
+        // Arrange
+        const { ctx, requests } = observed((await seedSuper()).ctx);
+        const before = await footprint(ctx);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, opts));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option,
+          reason: sanitizeForDisplay(`unsafe ${as} '${value}'`),
+        });
+        expect(requests).toEqual([]);
+        expect(await footprint(ctx)).toEqual(before);
       });
     });
   });

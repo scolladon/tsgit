@@ -879,3 +879,113 @@ describe('Given a superproject whose submodule.lib.active holds a value git acce
     });
   });
 });
+
+/** `ctx` with the urls its transport is asked for. */
+const observed = (ctx: Context): { ctx: Context; requests: ReadonlyArray<string> } => {
+  const requests: string[] = [];
+  const transport: HttpTransport = {
+    request: (req) => {
+      requests.push(req.url);
+      return ctx.transport.request(req);
+    },
+  };
+  return { ctx: withTransport(ctx, transport), requests };
+};
+
+const inWork = (ctx: Context, path: string): string => `${ctx.layout.workDir}/${path}`;
+
+const refusalOf = async (promise: Promise<unknown>): Promise<unknown> => {
+  try {
+    await promise;
+  } catch (err) {
+    return err instanceof TsgitError ? err.data : err;
+  }
+  return undefined;
+};
+
+const OCCUPIED: ReadonlyArray<{
+  readonly given: string;
+  readonly file: string;
+  readonly ignored?: string;
+}> = [
+  { given: 'a directory holding a file', file: 'lib/local.txt' },
+  { given: 'a directory holding a file the submodule also has', file: 'lib/lib.txt' },
+  { given: 'a directory holding an empty directory', file: 'lib/empty/' },
+  { given: 'a directory holding ignored files only', file: 'lib/x.log', ignored: '*.log\n' },
+  { given: 'an ignored directory holding a file', file: 'lib/local.txt', ignored: 'lib\n' },
+  { given: 'a file', file: 'lib' },
+];
+
+const occupy = async (ctx: Context, file: string): Promise<void> => {
+  if (file.endsWith('/')) await ctx.fs.mkdir(inWork(ctx, file.slice(0, -1)));
+  else await ctx.fs.writeUtf8(inWork(ctx, file), 'local\n');
+};
+
+describe('Given a submodule that was never cloned', () => {
+  describe.each(OCCUPIED)('Given $given at its path', ({ file, ignored }) => {
+    describe('When update runs with init', () => {
+      it('Then it refuses with TARGET_DIRECTORY_NOT_EMPTY and nothing is requested', async () => {
+        // Arrange
+        const seeded = await seedSuper();
+        if (ignored !== undefined) {
+          await seeded.ctx.fs.writeUtf8(inWork(seeded.ctx, '.gitignore'), ignored);
+        }
+        await occupy(seeded.ctx, file);
+        const { ctx, requests } = observed(seeded.ctx);
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { init: true }));
+
+        // Assert
+        expect(result).toEqual({ code: 'TARGET_DIRECTORY_NOT_EMPTY', path: 'lib' });
+        expect(requests).toEqual([]);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/modules/lib`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given an empty directory at its path', () => {
+    describe('When update runs with init', () => {
+      it('Then it checks the pin out there', async () => {
+        // Arrange
+        const { ctx, pinned } = await seedSuper();
+        await ctx.fs.mkdir(inWork(ctx, 'lib'));
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx, { init: true });
+
+        // Assert
+        expect(result.entries[0]?.id).toBe(pinned);
+      });
+    });
+  });
+
+  describe('Given a repository under the module directory a', () => {
+    describe('When update clones a submodule named a/b', () => {
+      it('Then it refuses with SUBMODULE_GIT_DIR_NESTED and nothing is requested', async () => {
+        // Arrange
+        const seeded = await seedSuper();
+        await seeded.ctx.fs.writeUtf8(
+          inWork(seeded.ctx, '.gitmodules'),
+          `[submodule "a/b"]\n\tpath = lib\n\turl = ${SUB_URL}\n`,
+        );
+        const moduleA = `${seeded.ctx.layout.gitDir}/modules/a`;
+        await seeded.ctx.fs.writeUtf8(`${moduleA}/HEAD`, 'ref: refs/heads/main\n');
+        await seeded.ctx.fs.mkdir(`${moduleA}/objects`);
+        await seeded.ctx.fs.mkdir(`${moduleA}/refs`);
+        const { ctx, requests } = observed(seeded.ctx);
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { init: true }));
+
+        // Assert
+        expect(result).toEqual({ code: 'SUBMODULE_GIT_DIR_NESTED', name: 'a/b', inside: 'a' });
+        expect(requests).toEqual([]);
+        expect(await ctx.fs.exists(`${moduleA}/b`)).toBe(false);
+      });
+    });
+  });
+});

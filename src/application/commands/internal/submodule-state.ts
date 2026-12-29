@@ -175,7 +175,7 @@ const stagedGitmodulesOf = (entries: ReadonlyArray<IndexEntry>): IndexEntry | un
   entries.find((entry) => entry.path === GITMODULES_FILE);
 
 /** The blob git's `HEAD:.gitmodules` names, when HEAD records one. */
-const headGitmodulesBlob = async (ctx: Context): Promise<ObjectId | undefined> => {
+export const headGitmodulesBlob = async (ctx: Context): Promise<ObjectId | undefined> => {
   const head = await resolveRefOrMissing(ctx, 'HEAD');
   if (head === undefined) return undefined;
   const entry = await findTreeEntry(ctx, await treeOf(ctx, head), GITMODULES_FILE);

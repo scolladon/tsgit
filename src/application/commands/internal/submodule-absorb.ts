@@ -343,7 +343,7 @@ const absorbNested = async (child: Context, link: DotGitLink): Promise<void> => 
 };
 
 /** git's `file_exists(path) && !is_empty_dir(path)`: something lives at the path. */
-const isPopulated = async (ctx: Context, absolute: string): Promise<boolean> =>
+export const isPopulated = async (ctx: Context, absolute: string): Promise<boolean> =>
   (await lstatIfReachable(ctx.fs, absolute)) !== undefined &&
   !(await isEmptyDirectory(ctx, absolute));
 
