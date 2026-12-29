@@ -176,6 +176,18 @@ A damaged object, ref, index or state file, or a file the process cannot read.
   todo deleted                       rc=128   kind=picked, no commit
   ```
 
+- **(cherry-pick, revert)** A `sequencer/opts` planted by hand at the stop of a single commit, with no `sequencer/todo`, does not stop `skip` — pinned against git 2.56.1. git's `--skip` refuses; tsgit skips and removes `sequencer/`. `--continue` commits the same thing in both, but git keeps the directory and tsgit removes it. Locus: `src/application/commands/internal/replay-sequence.ts`. Not folded: out of scope.
+  ```
+  git init -q -b main; echo base >f; git add f; git commit -qm base
+  git checkout -qb side; echo side >f; git commit -qam side
+  git checkout -q main; echo ours >f; git commit -qam ours
+  git cherry-pick side; mkdir .git/sequencer
+  printf '[options]\n\tallow-empty = true\n' >.git/sequencer/opts
+                             git                                             tsgit
+  --skip                     rc=128 "no cherry-pick or revert in progress"   kind=picked, sequencer/ gone
+  resolve, add, --continue   rc=0, sequencer/ kept                           kind=picked, sequencer/ gone
+  ```
+
 - **(cherry-pick, revert)** A replay finishes without a blob it does not need, where git dies — pinned against git 2.56.1. (a) `cherry-pick -n` with a staged file whose blob is missing. (b) A revert that only deletes the file whose blob is missing. Locus: `replayOntoIndex` in `src/application/commands/internal/replay-sequence.ts` for (a), `src/application/primitives/apply-merge-to-worktree.ts` for (b). Not folded: out of scope.
   ```
   (a) git:   rc=128 "invalid object 100644 <oid> for 'staged'"; the pick is not applied
@@ -626,6 +638,72 @@ A well-formed repository, but a configuration, layout or argument shape few call
   ```
   git:   "#c\nm\n\n# Conflicts:\n#\tz\n#\n# It looks like you may be committing a merge.…"
   tsgit: "m\n"
+  ```
+
+- **(merge)** `merge` does not read `commit.cleanup` — pre-existing, pinned against git 2.56.1. git refuses a key with no value, or a word it does not know, before it merges or fast-forwards; tsgit merges. Under `scissors`, git opens the conflict block of `MERGE_MSG` with its cut line and tsgit does not. `merge.continue()` still commits the same message, but `git commit` run over tsgit's stop records the `# Conflicts:` lines. `cherry-pick`, `revert` and `rebase` write the cut line. Only the repository's own config counts here, for tsgit reads no global one. Locus: `writeStopState` in `src/application/commands/merge.ts`. Not folded: out of scope (R-1609).
+  ```
+  git init -q -b main; echo base >f; git add f; git commit -qm base
+  git checkout -qb side; echo side >f; git commit -qam side
+  git checkout -q main; echo ours >f; git commit -qam ours
+  set commit.cleanup in .git/config; git merge side, or merge.run({ rev: 'side' })
+    cleanup              git                                                              tsgit
+    no value             rc=128 "missing value for 'commit.cleanup'"                      kind=conflict
+    bogus                rc=128 "Invalid cleanup mode bogus"                              kind=conflict
+    scissors, MERGE_MSG  "Merge branch 'side'\n\n# --- >8 ---…\n#\n# Conflicts:\n#\tf\n"  "Merge branch 'side'\n\n# Conflicts:\n#\tf\n"
+  scissors; resolve f; git add f; GIT_EDITOR=true git commit
+    over git's stop      "Merge branch 'side'\n"
+    over tsgit's stop    "Merge branch 'side'\n\n# Conflicts:\n#\tf\n"
+  ```
+
+- **(rebase --continue)** A resolved stop is always cleaned as `strip`, whatever `commit.cleanup` says — pre-existing, pinned against git 2.56.1. Under `scissors` git keeps the lines that open with `#` and tsgit drops them, so the commit differs. Under `whitespace` and `verbatim` git also commits its own `# Conflicts:` block and editor help. Unset, `strip` and an unknown word match, and so does `cherry-pick --continue` in every mode. Only the repository's own config counts here, for tsgit reads no global one. Locus: `commitStoppedResolution` in `src/application/commands/rebase.ts`. Not folded: out of scope.
+  ```
+  git init -q -b main; git config commit.cleanup scissors; echo base >f; git add f; git commit -qm base
+  git checkout -qb topic; echo P >f; printf 't\n\n#12 fix\n' | git commit -qa --cleanup=verbatim -F -
+  git checkout -q main; echo o >f; git commit -qam ours; git checkout -q topic
+  rebase onto main, stops; echo R >f; git add f; rebase --continue (GIT_EDITOR=true), or rebase.continue()
+    git:   "t\n\n#12 fix\n"
+    tsgit: "t\n"
+  ```
+
+- **(rebase, squash template)** The template of a `squash` group differs from git's after a message that ends in several line feeds, or that is blank — pre-existing, pinned against git 2.56.1. git keeps every trailing line feed and adds nothing for a blank message; tsgit keeps one line feed, and adds an empty line for a blank `squash` or a `#` line for a blank `fixup`. With `commit.cleanup` unset or `strip`, only `rebase-merge/message-squash`, its copies and the group's commit at a stop differ. The finished commit differs under `verbatim`, and under `scissors` or `whitespace` for a blank `fixup`. Locus: `normalise` and `blockFor` in `src/domain/rebase/squash-message.ts`. Not folded: out of scope.
+  ```
+  topic holds the messages below, each committed with --cleanup=verbatim --allow-empty-message, one new file each
+  GIT_EDITOR=true git rebase -i main, or rebase.run({ upstream: 'main', interactive }); git's editor help left out
+  commit.cleanup=verbatim; pick "one\n\n\n", squash "two\n\n\n"
+    git:   "…1st commit message:\n\none\n\n\n\n# This is the commit message #2:\n\ntwo\n\n\n"
+    tsgit: "…1st commit message:\n\none\n\n# This is the commit message #2:\n\ntwo\n"
+  commit.cleanup=scissors; pick "one\n", fixup "\n\n", squash "three\n"
+    git:   "…#2 will be skipped:\n\n# This is the commit message #3:\n\nthree\n"
+    tsgit: "…#2 will be skipped:\n\n#\n\n# This is the commit message #3:\n\nthree\n"
+  ```
+
+- **(rebase, commit.cleanup)** The last `squash` of a group skips a last `commit.cleanup` word the sequencer does not know, where git's `commit` acts on it — pinned against git 2.56.1. An unknown word stops git's rebase; tsgit finishes it, under the mode before it or as `strip`. `default` after a known mode makes git strip; tsgit keeps the earlier mode. `default` alone matches. Locus: the `commit.cleanup` reader in `src/application/primitives/config-read.ts`, which keeps one mode for the sequencer and for `commit`. Not folded: out of scope.
+  ```
+  topic holds "one\n\n# h\n" then "two\n", committed with --cleanup=verbatim, one new file each
+  GIT_EDITOR=true git rebase -i main, or rebase.run({ upstream: 'main', interactive }): pick one, squash two
+  cleanup entries in .git/config   git                                          tsgit
+  whitespace, then bogus           rc=1 "Invalid cleanup mode bogus", stopped   rebased, the whole template
+  bogus                            rc=1 "Invalid cleanup mode bogus", stopped   rebased, "one\n\ntwo\n"
+  whitespace, then default         rc=0 "one\n\ntwo\n"                          rebased, the whole template
+  ```
+
+- **(commit, rebase)** A message made only of `Signed-off-by:` lines is committed, where git refuses it as empty — pre-existing, pinned against git 2.56.1. git does not count sign-off lines as a message in `commit`, nor in the last `squash` of a group. `merge -m` with such a message commits in both. Locus: `sanitizeMessage` in `src/application/commands/internal/commit-message.ts` and `nonEmptyMessage` in `src/application/commands/internal/commit-hooks.ts`, which refuse only an empty text. Not folded: out of scope.
+  ```
+  git commit --allow-empty -m 'Signed-off-by: A <a@x>'
+    git:   rc=1 "Aborting commit due to empty commit message."
+    tsgit: commit({ message: 'Signed-off-by: A <a@x>', allowEmpty: true }) commits it
+  rebase -i: pick "#a\n", squash "squash! x\n\nSigned-off-by: A <a@x>\n", GIT_EDITOR=true
+    git:   rc=1 "Aborting commit due to empty commit message.", stopped
+    tsgit: kind=rebased, "Signed-off-by: A <a@x>\n"
+  ```
+
+- **(rebase)** A blank `reword` or `squash` text is refused before the rebase starts, in every cleanup mode — pre-existing, pinned against git 2.56.1. Under `commit.cleanup = verbatim` git commits those bytes. In the other modes git refuses too, but only once it reaches the instruction, and leaves the rebase stopped there. Locus: `assertReword` in `src/application/commands/rebase.ts`. Not folded: out of scope.
+  ```
+  topic holds "one\n" then "two\n", one new file each; printf ' \n\n' >/tmp/text; git config commit.cleanup verbatim
+  git:   GIT_EDITOR='cp /tmp/text' git rebase -i main, "pick one, squash two" or "pick one, reword two"
+         rc=0, message " \n\n"
+  tsgit: rebase.run({ upstream: 'main', interactive: [{ action: 'pick', oid: one }, { action: 'squash', oid: two, message: ' \n\n' }] })
+         INVALID_OPTION "squash message must not be empty", no rebase started; the same for reword
   ```
 
 - **(merge)** A clean merge with an empty message leaves no merge state — pre-existing, pinned against git 2.56.1. `merge -m ''`: both refuse. git has already staged the result; tsgit leaves the repository as it was (`src/application/commands/merge.ts`). Not folded: out of scope.
