@@ -21,7 +21,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 - **Trigger:** an in-scope refusal mismatch (git refuses, tsgit returns a default) sits in a function the change already edits, and the faithful fix turns a returning public method into a throwing one.
 - **Rule:** fold it in the same change with a ruling and mark the commit breaking (`!`); never park a pinned refusal mismatch in the divergence ledger because its fix breaks the API.
-- **Evidence:** R-1190, R-1599
+- **Evidence:** R-1190, R-1599, R-1620
 - **Counter-cases:** none
 
 ## D-4 — Faithfulness binds git's data-destroying arms on skip and error paths
