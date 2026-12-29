@@ -52,6 +52,7 @@ import { stagedChangePaths } from './clean-work-tree.js';
 import {
   applyCommitMessageHooks,
   applyEditorMessageHook,
+  configuredCleanup,
   hookRefusal,
   sequencerCleanup,
 } from './commit-hooks.js';
@@ -415,8 +416,9 @@ const stopOnOctopusConflict = async (
   ids: ReadonlyArray<ObjectId>,
   stop: Parameters<typeof writeOctopusConflict>[1],
 ): Promise<MergeStepOutcome> => {
+  const cleanup = await configuredCleanup(ctx);
   const refusal = await writeOctopusConflict(ctx, stop, (paths) =>
-    writeOctopusStop(ctx, step, ids, `${step.original.message}\n${conflictsHint(paths)}`),
+    writeOctopusStop(ctx, step, ids, `${step.original.message}\n${conflictsHint(paths, cleanup)}`),
   );
   return refusal === undefined
     ? { kind: 'conflict', conflicts: stop.result.conflicts }

@@ -1049,6 +1049,29 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
     });
   });
 
+  describe('Given commit.cleanup scissors and an octopus merge whose last head conflicts', () => {
+    const scissors: Shape = (dir) => {
+      octopusLastHeadConflict(dir);
+      git(dir, 'config', 'commit.cleanup', 'scissors');
+    };
+
+    describe('When both tools rebase it with merges', () => {
+      it('Then both open the conflict block with the cut line', async () => {
+        // Arrange
+        const dirs = setUp('octopus-scissors', scissors);
+        const sut = rebaseBoth;
+
+        // Act
+        await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        expect(readGit(dirs.theirs, 'MERGE_MSG')).toContain('>8');
+        expect(readGit(dirs.ours, 'MERGE_MSG')).toBe(readGit(dirs.theirs, 'MERGE_MSG'));
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+  });
+
   describe('Given an octopus merge whose last head conflicts on f when recreated', () => {
     describe('When both tools rebase it with merges', () => {
       it("Then f carries git's temporary-file labels and every file matches", async () => {
