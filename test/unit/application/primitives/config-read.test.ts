@@ -10541,6 +10541,28 @@ describe('Char-wise same-line, orphan, and key-grammar config parsing', () => {
     });
   });
 
+  describe('Given two tokens that differ only by the case of a letter outside ASCII', () => {
+    describe('When readConfig', () => {
+      it.each([
+        ['\u00e9', '\u00c9'],
+        ['k', '\u212a'],
+      ])('Then %s and %s are two tokens', async (first, second) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, `[trailer "${first}"]\n\tkey = A\n[trailer "${second}"]\n\tkey = B\n`);
+
+        // Act
+        const result = await readConfig(ctx);
+
+        // Assert
+        expect([...(result.trailer?.keys ?? [])]).toEqual([
+          [first, 'A'],
+          [second, 'B'],
+        ]);
+      });
+    });
+  });
+
   describe('Given a keyed token followed by a placement key of the same token', () => {
     describe('When readConfig', () => {
       it('Then the key stays', async () => {

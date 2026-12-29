@@ -3032,6 +3032,14 @@ describe.skipIf(!GIT_AVAILABLE)(
       },
       { label: 'no token', message: 's\n\nAcked: b\nplain\n', set: unconfigured },
       {
+        label: 'a token and its upper case beyond ASCII',
+        message: 's\n\nplain\nAcked: b\n',
+        set: (dir: string): void => {
+          configured('trailer.\u00e9.key', 'Acked')(dir);
+          configured('trailer.\u00c9.key', 'Zed')(dir);
+        },
+      },
+      {
         label: 'a `;` comment under a `;` comment string',
         message: 's\n\nFoo: a\n; note\n',
         set: configured('core.commentChar', ';'),

@@ -28,6 +28,7 @@ import { CONFIGURABLE_MSG_IDS, FATAL_MSG_IDS, parseFsckSeverity } from '../../do
 import { diffAlgorithmValue } from '../../domain/merge/strategy-options.js';
 import { parseDisambiguationHint } from '../../domain/objects/disambiguation-hint.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
+import { asciiLower } from '../../domain/pretty/ascii.js';
 import type { ReflogExpiryConfigEntry } from '../../domain/reflog/expire-policy.js';
 import { type SequencerCleanup, sequencerCleanupMode } from '../../domain/sequencer/index.js';
 import { parseSubmoduleIgnore } from '../../domain/submodule/ignore-mode.js';
@@ -2503,9 +2504,9 @@ const TRAILER_PLACEMENT_KEYS: ReadonlySet<string> = new Set(['where', 'ifexists'
 const namesTrailerToken = (lowered: string, value: string | null): boolean =>
   TRAILER_PLACEMENT_KEYS.has(lowered) || (TRAILER_VALUED_KEYS.has(lowered) && value !== null);
 
-/** A token met again in another case is the same token: it keeps its first spelling. */
+/** A token met again in another ASCII case is the same token: it keeps its first spelling. */
 const firstSpelling = (keys: ReadonlyMap<string, string | undefined>, token: string): string =>
-  [...keys.keys()].find((name) => name.toLowerCase() === token.toLowerCase()) ?? token;
+  [...keys.keys()].find((name) => asciiLower(name) === asciiLower(token)) ?? token;
 
 const mergeTrailerKey = (
   acc: { trailer?: MutableTrailer },
