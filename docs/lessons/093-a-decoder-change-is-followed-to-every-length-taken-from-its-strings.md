@@ -14,7 +14,7 @@ evidence:
 source: { run: commit-text-encoding, phase: implementation, date: 2026-12-24 }
 status: active
 supersedes: []
-last-verified: 2026-12-27
+last-verified: 2026-12-29
 ---
 # 093 — A decoder change is followed to every length taken from its strings
 

@@ -31,6 +31,7 @@ import {
   appendFileSync,
   cpSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -103,6 +104,7 @@ import {
   runGitOutcome,
   tsgitOutcomeOf,
 } from './occupant-displacement-fixtures.js';
+import { trackedRepositories } from './repository-lifecycle.js';
 
 const AUTHOR = {
   name: 'Ada',
@@ -2529,3 +2531,1318 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('conflicted path holding a newline int
     });
   });
 });
+
+const RAW_MESSAGE = 's  \n\n# c\nbody\n\n\n';
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'cherry-pick interop — the message of a pick',
+  { timeout: 60_000 },
+  () => {
+    let root = '';
+    let histories = 0;
+
+    beforeAll(() => {
+      root = makeScratchRoot('pick-message');
+    });
+    afterAll(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    const open = trackedRepositories();
+
+    const commitAs = (dir: string, tag: string, file: string, message: string): void => {
+      writeFileSync(path.join(dir, file), `${tag}\n`);
+      const messageFile = path.join(dir, '.git', 'message');
+      writeFileSync(messageFile, message);
+      runGitSteps(dir, [
+        ['add', file],
+        ['commit', '-q', '--cleanup=verbatim', '--allow-empty-message', '-F', messageFile],
+        ['tag', tag],
+      ]);
+    };
+
+    /** `side` holds cf and kf, which clash with `main`, and one and two, which do not. */
+    const buildMessageHistory = (dir: string, message: string): void => {
+      runGit(['init', '-q', '-b', 'main', dir]);
+      runGitSteps(dir, [
+        ['config', 'user.name', 'a'],
+        ['config', 'user.email', 'a@a'],
+      ]);
+      writeWork(dir, 'f', 'base\n');
+      writeWork(dir, 'k', 'base\n');
+      runGitSteps(dir, [
+        ['add', '.'],
+        ['commit', '-qm', 'base'],
+        ['checkout', '-qb', 'side'],
+      ]);
+      commitAs(dir, 'cf', 'f', message);
+      commitAs(dir, 'one', 'n', message);
+      commitAs(dir, 'kf', 'k', message);
+      commitAs(dir, 'two', 'o', message);
+      runGitSteps(dir, [['checkout', '-q', 'main']]);
+      writeWork(dir, 'f', 'main\n');
+      writeWork(dir, 'k', 'main\n');
+      runGitSteps(dir, [['commit', '-qam', 'main']]);
+    };
+
+    const twinsWith = (label: string, message: string, prepare: (dir: string) => void) => {
+      histories += 1;
+      const seed = path.join(root, `seed-${histories}`);
+      buildMessageHistory(seed, message);
+      const twins = copyTwins(seed, root, `${label}-${histories}`);
+      prepare(twins.git);
+      prepare(twins.ours);
+      return twins;
+    };
+
+    const cleanupSetTo =
+      (mode: string | undefined) =>
+      (dir: string): void => {
+        if (mode !== undefined) runGitSteps(dir, [['config', 'commit.cleanup', mode]]);
+      };
+
+    const resolveClash = (dir: string): void => {
+      writeWork(dir, 'f', 'resolved\n');
+      runGitSteps(dir, [['add', 'f']]);
+    };
+
+    describe.each([
+      { path: 'a single pick', args: ['one'], input: { commits: ['one'] } },
+      { path: 'a sequence', args: ['one', 'two'], input: { commits: ['one', 'two'] } },
+      {
+        path: 'a pick that allows an empty one',
+        args: ['--allow-empty', 'one'],
+        input: { commits: ['one'], allowEmpty: true },
+      },
+    ])('Given $path', ({ path: label, args, input }) => {
+      describe.each([undefined, 'strip', 'whitespace'])(
+        'When both tools run it with commit.cleanup %s',
+        (mode) => {
+          it('Then every commit and state file is the same', async () => {
+            // Arrange
+            const twins = twinsWith(label, RAW_MESSAGE, cleanupSetTo(mode));
+            const repo = await open({ cwd: twins.ours });
+            const sut = repo.cherryPick.run;
+
+            // Act
+            const peer = runGitSteps(twins.git, [['cherry-pick', ...args]]);
+            const result = await withFixedClock(() => sut(input));
+
+            // Assert
+            expect(peer).toEqual([0]);
+            expect(result.kind).toBe('picked');
+            expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+          });
+        },
+      );
+    });
+
+    describe.each([
+      {
+        verb: '--continue',
+        settle: resolveClash,
+        run: (repo: Repository) => repo.cherryPick.continue(),
+      },
+      {
+        verb: '--skip',
+        settle: (_dir: string): void => undefined,
+        run: (repo: Repository) => repo.cherryPick.skip(),
+      },
+    ])('Given a sequence stopped on a conflict', ({ verb, settle, run }) => {
+      describe.each([undefined, 'strip', 'whitespace'])(
+        `When both tools go on with ${verb} and commit.cleanup %s`,
+        (mode) => {
+          it('Then every commit and state file is the same', async () => {
+            // Arrange
+            const twins = twinsWith(verb, RAW_MESSAGE, cleanupSetTo(mode));
+            const repo = await open({ cwd: twins.ours });
+            runGitSteps(twins.git, [['cherry-pick', 'cf', 'one']]);
+            await withFixedClock(() => repo.cherryPick.run({ commits: ['cf', 'one'] }));
+            settle(twins.git);
+            settle(twins.ours);
+            const sut = run;
+
+            // Act
+            const peer = runGitSteps(twins.git, [['cherry-pick', verb]]);
+            const result = await withFixedClock(() => sut(repo));
+
+            // Assert
+            expect(peer).toEqual([0]);
+            expect(result.kind).toBe('picked');
+            expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+          });
+        },
+      );
+    });
+
+    const stopBoth = async (
+      twins: { readonly git: string; readonly ours: string },
+      noCommit: boolean,
+    ) => {
+      const repo = await open({ cwd: twins.ours });
+      const peer = runGitSteps(twins.git, [
+        ['cherry-pick', ...(noCommit ? ['-n'] : []), 'cf', 'one'],
+      ]);
+      const result = await withFixedClock(() =>
+        repo.cherryPick.run({ commits: ['cf', 'one'], noCommit }),
+      );
+      return { repo, peer, result };
+    };
+
+    describe.each(['strip', 'whitespace', 'verbatim', 'scissors'])(
+      'Given commit.cleanup %s and a sequence that conflicts',
+      (mode) => {
+        describe.each([false, true])('When both tools run it with no-commit %s', (noCommit) => {
+          it('Then every state file is the same', async () => {
+            // Arrange
+            const twins = twinsWith(`stored-${mode}-${noCommit}`, RAW_MESSAGE, cleanupSetTo(mode));
+            const sut = stopBoth;
+
+            // Act
+            const { peer, result } = await sut(twins, noCommit);
+
+            // Assert
+            expect(peer).toEqual([1]);
+            expect(result.kind).toBe('conflict');
+            expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+          });
+        });
+      },
+    );
+
+    describe.each([
+      {
+        label: 'a single pick',
+        message: RAW_MESSAGE,
+        args: ['cf'],
+        input: { commits: ['cf'] },
+      },
+      {
+        label: 'a pick that records its origin',
+        message: RAW_MESSAGE,
+        args: ['-x', 'cf'],
+        input: { commits: ['cf'], recordOrigin: true },
+      },
+      {
+        label: 'a pick that does not commit',
+        message: RAW_MESSAGE,
+        args: ['-n', 'cf'],
+        input: { commits: ['cf'], noCommit: true },
+      },
+      {
+        label: 'an empty message under -x -n',
+        message: '',
+        args: ['-n', '-x', 'cf'],
+        input: { commits: ['cf'], recordOrigin: true, noCommit: true },
+      },
+    ])('Given commit.cleanup scissors and $label', ({ label, message, args, input }) => {
+      describe('When both tools stop on the conflict', () => {
+        it('Then every state file is the same', async () => {
+          // Arrange
+          const twins = twinsWith(`cut-${label}`, message, cleanupSetTo('scissors'));
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = runGitSteps(twins.git, [['cherry-pick', ...args]]);
+          const result = await withFixedClock(() => sut(input));
+
+          // Assert
+          expect(peer).toEqual([1]);
+          expect(result.kind).toBe('conflict');
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe.each([
+      { stored: 'strip', current: 'scissors' },
+      { stored: 'scissors', current: 'strip' },
+    ])(
+      'Given a sequence stopped under $stored, then commit.cleanup $current',
+      ({ stored, current }) => {
+        describe('When both tools skip to another conflict', () => {
+          it('Then every state file is the same', async () => {
+            // Arrange
+            const twins = twinsWith(`stopped-again-${stored}`, RAW_MESSAGE, cleanupSetTo(stored));
+            const repo = await open({ cwd: twins.ours });
+            runGitSteps(twins.git, [['cherry-pick', 'cf', 'kf']]);
+            await withFixedClock(() => repo.cherryPick.run({ commits: ['cf', 'kf'] }));
+            for (const dir of [twins.git, twins.ours]) cleanupSetTo(current)(dir);
+            const sut = repo.cherryPick.skip;
+
+            // Act
+            const peer = runGitSteps(twins.git, [['cherry-pick', '--skip']]);
+            const result = await withFixedClock(() => sut());
+
+            // Assert
+            expect(peer).toEqual([1]);
+            expect(result.kind).toBe('conflict');
+            expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+          });
+        });
+      },
+    );
+
+    describe.each([
+      { label: 'unset', change: ['config', '--unset', 'commit.cleanup'] },
+      { label: 'whitespace', change: ['config', 'commit.cleanup', 'whitespace'] },
+      { label: 'verbatim', change: ['config', 'commit.cleanup', 'verbatim'] },
+    ])('Given a sequence stopped under strip, then commit.cleanup $label', ({ label, change }) => {
+      describe('When both tools skip', () => {
+        it('Then every commit and state file is the same', async () => {
+          // Arrange
+          const twins = twinsWith(`changed-${label}`, RAW_MESSAGE, cleanupSetTo('strip'));
+          const { repo } = await stopBoth(twins, false);
+          for (const dir of [twins.git, twins.ours]) runGitSteps(dir, [change]);
+          const sut = repo.cherryPick.skip;
+
+          // Act
+          const peer = runGitSteps(twins.git, [['cherry-pick', '--skip']]);
+          const result = await withFixedClock(() => sut());
+
+          // Assert
+          expect(peer).toEqual([0]);
+          expect(result.kind).toBe('picked');
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    const settleUnconfigured = (dir: string): void => {
+      resolveClash(dir);
+      runGitSteps(dir, [['config', '--unset', 'commit.cleanup']]);
+    };
+
+    describe('Given a sequence tsgit stopped under strip', () => {
+      describe('When git continues it with no commit.cleanup left', () => {
+        it('Then every commit and state file is the one git alone leaves', async () => {
+          // Arrange
+          const twins = twinsWith('tsgit-then-git', RAW_MESSAGE, cleanupSetTo('strip'));
+          const sut = stopBoth;
+
+          // Act
+          await sut(twins, false);
+          settleUnconfigured(twins.git);
+          settleUnconfigured(twins.ours);
+          const peer = runGitSteps(twins.git, [['cherry-pick', '--continue']]);
+          const result = runGitSteps(twins.ours, [['cherry-pick', '--continue']]);
+
+          // Assert
+          expect(peer).toEqual([0]);
+          expect(result).toEqual([0]);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given a sequence git stopped under strip', () => {
+      describe('When tsgit continues it with no commit.cleanup left', () => {
+        it('Then every commit and state file is the one git alone leaves', async () => {
+          // Arrange
+          const twins = twinsWith('git-then-tsgit', RAW_MESSAGE, cleanupSetTo('strip'));
+          for (const dir of [twins.git, twins.ours]) {
+            runGitSteps(dir, [['cherry-pick', 'cf', 'one']]);
+            settleUnconfigured(dir);
+          }
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.continue;
+
+          // Act
+          const peer = runGitSteps(twins.git, [['cherry-pick', '--continue']]);
+          const result = await withFixedClock(() => sut());
+
+          // Assert
+          expect(peer).toEqual([0]);
+          expect(result.kind).toBe('picked');
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    const storedByHand = async (label: string, entries: string) => {
+      const twins = twinsWith(label, RAW_MESSAGE, unconfigured);
+      const { repo } = await stopBoth(twins, false);
+      for (const dir of [twins.git, twins.ours]) {
+        writeFileSync(path.join(dir, '.git', 'sequencer', 'opts'), `[options]\n${entries}`);
+      }
+      return { twins, repo };
+    };
+
+    const INVALID_WORD = 'CONFIG_INVALID_ENUM_VALUE';
+    const NO_VALUE = 'CONFIG_MISSING_VALUE';
+
+    const REFUSED_ENTRIES = [
+      {
+        label: 'bogus',
+        entries: '\tdefault-msg-cleanup = bogus\n',
+        code: INVALID_WORD,
+        reason: 'Invalid cleanup mode bogus\n',
+      },
+      {
+        label: 'bogus before strip',
+        entries: '\tdefault-msg-cleanup = bogus\n\tdefault-msg-cleanup = strip\n',
+        code: INVALID_WORD,
+        reason: 'Invalid cleanup mode bogus\n',
+      },
+      {
+        label: 'strip before bogus',
+        entries: '\tdefault-msg-cleanup = strip\n\tdefault-msg-cleanup = bogus\n',
+        code: INVALID_WORD,
+        reason: 'Invalid cleanup mode bogus\n',
+      },
+      {
+        label: 'no value before strip',
+        entries: '\tdefault-msg-cleanup\n\tdefault-msg-cleanup = strip\n',
+        code: NO_VALUE,
+        reason: "invalid value for 'options.default-msg-cleanup': '(null)'\n",
+      },
+      {
+        label: 'an empty value',
+        entries: '\tdefault-msg-cleanup =\n',
+        code: INVALID_WORD,
+        reason: 'Invalid cleanup mode \n',
+      },
+      {
+        label: 'STRIP',
+        entries: '\tdefault-msg-cleanup = STRIP\n',
+        code: INVALID_WORD,
+        reason: 'Invalid cleanup mode STRIP\n',
+      },
+    ];
+
+    describe.each(REFUSED_ENTRIES)('Given opts holding $label by hand', (row) => {
+      describe('When both tools skip', () => {
+        it('Then both refuse and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await storedByHand(`refused-${row.label}`, row.entries);
+          const sut = repo.cherryPick.skip;
+
+          // Act
+          const peer = peerPick(twins.git, ['--skip']);
+          const caught = await sut().catch((error: unknown) => error);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain(row.reason);
+          expect((caught as TsgitError).data.code).toBe(row.code);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe.each([
+      {
+        label: 'strip before verbatim',
+        entries: '\tdefault-msg-cleanup = strip\n\tdefault-msg-cleanup = verbatim\n',
+      },
+      { label: 'the key in upper case', entries: '\tDEFAULT-MSG-CLEANUP = strip\n' },
+      { label: 'default', entries: '\tdefault-msg-cleanup = default\n' },
+    ])('Given opts holding $label by hand', ({ label, entries }) => {
+      describe('When both tools skip', () => {
+        it('Then every commit and state file is the same', async () => {
+          // Arrange
+          const { twins, repo } = await storedByHand(`accepted-${label}`, entries);
+          const sut = repo.cherryPick.skip;
+
+          // Act
+          const peer = runGitSteps(twins.git, [['cherry-pick', '--skip']]);
+          const result = await withFixedClock(() => sut());
+
+          // Assert
+          expect(peer).toEqual([0]);
+          expect(result.kind).toBe('picked');
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given opts holding bogus by hand and a resolved conflict', () => {
+      describe('When both tools continue', () => {
+        it('Then both refuse and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await storedByHand(
+            'refused-continue',
+            '\tdefault-msg-cleanup = bogus\n',
+          );
+          resolveClash(twins.git);
+          resolveClash(twins.ours);
+          const sut = repo.cherryPick.continue;
+
+          // Act
+          const peer = peerPick(twins.git, ['--continue']);
+          const caught = await sut().catch((error: unknown) => error);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain('Invalid cleanup mode bogus\n');
+          expect((caught as TsgitError).data.code).toBe(INVALID_WORD);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+
+      describe('When both tools abort', () => {
+        it('Then both return and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await storedByHand(
+            'refused-abort',
+            '\tdefault-msg-cleanup = bogus\n',
+          );
+          const sut = repo.cherryPick.abort;
+
+          // Act
+          const peer = runGitSteps(twins.git, [['cherry-pick', '--abort']]);
+          await withFixedClock(() => sut());
+
+          // Assert
+          expect(peer).toEqual([0]);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    /** A lone conflict beside a hand-written options file and no todo. */
+    const loneStopWith = async (entries: string) => {
+      const twins = twinsWith('lone-options', RAW_MESSAGE, unconfigured);
+      const repo = await open({ cwd: twins.ours });
+      peerPick(twins.git, ['cf']);
+      await withFixedClock(() => repo.cherryPick.run({ commits: ['cf'] }));
+      for (const dir of [twins.git, twins.ours]) {
+        mkdirSync(path.join(dir, '.git', 'sequencer'));
+        writeFileSync(path.join(dir, '.git', 'sequencer', 'opts'), `[options]\n${entries}`);
+      }
+      return { twins, repo };
+    };
+
+    describe.each([
+      {
+        label: 'bogus',
+        entries: '\tdefault-msg-cleanup = bogus\n',
+        code: INVALID_WORD,
+        reason: 'Invalid cleanup mode bogus\n',
+      },
+      {
+        label: 'no value',
+        entries: '\tdefault-msg-cleanup\n',
+        code: NO_VALUE,
+        reason: "invalid value for 'options.default-msg-cleanup': '(null)'\n",
+      },
+    ])('Given a lone stop and opts holding $label by hand', ({ entries, code, reason }) => {
+      describe('When both tools continue the resolved conflict', () => {
+        it('Then both refuse before committing and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await loneStopWith(entries);
+          resolveClash(twins.git);
+          resolveClash(twins.ours);
+          const sut = repo.cherryPick.continue;
+
+          // Act
+          const peer = peerPick(twins.git, ['--continue']);
+          const caught = await sut().catch((error: unknown) => error);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain(reason);
+          expect((caught as TsgitError).data.code).toBe(code);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+
+      describe('When both tools skip', () => {
+        it('Then both refuse after the reset and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await loneStopWith(entries);
+          const sut = repo.cherryPick.skip;
+
+          // Act
+          const peer = peerPick(twins.git, ['--skip']);
+          const caught = await sut().catch((error: unknown) => error);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain(reason);
+          expect((caught as TsgitError).data.code).toBe(code);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    const CUT_BELOW = '------------------------ >8 ------------------------\nbelow\n';
+
+    const configured =
+      (key: string, value: string) =>
+      (dir: string): void => {
+        runGitSteps(dir, [['config', key, value]]);
+      };
+    const unconfigured = (_dir: string): void => undefined;
+
+    describe.each([
+      {
+        label: 'a `#` separator',
+        message: 's\n\nBug #42\n',
+        set: configured('trailer.separators', '#'),
+      },
+      { label: 'the default separators', message: 's\n\nBug #42\n', set: unconfigured },
+      {
+        label: 'no separator at all',
+        message: 's\n\nNote: something\n',
+        set: configured('trailer.separators', ''),
+      },
+      {
+        label: 'a token key',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.q.key', 'Acked'),
+      },
+      {
+        label: 'a token where',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.Acked.where', 'end'),
+      },
+      {
+        label: 'a token ifexists',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.Acked.ifexists', 'add'),
+      },
+      {
+        label: 'a token ifmissing',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.Acked.ifmissing', 'add'),
+      },
+      {
+        label: 'a token command',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.Acked.command', 'true'),
+      },
+      {
+        label: 'a token cmd',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.Acked.cmd', 'true'),
+      },
+      {
+        label: 'an unknown token variable',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.Acked.foo', 'x'),
+      },
+      { label: 'no token', message: 's\n\nAcked: b\nplain\n', set: unconfigured },
+      {
+        label: 'a token and its upper case beyond ASCII',
+        message: 's\n\nplain\nAcked: b\n',
+        set: (dir: string): void => {
+          configured('trailer.\u00e9.key', 'Acked')(dir);
+          configured('trailer.\u00c9.key', 'Zed')(dir);
+        },
+      },
+      {
+        label: 'a `;` comment under a `;` comment string',
+        message: 's\n\nFoo: a\n; note\n',
+        set: configured('core.commentChar', ';'),
+      },
+      {
+        label: 'a comment under a comment string that is not ASCII',
+        message: 's\n\nFoo: a\n§ note\n',
+        set: configured('core.commentString', '§'),
+      },
+      {
+        label: 'the character of the first byte of a separator',
+        message: 's\n\nFoo\u00c2 a\n',
+        set: configured('trailer.separators', '§'),
+      },
+      {
+        label: 'a `;` cut line under a `;` comment string',
+        message: `s\n\nFoo: a\n; ${CUT_BELOW}`,
+        set: configured('core.commentChar', ';'),
+      },
+      {
+        label: 'a `#` comment under a `;` comment string',
+        message: 's\n\nFoo: a\n# note\n',
+        set: configured('core.commentChar', ';'),
+      },
+      {
+        label: 'a `#` cut line under a `;` comment string',
+        message: `s\n\nFoo: a\n# ${CUT_BELOW}`,
+        set: configured('core.commentChar', ';'),
+      },
+    ])('Given a picked message and $label', ({ message, set }) => {
+      describe('When both tools pick it with -x', () => {
+        it('Then every commit and state file is the same', async () => {
+          // Arrange
+          const twins = twinsWith('origin', message, set);
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = runGitSteps(twins.git, [['cherry-pick', '-x', 'one']]);
+          await withFixedClock(() => sut({ commits: ['one'], recordOrigin: true }));
+
+          // Assert
+          expect(peer).toEqual([0]);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    const PICK_ENV = {
+      ...runGitEnv(),
+      GIT_AUTHOR_NAME: 'a',
+      GIT_AUTHOR_EMAIL: 'a@a',
+      GIT_COMMITTER_NAME: 'a',
+      GIT_COMMITTER_EMAIL: 'a@a',
+      GIT_AUTHOR_DATE: FIXED_DATE,
+      GIT_COMMITTER_DATE: FIXED_DATE,
+      GIT_EDITOR: 'true',
+    };
+    const peerPick = (dir: string, args: ReadonlyArray<string>) =>
+      tryRunGitWithExit(['-C', dir, 'cherry-pick', ...args], { env: PICK_ENV });
+
+    const appendConfig = (dir: string, block: string): void => {
+      appendFileSync(path.join(dir, '.git', 'config'), block);
+    };
+    const lineOf = (dir: string, entry: string): number =>
+      readFileSync(path.join(dir, '.git', 'config'), 'utf8')
+        .split('\n')
+        .indexOf(entry) + 1;
+
+    const SEPARATORS = '[trailer]\n\tseparators\n';
+    const PLACEMENT = '\twhere\n\tifexists\n\tifmissing\n';
+
+    /** git refuses every command under this entry, the reads of the comparison included. */
+    const UNREADABLE = '[core]\n\tabbrev = abc\n';
+
+    const dropUnreadable = (dir: string): void => {
+      const config = path.join(dir, '.git', 'config');
+      writeFileSync(config, readFileSync(config, 'utf8').replace(UNREADABLE, ''));
+    };
+
+    /** What each tool refused with and left behind; git's refusal reads as the data ours should carry. */
+    const refusalsOf = async (
+      twins: { readonly git: string; readonly ours: string },
+      key: string,
+      args: ReadonlyArray<string>,
+      act: () => Promise<unknown>,
+    ) => {
+      const peer = peerPick(twins.git, args);
+      const caught = await withFixedClock(act).catch((error: unknown) => error);
+      const isRefused = peer.exitCode === 128 && peer.stderr.includes(`missing value for '${key}'`);
+      const missingValue = {
+        code: 'CONFIG_MISSING_VALUE',
+        key,
+        source: path.join(twins.ours, '.git', 'config'),
+        line: lineOf(twins.ours, `\t${key.slice(key.lastIndexOf('.') + 1)}`),
+      };
+      dropUnreadable(twins.git);
+      dropUnreadable(twins.ours);
+      return {
+        ours: { refusal: (caught as TsgitError).data, state: noCommitState(twins.ours) },
+        git: { refusal: isRefused ? missingValue : peer, state: noCommitState(twins.git) },
+      };
+    };
+
+    describe.each([
+      { key: 'trailer.separators', block: SEPARATORS },
+      { key: 'trailer.q.key', block: '[trailer "q"]\n\tkey\n' },
+      { key: 'trailer.q.command', block: '[trailer "q"]\n\tcommand\n' },
+      { key: 'trailer.q.cmd', block: '[trailer "q"]\n\tcmd\n' },
+      { key: 'trailer.separators', block: `[trailer "q"]\n\tkey\n${SEPARATORS}` },
+    ])('Given the config block $block', ({ key, block }) => {
+      describe('When both tools pick with -x', () => {
+        it('Then both refuse the key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith('valueless', 's\n', (dir) => appendConfig(dir, block));
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const result = await refusalsOf(twins, key, ['-x', 'one'], () =>
+            sut({ commits: ['one'], recordOrigin: true }),
+          );
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
+        });
+      });
+    });
+
+    describe.each([
+      {
+        path: 'a sequence',
+        args: ['-x', 'one', 'two'],
+        input: { commits: ['one', 'two'], recordOrigin: true },
+        prepare: unconfigured,
+      },
+      {
+        path: 'a sequence that does not commit',
+        args: ['-n', '-x', 'one', 'two'],
+        input: { commits: ['one', 'two'], recordOrigin: true, noCommit: true },
+        prepare: unconfigured,
+      },
+      {
+        path: 'an untracked file in the way',
+        args: ['-x', 'one'],
+        input: { commits: ['one'], recordOrigin: true },
+        prepare: (dir: string): void => writeWork(dir, 'n', 'untracked\n'),
+      },
+    ])('Given a valueless trailer.separators and $path', ({ args, input, prepare }) => {
+      describe('When both tools pick with -x', () => {
+        it('Then both refuse the key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith('valueless-path', 's\n', (dir) => {
+            appendConfig(dir, SEPARATORS);
+            prepare(dir);
+          });
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const result = await refusalsOf(twins, 'trailer.separators', args, () => sut(input));
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
+        });
+      });
+    });
+
+    describe.each([
+      {
+        verb: '--skip',
+        settle: (_dir: string): void => undefined,
+        run: (repo: Repository) => repo.cherryPick.skip(),
+      },
+      {
+        verb: '--continue',
+        settle: resolveClash,
+        run: (repo: Repository) => repo.cherryPick.continue(),
+      },
+    ])('Given a -x sequence stopped on a conflict', ({ verb, settle, run }) => {
+      describe(`When trailer.separators loses its value and both tools run ${verb}`, () => {
+        it('Then both refuse the key at the next pick and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith(`valueless${verb}`, 's\n', unconfigured);
+          const repo = await open({ cwd: twins.ours });
+          peerPick(twins.git, ['-x', 'cf', 'one']);
+          await withFixedClock(() =>
+            repo.cherryPick.run({ commits: ['cf', 'one'], recordOrigin: true }),
+          );
+          for (const dir of [twins.git, twins.ours]) {
+            settle(dir);
+            appendConfig(dir, SEPARATORS);
+          }
+          const sut = run;
+
+          // Act
+          const result = await refusalsOf(twins, 'trailer.separators', [verb], () => sut(repo));
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
+        });
+      });
+    });
+
+    describe.each([
+      {
+        label: 'a valueless trailer.separators and no -x',
+        block: SEPARATORS,
+        args: ['one'],
+        recordOrigin: false,
+      },
+      {
+        label: 'a valueless where, ifexists and ifmissing, bare and under a token',
+        block: `[trailer]\n${PLACEMENT}[trailer "Acked"]\n${PLACEMENT}`,
+        args: ['-x', 'one'],
+        recordOrigin: true,
+      },
+    ])('Given $label', ({ block, args, recordOrigin }) => {
+      describe('When both tools pick', () => {
+        it('Then both commit the same', async () => {
+          // Arrange
+          const twins = twinsWith('inert', 's\n', (dir) => appendConfig(dir, block));
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, args);
+          await withFixedClock(() => sut({ commits: ['one'], recordOrigin }));
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given a valueless trailer.separators and a merge commit', () => {
+      describe('When both tools pick it with -x', () => {
+        it('Then both refuse the merge first', async () => {
+          // Arrange
+          const twins = twinsWith('valueless-merge', 's\n', (dir) => {
+            runGitSteps(dir, [
+              ['checkout', '-q', '-b', 'joined', 'one'],
+              ['merge', '-q', '--no-ff', '-s', 'ours', '-m', 'join', 'main'],
+              ['checkout', '-q', 'main'],
+            ]);
+            appendConfig(dir, SEPARATORS);
+          });
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, ['-x', 'joined']);
+          const caught = await sut({ commits: ['joined'], recordOrigin: true }).catch(
+            (error: unknown) => error,
+          );
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain('is a merge but no -m option was given');
+          expect((caught as TsgitError).data.code).toBe('CHERRY_PICK_MERGE_NO_MAINLINE');
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given a -x sequence stopped on a conflict, then a valueless trailer.separators', () => {
+      describe('When both tools abort', () => {
+        it('Then both go back and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith('valueless-abort', 's\n', unconfigured);
+          const repo = await open({ cwd: twins.ours });
+          peerPick(twins.git, ['-x', 'cf', 'one']);
+          await withFixedClock(() =>
+            repo.cherryPick.run({ commits: ['cf', 'one'], recordOrigin: true }),
+          );
+          appendConfig(twins.git, SEPARATORS);
+          appendConfig(twins.ours, SEPARATORS);
+          const sut = repo.cherryPick.abort;
+
+          // Act
+          const peer = peerPick(twins.git, ['--abort']);
+          await withFixedClock(() => sut());
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(noCommitState(twins.ours).sequencerDirectory).toBe(false);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given a valueless trailer.separators and a staged change', () => {
+      describe('When both tools pick with -x', () => {
+        it('Then both refuse the staged change first', async () => {
+          // Arrange
+          const twins = twinsWith('valueless-staged', 's\n', (dir) => {
+            appendConfig(dir, SEPARATORS);
+            writeWork(dir, 'staged', 'staged\n');
+            runGitSteps(dir, [['add', 'staged']]);
+          });
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, ['-x', 'one']);
+          const caught = await sut({ commits: ['one'], recordOrigin: true }).catch(
+            (error: unknown) => error,
+          );
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).not.toContain('missing value');
+          expect((caught as TsgitError).data).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    const CLEANUP = '[commit]\n\tcleanup\n';
+    type Twins = { readonly git: string; readonly ours: string };
+
+    const appendBoth = (twins: Twins, block: string): void => {
+      appendConfig(twins.git, block);
+      appendConfig(twins.ours, block);
+    };
+
+    describe.each([
+      { verb: 'a run', args: ['one'], input: { commits: ['one'] } },
+      { verb: 'a no-commit run', args: ['-n', 'one'], input: { commits: ['one'], noCommit: true } },
+      { verb: 'a range', args: ['cf..two'], input: { commits: ['cf..two'] } },
+      { verb: 'a bad revision', args: ['nope'], input: { commits: ['nope'] } },
+    ])('Given a valueless commit.cleanup and $verb', ({ verb, args, input }) => {
+      describe('When both tools pick', () => {
+        it('Then both refuse the key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith(`cleanup ${verb}`, 's\n', unconfigured);
+          appendBoth(twins, CLEANUP);
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const result = await refusalsOf(twins, 'commit.cleanup', args, () => sut(input));
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
+        });
+      });
+    });
+
+    describe.each([
+      {
+        label: 'a staged change',
+        prepare: (dir: string): void => {
+          writeWork(dir, 'staged', 'staged\n');
+          runGitSteps(dir, [['add', 'staged']]);
+        },
+      },
+      {
+        label: 'a detached HEAD',
+        prepare: (dir: string): void => {
+          runGitSteps(dir, [['checkout', '-q', '--detach']]);
+        },
+      },
+      {
+        label: 'a valued entry after it',
+        prepare: (dir: string): void => appendConfig(dir, '\tcleanup = strip\n'),
+      },
+      {
+        label: 'a valued entry before it',
+        prepare: (dir: string): void => {
+          const config = path.join(dir, '.git', 'config');
+          const valued = '[commit]\n\tcleanup = strip\n\tcleanup\n';
+          writeFileSync(config, readFileSync(config, 'utf8').replace(CLEANUP, valued));
+        },
+      },
+      {
+        label: 'a bad merge.renames below it',
+        prepare: (dir: string): void => appendConfig(dir, '[merge]\n\trenames = bogus\n'),
+      },
+      {
+        label: 'a bad diff.renameLimit below it',
+        prepare: (dir: string): void => appendConfig(dir, '[diff]\n\trenameLimit = abc\n'),
+      },
+      {
+        label: 'a bad core.abbrev below it',
+        prepare: (dir: string): void => appendConfig(dir, UNREADABLE),
+      },
+    ])('Given a valueless commit.cleanup and $label', ({ label, prepare }) => {
+      describe('When both tools pick', () => {
+        it('Then both refuse commit.cleanup and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith(`cleanup ${label}`, 's\n', (dir) => {
+            appendConfig(dir, CLEANUP);
+            prepare(dir);
+          });
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const result = await refusalsOf(twins, 'commit.cleanup', ['one'], () =>
+            sut({ commits: ['one'] }),
+          );
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
+        });
+      });
+    });
+
+    describe.each([
+      { key: 'diff.renamelimit', block: '[diff]\n\trenameLimit = abc\n' },
+      { key: 'core.abbrev', block: UNREADABLE },
+    ])('Given a bad $key above a valueless commit.cleanup', ({ key, block }) => {
+      describe('When both tools pick', () => {
+        it('Then both refuse the upper key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith(`above ${key}`, 's\n', unconfigured);
+          const clean = readFileSync(path.join(twins.git, '.git', 'config'));
+          const cleanOurs = readFileSync(path.join(twins.ours, '.git', 'config'));
+          appendBoth(twins, `${block}${CLEANUP}`);
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, ['one']);
+          const caught = await sut({ commits: ['one'] }).catch((error: unknown) => error);
+          writeFileSync(path.join(twins.git, '.git', 'config'), clean);
+          writeFileSync(path.join(twins.ours, '.git', 'config'), cleanOurs);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain(`'${key}'`);
+          expect(peer.stderr).not.toContain('commit.cleanup');
+          expect((caught as TsgitError).data).toMatchObject({ key });
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    const RESUMES = [
+      {
+        verb: '--continue',
+        settle: resolveClash,
+        run: (repo: Repository) => repo.cherryPick.continue(),
+      },
+      {
+        verb: '--skip',
+        settle: (_dir: string): void => undefined,
+        run: (repo: Repository) => repo.cherryPick.skip(),
+      },
+      {
+        verb: '--abort',
+        settle: (_dir: string): void => undefined,
+        run: (repo: Repository) => repo.cherryPick.abort(),
+      },
+    ];
+
+    describe.each([
+      { stop: 'a stopped sequence', commits: ['cf', 'one'] },
+      { stop: 'a lone stop', commits: ['cf'] },
+    ])('Given $stop and a commit.cleanup that loses its value', ({ stop, commits }) => {
+      describe.each(RESUMES)('When both tools run $verb', ({ verb, settle, run }) => {
+        it('Then both refuse the key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith(`cleanup ${stop} ${verb}`, 's\n', unconfigured);
+          const repo = await open({ cwd: twins.ours });
+          peerPick(twins.git, commits);
+          await withFixedClock(() => repo.cherryPick.run({ commits }));
+          settle(twins.git);
+          settle(twins.ours);
+          appendBoth(twins, CLEANUP);
+          const sut = run;
+
+          // Act
+          const result = await refusalsOf(twins, 'commit.cleanup', [verb], () => sut(repo));
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
+        });
+      });
+    });
+
+    const cleanupsOf = (words: ReadonlyArray<string>): string =>
+      `[commit]\n${words.map((word) => `\tcleanup = ${word}\n`).join('')}`;
+
+    describe.each([
+      { words: ['strip', 'bogus'] },
+      { words: ['strip', '""'] },
+      { words: ['strip', 'default'] },
+      { words: ['bogus', 'strip'] },
+      { words: ['strip', 'verbatim'] },
+    ])('Given commit.cleanup entries $words', ({ words }) => {
+      describe('When both tools pick', () => {
+        it('Then the last mode git knows cleans the message', async () => {
+          // Arrange
+          const twins = twinsWith(`words-${words.length}`, RAW_MESSAGE, unconfigured);
+          appendBoth(twins, cleanupsOf(words));
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, ['one']);
+          await withFixedClock(() => sut({ commits: ['one'] }));
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given commit.cleanup scissors, then a word git does not know', () => {
+      describe('When both tools stop a sequence on a conflict', () => {
+        it('Then the stored mode and the cut line are the same', async () => {
+          // Arrange
+          const twins = twinsWith('words-stop', RAW_MESSAGE, unconfigured);
+          appendBoth(twins, cleanupsOf(['scissors', 'bogus']));
+          const sut = stopBoth;
+
+          // Act
+          const { peer } = await sut(twins, false);
+
+          // Assert
+          const expected = noCommitState(twins.git);
+          expect(peer).toEqual([1]);
+          expect(expected.state['sequencer/opts']).toContain('default-msg-cleanup = scissors\n');
+          expect(noCommitState(twins.ours)).toEqual(expected);
+        });
+      });
+    });
+
+    describe.each([
+      { noCommit: false, flags: [], lines: '' },
+      { noCommit: true, flags: ['-n'], lines: '\tno-commit = true\n' },
+    ])('Given --allow-empty and -x with no-commit $noCommit', ({ noCommit, flags, lines }) => {
+      describe('When both tools stop a sequence on a conflict', () => {
+        it('Then sequencer/opts lists allow-empty first', async () => {
+          // Arrange
+          const twins = twinsWith('both-flags', RAW_MESSAGE, cleanupSetTo('strip'));
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, [...flags, '--allow-empty', '-x', 'cf', 'one']);
+          await withFixedClock(() =>
+            sut({ commits: ['cf', 'one'], noCommit, allowEmpty: true, recordOrigin: true }),
+          );
+
+          // Assert
+          const expected = noCommitState(twins.git);
+          expect(peer.exitCode).toBe(1);
+          expect(expected.state['sequencer/opts']).toBe(
+            `[options]\n${lines}\tallow-empty = true\n\trecord-origin = true\n\tdefault-msg-cleanup = strip\n`,
+          );
+          expect(noCommitState(twins.ours)).toEqual(expected);
+        });
+      });
+    });
+
+    describe.each([
+      { label: '`;`', entries: '\tcommentChar = ";"\n', kept: '# h\n// sl\n' },
+      {
+        label: 'commentString last',
+        entries: '\tcommentChar = ";"\n\tcommentString = //\n',
+        kept: '# h\n; semi\n',
+      },
+      {
+        label: 'commentChar last',
+        entries: '\tcommentString = //\n\tcommentChar = ";"\n',
+        kept: '# h\n// sl\n',
+      },
+      { label: 'auto', entries: '\tcommentChar = auto\n', kept: '; semi\n// sl\n' },
+      { label: 'AUTO', entries: '\tcommentString = AUTO\n', kept: '; semi\n// sl\n' },
+      {
+        label: '`;` then auto',
+        entries: '\tcommentChar = ";"\n\tcommentChar = auto\n',
+        kept: '; semi\n// sl\n',
+      },
+    ])('Given commit.cleanup strip and the comment entries $label', ({ entries, kept }) => {
+      describe('When both tools pick', () => {
+        it('Then the same comment lines go', async () => {
+          // Arrange
+          const twins = twinsWith('comments', 's\n\n# h\n; semi\n// sl\n', cleanupSetTo('strip'));
+          appendBoth(twins, `[core]\n${entries}`);
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, ['one']);
+          await withFixedClock(() => sut({ commits: ['one'] }));
+
+          // Assert
+          const expected = noCommitState(twins.git);
+          expect(peer.exitCode).toBe(0);
+          expect(expected.commit.endsWith(`\n\ns\n\n${kept}`)).toBe(true);
+          expect(noCommitState(twins.ours)).toEqual(expected);
+        });
+      });
+    });
+
+    const HIDDEN_SUBJECT = '# a\ns  \n\n# c\nbody\n';
+
+    const headLog = (dir: string): string =>
+      readFileSync(path.join(dir, '.git', 'logs', 'HEAD'), 'utf8').replace(/^.*\t/gm, '');
+    const picksLogged = (dir: string): ReadonlyArray<string> =>
+      headLog(dir)
+        .split('\n')
+        .filter((line) => line.startsWith('cherry-pick:'));
+
+    describe.each([
+      {
+        label: 'a single pick',
+        args: ['one'],
+        input: { commits: ['one'] },
+        logged: 'cherry-pick: s\n',
+      },
+      {
+        label: 'a sequence',
+        args: ['one', 'two'],
+        input: { commits: ['one', 'two'] },
+        logged: 'cherry-pick: s\ncherry-pick: s\n',
+      },
+      {
+        label: 'a pick that records its origin',
+        args: ['-x', 'one'],
+        input: { commits: ['one'], recordOrigin: true },
+        logged: 'cherry-pick: s\n',
+      },
+    ])('Given commit.cleanup strip, a comment above the subject and $label', (row) => {
+      describe('When both tools pick', () => {
+        it('Then the reflog names the subject committed', async () => {
+          // Arrange
+          const twins = twinsWith('subject', HIDDEN_SUBJECT, cleanupSetTo('strip'));
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, row.args);
+          await withFixedClock(() => sut(row.input));
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(headLog(twins.git).endsWith(row.logged)).toBe(true);
+          expect(headLog(twins.ours)).toBe(headLog(twins.git));
+        });
+      });
+    });
+
+    describe('Given an empty message and a pick that records its origin', () => {
+      describe('When both tools pick', () => {
+        it('Then the reflog names the -x line', async () => {
+          // Arrange
+          const twins = twinsWith('subject-empty', '', unconfigured);
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, ['-x', 'one']);
+          await withFixedClock(() => sut({ commits: ['one'], recordOrigin: true }));
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(headLog(twins.git)).toContain('cherry-pick: (cherry picked from commit ');
+          expect(headLog(twins.ours)).toBe(headLog(twins.git));
+        });
+      });
+    });
+
+    describe('Given a sequence stopped under strip and a comment above the next subject', () => {
+      describe.each(RESUMES.filter(({ verb }) => verb !== '--abort'))(
+        'When both tools run $verb',
+        ({ verb, settle, run }) => {
+          it('Then the reflog names the subject committed', async () => {
+            // Arrange
+            const twins = twinsWith(`subject${verb}`, HIDDEN_SUBJECT, cleanupSetTo('strip'));
+            const { repo } = await stopBoth(twins, false);
+            settle(twins.git);
+            settle(twins.ours);
+            const sut = run;
+
+            // Act
+            const peer = peerPick(twins.git, [verb]);
+            await withFixedClock((): Promise<unknown> => sut(repo));
+
+            // Assert
+            expect(peer.exitCode).toBe(0);
+            expect(picksLogged(twins.git)).toEqual(['cherry-pick: s']);
+            expect(picksLogged(twins.ours)).toEqual(picksLogged(twins.git));
+          });
+        },
+      );
+    });
+
+    describe.each(RESUMES)('Given nothing in progress and a valueless key', ({ verb, run }) => {
+      describe(`When both tools run ${verb}`, () => {
+        it('Then both refuse the key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith(`cleanup idle ${verb}`, 's\n', unconfigured);
+          appendBoth(twins, CLEANUP);
+          const repo = await open({ cwd: twins.ours });
+          const sut = run;
+
+          // Act
+          const result = await refusalsOf(twins, 'commit.cleanup', [verb], () => sut(repo));
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
+        });
+      });
+    });
+  },
+);

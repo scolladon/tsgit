@@ -12,17 +12,27 @@
  * Verified against git: no `done` file, no `opts` file when all options default,
  * no sequencer dir at all for a single-commit pick.
  */
-import { invalidSequencerTodo } from '../../../domain/commands/error.js';
+import {
+  configInvalidEnumValue,
+  configMissingValue,
+  invalidSequencerTodo,
+} from '../../../domain/commands/error.js';
 import { ObjectId } from '../../../domain/objects/index.js';
 import {
   parseTodo,
+  type SequencerCleanup,
+  sequencerCleanupMode,
   serializeTodo,
   type TodoCommand,
   type TodoEntry,
 } from '../../../domain/sequencer/index.js';
 import type { Context } from '../../../ports/context.js';
 import { abbreviationOf, type KnownAbbreviations } from '../../primitives/abbreviate-object-id.js';
-import { parseIniSections } from '../../primitives/config-read.js';
+import {
+  findEntriesIn,
+  type LocatedConfigEntry,
+  parseIniSections,
+} from '../../primitives/config-read.js';
 import { readEscapedText, writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
 import { resolveOidPrefix } from '../../primitives/resolve-oid-prefix.js';
 
@@ -30,6 +40,8 @@ export interface SequencerOpts {
   readonly recordOrigin: boolean;
   readonly allowEmpty: boolean;
   readonly noCommit: boolean;
+  /** The cleanup mode the sequence started under; absent when the config named none. */
+  readonly cleanup?: SequencerCleanup | undefined;
 }
 
 export interface ResolvedTodoEntry {
@@ -113,18 +125,23 @@ export const readSequencerTodo = async (
   return resolved;
 };
 
-/** git's `save_opts` order: `no-commit`, `record-origin`, `allow-empty`. */
+const CLEANUP_KEY = 'default-msg-cleanup';
+
+/** git's `save_opts` order: `no-commit`, `allow-empty`, `record-origin`, `default-msg-cleanup`. */
 const serializeOpts = (opts: SequencerOpts): string => {
   let body = '[options]\n';
   if (opts.noCommit) body += '\tno-commit = true\n';
-  if (opts.recordOrigin) body += '\trecord-origin = true\n';
   if (opts.allowEmpty) body += '\tallow-empty = true\n';
+  if (opts.recordOrigin) body += '\trecord-origin = true\n';
+  if (opts.cleanup !== undefined) body += `\t${CLEANUP_KEY} = ${opts.cleanup}\n`;
   return body;
 };
 
 /** Write `opts` only when at least one option is non-default (matches git). */
 export const writeSequencerOpts = async (ctx: Context, opts: SequencerOpts): Promise<void> => {
-  if (!opts.noCommit && !opts.recordOrigin && !opts.allowEmpty) return;
+  const isDefault =
+    !opts.noCommit && !opts.recordOrigin && !opts.allowEmpty && opts.cleanup === undefined;
+  if (isDefault) return;
   await ctx.fs.writeUtf8(optsPath(ctx), serializeOpts(opts));
 };
 
@@ -141,16 +158,31 @@ const hasTrueKey = (sections: ReturnType<typeof parseIniSections>, key: string):
       ),
   );
 
+/** The mode one entry stores; git reads `default` there as it does for an edited message: `strip`. */
+const cleanupModeOf = ({ key, source, line, value }: LocatedConfigEntry): SequencerCleanup => {
+  if (value === null) throw configMissingValue(key, source, line);
+  const mode = sequencerCleanupMode(value === 'default' ? 'strip' : value);
+  if (mode === undefined) throw configInvalidEnumValue(key, source, value, line);
+  return mode;
+};
+
+/** Every stored entry is checked, in file order, and the last one wins. */
+const storedCleanup = (raw: string, path: string): SequencerCleanup | undefined =>
+  findEntriesIn(raw, path, 'options', CLEANUP_KEY).map(cleanupModeOf).at(-1);
+
 export const readSequencerOpts = async (ctx: Context): Promise<SequencerOpts> => {
   const path = optsPath(ctx);
   if (!(await ctx.fs.exists(path))) {
     return { recordOrigin: false, allowEmpty: false, noCommit: false };
   }
-  const sections = parseIniSections(await ctx.fs.readUtf8(path), path);
+  const raw = await ctx.fs.readUtf8(path);
+  const sections = parseIniSections(raw, path);
+  const cleanup = storedCleanup(raw, path);
   return {
     noCommit: hasTrueKey(sections, 'no-commit'),
     recordOrigin: hasTrueKey(sections, 'record-origin'),
     allowEmpty: hasTrueKey(sections, 'allow-empty'),
+    ...(cleanup !== undefined && { cleanup }),
   };
 };
 

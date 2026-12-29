@@ -11,6 +11,7 @@ import {
   findFirstInvalidRenames,
   findFirstInvalidSuppressBlankEmpty,
   findFirstStatusRenameRefusal,
+  findFirstValuelessEntry,
   findFirstValuelessInSection,
 } from '../config-read.js';
 import {
@@ -24,7 +25,8 @@ import {
   toCandidate,
 } from './repo-state.js';
 
-export type DiffConfigClass = 'none' | 'userdiff' | 'blame' | 'basic' | 'ui' | 'status';
+export type DiffConfigClass =
+  'none' | 'userdiff' | 'blame' | 'basic' | 'sequencer' | 'ui' | 'status';
 
 export interface DiffConfigGate {
   readonly diff: DiffConfigClass;
@@ -74,6 +76,12 @@ const userdiff: RefusalFinder = async (ctx) => {
   ].reduce<EagerCandidate | undefined>(pickLowerLine, undefined);
 };
 
+/** git's sequencer reads `commit.cleanup` as a string: with no value it dies. */
+const cleanupValue: RefusalFinder = async (ctx) => {
+  const entry = await findFirstValuelessEntry(ctx, 'commit', undefined, ['cleanup']);
+  return entry === undefined ? undefined : { kind: 'valueless', line: entry.line, entry };
+};
+
 const algorithm = adapt(findFirstInvalidDiffAlgorithm);
 const ignoreSubmodules = adapt(findFirstInvalidIgnoreSubmodules);
 /** `diff.ignoreSubmodules` alone, for a builtin whose own callback parses it (`git_checkout_config`). */
@@ -96,6 +104,7 @@ const CLASS_FINDERS: Readonly<Record<DiffConfigClass, ReadonlyArray<RefusalFinde
   userdiff: [userdiff],
   blame: [userdiff, algorithm, indentHeuristic],
   basic: BASIC,
+  sequencer: [...BASIC, cleanupValue],
   ui: [...BASIC, renames, algorithm, ignoreSubmodules],
   status: [
     userdiff,

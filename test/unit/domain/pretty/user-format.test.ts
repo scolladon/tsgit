@@ -1409,10 +1409,10 @@ describe('formatCommit over the buffer so far', () => {
 
 describe('formatRequirements for resolved data', () => {
   describe.each([
-    ['%(count)%h%aN%d%G?%(describe)', false],
-    ['%(total)%h%aN%d%G?%(describe)', false],
-    ['%C(always,zzz)%h%aN%d%G?%(describe)', false],
-    ['%h%aN%d%G?%(describe)%(count)', true],
+    ['%(count)%h%aN%d%G?%(describe)%(trailers)', false],
+    ['%(total)%h%aN%d%G?%(describe)%(trailers)', false],
+    ['%C(always,zzz)%h%aN%d%G?%(describe)%(trailers)', false],
+    ['%h%aN%d%G?%(describe)%(trailers)%(count)', true],
   ])('Given %s, When reading the requirements', (format, needed) => {
     it(`Then only placeholders before the refusal are required (${needed})`, () => {
       // Arrange
@@ -1428,6 +1428,7 @@ describe('formatRequirements for resolved data', () => {
         decorations: result.decorations,
         signature: result.signature,
         describe: result.describe !== undefined,
+        trailers: result.trailers,
         refuses: result.refuses,
       }).toEqual({
         abbrev: needed,
@@ -1435,6 +1436,7 @@ describe('formatRequirements for resolved data', () => {
         decorations: needed,
         signature: needed,
         describe: needed,
+        trailers: needed,
         refuses: true,
       });
     });
@@ -1486,6 +1488,24 @@ describe('formatRequirements for resolved data', () => {
 
       // Assert
       expect(result.signature).toBe(expected);
+    });
+  });
+
+  describe.each([
+    ['%(trailers)', true],
+    ['%(trailers:only)', true],
+    ['%h', false],
+    ['%(trailers:nope)', false],
+  ])('Given %s, When reading the requirements', (format, expected) => {
+    it(`Then trailers=${expected}`, () => {
+      // Arrange
+      const sut = formatRequirements;
+
+      // Act
+      const result = sut(scanPlaceholders(encode(format)));
+
+      // Assert
+      expect(result.trailers).toBe(expected);
     });
   });
 

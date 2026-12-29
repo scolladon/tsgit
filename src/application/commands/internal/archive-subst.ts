@@ -28,6 +28,7 @@ import type { Context } from '../../../ports/context.js';
 import { abbreviateObjectId } from '../../primitives/abbreviate-object-id.js';
 import { readConfig } from '../../primitives/config-read.js';
 import { loadRefDecorations } from '../../primitives/internal/ref-decorations.js';
+import { readTrailerConfig } from '../../primitives/internal/trailer-config.js';
 import { verifyCommitSignature } from '../../primitives/internal/verify-commit-signature.js';
 import { readRawObject } from '../../primitives/read-object.js';
 import { describeForFormat } from './archive-describe.js';
@@ -199,7 +200,7 @@ const upToRefusal = (occurrences: ReadonlyArray<Occurrence>): ReadonlyArray<Occu
 
 const anyRequires = (
   occurrences: ReadonlyArray<Occurrence>,
-  need: 'mailmap' | 'decorations' | 'signature',
+  need: 'mailmap' | 'decorations' | 'signature' | 'trailers',
 ): boolean => occurrences.some(({ requirements }) => requirements[need]);
 
 const describeArgsOf = (occurrences: ReadonlyArray<Occurrence>): DescribeArgs | undefined =>
@@ -230,6 +231,7 @@ const resolveOptional = async (
   const signature = anyRequires(occurrences, 'signature') ? await resolvers.signature() : undefined;
   const index = anyRequires(occurrences, 'mailmap') ? await resolvers.mailmap() : undefined;
   return {
+    ...(anyRequires(occurrences, 'trailers') ? { trailer: await readTrailerConfig(ctx) } : {}),
     ...(index === undefined ? {} : { mapUser: (ident) => mapUser(index, ident) }),
     ...(anyRequires(occurrences, 'decorations')
       ? { decorations: await resolvers.decorations() }
@@ -249,12 +251,10 @@ const resolveEnv = async (
   clock: Clock,
 ): Promise<FormatEnv> => {
   const abbreviations = await resolveAbbreviations(resolvers, occurrences);
-  const { trailer } = await readConfig(ctx);
   return {
     ...clock,
     commitId,
     abbrev: (kind) => abbreviations[kind],
-    ...(trailer === undefined ? {} : { trailer }),
     ...(await resolveOptional(ctx, commitId, resolvers, occurrences)),
   };
 };

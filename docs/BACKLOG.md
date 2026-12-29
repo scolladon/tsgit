@@ -72,7 +72,7 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a4d7 | **add over an unreadable index** | ~~32.125~~ | S | data-integrity: `add` replaces an index of a form tsgit cannot read, and the next commit deletes every other file; `feature.manyFiles` is enough; above the wrong-result rows; own seam (`readIndexOrEmpty`) and pins |
 | 4a4d8 | **ignore files with CRLF** | ~~32.126~~ | S | data-integrity: a `.gitignore` checked out under `core.autocrlf = true` ignores nothing, so `add` with `all` commits `.env` and `stash.push` takes ignored files off the disk; above the wrong-result rows; own file (`parse-gitignore.ts`) and pins |
 | 4a4d9 | **control characters in file names** | 32.127 | S | consumer API bug: one `Icon\r` file, which macOS writes in a folder with a custom icon, makes `status`, `add` with `all` and `stash.push` with untracked files throw, and no call can stage it; above the wrong-result rows; own file (`working-tree-path.ts`) and pins |
-| 4a4e | **pick message bytes** | 32.115 | S | wrong-result on the default path: a clean `cherry-pick` rewrites the message it copies, so the commit id differs from git's; the `-x` footer after a trailer block is part (b), same function and suites |
+| 4a4e | **pick message bytes** | ~~32.115~~ | S | wrong-result on the default path: a clean `cherry-pick` rewrites the message it copies, so the commit id differs from git's; the `-x` footer after a trailer block is part (b), same function and suites |
 | 4a4f | **pick and revert hooks** | 32.116 | S | wrong-result where one of the two hooks is installed: `prepare-commit-msg` and `post-commit` never run; reuses the rebase hook module |
 | 4a4g | **init file-system probes** | 32.123 | S | wrong-result on macOS: git stages both names of a case-only rename in a repository tsgit made, for `core.ignorecase` is missing; takes `core.logallrefupdates` with it, in the same config block |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
@@ -1027,7 +1027,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
     tsgit:  index de98044..0c02ccc              @@ -7,6 +7,6 @@
   ```
   Needs 32.113 first: it uses `abbreviateAll`, `quoteCStyle` and the byte-exact decoding. The built-in driver table is written from the design's rule table, without opening git's `userdiff.c`.
-- [ ] **32.115** A clean `cherry-pick` rewrites the message of the commit it picks, where git keeps its bytes — pre-existing at dd216dcf, pinned against git 2.56.1. Wrong result.
+- [x] **32.115** A clean `cherry-pick` rewrites the message of the commit it picks, where git keeps its bytes — pre-existing at dd216dcf, pinned against git 2.56.1. Wrong result.
   - **(a) message bytes.** tsgit always strips trailing whitespace, turns CRLF into LF, collapses blank lines and adds a final LF. git drops leading blank lines only, then applies `commit.cleanup` when it is set. So the commit differs from git's for every source without a final LF, which is how GitHub writes squash commits (182 of the last 200 commits on `main`). A plain rebase already keeps these bytes. Locus: `createPickCommit` in `src/application/commands/cherry-pick.ts`, which calls `sanitizeMessage`; `sequencerCleanup` (`src/application/commands/internal/commit-hooks.ts`) is what rebase uses.
   ```
   source message                git cherry-pick                tsgit

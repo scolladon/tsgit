@@ -61,9 +61,23 @@ type CherryPickResult =
   pick, so a name ambiguous between namespaces logs `refname '<name>' is
   ambiguous.` on `ctx.logger.warn` twice; a name refused on its first read
   logs it once.
+- **Message.** A clean pick commits the source message byte for byte, less its
+  leading blank lines. `commit.cleanup`, when it names a mode, cleans it:
+  `strip` drops comment lines (`core.commentChar` / `core.commentString`, `#` by
+  default) and strips whitespace, `whitespace` and `scissors` strip whitespace,
+  `verbatim` changes nothing. Any other word is skipped. With `recordOrigin` the
+  default mode is `whitespace`. A pick whose message is empty, or becomes empty,
+  commits. `continue` commits a resolution with comment lines and surplus
+  whitespace stripped, whatever `commit.cleanup` says.
+- **`-x` footer.** `(cherry picked from commit <oid>)` joins the message's
+  trailer block, read under the `trailer.*` config; with no block, a blank line
+  comes first. A missing final line feed is added. `MERGE_MSG` of a stop or of
+  `noCommit` holds the same text, uncleaned.
 - **Conflict.** Returns `{ kind: 'conflict', ... }`, writing `CHERRY_PICK_HEAD`,
   a `MERGE_MSG` draft (with a `# Conflicts:` block), stage-1/2/3 index entries,
-  and `<<<<<<<` markers. Resolve with `repo.add(paths)` then
+  and `<<<<<<<` markers. Under `commit.cleanup` = `scissors` the block opens with
+  git's cut line (`# ------------------------ >8 ------------------------`).
+  Resolve with `repo.add(paths)` then
   `repo.cherryPick.continue()` (or `repo.commit()` — both keep a single parent).
 - **Ids in conflict markers.** The abbreviated id in a label has [git's length](../primitives/abbreviate-object-id.md#length-rules): `core.abbrev`, or grown from the packed-object count when unset (never below 7 by default). `run` takes the ids of the whole todo before the first replay; `continue` and `skip` take those of the remaining todo before they replay.
 - **Sparse checkout.** Under an active sparse checkout (cone or non-cone; patterns fold ASCII case under `core.ignorecase`; a linked worktree uses its own patterns) a replay follows git. A clean replay leaves a path outside the patterns skip-worktree and unwritten. A conflict stop leaves some conflicted paths unwritten (see [local files at a conflict stop](merge.md#local-files-at-a-conflict-stop)), and a clean outcome outside the patterns, blob-backed or line-merged, stays unwritten and skip-worktree; the line-merged bytes are staged as a blob. An out-of-pattern file that is present in the work tree and up to date is removed and marked skip-worktree. One that is not up to date (content differs; a type or mode change; an occupant that is not a regular file or symlink; a path behind a symlinked leading directory) is kept, its entry unchanged, and one warning is logged through the logger: `The following paths are not up to date and were left despite sparse patterns:`, one tab-indented path per line, then ``After fixing the above paths, you may want to run `git sparse-checkout reapply`.`` The executable bit counts as a change only when `core.filemode` is not `false`; a symlink entry checked out as a file is not a type change when `core.symlinks` is `false`.
@@ -81,6 +95,8 @@ type CherryPickResult =
   pick and resumes; `abort` resets the working tree, index, and branch to the
   pre-sequence `HEAD`, unless `HEAD` has moved (below). The sequencer is byte-faithful to git, so a tsgit-started
   range can be finished with `git cherry-pick --continue`, and vice-versa.
+  `opts` holds the cleanup mode the sequence started with as
+  `default-msg-cleanup`; on resume it wins over `commit.cleanup`.
 - **A failed pick keeps the sequencer.** In a multi-commit sequence, any pick that
   fails keeps `sequencer/` (git's bytes), so `continue`, `skip` and `abort` work.
   That includes a dirty or unmerged index refusing the first pick, and a merge
@@ -140,6 +156,10 @@ type CherryPickResult =
 - `NO_OPERATION_IN_PROGRESS` — `continue`/`skip`/`abort` with nothing in progress; `skip` with no `CHERRY_PICK_HEAD` and no `pick` line heading `sequencer/todo`.
 - `NOTHING_TO_SKIP { operation }` — `skip` when the stopped step is already committed (see [Behaviour](#behaviour)).
 - `CONFIG_BAD_NUMERIC_VALUE` / `CONFIG_MISSING_VALUE` — an unusable or valueless `core.abbrev`, refused before any write (**breaking**).
+- `CONFIG_MISSING_VALUE` — a valueless `commit.cleanup`, on `run`, `continue`, `skip` and `abort`, before anything is touched (**breaking**).
+- `CONFIG_MISSING_VALUE` — with `recordOrigin`, or on resuming a sequence that recorded it: a valueless `trailer.separators`, `trailer.<token>.key`, `.command` or `.cmd`, before the merge (**breaking**). A sequence keeps its `sequencer/`; a reset or resolution that `skip` or `continue` had already made stays.
+- `CONFIG_INVALID_ENUM_VALUE` / `CONFIG_MISSING_VALUE` — on `continue` or `skip`, a `default-msg-cleanup` in `sequencer/opts` that git does not know, or that has no value (**breaking**). `default` reads as `strip`. `continue` changes nothing; `skip` has already reset.
+- `EMPTY_COMMIT_MESSAGE` — `continue`, when the resolved message cleans to empty.
 - `INVALID_OPTION` — an unsupported revision form (`A...B`).
 - `BAD_OBJECT` — a plain argument or a `^X` exclusion names an object that does not read.
 - `INVALID_REVISION_RANGE` — a side of an `A..B` range names an object that does not read; `expression` is the whole range.

@@ -17,13 +17,16 @@
  *   # <message 3, each line commented>
  *
  * The first member is introduced by `the 1st commit message:`; a kept (squash)
- * member by `the commit message #<k>:`; a skipped (fixup) member by `The commit
+ * member by `the commit message #<k>:`, its subject commented out when it opens
+ * with `squash!`, `fixup!` or `amend!`; a skipped (fixup) member by `The commit
  * message #<k> will be skipped:` with its body commented out (so the editor
- * "cleanup" `stripComments` + `stripspace` drops it). Each message's trailing
- * newlines are normalised to the single separating newline git writes. The
- * cleaned commit message is obtained by the caller's `stripComments` +
- * `stripspace`, so this module only serialises.
+ * "cleanup" `stripComments` + `stripspace` drops it). Each message loses its
+ * leading blank lines, and its trailing newlines are normalised to the single
+ * separating newline git writes. The cleaned commit message is obtained by the
+ * caller's `stripComments` + `stripspace`, so this module only serialises.
  */
+
+import { skipLeadingBlankLines } from '../objects/commit-message.js';
 
 /** One group member's message and whether it is a `fixup` (commented/skipped). */
 export interface CombinedMessageEntry {
@@ -32,21 +35,41 @@ export interface CombinedMessageEntry {
   readonly skip?: boolean;
 }
 
-const normalise = (message: string): string => message.replace(/\n+$/, '');
+/** Walks back from the end: `/\n+$/` takes quadratic time on a long run that is not at the end. */
+const normalise = (message: string): string => {
+  let end = message.length;
+  while (message[end - 1] === '\n') end -= 1;
+  return message.slice(0, end);
+};
 
-/** Comment every line git-style: `# <line>`, or a bare `#` for a blank line. */
-const commentOut = (message: string): string =>
-  normalise(message)
-    .split('\n')
-    .map((line) => (line === '' ? '#' : `# ${line}`))
-    .join('\n');
+/** git puts no space between `#` and a tab, nor after the `#` of a blank line. */
+const commentLine = (line: string): string =>
+  line === '' || line.startsWith('\t') ? `#${line}` : `# ${line}`;
+
+const commentOut = (body: string): string => body.split('\n').map(commentLine).join('\n');
+
+const COMMENTED_SUBJECT = /^(?:squash|fixup|amend)!/;
+
+const isBlankLine = (line: string): boolean => skipLeadingBlankLines(line) === '';
+
+/** The body with its subject, the lines before the first blank one, commented out. */
+const commentOutSubject = (body: string): string => {
+  const lines = body.split('\n');
+  const blank = lines.findIndex(isBlankLine);
+  const subjectLength = blank === -1 ? lines.length : blank;
+  return lines.map((line, index) => (index < subjectLength ? commentLine(line) : line)).join('\n');
+};
+
+const keptBody = (body: string): string =>
+  COMMENTED_SUBJECT.test(body) ? commentOutSubject(body) : body;
 
 const blockFor = (entry: CombinedMessageEntry, index: number): string => {
-  if (index === 0) return `# This is the 1st commit message:\n\n${normalise(entry.message)}\n`;
+  const body = normalise(skipLeadingBlankLines(entry.message));
+  if (index === 0) return `# This is the 1st commit message:\n\n${body}\n`;
   if (entry.skip === true) {
-    return `\n# The commit message #${index + 1} will be skipped:\n\n${commentOut(entry.message)}\n`;
+    return `\n# The commit message #${index + 1} will be skipped:\n\n${commentOut(body)}\n`;
   }
-  return `\n# This is the commit message #${index + 1}:\n\n${normalise(entry.message)}\n`;
+  return `\n# This is the commit message #${index + 1}:\n\n${keptBody(body)}\n`;
 };
 
 export const buildCombinedMessage = (entries: ReadonlyArray<CombinedMessageEntry>): string => {

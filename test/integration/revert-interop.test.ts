@@ -25,10 +25,19 @@
  *   unique:         the revert todo verb and the Revert message embedding the reverted oid survive a handover between the two tools
  *   interopSurface: sequencer
  */
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { cp, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { TsgitError } from '../../src/domain/error.js';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
@@ -65,9 +74,11 @@ import {
   copyTwins,
   makeScratchRoot,
   noCommitState,
+  runGitStep,
   runGitSteps,
   withFixedClock,
 } from './no-commit-state-fixtures.js';
+import { trackedRepositories } from './repository-lifecycle.js';
 
 const AUTHOR = {
   name: 'Ada',
@@ -1038,3 +1049,518 @@ describe.skipIf(!GIT_AVAILABLE)('no-commit state interop', { timeout: 60_000 }, 
     });
   });
 });
+
+// ── the cleanup mode of a revert sequence ───────────────────────────────────
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'revert interop — the cleanup mode of a sequence',
+  { timeout: 60_000 },
+  () => {
+    let root = '';
+    let histories = 0;
+
+    beforeAll(() => {
+      root = makeScratchRoot('revert-cleanup');
+    });
+    afterAll(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    const open = trackedRepositories();
+
+    type Twins = { readonly git: string; readonly ours: string };
+
+    const commitEdit = (dir: string, tag: string, file: string, text: string): void => {
+      writeWork(dir, file, text);
+      runGitSteps(dir, [
+        ['add', file],
+        ['commit', '-qm', tag],
+        ['tag', tag],
+      ]);
+    };
+
+    /** Reverting cf or kf clashes with the top commit; reverting one does not. */
+    const buildClashHistory = (dir: string): void => {
+      runGit(['init', '-q', '-b', 'main', dir]);
+      runGitSteps(dir, [
+        ['config', 'user.name', 'a'],
+        ['config', 'user.email', 'a@a'],
+      ]);
+      writeWork(dir, 'f', 'base\n');
+      writeWork(dir, 'k', 'base\n');
+      runGitSteps(dir, [
+        ['add', '.'],
+        ['commit', '-qm', 'base'],
+      ]);
+      commitEdit(dir, 'cf', 'f', 'cf\n');
+      commitEdit(dir, 'one', 'n', 'one\n');
+      commitEdit(dir, 'kf', 'k', 'kf\n');
+      writeWork(dir, 'f', 'top\n');
+      writeWork(dir, 'k', 'top\n');
+      runGitSteps(dir, [['commit', '-qam', 'top']]);
+    };
+
+    const twinsOf = (label: string): Twins => {
+      histories += 1;
+      const seed = path.join(root, `seed-${histories}`);
+      buildClashHistory(seed);
+      return copyTwins(seed, root, `${label}-${histories}`);
+    };
+
+    const appendConfig = (twins: Twins, block: string): void => {
+      for (const dir of [twins.git, twins.ours]) {
+        appendFileSync(path.join(dir, '.git', 'config'), block);
+      }
+    };
+
+    const stripConfigured = (twins: Twins): void => {
+      for (const dir of [twins.git, twins.ours]) {
+        runGitSteps(dir, [['config', 'commit.cleanup', 'strip']]);
+      }
+    };
+
+    const resolveClash = (dir: string): void => {
+      writeWork(dir, 'f', 'resolved\n');
+      runGitSteps(dir, [['add', 'f']]);
+    };
+
+    const peerRevert = (dir: string, args: ReadonlyArray<string>) =>
+      runGitStep(dir, ['revert', ...args]);
+
+    const stopBoth = async (twins: Twins, commits: ReadonlyArray<string>, noCommit: boolean) => {
+      const repo = await open({ cwd: twins.ours });
+      const peer = peerRevert(twins.git, [...(noCommit ? ['-n'] : []), ...commits]);
+      const result = await withFixedClock(() => repo.revert.run({ commits, noCommit }));
+      return { repo, peer, result };
+    };
+
+    const CLEANUP = '[commit]\n\tcleanup\n';
+
+    /** What each tool refused with and left behind; git's refusal reads as the data ours should carry. */
+    const refusalsOf = async (
+      twins: Twins,
+      args: ReadonlyArray<string>,
+      act: () => Promise<unknown>,
+    ) => {
+      const peer = peerRevert(twins.git, args);
+      const caught = await withFixedClock(act).catch((error: unknown) => error);
+      const config = path.join(twins.ours, '.git', 'config');
+      const isRefused =
+        peer.exitCode === 128 && peer.stderr.includes("missing value for 'commit.cleanup'");
+      const missingValue = {
+        code: 'CONFIG_MISSING_VALUE',
+        key: 'commit.cleanup',
+        source: config,
+        line: readFileSync(config, 'utf8').split('\n').indexOf('\tcleanup') + 1,
+      };
+      return {
+        ours: { refusal: (caught as TsgitError).data, state: noCommitState(twins.ours) },
+        git: { refusal: isRefused ? missingValue : peer, state: noCommitState(twins.git) },
+      };
+    };
+
+    describe.each([
+      { verb: 'a run', args: ['one'], input: { commits: ['one'] } },
+      { verb: 'a no-commit run', args: ['-n', 'one'], input: { commits: ['one'], noCommit: true } },
+      { verb: 'a sequence', args: ['one', 'cf'], input: { commits: ['one', 'cf'] } },
+    ])('Given a valueless commit.cleanup and $verb', ({ verb, args, input }) => {
+      describe('When both tools revert', () => {
+        it('Then both refuse the key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsOf(`valueless ${verb}`);
+          appendConfig(twins, CLEANUP);
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.revert.run;
+
+          // Act
+          const result = await refusalsOf(twins, args, () => sut(input));
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
+        });
+      });
+    });
+
+    describe.each([
+      {
+        verb: '--continue',
+        settle: resolveClash,
+        run: (repo: Repository) => repo.revert.continue(),
+      },
+      {
+        verb: '--skip',
+        settle: (_dir: string): void => undefined,
+        run: (repo: Repository) => repo.revert.skip(),
+      },
+      {
+        verb: '--abort',
+        settle: (_dir: string): void => undefined,
+        run: (repo: Repository) => repo.revert.abort(),
+      },
+    ])('Given a stopped sequence and a commit.cleanup that loses its value', (row) => {
+      describe(`When both tools run ${row.verb}`, () => {
+        it('Then both refuse the key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsOf(`valueless stop ${row.verb}`);
+          const { repo } = await stopBoth(twins, ['cf', 'one'], false);
+          row.settle(twins.git);
+          row.settle(twins.ours);
+          appendConfig(twins, CLEANUP);
+          const sut = row.run;
+
+          // Act
+          const result = await refusalsOf(twins, [row.verb], () => sut(repo));
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
+        });
+      });
+    });
+
+    describe('Given commit.cleanup scissors and a revert that conflicts', () => {
+      describe.each([false, true])('When both tools run it with no-commit %s', (noCommit) => {
+        it('Then every state file is the same', async () => {
+          // Arrange
+          const twins = twinsOf(`scissors ${noCommit}`);
+          for (const dir of [twins.git, twins.ours]) {
+            runGitSteps(dir, [['config', 'commit.cleanup', 'scissors']]);
+          }
+          const sut = stopBoth;
+
+          // Act
+          const { peer, result } = await sut(twins, ['cf'], noCommit);
+
+          // Assert
+          const expected = noCommitState(twins.git);
+          expect(peer.exitCode).toBe(1);
+          expect(result.kind).toBe('conflict');
+          expect(expected.state.MERGE_MSG).toContain(
+            '# ------------------------ >8 ------------------------\n',
+          );
+          expect(noCommitState(twins.ours)).toEqual(expected);
+        });
+      });
+    });
+
+    describe('Given commit.cleanup strip and a sequence that conflicts', () => {
+      describe.each([
+        { noCommit: false, lines: '' },
+        { noCommit: true, lines: '\tno-commit = true\n' },
+      ])('When both tools run it with no-commit $noCommit', ({ noCommit, lines }) => {
+        it('Then every state file is the same', async () => {
+          // Arrange
+          const twins = twinsOf(`stored ${noCommit}`);
+          stripConfigured(twins);
+          const sut = stopBoth;
+
+          // Act
+          const { peer, result } = await sut(twins, ['cf', 'one'], noCommit);
+
+          // Assert
+          const expected = `[options]\n${lines}\tdefault-msg-cleanup = strip\n`;
+          expect(peer.exitCode).toBe(1);
+          expect(result.kind).toBe('conflict');
+          expect(noCommitState(twins.ours).state['sequencer/opts']).toBe(expected);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    const headLog = (dir: string): string =>
+      readFileSync(path.join(dir, '.git', 'logs', 'HEAD'), 'utf8').replace(/^.*\t/gm, '');
+
+    describe.each([
+      { comment: 'R', logged: 'revert: This reverts commit ' },
+      { comment: 'T', logged: 'revert: Revert "one"' },
+      { comment: ';', logged: 'revert: Revert "one"' },
+    ])('Given commit.cleanup strip and core.commentString $comment', ({ comment, logged }) => {
+      describe('When both tools revert', () => {
+        it('Then the lines it opens leave the commit and the reflog', async () => {
+          // Arrange
+          const twins = twinsOf('comment');
+          stripConfigured(twins);
+          appendConfig(twins, `[core]\n\tcommentString = "${comment}"\n`);
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.revert.run;
+
+          // Act
+          const peer = peerRevert(twins.git, ['one']);
+          await withFixedClock(() => sut({ commits: ['one'] }));
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(headLog(twins.git)).toContain(logged);
+          expect(headLog(twins.ours)).toBe(headLog(twins.git));
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    /** The commit under `rev` again, under another message; the twins share its id. */
+    const retitled = (twins: Twins, rev: string, title: string): string => {
+      const args = ['commit-tree', `${rev}^{tree}`, '-p', `${rev}^`, '-m', title];
+      const [id] = [twins.git, twins.ours].map((dir) => runGitStep(dir, args).stdout.trim());
+      return id as string;
+    };
+
+    describe.each([
+      { title: 'say "hi"', reverted: 'Revert "say "hi""' },
+      { title: 'a\\b', reverted: 'Revert "a\\b"' },
+      { title: 'Revert "x"', reverted: 'Reapply "x"' },
+      { title: 'Revert "x', reverted: 'Reapply "x' },
+      { title: 'Revert "x" and more', reverted: 'Reapply "x" and more' },
+      { title: 'Revert "Revert "x""', reverted: 'Revert "Revert "Revert "x"""' },
+      { title: 'Reapply "x"', reverted: 'Revert "Reapply "x""' },
+      { title: 'revert "x"', reverted: 'Revert "revert "x""' },
+    ])('Given a commit titled $title', ({ title, reverted }) => {
+      describe('When both tools revert it', () => {
+        it('Then the commit and the reflog carry the title git writes', async () => {
+          // Arrange
+          const twins = twinsOf('title');
+          const source = retitled(twins, 'one', title);
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.revert.run;
+
+          // Act
+          const peer = peerRevert(twins.git, [source]);
+          await withFixedClock(() => sut({ commits: [source] }));
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(headLog(twins.git).endsWith(`\nrevert: ${reverted}\n`)).toBe(true);
+          expect(headLog(twins.ours)).toBe(headLog(twins.git));
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given a commit titled Revert "x" whose revert conflicts', () => {
+      const TITLE = 'Revert "x"';
+
+      describe('When both tools revert it', () => {
+        it('Then MERGE_MSG carries the title git writes', async () => {
+          // Arrange
+          const twins = twinsOf('title-stop');
+          const source = retitled(twins, 'cf', TITLE);
+          const sut = stopBoth;
+
+          // Act
+          const { peer, result } = await sut(twins, [source], false);
+
+          // Assert
+          const expected = noCommitState(twins.git);
+          expect(peer.exitCode).toBe(1);
+          expect(result.kind).toBe('conflict');
+          expect(expected.state.MERGE_MSG?.startsWith('Reapply "x"\n\n')).toBe(true);
+          expect(noCommitState(twins.ours)).toEqual(expected);
+        });
+      });
+
+      describe('When both tools continue the resolved conflict', () => {
+        it('Then the commit and the reflog carry the title git writes', async () => {
+          // Arrange
+          const twins = twinsOf('title-continue');
+          const { repo } = await stopBoth(twins, [retitled(twins, 'cf', TITLE)], false);
+          resolveClash(twins.git);
+          resolveClash(twins.ours);
+          const sut = repo.revert.continue;
+
+          // Act
+          const peer = peerRevert(twins.git, ['--continue']);
+          await withFixedClock(() => sut());
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(headLog(twins.git).endsWith('\ncommit: Reapply "x"\n')).toBe(true);
+          expect(headLog(twins.ours)).toBe(headLog(twins.git));
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given a sequence stopped under strip and core.commentString T, then no mode', () => {
+      describe('When both tools skip', () => {
+        it('Then the next revert is cleaned by the stored mode', async () => {
+          // Arrange
+          const twins = twinsOf('comment-stored');
+          stripConfigured(twins);
+          appendConfig(twins, '[core]\n\tcommentString = "T"\n');
+          const { repo } = await stopBoth(twins, ['cf', 'one'], false);
+          for (const dir of [twins.git, twins.ours]) {
+            runGitSteps(dir, [['config', '--unset', 'commit.cleanup']]);
+          }
+          const sut = repo.revert.skip;
+
+          // Act
+          const peer = peerRevert(twins.git, ['--skip']);
+          await withFixedClock(() => sut());
+
+          // Assert
+          const expected = noCommitState(twins.git);
+          expect(peer.exitCode).toBe(0);
+          expect(expected.commit.endsWith('\n\nRevert "one"\n')).toBe(true);
+          expect(noCommitState(twins.ours)).toEqual(expected);
+        });
+      });
+    });
+
+    describe('Given commit.cleanup scissors, then a word git does not know', () => {
+      describe('When both tools stop a sequence on a conflict', () => {
+        it('Then the stored mode and the cut line are the same', async () => {
+          // Arrange
+          const twins = twinsOf('words');
+          appendConfig(twins, '[commit]\n\tcleanup = scissors\n\tcleanup = bogus\n');
+          const sut = stopBoth;
+
+          // Act
+          const { peer } = await sut(twins, ['cf', 'one'], false);
+
+          // Assert
+          const expected = noCommitState(twins.git);
+          expect(peer.exitCode).toBe(1);
+          expect(expected.state['sequencer/opts']).toContain('default-msg-cleanup = scissors\n');
+          expect(noCommitState(twins.ours)).toEqual(expected);
+        });
+      });
+    });
+
+    const storedByHand = async (label: string, entries: string) => {
+      const twins = twinsOf(label);
+      const { repo } = await stopBoth(twins, ['cf', 'kf'], false);
+      for (const dir of [twins.git, twins.ours]) {
+        writeFileSync(path.join(dir, '.git', 'sequencer', 'opts'), `[options]\n${entries}`);
+      }
+      return { twins, repo };
+    };
+
+    const BOGUS = '\tdefault-msg-cleanup = bogus\n';
+
+    /** A lone conflict beside a hand-written options file and no todo. */
+    const loneStopWith = async (entries: string) => {
+      const twins = twinsOf('lone-options');
+      const { repo } = await stopBoth(twins, ['cf'], false);
+      for (const dir of [twins.git, twins.ours]) {
+        mkdirSync(path.join(dir, '.git', 'sequencer'));
+        writeFileSync(path.join(dir, '.git', 'sequencer', 'opts'), `[options]\n${entries}`);
+      }
+      return { twins, repo };
+    };
+
+    describe('Given a lone stop and opts holding bogus by hand', () => {
+      describe('When both tools continue the resolved conflict', () => {
+        it('Then both refuse before committing and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await loneStopWith(BOGUS);
+          resolveClash(twins.git);
+          resolveClash(twins.ours);
+          const sut = repo.revert.continue;
+
+          // Act
+          const peer = peerRevert(twins.git, ['--continue']);
+          const caught = await sut().catch((error: unknown) => error);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain('Invalid cleanup mode bogus\n');
+          expect((caught as TsgitError).data.code).toBe('CONFIG_INVALID_ENUM_VALUE');
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+
+      describe('When both tools skip', () => {
+        it('Then both refuse after the reset and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await loneStopWith(BOGUS);
+          const sut = repo.revert.skip;
+
+          // Act
+          const peer = peerRevert(twins.git, ['--skip']);
+          const caught = await sut().catch((error: unknown) => error);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain('Invalid cleanup mode bogus\n');
+          expect((caught as TsgitError).data.code).toBe('CONFIG_INVALID_ENUM_VALUE');
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given opts holding default by hand and a second conflict ahead', () => {
+      describe('When both tools skip', () => {
+        it('Then both stop again and keep the file byte for byte', async () => {
+          // Arrange
+          const entries = '\tdefault-msg-cleanup = default\n';
+          const { twins, repo } = await storedByHand('second stop', entries);
+          const sut = repo.revert.skip;
+
+          // Act
+          const peer = peerRevert(twins.git, ['--skip']);
+          const result = await withFixedClock(() => sut());
+
+          // Assert
+          expect(peer.exitCode).toBe(1);
+          expect(result.kind).toBe('conflict');
+          expect(noCommitState(twins.ours).state['sequencer/opts']).toBe(`[options]\n${entries}`);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given opts holding bogus by hand', () => {
+      describe('When both tools skip', () => {
+        it('Then both refuse after the reset and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await storedByHand('bogus skip', BOGUS);
+          const sut = repo.revert.skip;
+
+          // Act
+          const peer = peerRevert(twins.git, ['--skip']);
+          const caught = await sut().catch((error: unknown) => error);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain('Invalid cleanup mode bogus\n');
+          expect((caught as TsgitError).data.code).toBe('CONFIG_INVALID_ENUM_VALUE');
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+
+      describe('When both tools continue a resolved conflict', () => {
+        it('Then both refuse before committing and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await storedByHand('bogus continue', BOGUS);
+          resolveClash(twins.git);
+          resolveClash(twins.ours);
+          const sut = repo.revert.continue;
+
+          // Act
+          const peer = peerRevert(twins.git, ['--continue']);
+          const caught = await sut().catch((error: unknown) => error);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain('Invalid cleanup mode bogus\n');
+          expect((caught as TsgitError).data.code).toBe('CONFIG_INVALID_ENUM_VALUE');
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+
+      describe('When both tools abort', () => {
+        it('Then both return and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await storedByHand('bogus abort', BOGUS);
+          const sut = repo.revert.abort;
+
+          // Act
+          const peer = peerRevert(twins.git, ['--abort']);
+          await withFixedClock(() => sut());
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+  },
+);

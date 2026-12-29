@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import {
   clearRevertHead,
-  quoteSubject,
   readRevertHead,
   revertMessage,
   writeRevertHead,
@@ -41,36 +40,6 @@ const commitWith = (message: string): CommitData => ({
 });
 
 describe('revert-state', () => {
-  describe('Given quoteSubject', () => {
-    describe('When the subject is quoted', () => {
-      it.each([
-        {
-          input: 'add feature',
-          expected: '"add feature"',
-          label: 'a subject with no special characters is wrapped in double quotes',
-        },
-        {
-          input: 'a"b',
-          expected: '"a\\"b"',
-          label: 'a subject containing a double quote is backslash-escaped',
-        },
-        {
-          input: 'a\\b',
-          expected: '"a\\\\b"',
-          label: 'a subject containing a backslash is backslash-escaped',
-        },
-        {
-          input: 'a\\b"c',
-          expected: '"a\\\\b\\"c"',
-          label: 'a subject containing both a backslash and a quote has each escaped independently',
-        },
-      ])('Then $label', ({ input, expected }) => {
-        // Arrange + Act + Assert
-        expect(quoteSubject(input)).toBe(expected);
-      });
-    });
-  });
-
   describe('Given revertMessage', () => {
     describe('When the revert message is built', () => {
       it.each([
@@ -89,17 +58,43 @@ describe('revert-state', () => {
           expected: `Revert "s"\n\nThis reverts commit ${OID}.\n`,
           label: 'a source message that opens with blank lines uses its first line of text',
         },
-        {
-          message: 'Revert "x"',
-          expected: `Revert "Revert \\"x\\""\n\nThis reverts commit ${OID}.\n`,
-          label: 'a source that is itself a revert nests the quoted subject',
-        },
       ])('Then $label', ({ message, expected }) => {
         // Arrange + Act
         const result = revertMessage(commitWith(message), OID);
 
         // Assert
         expect(result).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given a source subject that holds quotes, backslashes or a revert title', () => {
+    describe('When the revert message is built', () => {
+      it.each([
+        { subject: 'say "hi"', expected: 'Revert "say "hi""' },
+        { subject: 'a\\b', expected: 'Revert "a\\b"' },
+        { subject: '', expected: 'Revert ""' },
+        { subject: 'Revert "x"', expected: 'Reapply "x"' },
+        { subject: 'Revert "x', expected: 'Reapply "x' },
+        { subject: 'Revert ""', expected: 'Reapply ""' },
+        { subject: 'Revert "', expected: 'Reapply "' },
+        { subject: 'Revert "x" and more', expected: 'Reapply "x" and more' },
+        { subject: 'Revert "Revert x"', expected: 'Reapply "Revert x"' },
+        { subject: 'Revert "Reapply "x""', expected: 'Reapply "Reapply "x""' },
+        { subject: 'Revert "Revert "x""', expected: 'Revert "Revert "Revert "x"""' },
+        { subject: 'Reapply "x"', expected: 'Revert "Reapply "x""' },
+        { subject: 'revert "x"', expected: 'Revert "revert "x""' },
+        { subject: ' Revert "x"', expected: 'Revert " Revert "x""' },
+        { subject: 'Revert x', expected: 'Revert "Revert x"' },
+      ])('Then the title over $subject is $expected', ({ subject, expected }) => {
+        // Arrange
+        const sut = revertMessage;
+
+        // Act
+        const result = sut(commitWith(`${subject}\n`), OID);
+
+        // Assert
+        expect(result).toBe(`${expected}\n\nThis reverts commit ${OID}.\n`);
       });
     });
   });

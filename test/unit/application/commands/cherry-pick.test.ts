@@ -1500,6 +1500,32 @@ describe('cherryPickRun', () => {
     });
   });
 
+  describe('Given a sequence started with allowEmpty that stops before a redundant pick', () => {
+    describe('When continued without allowEmpty', () => {
+      it('Then the stored option still commits the redundant pick', async () => {
+        // Arrange
+        const { ctx, base } = await seedRange();
+        await ctx.fs.writeUtf8(work(ctx, 'g.txt'), 'g\n');
+        await add(ctx, ['g.txt']);
+        await commit(ctx, { message: 'main has g', author: MAIN_AUTHOR });
+        await cherryPickRun(ctx, { commits: [`${base}..feature`], allowEmpty: true });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nBOTH\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickContinue;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('picked');
+        const tip = await readCommit(ctx, await resolveRef(ctx, 'refs/heads/main' as RefName));
+        const parent = await readCommit(ctx, tip.parents[0] as ObjectId);
+        expect(tip.message).toBe('c2 add g\n');
+        expect(tip.tree).toBe(parent.tree);
+      });
+    });
+  });
+
   describe('Given a redundant pick with --allow-empty', () => {
     describe('When run', () => {
       it('Then creates an empty commit instead of stopping', async () => {
@@ -2284,22 +2310,563 @@ describe('cherryPickRun — HEAD resolution errors', () => {
   });
 });
 
-describe('cherryPickRun — empty source message', () => {
-  describe('Given a clean pick whose source commit carries an empty message', () => {
-    describe('When run without --allow-empty', () => {
-      it('Then the commit step refuses with EMPTY_COMMIT_MESSAGE', async () => {
-        // Arrange — createCommit stores the empty message verbatim.
+/** Picks a clean commit holding `message` and returns the source id and the message committed. */
+const pickedMessage = async (
+  ctx: Context,
+  message: string,
+  input: Omit<CherryPickRunInput, 'commits'> = {},
+): Promise<{ readonly source: ObjectId; readonly message: string | undefined }> => {
+  const source = await makeCleanRootPick(ctx, 'x.txt', message);
+  const result = await cherryPickRun(ctx, { ...input, commits: [source] });
+  if (result.kind !== 'picked') return { source, message: undefined };
+  const data = await readCommit(ctx, result.commits[0]?.created as ObjectId);
+  return { source, message: data.message };
+};
+
+describe('cherryPickRun — the message of a clean pick', () => {
+  describe('Given a source message no commit would have cleaned', () => {
+    describe('When run', () => {
+      it.each([
+        { label: 'without a final line feed', message: 'feat: add g (#12)' },
+        { label: 'with CRLF line ends', message: 's\r\n\r\nb\r\n' },
+        { label: 'with trailing blanks', message: 's  \n\nbody  \n\n' },
+        { label: 'with several inner blank lines', message: 's\n\n\n\nb\n' },
+        { label: 'with a form feed and a vertical tab', message: 's\f\n\nb\v\n' },
+      ])('Then the message $label is committed byte for byte', async ({ message }) => {
+        // Arrange
         const { ctx } = await seedFeature();
-        const source = await makeCleanRootPick(ctx, 'x.txt', '');
+        const sut = pickedMessage;
 
         // Act
-        const code = await codeOf(() => cherryPickRun(ctx, { commits: [source] }));
+        const result = await sut(ctx, message);
 
         // Assert
-        expect(code).toBe('EMPTY_COMMIT_MESSAGE');
+        expect(result.message).toBe(message);
       });
     });
   });
+
+  describe('Given a source message that opens with blank lines', () => {
+    describe('When run', () => {
+      it('Then only the blank lines are dropped', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, '\n\n \t\ns\n');
+
+        // Assert
+        expect(result.message).toBe('s\n');
+      });
+    });
+  });
+
+  describe('Given a source commit with no message text', () => {
+    describe('When run without --allow-empty', () => {
+      it.each([
+        { label: 'an empty message', message: '' },
+        { label: 'two line feeds', message: '\n\n' },
+        { label: 'two spaces', message: '  ' },
+      ])('Then $label commits the empty message', async ({ message }) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, message);
+
+        // Assert
+        expect(result.message).toBe('');
+      });
+    });
+  });
+});
+
+const UNCLEANED = 's  \n\n# c\nbody';
+
+const setCleanup = (ctx: Context, value: string): Promise<void> =>
+  ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode(`\n[commit]\n\tcleanup = ${value === '' ? '""' : value}\n`),
+  );
+
+describe('cherryPickRun — the message of a pick that records its origin', () => {
+  describe('Given commit.cleanup unset, unknown or verbatim', () => {
+    describe('When run with recordOrigin', () => {
+      it.each([
+        { value: undefined, cleaned: 's\n\n# c\nbody' },
+        { value: 'bogus', cleaned: 's\n\n# c\nbody' },
+        { value: 'verbatim', cleaned: 's  \n\n# c\nbody' },
+      ])('Then commit.cleanup $value shapes the message before the footer', async (row) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        if (row.value !== undefined) await setCleanup(ctx, row.value);
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, UNCLEANED, { recordOrigin: true });
+
+        // Assert
+        expect(result.message).toBe(
+          `${row.cleaned}\n\n(cherry picked from commit ${result.source})\n`,
+        );
+      });
+    });
+  });
+});
+
+describe('cherryPickRun — the comment lines of a picked message', () => {
+  describe('Given core.commentChar `;` and commit.cleanup strip', () => {
+    describe('When run', () => {
+      it('Then only the lines opening with `;` are dropped', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await ctx.fs.append(
+          `${ctx.layout.gitDir}/config`,
+          encode('\n[core]\n\tcommentChar = ";"\n[commit]\n\tcleanup = strip\n'),
+        );
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, 's\n\n# h\n; semi\n');
+
+        // Assert
+        expect(result.message).toBe('s\n\n# h\n');
+      });
+    });
+  });
+});
+
+/** The draft `-n -x` leaves for a commit holding `message`. */
+const originDraft = async (
+  ctx: Context,
+  message: string,
+): Promise<{ readonly source: ObjectId; readonly draft: string }> => {
+  const source = await makeCleanRootPick(ctx, 'x.txt', message);
+  await cherryPickRun(ctx, { commits: [source], noCommit: true, recordOrigin: true });
+  return { source, draft: await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`) };
+};
+
+describe('cherryPickRun — where the -x line goes', () => {
+  describe('Given a source message', () => {
+    describe('When run with noCommit and recordOrigin', () => {
+      it.each([
+        {
+          label: 'ending in a sign-off',
+          message: 's\n\nSigned-off-by: a <a@x>\n',
+          above: 's\n\nSigned-off-by: a <a@x>\n',
+        },
+        {
+          label: 'whose trailer has no final line feed',
+          message: 's\n\nFoo: a',
+          above: 's\n\nFoo: a\n',
+        },
+        { label: 'ending in blank lines', message: 's\n\n\n', above: 's\n\n\n\n' },
+        { label: 'ending in blanks', message: 's  \n', above: 's  \n\n' },
+        { label: 'with CRLF line ends', message: 's\r\n', above: 's\r\n\n' },
+        { label: 'with no text', message: '', above: '\n' },
+      ])('Then the footer follows the bytes of a message $label', async ({ message, above }) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        const sut = originDraft;
+
+        // Act
+        const result = await sut(ctx, message);
+
+        // Assert
+        expect(result.draft).toBe(`${above}(cherry picked from commit ${result.source})\n`);
+      });
+    });
+  });
+
+  describe('Given a commit with an empty message that conflicts', () => {
+    describe('When run with recordOrigin', () => {
+      it('Then MERGE_MSG opens with the line feed above the footer', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        const { tree, parents, author } = await readCommit(ctx, feature);
+        const source = await createCommit(ctx, {
+          tree,
+          parents,
+          author,
+          committer: author,
+          message: '',
+          extraHeaders: [],
+        });
+        const sut = cherryPickRun;
+
+        // Act
+        await sut(ctx, { commits: [source], recordOrigin: true });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(
+          `\n(cherry picked from commit ${source})\n\n# Conflicts:\n#\tf.txt\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given commit.cleanup verbatim and a source message ending in blanks', () => {
+    describe('When run with recordOrigin', () => {
+      it.each([
+        { label: 'spaces and tabs', message: 's \t \n', above: 's \t \n\n' },
+        { label: 'a tab and no final line feed', message: 's\t', above: 's\t\n\n' },
+        { label: 'several line feeds', message: 's\n\n\n\n', above: 's\n\n\n\n\n' },
+      ])('Then $label are committed above the footer', async ({ message, above }) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'verbatim');
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, message, { recordOrigin: true });
+
+        // Assert
+        expect(result.message).toBe(`${above}(cherry picked from commit ${result.source})\n`);
+      });
+    });
+  });
+});
+
+const CUT_LINE = 's\n\n# ------------------------ >8 ------------------------\nbelow\n';
+
+describe('cherryPickRun — commit.cleanup over a picked message', () => {
+  describe('Given a commit.cleanup value', () => {
+    describe('When run without recordOrigin', () => {
+      it.each([
+        { value: 'default', expected: UNCLEANED },
+        { value: 'bogus', expected: UNCLEANED },
+        { value: 'STRIP', expected: UNCLEANED },
+        { value: '', expected: UNCLEANED },
+        { value: 'verbatim', expected: UNCLEANED },
+        { value: 'whitespace', expected: 's\n\n# c\nbody\n' },
+        { value: 'scissors', expected: 's\n\n# c\nbody\n' },
+        { value: 'strip', expected: 's\n\nbody\n' },
+      ])('Then "$value" cleans the message as git does', async ({ value, expected }) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, value);
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, UNCLEANED);
+
+        // Assert
+        expect(result.message).toBe(expected);
+      });
+    });
+
+    describe('When run with recordOrigin', () => {
+      it.each([
+        { value: 'default', cleaned: 's\n\n# c\nbody' },
+        { value: 'STRIP', cleaned: 's\n\n# c\nbody' },
+        { value: '', cleaned: 's\n\n# c\nbody' },
+        { value: 'whitespace', cleaned: 's\n\n# c\nbody' },
+        { value: 'scissors', cleaned: 's\n\n# c\nbody' },
+        { value: 'strip', cleaned: 's\n\nbody' },
+      ])('Then "$value" cleans the message and keeps the footer', async (row) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, row.value);
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, UNCLEANED, { recordOrigin: true });
+
+        // Assert
+        expect(result.message).toBe(
+          `${row.cleaned}\n\n(cherry picked from commit ${result.source})\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given a source message of comment lines only and commit.cleanup strip', () => {
+    describe('When run', () => {
+      it('Then the empty message is committed', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'strip');
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, '# a\n# b\n');
+
+        // Assert
+        expect(result.message).toBe('');
+      });
+    });
+
+    describe('When run with recordOrigin', () => {
+      it('Then the footer alone is committed', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'strip');
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, '# a\n# b\n', { recordOrigin: true });
+
+        // Assert
+        expect(result.message).toBe(`(cherry picked from commit ${result.source})\n`);
+      });
+    });
+  });
+
+  describe('Given a source message holding a cut line', () => {
+    describe('When run under strip', () => {
+      it('Then the cut line is a comment and the text below it stays', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'strip');
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, CUT_LINE);
+
+        // Assert
+        expect(result.message).toBe('s\n\nbelow\n');
+      });
+    });
+
+    describe('When run under scissors', () => {
+      it('Then nothing is cut', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'scissors');
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, CUT_LINE);
+
+        // Assert
+        expect(result.message).toBe(CUT_LINE);
+      });
+    });
+  });
+
+  describe('Given commit.cleanup strip set after a sequence stopped', () => {
+    describe('When skipped', () => {
+      it('Then the remaining pick is cleaned as strip', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        const source = await makeCleanRootPick(ctx, 'x.txt', UNCLEANED);
+        await cherryPickRun(ctx, { commits: [feature, source] });
+        await setCleanup(ctx, 'strip');
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('picked');
+        if (result.kind !== 'picked') return;
+        const data = await readCommit(ctx, result.commits.at(-1)?.created as ObjectId);
+        expect(data.message).toBe('s\n\nbody\n');
+      });
+    });
+  });
+});
+
+const lastLogged = async (ctx: Context): Promise<string | undefined> =>
+  (await readReflog(ctx, 'HEAD' as RefName)).at(-1)?.message;
+
+describe('cherryPick — the subject a pick logs', () => {
+  describe('Given commit.cleanup strip and a comment line above the subject', () => {
+    describe('When run', () => {
+      it('Then the reflog names the subject of the commit made', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'strip');
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, '# a\ns\n');
+
+        // Assert
+        expect(result.message).toBe('s\n');
+        expect(await lastLogged(ctx)).toBe('cherry-pick: s');
+      });
+    });
+
+    describe('When skipped past a conflict', () => {
+      it('Then the remaining pick logs the subject of its commit', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        const source = await makeCleanRootPick(ctx, 'x.txt', '# a\ns\n');
+        await setCleanup(ctx, 'strip');
+        await cherryPickRun(ctx, { commits: [feature, source] });
+        const sut = cherryPickSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await lastLogged(ctx)).toBe('cherry-pick: s');
+      });
+    });
+
+    describe('When continued past a resolved conflict', () => {
+      it('Then the remaining pick logs the subject of its commit', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        const source = await makeCleanRootPick(ctx, 'x.txt', '# a\ns\n');
+        await setCleanup(ctx, 'strip');
+        await cherryPickRun(ctx, { commits: [feature, source] });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'resolved\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await lastLogged(ctx)).toBe('cherry-pick: s');
+      });
+    });
+  });
+
+  describe('Given an empty source message', () => {
+    describe('When run with recordOrigin', () => {
+      it('Then the reflog names the -x line', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, '', { recordOrigin: true });
+
+        // Assert
+        expect(await lastLogged(ctx)).toBe(
+          `cherry-pick: (cherry picked from commit ${result.source})`,
+        );
+      });
+    });
+  });
+});
+
+const SCISSORS_BLOCK =
+  '\n# ------------------------ >8 ------------------------\n' +
+  '# Do not modify or remove the line above.\n' +
+  '# Everything below it will be ignored.\n' +
+  '#\n' +
+  '# Conflicts:\n';
+const PLAIN_BLOCK = '\n# Conflicts:\n';
+
+const mergeMsgIn = (ctx: Context): Promise<string> =>
+  ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`);
+
+describe('cherryPickRun — the cut line of the conflict block', () => {
+  describe('Given commit.cleanup scissors and a pick that conflicts', () => {
+    describe('When run', () => {
+      it.each([{ noCommit: false }, { noCommit: true }])(
+        'Then MERGE_MSG opens the block with the cut line, noCommit $noCommit',
+        async ({ noCommit }) => {
+          // Arrange
+          const { ctx, feature } = await seedUnpickedConflict();
+          await setCleanup(ctx, 'scissors');
+          const sut = cherryPickRun;
+
+          // Act
+          await sut(ctx, { commits: [feature], noCommit });
+
+          // Assert
+          expect(await mergeMsgIn(ctx)).toBe(`feat change\n${SCISSORS_BLOCK}#\tf.txt\n`);
+        },
+      );
+    });
+
+    describe('When the resolution is continued', () => {
+      it('Then the commit holds the message alone', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        await setCleanup(ctx, 'scissors');
+        await cherryPickRun(ctx, { commits: [feature] });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'resolved\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickContinue;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('picked');
+        if (result.kind !== 'picked') return;
+        const data = await readCommit(ctx, result.commits[0]?.created as ObjectId);
+        expect(data.message).toBe('feat change\n');
+      });
+    });
+  });
+
+  describe('Given commit.cleanup scissors and a pick already applied', () => {
+    describe('When run', () => {
+      it('Then the stop has no block', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'scissors');
+        const source = await makeCleanRootPick(ctx, 'x.txt', 's\n');
+        await cherryPickRun(ctx, { commits: [source] });
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [source] });
+
+        // Assert
+        expect(result.kind).toBe('empty');
+        expect(await mergeMsgIn(ctx)).toBe('s\n');
+      });
+    });
+  });
+
+  describe.each([
+    { stored: 'strip', current: 'scissors', block: PLAIN_BLOCK },
+    { stored: 'scissors', current: 'strip', block: SCISSORS_BLOCK },
+  ])(
+    'Given a sequence stored as $stored and commit.cleanup now $current',
+    ({ stored, current, block }) => {
+      const stopThenReconfigure = async (noCommit: boolean): Promise<Context> => {
+        const { ctx, c1, feature } = await seedDoubleConflict();
+        await setCleanup(ctx, stored);
+        await cherryPickRun(ctx, { commits: [c1, feature], noCommit });
+        await setCleanup(ctx, current);
+        return ctx;
+      };
+
+      describe('When a skip stops again', () => {
+        it('Then the block follows the stored mode', async () => {
+          // Arrange
+          const ctx = await stopThenReconfigure(false);
+          const sut = cherryPickSkip;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result.kind).toBe('conflict');
+          expect(await mergeMsgIn(ctx)).toBe(`c2 change b\n${block}#\tb.txt\n`);
+        });
+      });
+
+      describe('When a no-commit sequence is continued and stops again', () => {
+        it('Then the block follows the stored mode', async () => {
+          // Arrange
+          const ctx = await stopThenReconfigure(true);
+          await ctx.fs.writeUtf8(work(ctx, 'a.txt'), 'resolved\n');
+          await add(ctx, ['a.txt']);
+          await commit(ctx, { message: 'resolved', author: MAIN_AUTHOR });
+          const sut = cherryPickContinue;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result.kind).toBe('conflict');
+          expect(await mergeMsgIn(ctx)).toBe(`c2 change b\n${block}#\tb.txt\n`);
+        });
+      });
+    },
+  );
 });
 
 describe('cherryPickRun — index lock release', () => {
@@ -3404,6 +3971,676 @@ describe('cherryPick over merge commits — the state a refusal leaves', () => {
           expect(await readAbortSafety(ctx)).toBe(moves ? head : base);
         },
       );
+    });
+  });
+});
+
+const addConfig = (ctx: Context, block: string): Promise<void> =>
+  ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(`\n${block}`));
+
+describe('cherryPickRun — the trailer grammar of the -x line', () => {
+  describe('Given trailer.separators `#` and a message ending in `Bug #42`', () => {
+    describe('When run with noCommit and recordOrigin', () => {
+      it('Then the footer joins the block', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await addConfig(ctx, '[trailer]\n\tseparators = "#"\n');
+        const sut = originDraft;
+
+        // Act
+        const result = await sut(ctx, 's\n\nBug #42\n');
+
+        // Assert
+        expect(result.draft).toBe(`s\n\nBug #42\n(cherry picked from commit ${result.source})\n`);
+      });
+    });
+  });
+});
+
+const SEPARATORS = '[trailer]\n\tseparators\n';
+
+/** The refusal of the valueless `entry` line of the config file. */
+const missingValueAt = async (
+  ctx: Context,
+  key: string,
+  entry: string,
+): Promise<Record<string, unknown>> => {
+  const source = `${ctx.layout.gitDir}/config`;
+  const line = (await ctx.fs.readUtf8(source)).split('\n').indexOf(entry) + 1;
+  return { code: 'CONFIG_MISSING_VALUE', key, source, line };
+};
+
+const gitFile = (ctx: Context, name: string): Promise<string> =>
+  ctx.fs.readUtf8(`${ctx.layout.gitDir}/${name}`);
+
+const hasGitFile = (ctx: Context, name: string): Promise<boolean> =>
+  ctx.fs.exists(`${ctx.layout.gitDir}/${name}`);
+
+describe('cherryPickRun — the trailer config the -x line reads', () => {
+  describe('Given a token or a comment string from the config', () => {
+    describe('When run with noCommit and recordOrigin', () => {
+      it.each([
+        {
+          label: 'a token with no key',
+          block: '[trailer "Acked"]\n\twhere = end\n',
+          message: 's\n\nAcked: b\nplain\n',
+        },
+        {
+          label: 'a `;` comment string',
+          block: '[core]\n\tcommentChar = ";"\n',
+          message: 's\n\nFoo: a\n; note\n',
+        },
+      ])('Then $label makes the footer join the block', async ({ block, message }) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await addConfig(ctx, block);
+        const sut = originDraft;
+
+        // Act
+        const result = await sut(ctx, message);
+
+        // Assert
+        expect(result.draft).toBe(`${message}(cherry picked from commit ${result.source})\n`);
+      });
+    });
+  });
+
+  describe('Given a valueless trailer.separators', () => {
+    describe('When a single commit is picked with recordOrigin', () => {
+      it('Then refuses the key and merges nothing', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        await addConfig(ctx, SEPARATORS);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() => sut(ctx, { commits: [feature], recordOrigin: true }));
+
+        // Assert
+        expect(result).toEqual(await missingValueAt(ctx, 'trailer.separators', '\tseparators'));
+        expect(await hasGitFile(ctx, 'MERGE_MSG')).toBe(false);
+        expect(await hasGitFile(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+        expect(await hasGitFile(ctx, 'sequencer')).toBe(false);
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('l1\nMAIN\n');
+      });
+    });
+
+    describe('When a range is picked with recordOrigin', () => {
+      it.each([
+        { label: 'committing', noCommit: false, opts: '[options]\n\trecord-origin = true\n' },
+        {
+          label: 'not committing',
+          noCommit: true,
+          opts: '[options]\n\tno-commit = true\n\trecord-origin = true\n',
+        },
+      ])('Then $label keeps the whole todo in the sequencer', async ({ noCommit, opts }) => {
+        // Arrange
+        const { ctx, c1, feature } = await seedRange();
+        await addConfig(ctx, SEPARATORS);
+        const head = await resolveRef(ctx, 'HEAD' as RefName);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() =>
+          sut(ctx, { commits: [c1, feature], noCommit, recordOrigin: true }),
+        );
+
+        // Assert
+        expect(result).toEqual(await missingValueAt(ctx, 'trailer.separators', '\tseparators'));
+        expect(await gitFile(ctx, 'sequencer/todo')).toBe(
+          `pick ${c1.slice(0, 7)} c1 change\npick ${feature.slice(0, 7)} c2 add g\n`,
+        );
+        expect(await gitFile(ctx, 'sequencer/opts')).toBe(opts);
+        expect(await gitFile(ctx, 'sequencer/head')).toBe(`${head}\n`);
+        expect(await gitFile(ctx, 'sequencer/abort-safety')).toBe(`${head}\n`);
+        expect(await hasGitFile(ctx, 'MERGE_MSG')).toBe(false);
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('l1\nMAIN\n');
+      });
+    });
+
+    describe('When the range is picked without recordOrigin', () => {
+      it('Then the pick stops on its conflict', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await seedRange();
+        await addConfig(ctx, SEPARATORS);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [c1, feature] });
+
+        // Assert
+        expect(result).toMatchObject({ kind: 'conflict', commit: c1, remaining: 1 });
+      });
+    });
+  });
+
+  describe('Given a -x range stopped on a conflict, then a valueless trailer.separators', () => {
+    const stopped = async () => {
+      const seeded = await seedRange();
+      await cherryPickRun(seeded.ctx, {
+        commits: [seeded.c1, seeded.feature],
+        recordOrigin: true,
+      });
+      await addConfig(seeded.ctx, SEPARATORS);
+      return seeded;
+    };
+
+    describe('When skipped', () => {
+      it('Then the reset is done and the refused pick stays in the todo', async () => {
+        // Arrange
+        const { ctx, feature } = await stopped();
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toEqual(await missingValueAt(ctx, 'trailer.separators', '\tseparators'));
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('l1\nMAIN\n');
+        expect(await gitFile(ctx, 'sequencer/todo')).toBe(`pick ${feature.slice(0, 7)} c2 add g\n`);
+        expect(await hasGitFile(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+        expect(await hasGitFile(ctx, 'MERGE_MSG')).toBe(false);
+      });
+    });
+
+    describe('When continued with the conflict resolved', () => {
+      it('Then the resolution is committed and the refused pick stays in the todo', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await stopped();
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nRESOLVED\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickContinue;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toEqual(await missingValueAt(ctx, 'trailer.separators', '\tseparators'));
+        const head = await readCommit(ctx, await resolveRef(ctx, 'HEAD' as RefName));
+        expect(head.message).toBe(`c1 change\n\n(cherry picked from commit ${c1})\n`);
+        expect(await gitFile(ctx, 'sequencer/todo')).toBe(`pick ${feature.slice(0, 7)} c2 add g\n`);
+        expect(await hasGitFile(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+        expect(await hasGitFile(ctx, 'MERGE_MSG')).toBe(false);
+      });
+    });
+
+    describe('When aborted', () => {
+      it('Then the sequence goes', async () => {
+        // Arrange
+        const { ctx } = await stopped();
+        const sut = cherryPickAbort;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await hasGitFile(ctx, 'sequencer')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a where, ifexists and ifmissing with no value, bare and under a token', () => {
+    const PLACEMENT = '\twhere\n\tifexists\n\tifmissing\n';
+
+    describe('When picked with recordOrigin', () => {
+      it('Then the commit is made', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        await addConfig(ctx, `[trailer]\n${PLACEMENT}[trailer "Acked"]\n${PLACEMENT}`);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [feature], recordOrigin: true });
+
+        // Assert
+        expect(result.kind).toBe('picked');
+      });
+    });
+  });
+
+  describe('Given a valueless token key above a valueless separators', () => {
+    describe('When picked with recordOrigin', () => {
+      it('Then separators is the key refused', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        await addConfig(ctx, `[trailer "q"]\n\tkey\n${SEPARATORS}`);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() => sut(ctx, { commits: [feature], recordOrigin: true }));
+
+        // Assert
+        expect(result).toEqual(await missingValueAt(ctx, 'trailer.separators', '\tseparators'));
+      });
+    });
+  });
+
+  describe('Given a valueless trailer.separators and another refusal', () => {
+    describe('When a change is staged', () => {
+      it('Then refuses with WORKING_TREE_DIRTY first', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        await addConfig(ctx, SEPARATORS);
+        await ctx.fs.writeUtf8(work(ctx, 'base.txt'), 'staged\n');
+        await add(ctx, ['base.txt']);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() => sut(ctx, { commits: [feature], recordOrigin: true }));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+      });
+    });
+
+    describe('When the commit is a merge', () => {
+      it('Then refuses with CHERRY_PICK_MERGE_NO_MAINLINE first', async () => {
+        // Arrange
+        const { ctx, mergeId } = await seedMerge();
+        await addConfig(ctx, SEPARATORS);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() => sut(ctx, { commits: [mergeId], recordOrigin: true }));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CHERRY_PICK_MERGE_NO_MAINLINE' });
+      });
+    });
+
+    describe('When an untracked file is in the way', () => {
+      it('Then refuses the config first', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        await addConfig(ctx, SEPARATORS);
+        await ctx.fs.writeUtf8(work(ctx, 'feat.txt'), 'untracked\n');
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() => sut(ctx, { commits: [feature], recordOrigin: true }));
+
+        // Assert
+        expect(result).toEqual(await missingValueAt(ctx, 'trailer.separators', '\tseparators'));
+      });
+    });
+  });
+});
+
+const configPathOf = (ctx: Context): string => `${ctx.layout.gitDir}/config`;
+
+const STRIP_BLOCK = '\n[commit]\n\tcleanup = strip\n';
+
+const dropCleanup = async (ctx: Context): Promise<void> => {
+  const config = await ctx.fs.readUtf8(configPathOf(ctx));
+  await ctx.fs.writeUtf8(configPathOf(ctx), config.replace(STRIP_BLOCK, ''));
+};
+
+const optsOf = async (ctx: Context): Promise<string | undefined> => {
+  const path = `${ctx.layout.gitDir}/sequencer/opts`;
+  return (await ctx.fs.exists(path)) ? ctx.fs.readUtf8(path) : undefined;
+};
+
+/** `seedRange` plus a clean third commit whose message holds a comment line. */
+const seedCommentedPick = async () => {
+  const seed = await seedRange();
+  const commented = await createCommit(seed.ctx, {
+    ...(await readCommit(seed.ctx, seed.feature)),
+    message: UNCLEANED,
+  });
+  return { ...seed, commented };
+};
+
+describe('cherryPick — the cleanup mode of a sequence', () => {
+  describe('Given commit.cleanup strip', () => {
+    describe.each([
+      { label: 'committing', noCommit: false, lines: '' },
+      { label: 'not committing', noCommit: true, lines: '\tno-commit = true\n' },
+    ])('When a sequence stops while $label', ({ noCommit, lines }) => {
+      it('Then sequencer/opts ends with the mode', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await seedRange();
+        await setCleanup(ctx, 'strip');
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [c1, feature], noCommit });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await optsOf(ctx)).toBe(`[options]\n${lines}\tdefault-msg-cleanup = strip\n`);
+      });
+    });
+
+    describe('When the index refuses the first pick of a sequence', () => {
+      it('Then sequencer/opts holds the mode', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await seedRange();
+        await setCleanup(ctx, 'strip');
+        await ctx.fs.writeUtf8(work(ctx, 'staged.txt'), 'staged\n');
+        await add(ctx, ['staged.txt']);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() => sut(ctx, { commits: [c1, feature] }));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+        expect(await optsOf(ctx)).toBe('[options]\n\tdefault-msg-cleanup = strip\n');
+      });
+    });
+  });
+
+  describe('Given commit.cleanup holding an unknown word', () => {
+    describe('When a sequence stops', () => {
+      it('Then no sequencer/opts is written', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await seedRange();
+        await setCleanup(ctx, 'bogus');
+        const sut = cherryPickRun;
+
+        // Act
+        await sut(ctx, { commits: [c1, feature] });
+
+        // Assert
+        expect(await optsOf(ctx)).toBeUndefined();
+      });
+    });
+  });
+
+  describe.each([undefined, 'whitespace', 'verbatim'])(
+    'Given a sequence stopped under strip, then commit.cleanup %s',
+    (changed) => {
+      describe('When --skip resumes', () => {
+        it('Then the next pick is still stripped', async () => {
+          // Arrange
+          const { ctx, c1, commented } = await seedCommentedPick();
+          await setCleanup(ctx, 'strip');
+          await cherryPickRun(ctx, { commits: [c1, commented] });
+          if (changed === undefined) await dropCleanup(ctx);
+          else await setCleanup(ctx, changed);
+          const sut = cherryPickSkip;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          if (result.kind !== 'picked') throw new Error(`unexpected ${result.kind}`);
+          const created = result.commits[0]?.created as ObjectId;
+          expect((await readCommit(ctx, created)).message).toBe('s\n\nbody\n');
+        });
+      });
+    },
+  );
+
+  describe('Given a sequence stopped with no mode stored, then commit.cleanup strip', () => {
+    describe('When --skip resumes onto a clean pick', () => {
+      it('Then the config cleans it', async () => {
+        // Arrange
+        const { ctx, c1, commented } = await seedCommentedPick();
+        await cherryPickRun(ctx, { commits: [c1, commented] });
+        await setCleanup(ctx, 'strip');
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        if (result.kind !== 'picked') throw new Error(`unexpected ${result.kind}`);
+        const created = result.commits[0]?.created as ObjectId;
+        expect((await readCommit(ctx, created)).message).toBe('s\n\nbody\n');
+      });
+    });
+
+    describe('When --skip resumes onto another conflict', () => {
+      it('Then no sequencer/opts appears', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await seedDoubleConflict();
+        await cherryPickRun(ctx, { commits: [c1, feature] });
+        await setCleanup(ctx, 'strip');
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await optsOf(ctx)).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a stopped sequence whose stored mode git does not know', () => {
+    const stoppedUnderBogus = async () => {
+      const seed = await seedRange();
+      const head = await resolveRef(seed.ctx, 'HEAD' as RefName);
+      await cherryPickRun(seed.ctx, { commits: [seed.c1, seed.feature] });
+      await seed.ctx.fs.writeUtf8(
+        `${seed.ctx.layout.gitDir}/sequencer/opts`,
+        '[options]\n\tdefault-msg-cleanup = bogus\n',
+      );
+      return { ...seed, head };
+    };
+
+    describe('When --continue runs on a resolved index', () => {
+      it('Then it refuses before touching HEAD, the index or the stop state', async () => {
+        // Arrange
+        const { ctx, c1, head } = await stoppedUnderBogus();
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'resolved\n');
+        await add(ctx, ['f.txt']);
+        const index = await readIndex(ctx);
+        const draft = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`);
+        const sut = cherryPickContinue;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_INVALID_ENUM_VALUE', value: 'bogus' });
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(head);
+        expect((await readIndex(ctx)).entries).toEqual(index.entries);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(draft);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(`${c1}\n`);
+      });
+    });
+
+    describe('When --skip runs', () => {
+      it('Then it refuses after dropping the stopped pick', async () => {
+        // Arrange
+        const { ctx } = await stoppedUnderBogus();
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_INVALID_ENUM_VALUE', value: 'bogus' });
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('l1\nMAIN\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+      });
+    });
+
+    describe('When --abort runs', () => {
+      it('Then it returns to the head of before the sequence', async () => {
+        // Arrange
+        const { ctx, head } = await stoppedUnderBogus();
+        const sut = cherryPickAbort;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.head).toBe(head);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+});
+
+describe('cherryPick — the options file beside a lone stop', () => {
+  const loneStopWith = async (entry: string) => {
+    const { ctx, feature } = await seedUnpickedConflict();
+    await cherryPickRun(ctx, { commits: [feature] });
+    await ctx.fs.mkdir(`${ctx.layout.gitDir}/sequencer`);
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/sequencer/opts`, `[options]\n\t${entry}\n`);
+    return { ctx, feature };
+  };
+
+  describe('Given a stored mode git does not know', () => {
+    describe('When continued on a resolved index', () => {
+      it('Then it refuses before committing', async () => {
+        // Arrange
+        const { ctx, feature } = await loneStopWith('default-msg-cleanup = bogus');
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'resolved\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickContinue;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_INVALID_ENUM_VALUE', value: 'bogus' });
+        expect(await gitFile(ctx, 'CHERRY_PICK_HEAD')).toBe(`${feature}\n`);
+      });
+    });
+
+    describe('When skipped', () => {
+      it('Then it refuses after dropping the pick', async () => {
+        // Arrange
+        const { ctx } = await loneStopWith('default-msg-cleanup = bogus');
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_INVALID_ENUM_VALUE', value: 'bogus' });
+        expect(await hasGitFile(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a stored allow-empty and a resolution that changes nothing', () => {
+    describe('When continued without allowEmpty', () => {
+      it('Then it stops empty: only a sequence keeps the flag', async () => {
+        // Arrange
+        const { ctx, feature } = await loneStopWith('allow-empty = true');
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nMAIN\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickContinue;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual({ kind: 'empty', commit: feature, remaining: 0 });
+      });
+    });
+  });
+});
+
+describe('cherryPick — a commit.cleanup with no value', () => {
+  const dropCleanupValue = async (ctx: Context): Promise<Record<string, unknown>> => {
+    const config = `${ctx.layout.gitDir}/config`;
+    await ctx.fs.append(config, encode('\n[commit]\n\tcleanup\n'));
+    const line = (await ctx.fs.readUtf8(config)).split('\n').indexOf('\tcleanup') + 1;
+    return { code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup', source: config, line };
+  };
+
+  describe('Given a clean pick to run', () => {
+    describe('When it runs', () => {
+      it('Then it refuses the key and changes nothing', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = cherryPickRun;
+
+        // Act
+        const error = await dataOf(() => sut(ctx, { commits: [feature] }));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a resolved conflict', () => {
+    describe('When --continue runs', () => {
+      it('Then it refuses the key and keeps the stop', async () => {
+        // Arrange
+        const { ctx } = await seedConflictPick();
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'resolved\n');
+        await add(ctx, ['f.txt']);
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = cherryPickContinue;
+
+        // Act
+        const error = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a stopped pick to drop', () => {
+    describe('When --skip runs', () => {
+      it('Then it refuses the key and keeps the stop', async () => {
+        // Arrange
+        const { ctx } = await seedConflictPick();
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = cherryPickSkip;
+
+        // Act
+        const error = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a stopped pick to leave', () => {
+    describe('When --abort runs', () => {
+      it('Then it refuses the key and keeps the stop', async () => {
+        // Arrange
+        const { ctx } = await seedConflictPick();
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = cherryPickAbort;
+
+        // Act
+        const error = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a detached HEAD', () => {
+    describe('When a pick runs', () => {
+      it('Then it names commit.cleanup first', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/HEAD`, `${feature}\n`);
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = cherryPickRun;
+
+        // Act
+        const error = await dataOf(() => sut(ctx, { commits: [feature] }));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
     });
   });
 });

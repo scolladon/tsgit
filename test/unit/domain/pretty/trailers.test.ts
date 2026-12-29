@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  aboveCutLine,
   DEFAULT_TRAILER_OPTIONS,
   formatTrailers,
+  hasTrailerBlock,
   parseTrailersPlaceholder,
   type TrailerConfig,
   type TrailerOptions,
@@ -14,6 +16,121 @@ const block = (message: string, config: TrailerConfig = {}): string => {
   const sut = formatTrailers;
   return decode(sut(encode(message), DEFAULT_TRAILER_OPTIONS, config));
 };
+
+const CUT = '# ------------------------ >8 ------------------------\n';
+const EARLIER_FOOTER = `(cherry picked from commit ${'a'.repeat(40)})\n`;
+
+const under = (paragraph: string): string => `s\n\n${paragraph}`;
+
+const WITH_BLOCK: ReadonlyArray<readonly [string, string]> = [
+  ['a sign-off', under('Signed-off-by: a <a@x>\n')],
+  ['a co-author', under('Co-authored-by: b\n')],
+  ['any token', under('Note: something\n')],
+  ['an earlier footer', under(EARLIER_FOOTER)],
+  ['a final line of blanks', under('Foo: a\n  \n')],
+  ['a final blank line', under('Foo: a\n\n')],
+  ['two final blank lines', under('Foo: a\n\n\n')],
+  ['a final comment', under('Foo: a\n# note\n')],
+  ['a blank line and a comment', under('Foo: a\n\n# note\n')],
+  ['a comment between trailers', under('Foo: a\n# note\nBar: b\n')],
+  ['CRLF line ends', 's\r\n\r\nFoo: a\r\n'],
+  ['a sign-off under three plain lines', under('p\np\np\nSigned-off-by: a\n')],
+  ['a continued trailer', under('Foo: a\n  more\n')],
+  ['a continued plain line and a sign-off', under('plain\n  more\nSigned-off-by: a\n')],
+  ['an indented line and a sign-off', under('  more\nSigned-off-by: a\n')],
+  ['a divider above the last paragraph', under('b\n---\n\nFoo: a\n')],
+  ['a cut line and text below', under(`Foo: a\n${CUT}text\n`)],
+  ['an old conflict list below', under('Foo: a\n\nConflicts:\n\tf\n')],
+  ['a commented conflict list below', under('Foo: a\n\n# Conflicts:\n#\tf\n')],
+  ['a spaced colon before two slashes', under('Foo ://x')],
+  ['a byte that is not UTF-8 in the value', under('Foo: caf\uDCE9\n')],
+];
+
+const WITHOUT_BLOCK: ReadonlyArray<readonly [string, string]> = [
+  ['only a title', 's\n'],
+  ['only a title with a colon', 'fix: x\n'],
+  ['only a sign-off as title', 'Signed-off-by: a\n'],
+  ['only a footer as title', EARLIER_FOOTER],
+  ['a sign-off under four plain lines', under('p\np\np\np\nSigned-off-by: a\n')],
+  ['a co-author and a plain line', under('Co-authored-by: b\nplain\n')],
+  ['an unknown token and a plain line', under('Acked: b\nplain\n')],
+  ['a divider below a trailer', under('Foo: a\n---\n')],
+  ['a divider paragraph below a trailer', under('Foo: a\n\n---\n')],
+  ['a trailer below a cut line', under(`${CUT}Foo: a\n`)],
+  ['a body, a cut line and a trailer', under(`b\n${CUT}Foo: a\n`)],
+  ['a number after a hash', under('Bug #42')],
+  ['a URL', under('https://x.y/z')],
+  ['a URL above a trailer', under('https://x.y/z\nZed: 1\n')],
+  ['a form feed line above the trailer', under('\f\nFoo: a\n')],
+  ['a line opened by a form feed', under('Foo: a\n\fbar\n')],
+  ['a byte that is not UTF-8 in the token', under('F\uDCE9: a\n')],
+  ['blanks after its title', 's  \n'],
+  ['blank lines after its title', 's\n\n\n'],
+  ['a CRLF title', 's\r\n'],
+  ['no text', ''],
+];
+
+describe('hasTrailerBlock', () => {
+  describe('Given a message git finds a trailer block in', () => {
+    describe('When asked for a block', () => {
+      it.each(WITH_BLOCK)('Then %s has one', (_label, message) => {
+        // Arrange
+        const sut = hasTrailerBlock;
+
+        // Act
+        const result = sut(message);
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a comment string that is not ASCII', () => {
+    describe('When a line it opens ends the message', () => {
+      it('Then the block above that line is found', () => {
+        // Arrange
+        const sut = hasTrailerBlock;
+
+        // Act
+        const result = sut('s\n\nFoo: a\n§ note\n', { comment: '§' });
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a separator that is not ASCII', () => {
+    describe('When a line holds the character of its first byte', () => {
+      it('Then that line is no trailer', () => {
+        // Arrange
+        const sut = hasTrailerBlock;
+
+        // Act
+        const result = sut('s\n\nFoo\u00c2 a\n', { separators: '§' });
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a message git finds no trailer block in', () => {
+    describe('When asked for a block', () => {
+      it.each(WITHOUT_BLOCK)('Then %s has none', (_label, message) => {
+        // Arrange
+        const sut = hasTrailerBlock;
+
+        // Act
+        const result = sut(message);
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+});
 
 describe('formatTrailers block detection', () => {
   describe('Given a message whose last paragraph is made of trailer lines, When formatting', () => {
@@ -365,6 +482,69 @@ describe('Given a configured key ending in a separator, When printing the traile
 
     // Assert
     expect(result).toBe('Acked-by:me\n');
+  });
+});
+
+describe.each([
+  { name: 'form feed', char: '\f' },
+  { name: 'vertical tab', char: '\v' },
+])('Given a $name in the last paragraph, When formatting', ({ char }) => {
+  it.each([
+    ['a line of it keeps the paragraph plain', `s\n\n${char}\nFoo: a\n`, ''],
+    ['a line of it does not separate paragraphs', `s\n\nb\n${char}\nFoo: a\n`, ''],
+    ['a line opening with it is no continuation', `s\n\nFoo: a\n${char}bar\n`, ''],
+    [
+      'a line opening with it stays in a block that holds a sign-off',
+      `s\n\nSigned-off-by: a\n${char}bar\n`,
+      `Signed-off-by: a\n${char}bar\n`,
+    ],
+  ])('Then %s', (_label, message, expected) => {
+    // Arrange
+    const text = message;
+
+    // Act
+    const result = block(text);
+
+    // Assert
+    expect(result).toBe(expected);
+  });
+});
+
+describe('Given a continuation line holding a form feed after its space, When unfolding', () => {
+  it('Then the form feed stays in the value', () => {
+    // Arrange
+    const message = 's\n\nFoo: a\n \fb\n';
+
+    // Act
+    const result = render({ unfold: true }, {}, message);
+
+    // Assert
+    expect(result).toBe('Foo: a \fb\n');
+  });
+});
+
+describe('Given a last paragraph holding a colon before two slashes, When formatting', () => {
+  it.each<[string, string, string, TrailerConfig]>([
+    ['a URL alone is no block', 's\n\nhttps://x.y/z\n', '', {}],
+    ['a URL above a trailer line is no block', 's\n\nhttps://x.y/z\nZed: 1\n', '', {}],
+    ['whitespace before the colon keeps the trailer', 's\n\nFoo ://x\n', 'Foo ://x\n', {}],
+    ['a single slash keeps the trailer', 's\n\nFoo:/x\n', 'Foo:/x\n', {}],
+    ['a space before the slashes keeps the trailer', 's\n\nFoo: //x\n', 'Foo: //x\n', {}],
+    [
+      'another separator before two slashes keeps the trailer',
+      's\n\nhttps=//x\n',
+      'https=//x\n',
+      { separators: '=' },
+    ],
+  ])('Then %s', (_label, message, expected, config) => {
+    // Arrange
+    const text = message;
+
+    // Act
+    const result = block(text, config);
+
+    // Assert
+    expect(result).toBe(expected);
   });
 });
 
@@ -847,6 +1027,251 @@ describe('parseTrailersPlaceholder', () => {
 
       // Assert
       expect(result).toBeUndefined();
+    });
+  });
+});
+
+const only = (message: string, config: TrailerConfig = {}): string => {
+  const sut = formatTrailers;
+  const options = { ...DEFAULT_TRAILER_OPTIONS, onlyTrailers: true };
+  return decode(sut(encode(message), options, config));
+};
+
+describe('formatTrailers with configured tokens', () => {
+  describe('Given a token without a key named ahead of a keyed token it starts like, When formatting', () => {
+    it('Then the trailer keeps its token as written', () => {
+      // Arrange
+      const keys = new Map([
+        ['acked-by', undefined],
+        ['acked', 'X'],
+      ]);
+
+      // Act
+      const result = only('s\n\nacked: b\n', { keys });
+
+      // Assert
+      expect(result).toBe('acked: b\n');
+    });
+  });
+
+  describe('Given a keyed token named ahead of a token starting like it, When formatting', () => {
+    it('Then the trailer takes the key', () => {
+      // Arrange
+      const keys = new Map([
+        ['acked', 'X'],
+        ['acked-by', undefined],
+      ]);
+
+      // Act
+      const result = only('s\n\nacked: b\n', { keys });
+
+      // Assert
+      expect(result).toBe('X: b\n');
+    });
+  });
+
+  describe('Given a token without a key opening a paragraph with a plain line, When formatting', () => {
+    it('Then the paragraph is a trailer block', () => {
+      // Arrange
+      const keys = new Map([['Acked', undefined]]);
+
+      // Act
+      const result = block('s\n\nAcked: b\nplain\n', { keys });
+
+      // Assert
+      expect(result).toBe('Acked: b\nplain\n');
+    });
+  });
+
+  describe('Given a token without a key that the trailer does not start like, When formatting', () => {
+    it('Then the paragraph is not a trailer block', () => {
+      // Arrange
+      const keys = new Map([['Other', undefined]]);
+
+      // Act
+      const result = block('s\n\nAcked: b\nplain\n', { keys });
+
+      // Assert
+      expect(result).toBe('');
+    });
+  });
+});
+
+describe('formatTrailers with a configured comment', () => {
+  describe.each([
+    { comment: ';', note: '; note', cut: '; ------------------------ >8 ------------------------' },
+    {
+      comment: '//',
+      note: '// note',
+      cut: '// ------------------------ >8 ------------------------',
+    },
+  ])('Given the comment $comment', ({ comment, note, cut }) => {
+    describe('When a comment line follows the trailer', () => {
+      it('Then the trailer is still a block', () => {
+        // Arrange
+        const message = `s\n\nFoo: a\n${note}\n`;
+
+        // Act
+        const result = block(message, { comment });
+
+        // Assert
+        expect(result).toBe('Foo: a\n');
+      });
+    });
+
+    describe('When a cut line and text follow the trailer', () => {
+      it('Then everything from the cut line is ignored', () => {
+        // Arrange
+        const message = `s\n\nFoo: a\n${cut}\ntext\n`;
+
+        // Act
+        const result = block(message, { comment });
+
+        // Assert
+        expect(result).toBe('Foo: a\n');
+      });
+    });
+  });
+
+  describe('Given the comment ; and a line opened by #', () => {
+    describe('When it follows the trailer', () => {
+      it('Then it is a plain line and there is no block', () => {
+        // Arrange
+        const message = 's\n\nFoo: a\n# note\n';
+
+        // Act
+        const result = block(message, { comment: ';' });
+
+        // Assert
+        expect(result).toBe('');
+      });
+    });
+
+    describe('When it is a cut line followed by text', () => {
+      it('Then nothing is cut and there is no block', () => {
+        // Arrange
+        const message =
+          's\n\nFoo: a\n# ------------------------ >8 ------------------------\ntext\n';
+
+        // Act
+        const result = block(message, { comment: ';' });
+
+        // Assert
+        expect(result).toBe('');
+      });
+    });
+  });
+
+  describe('Given the comment ; on a line inside a block', () => {
+    describe('When formatting only the trailers', () => {
+      it('Then the comment line is dropped', () => {
+        // Arrange
+        const message = 's\n\nFoo: a\n; note: x\nBar: b\n';
+
+        // Act
+        const result = only(message, { comment: ';' });
+
+        // Assert
+        expect(result).toBe('Foo: a\nBar: b\n');
+      });
+    });
+  });
+
+  describe('Given the comment ; on a line inside a block with a plain line kept', () => {
+    describe('When formatting only the values', () => {
+      it('Then the comment line is dropped', () => {
+        // Arrange
+        const sut = formatTrailers;
+        const message = encode('s\n\nSigned-off-by: a\n; note\nplain\n');
+        const options = { ...DEFAULT_TRAILER_OPTIONS, valueOnly: true };
+
+        // Act
+        const result = decode(sut(message, options, { comment: ';' }));
+
+        // Assert
+        expect(result).toBe('a\nplain\n');
+      });
+    });
+  });
+});
+
+describe('formatTrailers with non-ASCII config texts', () => {
+  describe('Given a key holding é', () => {
+    describe('When formatting only the trailers', () => {
+      it('Then the key is written in UTF-8', () => {
+        // Arrange
+        const sut = formatTrailers;
+        const options = { ...DEFAULT_TRAILER_OPTIONS, onlyTrailers: true };
+
+        // Act
+        const result = sut(encode('s\n\nack: a\n'), options, { keys: new Map([['ack', 'Ré']]) });
+
+        // Assert
+        expect(result).toEqual(encode('Ré: a\n'));
+      });
+    });
+  });
+
+  describe('Given the comment §', () => {
+    describe('When a line opened by it follows the trailer', () => {
+      it('Then it is a comment line', () => {
+        // Arrange
+        const sut = formatTrailers;
+        const options = { ...DEFAULT_TRAILER_OPTIONS, onlyTrailers: true };
+
+        // Act
+        const result = sut(encode('s\n\nbody\n\nFoo: a\n§ note\n'), options, { comment: '§' });
+
+        // Assert
+        expect(result).toEqual(encode('Foo: a\n'));
+      });
+    });
+  });
+
+  describe('Given trailer separators opening with §', () => {
+    describe('When formatting only the trailers', () => {
+      it('Then the glue is its first byte, as git takes it', () => {
+        // Arrange
+        const sut = formatTrailers;
+        const options = { ...DEFAULT_TRAILER_OPTIONS, onlyTrailers: true };
+
+        // Act
+        const result = sut(encode('s\n\nFoo= a\n'), options, { separators: '§=' });
+
+        // Assert
+        expect(result).toEqual(Uint8Array.from([...encode('Foo'), 0xc2, 0x20, 0x61, 0x0a]));
+      });
+    });
+  });
+});
+
+describe('aboveCutLine', () => {
+  describe('Given a message and the comment string of its cut line', () => {
+    describe('When the text above the cut line is taken', () => {
+      it.each([
+        ['a cut line after text', `one\n${CUT}gone\n`, undefined, 'one\n'],
+        ['a cut line that opens the message', `${CUT}gone\n`, undefined, ''],
+        ['two cut lines', `one\n${CUT}two\n${CUT}`, undefined, 'one\n'],
+        ['no cut line', 'one\n\ntwo\n', undefined, 'one\n\ntwo\n'],
+        [
+          'a cut line with no line feed',
+          `one\n${CUT.trimEnd()}`,
+          undefined,
+          `one\n${CUT.trimEnd()}`,
+        ],
+        ['a cut line inside a line', `one ${CUT}`, undefined, `one ${CUT}`],
+        ['a `;` cut line under `;`', `one\n${CUT.replace('#', ';')}gone\n`, ';', 'one\n'],
+        ['a `#` cut line under `;`', `one\n${CUT}kept\n`, ';', `one\n${CUT}kept\n`],
+      ])('Then %s ends the text where git does', (_title, message, comment, expected) => {
+        // Arrange
+        const sut = aboveCutLine;
+
+        // Act
+        const result = sut(message, comment);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
     });
   });
 });

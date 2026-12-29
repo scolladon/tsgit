@@ -60,7 +60,7 @@ create-then-remove). All files match git's exact bytes:
 | `.git/sequencer/head` | pre-sequence `HEAD` `<oid>\n` | `abort` reset target (immutable for the whole sequence) |
 | `.git/sequencer/todo` | `pick <oid> <subject>\n` per line; **line 0 = current/next** instruction, completed picks removed from the front | `continue`/`skip` work-list |
 | `.git/sequencer/abort-safety` | current `HEAD` `<oid>\n` (advances per completed pick) | detect external HEAD movement before an `abort` rollback |
-| `.git/sequencer/opts` | git-config `[options]` section, TAB-indented `key = value`; only **non-default** keys (`no-commit`, `record-origin`, `allow-empty`) | resume options |
+| `.git/sequencer/opts` | git-config `[options]` section, TAB-indented `key = value`; only **non-default** keys (`no-commit`, `allow-empty`, `record-origin`, `default-msg-cleanup`) | resume options |
 
 Verified omissions: git writes **no `done` file** for cherry-pick (completed
 picks vanish from the front of `todo`); `opts` is **absent** when all options are
@@ -83,9 +83,21 @@ abbreviated oids → the new `resolveOidPrefix` primitive (§8).
 #	<path-2>
 ```
 
-i.e. `messageDraft(C, opts)` + `"\n\n# Conflicts:\n"` + one `"#\t<path>\n"` per
-conflicted path (note the literal TAB). `messageDraft` already folds in the `-x`
-line (§4) so the persisted draft is exactly what `continue` commits.
+i.e. `messageDraft(C, opts)` + `"\n# Conflicts:\n"` + one `"#\t<path>\n"` per
+conflicted path (note the literal TAB). The blank line belongs to the block, not
+to the draft. The draft already holds the `-x` line (§4) and is not cleaned.
+Under `commit.cleanup=scissors` the block opens with git's cut line:
+
+```
+<source message>
+
+# ------------------------ >8 ------------------------
+# Do not modify or remove the line above.
+# Everything below it will be ignored.
+#
+# Conflicts:
+#	<path-1>
+```
 
 ## 3. API surface — nested namespace `repo.cherryPick.*`
 
@@ -214,21 +226,22 @@ res = within index lock: applyMergeToWorktree({ baseTree, oursTree: tree(ourId),
 `createPickCommit(C, parentId, tree, opts)`:
 
 ```
-cData = readCommit(C)
-message = messageDraft(C, opts)                             // -x line folded in
+// draft = messageDraft(C, opts), built before the merge
+message = clean(draft, opts.cleanup ?? commit.cleanup ?? (opts.recordOrigin ? 'whitespace' : none))
 return createCommit({ tree, parents: [parentId],
                       author: cData.author,                  // preserved verbatim
                       committer: resolveCommitter(config.user, now),
-                      message: sanitizeMessage(message), extraHeaders: [] })
+                      message, extraHeaders: [] })              // empty is committed
 
 messageDraft(C, opts) = opts.recordOrigin
-  ? appendCherryPickOrigin(C.message, C)                    // C.message + "\n\n(cherry picked from commit <full-40-hex>)"
-  : C.message
+  ? appendCherryPickOrigin(text, C)                         // text + "\n(cherry picked from commit <full-40-hex>)\n"
+  : text                                                    // C.message less its leading blank lines
 ```
 
-`appendCherryPickOrigin` matches git's verified output: a blank line then
-`(cherry picked from commit <full-oid>)`, with the standard trailer-adjacency
-rule (no extra blank line when the body already ends in a trailer block). Pinned
+`appendCherryPickOrigin` matches git's verified output: a missing final line feed,
+a blank line, then `(cherry picked from commit <full-oid>)`. No blank line comes
+when the text already ends in a trailer block, read under `trailer.*`. No byte
+above the line is touched. Pinned
 byte-for-byte by interop (§10).
 
 ## 5. `continue` algorithm

@@ -25,6 +25,14 @@ const blobOf = (n: number): Blob => ({
   content: new Uint8Array([n]),
 });
 
+const BOTH = [false, true];
+const FLAG_SETS = BOTH.flatMap((noCommit) =>
+  BOTH.flatMap((allowEmpty) =>
+    BOTH.map((recordOrigin) => ({ noCommit, allowEmpty, recordOrigin })),
+  ),
+);
+const CLEANUPS = [undefined, 'verbatim', 'whitespace', 'strip', 'scissors'] as const;
+
 describe('sequencer-state', () => {
   describe('Given head', () => {
     describe('When a head oid is written then read', () => {
@@ -362,25 +370,34 @@ describe('sequencer-state', () => {
     });
   });
 
-  describe('Given opts written one flag at a time', () => {
-    describe.each([
-      ['no-commit', { noCommit: true, recordOrigin: false, allowEmpty: false }],
-      ['record-origin', { noCommit: false, recordOrigin: true, allowEmpty: false }],
-      ['allow-empty', { noCommit: false, recordOrigin: false, allowEmpty: true }],
-    ])('When only %s is set', (key, opts) => {
-      it(`Then the file holds exactly that one key and round-trips`, async () => {
-        // Arrange
-        const ctx = createMemoryContext();
+  describe.each(FLAG_SETS.flatMap((flags) => CLEANUPS.map((cleanup) => ({ flags, cleanup }))))(
+    'Given opts $flags with cleanup $cleanup',
+    ({ flags, cleanup }) => {
+      describe('When written then read', () => {
+        it('Then the file holds the set keys in the order git writes them and reads back', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          const opts = cleanup === undefined ? flags : { ...flags, cleanup };
+          const lines = [
+            flags.noCommit ? '\tno-commit = true\n' : '',
+            flags.allowEmpty ? '\tallow-empty = true\n' : '',
+            flags.recordOrigin ? '\trecord-origin = true\n' : '',
+            cleanup === undefined ? '' : `\tdefault-msg-cleanup = ${cleanup}\n`,
+          ].join('');
+          const sut = writeSequencerOpts;
 
-        // Act
-        await writeSequencerOpts(ctx, opts);
+          // Act
+          await sut(ctx, opts);
 
-        // Assert — exactly one option line is serialised (kills per-flag guards).
-        expect(await ctx.fs.readUtf8(seqPath(ctx, 'opts'))).toBe(`[options]\n\t${key} = true\n`);
-        expect(await readSequencerOpts(ctx)).toEqual(opts);
+          // Assert
+          const path = seqPath(ctx, 'opts');
+          const written = (await ctx.fs.exists(path)) ? await ctx.fs.readUtf8(path) : undefined;
+          expect(written).toBe(lines === '' ? undefined : `[options]\n${lines}`);
+          expect(await readSequencerOpts(ctx)).toStrictEqual(opts);
+        });
       });
-    });
-  });
+    },
+  );
 
   describe('Given an opts file with a non-options section carrying the key', () => {
     describe('When read', () => {
@@ -413,6 +430,125 @@ describe('sequencer-state', () => {
 
         // Assert
         expect(result).toEqual({ noCommit: false, recordOrigin: false, allowEmpty: false });
+      });
+    });
+  });
+
+  describe.each([
+    {
+      label: 'the word default',
+      body: '\tdefault-msg-cleanup = default\n',
+      expected: 'strip',
+    },
+    {
+      label: 'the key in upper case',
+      body: '\tDEFAULT-MSG-CLEANUP = strip\n',
+      expected: 'strip',
+    },
+    {
+      label: 'two modes',
+      body: '\tdefault-msg-cleanup = strip\n\tdefault-msg-cleanup = verbatim\n',
+      expected: 'verbatim',
+    },
+  ])('Given an opts file holding $label', ({ body, expected }) => {
+    describe('When read', () => {
+      it(`Then the cleanup mode is ${expected}`, async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(seqPath(ctx, 'opts'), `[options]\n${body}`);
+        const sut = readSequencerOpts;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.cleanup).toBe(expected);
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'an unknown word', body: '\tdefault-msg-cleanup = bogus\n', value: 'bogus', line: 2 },
+    {
+      label: 'a mode in upper case',
+      body: '\tdefault-msg-cleanup = STRIP\n',
+      value: 'STRIP',
+      line: 2,
+    },
+    { label: 'an empty value', body: '\tdefault-msg-cleanup =\n', value: '', line: 2 },
+    {
+      label: 'an unknown word before a mode',
+      body: '\tdefault-msg-cleanup = bogus\n\tdefault-msg-cleanup = strip\n',
+      value: 'bogus',
+      line: 2,
+    },
+    {
+      label: 'an unknown word after a mode',
+      body: '\tdefault-msg-cleanup = strip\n\tdefault-msg-cleanup = bogus\n',
+      value: 'bogus',
+      line: 3,
+    },
+  ])('Given an opts file holding $label', ({ body, value, line }) => {
+    describe('When read', () => {
+      it('Then it refuses the value, naming the key, the file and the line', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(seqPath(ctx, 'opts'), `[options]\n${body}`);
+        const sut = readSequencerOpts;
+
+        // Act
+        const error = await sut(ctx).catch((failure: unknown) => failure);
+
+        // Assert
+        expect((error as TsgitError).data).toEqual({
+          code: 'CONFIG_INVALID_ENUM_VALUE',
+          key: 'options.default-msg-cleanup',
+          source: seqPath(ctx, 'opts'),
+          value,
+          line,
+        });
+      });
+    });
+  });
+
+  describe('Given an opts file whose mode carries no value', () => {
+    describe('When read', () => {
+      it('Then it refuses the missing value, naming the key, the file and the line', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(
+          seqPath(ctx, 'opts'),
+          '[options]\n\tdefault-msg-cleanup\n\tdefault-msg-cleanup = strip\n',
+        );
+        const sut = readSequencerOpts;
+
+        // Act
+        const error = await sut(ctx).catch((failure: unknown) => failure);
+
+        // Assert
+        expect((error as TsgitError).data).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'options.default-msg-cleanup',
+          source: seqPath(ctx, 'opts'),
+          line: 2,
+        });
+      });
+    });
+  });
+
+  describe('Given an opts file holding the mode key under another section', () => {
+    describe('When read', () => {
+      it('Then the entry is ignored', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(seqPath(ctx, 'opts'), '[core]\n\tdefault-msg-cleanup = bogus\n');
+        const sut = readSequencerOpts;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toStrictEqual({ noCommit: false, recordOrigin: false, allowEmpty: false });
       });
     });
   });

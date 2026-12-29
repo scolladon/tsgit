@@ -358,6 +358,57 @@ describe('primitives/config-read', () => {
     });
   });
 
+  describe('Given a config setting the comment string', () => {
+    describe('When readConfig', () => {
+      it.each([
+        { title: 'core.commentChar', lines: 'commentChar = %', expected: '%' },
+        { title: 'core.commentString', lines: 'commentString = %', expected: '%' },
+        { title: 'a string of two characters', lines: 'commentString = //', expected: '//' },
+        {
+          title: 'commentString after commentChar',
+          lines: 'commentChar = %\n  commentString = //',
+          expected: '//',
+        },
+        {
+          title: 'commentChar after commentString',
+          lines: 'commentString = //\n  commentChar = %',
+          expected: '%',
+        },
+      ])('Then $title is the comment string', async ({ lines, expected }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, `[core]\n  ${lines}\n`);
+
+        // Act
+        const result = await readConfig(ctx);
+
+        // Assert
+        expect(result.core?.commentString).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given a config with core.commentChar = ";" followed by a later comment line', () => {
+    describe('When readConfig', () => {
+      it.each([
+        { title: 'auto', line: 'commentChar = auto' },
+        { title: 'AUTO', line: 'commentString = AUTO' },
+        { title: 'an empty value', line: 'commentString =' },
+        { title: 'a valueless key', line: 'commentChar' },
+      ])('Then $title leaves no comment string', async ({ line }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, `[core]\n  commentChar = ";"\n  ${line}\n`);
+
+        // Act
+        const result = await readConfig(ctx);
+
+        // Assert
+        expect('commentString' in (result.core ?? {})).toBe(false);
+      });
+    });
+  });
+
   describe('Given a config without logallrefupdates', () => {
     describe('When readConfig', () => {
       it('Then core has no logAllRefUpdates key', async () => {
@@ -8022,7 +8073,28 @@ describe('Char-wise same-line, orphan, and key-grammar config parsing', () => {
     describe('When readConfig', () => {
       it.each([
         ['strip', '[commit]\n  cleanup = strip\n', 'strip'],
-        ['an unknown value kept raw', '[commit]\n  cleanup = Bogus\n', 'Bogus'],
+        ['verbatim', '[commit]\n  cleanup = verbatim\n', 'verbatim'],
+        ['scissors', '[commit]\n  cleanup = scissors\n', 'scissors'],
+        ['nothing for an unknown word', '[commit]\n  cleanup = Bogus\n', undefined],
+        ['nothing for another case', '[commit]\n  cleanup = Strip\n', undefined],
+        [
+          'the last mode git knows',
+          '[commit]\n  cleanup = strip\n  cleanup = whitespace\n',
+          'whitespace',
+        ],
+        [
+          'the mode above an unknown word',
+          '[commit]\n  cleanup = strip\n  cleanup = bogus\n',
+          'strip',
+        ],
+        ['the mode above an empty word', '[commit]\n  cleanup = strip\n  cleanup =\n', 'strip'],
+        ['the mode above default', '[commit]\n  cleanup = strip\n  cleanup = default\n', 'strip'],
+        [
+          'the mode of an earlier section',
+          '[commit]\n  cleanup = scissors\n[user]\n  name = a\n[commit]\n  cleanup = bogus\n',
+          'scissors',
+        ],
+        ['nothing for a mode under another key', '[commit]\n  template = verbatim\n', undefined],
       ])('Then commit.cleanup reads %s', async (_label, config, expected) => {
         // Arrange
         const ctx = createMemoryContext();
@@ -10370,6 +10442,140 @@ describe('Char-wise same-line, orphan, and key-grammar config parsing', () => {
 
         // Assert
         expect(result.trailer).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a token subsection holding one trailer key', () => {
+    describe('When readConfig', () => {
+      it.each([
+        { key: 'key', expected: 'x' },
+        { key: 'command', expected: undefined },
+        { key: 'cmd', expected: undefined },
+        { key: 'where', expected: undefined },
+        { key: 'ifexists', expected: undefined },
+        { key: 'ifmissing', expected: undefined },
+      ])('Then $key names the token', async ({ key, expected }) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, `[trailer "Acked"]\n\t${key} = x\n`);
+
+        // Act
+        const result = await readConfig(ctx);
+
+        // Assert
+        expect([...(result.trailer?.keys ?? [])]).toEqual([['Acked', expected]]);
+      });
+    });
+  });
+
+  describe('Given a token subsection holding a valueless placement key', () => {
+    describe('When readConfig', () => {
+      it.each(['where', 'ifexists', 'ifmissing'])('Then %s names the token', async (key) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, `[trailer "Acked"]\n\t${key}\n`);
+
+        // Act
+        const result = await readConfig(ctx);
+
+        // Assert
+        expect([...(result.trailer?.keys ?? [])]).toEqual([['Acked', undefined]]);
+      });
+    });
+  });
+
+  describe('Given a token subsection holding nothing that names a token', () => {
+    describe('When readConfig', () => {
+      it.each(['key', 'command', 'cmd', 'foo = x'])(
+        'Then %s leaves trailer absent',
+        async (line) => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `[trailer "Acked"]\n\t${line}\n`);
+
+          // Act
+          const result = await readConfig(ctx);
+
+          // Assert
+          expect(result.trailer).toBeUndefined();
+        },
+      );
+    });
+  });
+
+  describe('Given a token subsection holding a trailer key in upper case', () => {
+    describe('When readConfig', () => {
+      it('Then the token is named', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[trailer "Acked"]\n\tWHERE = end\n');
+
+        // Act
+        const result = await readConfig(ctx);
+
+        // Assert
+        expect([...(result.trailer?.keys ?? [])]).toEqual([['Acked', undefined]]);
+      });
+    });
+  });
+
+  describe('Given a token named again in another case after another token', () => {
+    describe('When readConfig', () => {
+      it('Then it keeps its first spelling and place and the last key', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(
+          ctx,
+          '[trailer "Acked"]\n\tkey = A\n[trailer "other"]\n\twhere = end\n[trailer "ACKED"]\n\tkey = B\n',
+        );
+
+        // Act
+        const result = await readConfig(ctx);
+
+        // Assert
+        expect([...(result.trailer?.keys ?? [])]).toEqual([
+          ['Acked', 'B'],
+          ['other', undefined],
+        ]);
+      });
+    });
+  });
+
+  describe('Given two tokens that differ only by the case of a letter outside ASCII', () => {
+    describe('When readConfig', () => {
+      it.each([
+        ['\u00e9', '\u00c9'],
+        ['k', '\u212a'],
+      ])('Then %s and %s are two tokens', async (first, second) => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, `[trailer "${first}"]\n\tkey = A\n[trailer "${second}"]\n\tkey = B\n`);
+
+        // Act
+        const result = await readConfig(ctx);
+
+        // Assert
+        expect([...(result.trailer?.keys ?? [])]).toEqual([
+          [first, 'A'],
+          [second, 'B'],
+        ]);
+      });
+    });
+  });
+
+  describe('Given a keyed token followed by a placement key of the same token', () => {
+    describe('When readConfig', () => {
+      it('Then the key stays', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[trailer "Acked"]\n\tkey = A\n\twhere = end\n');
+
+        // Act
+        const result = await readConfig(ctx);
+
+        // Assert
+        expect([...(result.trailer?.keys ?? [])]).toEqual([['Acked', 'A']]);
       });
     });
   });

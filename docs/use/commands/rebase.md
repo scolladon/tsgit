@@ -81,6 +81,7 @@ type RebaseResult =
   Resolve with `repo.add(paths)` then `repo.rebase.continue()`.
 - **Patch file.** A stop writes `rebase-merge/patch` as git does: see
   [The patch file](#the-patch-file).
+- **Cut line.** Under `commit.cleanup` = `scissors`, the `# Conflicts:` block of a pick or octopus stop opens with git's cut line, in `MERGE_MSG` and `rebase-merge/message`.
 - **`REBASE_HEAD` lifetime.** Deleted when each todo line starts and on `abort`,
   never at the finish: a rebase whose last line stopped leaves it after
   finishing, as git does. A `squash`/`fixup` group holding a `squash` that
@@ -263,6 +264,8 @@ await repo.rebase.run({
   messages), `fixup` (meld keeping only the previous message), `drop` (skip).
 - **Messages.** `reword` requires `message`; `squash` takes an optional
   `message` (the combined message), defaulting to git's combination template.
+  In the template, a `squash` member's subject that opens with `squash!`,
+  `fixup!` or `amend!` is commented out.
 - **Fast-forward.** Unchanged leading picks fold into `rebase (start)` and any
   commit that linearly continues HEAD is fast-forwarded (original oid kept) — an
   all-`pick` `-i` is a byte-identical no-op, exactly like git.
@@ -370,10 +373,14 @@ A pick, a recreated two-parent `merge -C` and a `fixup` / `squash` meld never ru
   last `squash` always write it.
 - **The message after the hook.** It is read back verbatim, unless `commit.cleanup`
   is `strip` (comment lines removed) or `whitespace` / `scissors` (cleaned
-  accordingly). The last `squash` always strips. When its todo line carries a
-  `message`, that text stands in for git's editor: the hook sees git's combined
-  template, the given message then replaces the hook's text, and its `#` lines are
-  stripped (earlier versions kept an inline squash message's comment lines).
+  accordingly). Comment lines open with `core.commentChar` /
+  `core.commentString` (`#` by default), except in a group's template, where
+  they open with `#`. The last `squash` of a group is cleaned as `git commit`
+  cleans an editor's text: `strip` when `commit.cleanup` is unset; `verbatim`
+  keeps the whole template; `whitespace` keeps its comment lines; `scissors`
+  also ends the text at a cut line. When its todo line carries a `message`, that
+  text stands in for git's editor: the hook sees git's combined template, the
+  given message then replaces the hook's text, and is cleaned the same way.
   A valueless `commit.cleanup` refuses `run`, `continue` and `skip` with
   `CONFIG_MISSING_VALUE` once work is due, where git dies: `run` after `pre-rebase` and the autostash
   is recorded (`rebase-merge/` then holds only `autostash`), `continue` after its

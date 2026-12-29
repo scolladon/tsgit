@@ -126,6 +126,23 @@ The combined-message template git writes to `message` (and `message-squash`):
 <msg2>
 ```
 
+git comments out the subject of a `squash` member that opens with `squash!`,
+`fixup!` or `amend!`, so the cleaned message never carries it. Pinned on git
+2.56.1:
+
+```
+squash! c0        ->  # squash! c0       the lines up to the first blank one
+two                   # two
+\tthree               #\tthree           no space before a tab
+                                         the blank line and the body stay
+more                  more
+```
+
+- The word is matched at the first byte after the leading blank lines, which every
+  block drops. A space after the word is not needed; the case counts.
+- The first message of the group keeps its subject. A `fixup` member is commented
+  out whole, whatever its subject.
+
 `done` records the verbs of completed instructions (`pick`/`edit`/`squash`/…).
 `interactive` stays the empty marker it already is (the merge backend writes it
 empty for both interactive and non-interactive rebases).
@@ -150,7 +167,8 @@ interface RebaseInstruction {
   /** A commit-ish in the `onto..HEAD` range (resolved via the existing ladder). */
   readonly oid: string;
   /** reword: the new message (required). squash: the combined message
-   *  (optional — defaults to git's stripped combination template). Ignored for
+   *  (optional — defaults to git's combination template), cleaned by
+   *  `commit.cleanup`, `strip` when it is unset. Ignored for
    *  pick/edit/fixup/drop. */
   readonly message?: string;
 }
@@ -218,8 +236,10 @@ the existing command.
   `<verb> <oid> # <subject>`; add a `RebaseTodoAction` type. Keep
   `serialize`/`parse` a round-trip pair (property test).
 - **`domain/rebase/squash-message.ts`** *(new)* — the combined-message template
-  builder (`# This is a combination of N commits.` …) and the comment-stripping
-  reduction to the default squash message. Pure; round-trip-adjacent.
+  builder (`# This is a combination of N commits.` …). Pure; round-trip-adjacent.
+  The caller cleans it as `git commit` cleans an edited message: by
+  `commit.cleanup`, `strip` when it is unset. Only `strip` drops the template
+  lines; `scissors` also ends the message at a cut line.
 - **`application/commands/internal/rebase-state.ts`** — extend `RebaseStop` /
   `RebaseState` / `writeRebaseStop` / `readRebaseState` with `amend`,
   `current-fixups`, `message-squash`, `rewritten-pending`. Add a `stopKind`

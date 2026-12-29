@@ -18,7 +18,8 @@ specifies only the deltas. Faithful to `git revert`:
   current time) — *not* preserved from the reverted commit. This is the
   load-bearing difference from `cherry-pick` (which preserves the source author).
 - The default message is `Revert "<subject>"\n\nThis reverts commit <full-oid>.\n`
-  where `<subject>` is the **first line only** of the reverted commit (§4).
+  where `<subject>` is the **first line only** of the reverted commit, unescaped;
+  reverting a revert writes `Reapply "…"` instead (§4).
 - The patch is the **reverse** 3-way merge: `base = C`, `ours = HEAD`,
   `theirs = parent(C)` (root commit → empty `theirs`). This is cherry-pick's
   merge with `base`/`theirs` swapped, applied through the same shared
@@ -195,17 +196,22 @@ typed `commands.RevertNamespace`. Exported from `commands/index.ts`.
 
 ```
 revertMessage(cData, C) =
-  `Revert ${quoteSubject(subjectOf(cData.message))}\n\nThis reverts commit ${C}.\n`
+  `${revertTitle(subjectOf(cData.message))}\n\nThis reverts commit ${C}.\n`
 ```
 
 - `subjectOf` = first line only (`message.split('\n')[0]`) — body lines are
   dropped (verified).
-- `quoteSubject(s)` wraps `s` in **double quotes**, backslash-escaping only an
-  embedded `"` and `\` (`s.replace(/([\\"])/g, '\\$1')` inside `"…"`) — exactly
-  git's C-quoting for this slot, and **not** `JSON.stringify` (which would also
-  escape non-ASCII / control bytes git leaves verbatim here). Reverting a revert
-  then nests with no special-casing: `Revert "Revert \"x\""`. The pure
-  `quoteSubject` atom lives in `internal/revert-state.ts`; pinned by interop (§10).
+- `revertTitle(s)` escapes nothing. It has three cases, pinned on git 2.56.1:
+
+  ```
+  s opens with  Revert "Revert "  ->  Revert "<s>"         Revert "Revert "x""  ->  Revert "Revert "Revert "x"""
+  s opens with  Revert "          ->  Reapply "<the rest>  Revert "x"           ->  Reapply "x"
+  any other s                     ->  Revert "<s>"         say "hi"             ->  Revert "say "hi""
+  ```
+
+  Only the opening counts: `Revert "x` gives `Reapply "x`, and `Revert "x" and more`
+  gives `Reapply "x" and more`. The match is case-sensitive and starts at the first
+  byte. A `Reapply "…"` source has no case of its own. Pinned by interop (§9).
 - The committed message is routed through the existing `sanitizeMessage`
   (`stripspace`, 21.2b) so the commit-object SHA matches git.
 
@@ -290,7 +296,7 @@ could record (`no-commit`) is never set during a resumable run; the revert
   kept < 20 lines; mirrors `cherry-pick.ts` structure.
 - `src/application/commands/internal/revert-state.ts` —
   `read/write/clearRevertHead` (`.git/REVERT_HEAD`, via the shared
-  `readOptionalOidFile`) + the pure `quoteSubject` / `revertMessage` atoms.
+  `readOptionalOidFile`) + the pure `revertMessage` atom.
   Reuses `conflictMergeMsg` from `cherry-pick-state.ts`.
 - `src/application/commands/internal/revert-namespace.ts` —
   `bindRevertNamespace` + `RevertNamespace`.
@@ -375,11 +381,11 @@ ternary creep).
   to-empty → continue **re-stops keeping `REVERT_HEAD`**; skip (single + mid-
   range); abort (single + sequence, `reset: moving to` reflog); merge-commit
   partial-apply stop; `-n` (staged, HEAD unchanged, no state, even on conflict);
-  reverting a revert (nested `Revert "Revert \"…\""`); every §3.2 refusal as an
+  reverting a revert (`Reapply "…"`); every §3.2 refusal as an
   **isolated** guard test (each `||` guard triggered independently).
 - **State unit** (`revert-state.test.ts`): `read/write/clearRevertHead` (absent →
-  undefined; corrupt oid → `INVALID_OBJECT_ID`); `quoteSubject` (plain, embedded
-  `"`, embedded `\`, both); `revertMessage` byte layout.
+  undefined; corrupt oid → `INVALID_OBJECT_ID`); `revertMessage` byte layout and
+  title (embedded `"`, embedded `\`, empty subject, each opening of §4).
 - **Sequencer** (`sequencer-state.test.ts` extension): `revert`-keyword todo
   round-trip + mixed `pick`/`revert` parse; the `command` field threads through.
 - **Property** (`domain/sequencer/todo.properties.test.ts` extension):
