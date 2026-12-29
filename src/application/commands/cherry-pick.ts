@@ -7,7 +7,6 @@
  * dedicated `CHERRY_PICK_HEAD` state (distinct from the merge machine).
  */
 import { cherryPickMergeNoMainline } from '../../domain/commands/error.js';
-import { sortedRecordedPaths } from '../../domain/diff/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
 import { skipLeadingBlankLines, subjectLine } from '../../domain/objects/commit-message.js';
 import type { FilePath, ObjectId, RefName } from '../../domain/objects/index.js';
@@ -31,8 +30,8 @@ import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import {
   clearCherryPickHead,
-  conflictsHint,
   readCherryPickHead,
+  withConflictBlock,
   writeCherryPickHead,
 } from './internal/cherry-pick-state.js';
 import {
@@ -137,19 +136,6 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
   writeNoCommitMarkers: async (ctx, { draft }, conflicts, opts) =>
     writeMergeMsg(ctx, withConflictBlock(draft, conflicts, await sequenceCleanup(ctx, opts))),
 };
-
-/**
- * The draft as it is, with git's `# Conflicts:` block when the replay stopped on some: a blank line
- * that opens the draft is the one above an `-x` footer on an empty message.
- */
-const withConflictBlock = (
-  draft: string,
-  conflicts: ReadonlyArray<MergeConflict> | undefined,
-  cleanup: SequencerCleanup | undefined,
-): string =>
-  conflicts !== undefined
-    ? `${draft}${conflictsHint(sortedRecordedPaths(conflicts), cleanup)}`
-    : draft;
 
 /**
  * git's `prepare_revs` for a pick: a walked range is replayed oldest first,

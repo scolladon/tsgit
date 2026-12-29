@@ -8,7 +8,6 @@
  * revert (no net change) stops markerless (git has no `--allow-empty`).
  */
 import { revertMergeNoMainline } from '../../domain/commands/error.js';
-import { sortedRecordedPaths } from '../../domain/diff/index.js';
 import { type ConflictType, type MergeConflict, revertLabels } from '../../domain/merge/index.js';
 import { subjectLine } from '../../domain/objects/commit-message.js';
 import type { FilePath, ObjectId, RefName } from '../../domain/objects/index.js';
@@ -29,7 +28,7 @@ import {
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { writeTree } from '../primitives/write-tree.js';
-import { conflictMergeMsg } from './internal/cherry-pick-state.js';
+import { withConflictBlock } from './internal/cherry-pick-state.js';
 import {
   cleanSequencerMessage,
   configuredCleanup,
@@ -132,16 +131,6 @@ const REVERT_COMMAND: ReplayCommand = {
     await writeMergeMsg(ctx, withConflictBlock(draft, conflicts, cleanup));
   },
 };
-
-/** The draft, with git's `# Conflicts:` block when the revert stopped on some. */
-const withConflictBlock = (
-  draft: string,
-  conflicts: ReadonlyArray<MergeConflict> | undefined,
-  cleanup: SequencerCleanup | undefined,
-): string =>
-  conflicts !== undefined
-    ? conflictMergeMsg(draft, sortedRecordedPaths(conflicts), cleanup)
-    : draft;
 
 /** Build the new single-parent revert commit; returns its id and message subject (reflog). */
 const buildRevertCommit = async (

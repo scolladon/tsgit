@@ -5,6 +5,7 @@ import {
   conflictMergeMsg,
   conflictsHint,
   readCherryPickHead,
+  withConflictBlock,
   writeCherryPickHead,
 } from '../../../../../src/application/commands/internal/cherry-pick-state.js';
 import type { FilePath, ObjectId } from '../../../../../src/domain/objects/index.js';
@@ -207,6 +208,24 @@ describe('cherry-pick-state', () => {
 
         // Assert
         expect(result).toBe(`msg\n\n${CUT_BLOCK}# Conflicts:\n#\tf\n`);
+      });
+    });
+  });
+
+  describe('Given a draft that opens with a blank line', () => {
+    describe('When withConflictBlock ends it', () => {
+      it.each([
+        { label: 'no conflict list', conflicts: undefined, block: '' },
+        { label: 'an empty conflict list', conflicts: [], block: '\n# Conflicts:\n' },
+      ])('Then $label keeps the line and gives the right block', ({ conflicts, block }) => {
+        // Arrange
+        const sut = withConflictBlock;
+
+        // Act
+        const result = sut('\nfooter\n', conflicts, undefined);
+
+        // Assert
+        expect(result).toBe(`\nfooter\n${block}`);
       });
     });
   });

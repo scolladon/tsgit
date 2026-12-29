@@ -4,7 +4,7 @@
  * but is **never** promoted to a parent (a revert is single-parent and authored
  * by the current identity). `commit` reads it to allow the resolving commit and
  * clears it on success. The conflict `MERGE_MSG` block is shared with cherry-pick
- * (`conflictMergeMsg`); the revert message draft is built here.
+ * (`withConflictBlock`); the revert message draft is built here.
  */
 
 import type { CommitData } from '../../../domain/objects/commit.js';
