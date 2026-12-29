@@ -2537,6 +2537,55 @@ describe('revert — the cleanup mode of a sequence', () => {
   });
 });
 
+describe('revert — the message under commit.cleanup strip', () => {
+  const STRIP = '\n[commit]\n\tcleanup = strip\n';
+
+  describe('Given a core.commentString that opens a line of the message', () => {
+    describe('When run', () => {
+      it.each([
+        ['R', (c2: ObjectId) => `This reverts commit ${c2}.\n`],
+        ['T', () => 'Revert "c2 mid"\n'],
+        [';', (c2: ObjectId) => `Revert "c2 mid"\n\nThis reverts commit ${c2}.\n`],
+      ])('Then %s drops the lines it opens', async (comment, expected) => {
+        // Arrange
+        const { ctx, c2 } = await seedLinear();
+        await ctx.fs.append(
+          `${gitDir(ctx)}/config`,
+          encode(`${STRIP}[core]\n\tcommentString = "${comment}"\n`),
+        );
+        const sut = revertRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [c2] });
+
+        // Assert
+        if (result.kind !== 'reverted') throw new Error(`unexpected ${result.kind}`);
+        const created = await readCommit(ctx, result.commits[0]?.created as ObjectId);
+        expect(created.message).toBe(expected(c2));
+      });
+    });
+  });
+
+  describe('Given a core.commentString that opens a line and no commit.cleanup', () => {
+    describe('When run', () => {
+      it('Then every line is kept', async () => {
+        // Arrange
+        const { ctx, c2 } = await seedLinear();
+        await ctx.fs.append(`${gitDir(ctx)}/config`, encode('\n[core]\n\tcommentString = "R"\n'));
+        const sut = revertRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [c2] });
+
+        // Assert
+        if (result.kind !== 'reverted') throw new Error(`unexpected ${result.kind}`);
+        const created = await readCommit(ctx, result.commits[0]?.created as ObjectId);
+        expect(created.message).toBe(`Revert "c2 mid"\n\nThis reverts commit ${c2}.\n`);
+      });
+    });
+  });
+});
+
 describe('revert stop under commit.cleanup scissors', () => {
   const CUT_BLOCK = [
     '# ------------------------ >8 ------------------------',

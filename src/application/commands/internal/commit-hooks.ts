@@ -162,6 +162,13 @@ export const sequencerCleanup = (
   return (message) => message;
 };
 
+/** `message` under `mode`, where the comment string is the one the config names. */
+export const cleanSequencerMessage = async (
+  ctx: Context,
+  mode: SequencerCleanup | undefined,
+  message: string,
+): Promise<string> => sequencerCleanup(mode, (await readConfig(ctx)).core?.commentString)(message);
+
 const noRunnerMessage = (message: string, options: CommitMessageHookOptions): string => {
   const text = options.edited ?? message;
   return options.cleanup === 'strip' ? cleaned(text, options) : text;

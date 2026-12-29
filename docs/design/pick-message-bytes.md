@@ -84,7 +84,7 @@ wins. A cut line in the message is a comment line for `strip` and text for the r
 | C2 | the resolution `--continue` commits | always `strip`, whatever the config says; refuses an empty result with rc 1. main is as git |
 | C3 | the picks after `--continue` or `--skip` | rule B, with the mode stored at the stop (D) |
 | C4 | `MERGE_MSG` of a conflict, an empty stop, `--no-commit` | never cleaned: the raw draft |
-| C5 | `revert`, six messages by four values | no value changes its message. main is as git |
+| C5 | `revert`, six messages by four values | no value changes its message while the comment string is `#`. Under `strip`, a `core.commentString` that opens one of its lines drops that line: `R` the title, `T` the body. main keeps both |
 
 **D. `sequencer/opts`.** Written once, when the sequence starts; a second stop does not change it.
 
@@ -285,14 +285,14 @@ export type SequencerCleanup = 'verbatim' | 'whitespace' | 'strip' | 'scissors';
 export interface SequencerOpts { /* … */ readonly cleanup?: SequencerCleanup | undefined }
 ```
 
-- `sequencerCleanupMode(raw)` in `commit-hooks.ts` gives the mode for one of the four words, else `undefined`. The words live
-  there, beside `sequencerCleanup`.
+- `sequencerCleanupMode(raw)` in `src/domain/sequencer/cleanup-mode.ts` gives the mode for one of the four words, else
+  `undefined`. The config reader uses it too: it keeps the last entry that names a mode and skips any other word, as git does.
 - `serializeOpts` writes `no-commit`, `allow-empty`, `record-origin`, `default-msg-cleanup` (D1, D4). `writeSequencerOpts` writes
   the file when any of the four is set.
 - `readSequencerOpts` takes the last `default-msg-cleanup`: `default` reads as `strip` (D8); no value refuses with
   `CONFIG_MISSING_VALUE` and any other word with `CONFIG_INVALID_ENUM_VALUE`, both naming the file (D7).
 - A fresh run stores the config's mode. A resume keeps what it read and never adds the config's to it (D2, D6). The commit computes
-  `opts.cleanup ?? sequencerCleanupMode(config)`.
+  `opts.cleanup ?? commit.cleanup`.
 - `revert` stores and keeps it too. `REVERT_SEQUENCER_OPTS` stays the default; the run adds the mode, the resume passes what it
   read, and `revertContinue` reads the file before it commits the resolution, as git does (D7).
 

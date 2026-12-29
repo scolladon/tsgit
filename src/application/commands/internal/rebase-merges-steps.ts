@@ -34,7 +34,6 @@ import {
   applyMergeToWorktree,
 } from '../../primitives/apply-merge-to-worktree.js';
 import { buildIndexFromTree } from '../../primitives/build-index-from-tree.js';
-import { readConfig } from '../../primitives/config-read.js';
 import { createCommit } from '../../primitives/create-commit.js';
 import { flattenEscapedTree } from '../../primitives/flatten-tree.js';
 import { removeAutoMerge, writeAutoMerge } from '../../primitives/internal/auto-merge-ref.js';
@@ -52,9 +51,9 @@ import { stagedChangePaths } from './clean-work-tree.js';
 import {
   applyCommitMessageHooks,
   applyEditorMessageHook,
+  cleanSequencerMessage,
   configuredCleanup,
   hookRefusal,
-  sequencerCleanup,
 } from './commit-hooks.js';
 import { resolveCommitIsh } from './commit-ish.js';
 import { resolveCurrentIdentity } from './current-identity.js';
@@ -490,11 +489,7 @@ const commitTwoHead = async (
     await persistMergeStop(ctx, theirs, step.original.message);
     return { kind: 'hook-refused', error: edited.error };
   }
-  const config = await readConfig(ctx);
-  const message = sequencerCleanup(
-    config.commit?.cleanup,
-    config.core?.commentString,
-  )(edited.value);
+  const message = await cleanSequencerMessage(ctx, await configuredCleanup(ctx), edited.value);
   const reflog = rebaseMergeReflog(subjectLine(message), step.reflogAction);
   const id = await commitMerge(ctx, step, tree, [theirs], reflog, message);
   await runInformationalHook(ctx, 'post-commit');

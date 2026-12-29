@@ -122,6 +122,7 @@ import {
   applyCommitMessageHooks,
   applyEditorMessageHook,
   applyPickMessageHook,
+  cleanSequencerMessage,
   configuredCleanup,
   hookRefusal,
   indexTreeAfterHook,
@@ -517,8 +518,7 @@ const fastForwardReplayed = async (
 /** The message a sequencer commit lands with: the hook's edit, then `commit.cleanup`. */
 const pickMessage = async (ctx: Context, message: string): Promise<string> => {
   const edited = await applyPickMessageHook(ctx, message);
-  const config = await readConfig(ctx);
-  return sequencerCleanup(config.commit?.cleanup, config.core?.commentString)(edited);
+  return cleanSequencerMessage(ctx, await configuredCleanup(ctx), edited);
 };
 
 /** The same two steps over a group's running template, whose own lines open with `#` whatever is configured. */

@@ -30,8 +30,11 @@ import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { writeTree } from '../primitives/write-tree.js';
 import { conflictMergeMsg } from './internal/cherry-pick-state.js';
-import { configuredCleanup, sequenceCleanup } from './internal/commit-hooks.js';
-import { sanitizeMessage } from './internal/commit-message.js';
+import {
+  cleanSequencerMessage,
+  configuredCleanup,
+  sequenceCleanup,
+} from './internal/commit-hooks.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { treeOf } from './internal/history-rewrite.js';
 import { writeMergeMsg } from './internal/merge-state.js';
@@ -146,10 +149,10 @@ const buildRevertCommit = async (
   draft: string,
   parentId: ObjectId,
   tree: ObjectId,
+  opts: SequencerOpts,
 ): Promise<{ readonly id: ObjectId; readonly subject: string }> => {
   const identity = await resolveCurrentIdentity(ctx);
-  // Stryker disable next-line BooleanLiteral: equivalent — the draft always holds a non-empty `Revert "<subject>"\n\nThis reverts commit <oid>.\n` body, so the empty-message guard never fires; allowEmpty false vs true is indistinguishable.
-  const message = sanitizeMessage(draft, { allowEmpty: false });
+  const message = await cleanSequencerMessage(ctx, await sequenceCleanup(ctx, opts), draft);
   const id = await createCommit(ctx, {
     tree,
     parents: [parentId],
@@ -162,11 +165,22 @@ const buildRevertCommit = async (
 };
 
 /** Apply one commit's reverse change onto `ourId`, committing when the merge is clean. */
-const applyOneRevert = (ctx: Context, replayed: Replayed, ourId: ObjectId): Promise<StepOutcome> =>
+const applyOneRevert = (
+  ctx: Context,
+  replayed: Replayed,
+  ourId: ObjectId,
+  opts: SequencerOpts,
+): Promise<StepOutcome> =>
   replayOntoHead(ctx, REVERT_COMMAND, replayed, ourId, async (res, oursTree, lock) => {
     if (res.indexTree === oursTree) return { kind: 'empty' };
     await lock.commit(res.result.newIndexEntries, 'replace');
-    const { id, subject } = await buildRevertCommit(ctx, replayed.draft, ourId, res.indexTree);
+    const { id, subject } = await buildRevertCommit(
+      ctx,
+      replayed.draft,
+      ourId,
+      res.indexTree,
+      opts,
+    );
     // Written through the literal `HEAD` — revert refuses on a detached
     // HEAD, so `HEAD` always names the branch being advanced here.
     await updateRef(ctx, HEAD, id, { expected: ourId, reflogMessage: revertReflog(subject) });
@@ -230,7 +244,7 @@ const runSequence = async (
     startOurId,
     seq,
     opts,
-    applyOne: (replayed, ourId) => applyOneRevert(ctx, replayed, ourId),
+    applyOne: (replayed, ourId) => applyOneRevert(ctx, replayed, ourId, opts),
   });
   return run.kind === 'completed'
     ? { kind: 'reverted', commits: run.applied }

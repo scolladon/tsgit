@@ -1261,6 +1261,62 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
+    const headLog = (dir: string): string =>
+      readFileSync(path.join(dir, '.git', 'logs', 'HEAD'), 'utf8').replace(/^.*\t/gm, '');
+
+    describe.each([
+      { comment: 'R', logged: 'revert: This reverts commit ' },
+      { comment: 'T', logged: 'revert: Revert "one"' },
+      { comment: ';', logged: 'revert: Revert "one"' },
+    ])('Given commit.cleanup strip and core.commentString $comment', ({ comment, logged }) => {
+      describe('When both tools revert', () => {
+        it('Then the lines it opens leave the commit and the reflog', async () => {
+          // Arrange
+          const twins = twinsOf('comment');
+          stripConfigured(twins);
+          appendConfig(twins, `[core]\n\tcommentString = "${comment}"\n`);
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.revert.run;
+
+          // Act
+          const peer = peerRevert(twins.git, ['one']);
+          await withFixedClock(() => sut({ commits: ['one'] }));
+
+          // Assert
+          expect(peer).toBe(0);
+          expect(headLog(twins.git)).toContain(logged);
+          expect(headLog(twins.ours)).toBe(headLog(twins.git));
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given a sequence stopped under strip and core.commentString T, then no mode', () => {
+      describe('When both tools skip', () => {
+        it('Then the next revert is cleaned by the stored mode', async () => {
+          // Arrange
+          const twins = twinsOf('comment-stored');
+          stripConfigured(twins);
+          appendConfig(twins, '[core]\n\tcommentString = "T"\n');
+          const { repo } = await stopBoth(twins, ['cf', 'one'], false);
+          for (const dir of [twins.git, twins.ours]) {
+            runGitSteps(dir, [['config', '--unset', 'commit.cleanup']]);
+          }
+          const sut = repo.revert.skip;
+
+          // Act
+          const peer = peerRevert(twins.git, ['--skip']);
+          await withFixedClock(() => sut());
+
+          // Assert
+          const expected = noCommitState(twins.git);
+          expect(peer).toBe(0);
+          expect(expected.commit.endsWith('\n\nRevert "one"\n')).toBe(true);
+          expect(noCommitState(twins.ours)).toEqual(expected);
+        });
+      });
+    });
+
     describe('Given commit.cleanup scissors, then a word git does not know', () => {
       describe('When both tools stop a sequence on a conflict', () => {
         it('Then the stored mode and the cut line are the same', async () => {

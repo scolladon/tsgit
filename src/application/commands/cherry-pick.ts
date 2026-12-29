@@ -21,7 +21,6 @@ import {
   CHERRY_PICK_SKIP,
 } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
-import { readConfig } from '../primitives/config-read.js';
 import { createCommit } from '../primitives/create-commit.js';
 import {
   assertDiffConfigValid,
@@ -36,7 +35,11 @@ import {
   readCherryPickHead,
   writeCherryPickHead,
 } from './internal/cherry-pick-state.js';
-import { configuredCleanup, sequenceCleanup, sequencerCleanup } from './internal/commit-hooks.js';
+import {
+  cleanSequencerMessage,
+  configuredCleanup,
+  sequenceCleanup,
+} from './internal/commit-hooks.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, treeOf } from './internal/history-rewrite.js';
 import { writeMergeMsg } from './internal/merge-state.js';
@@ -219,10 +222,8 @@ const draftCleanupMode = async (
   (await sequenceCleanup(ctx, opts)) ?? (opts.recordOrigin ? 'whitespace' : undefined);
 
 /** The draft as git's sequencer commits it; an emptied message is still committed. */
-const cleanedDraft = async (ctx: Context, draft: string, opts: SequencerOpts): Promise<string> => {
-  const comment = (await readConfig(ctx)).core?.commentString;
-  return sequencerCleanup(await draftCleanupMode(ctx, opts), comment)(draft);
-};
+const cleanedDraft = async (ctx: Context, draft: string, opts: SequencerOpts): Promise<string> =>
+  cleanSequencerMessage(ctx, await draftCleanupMode(ctx, opts), draft);
 
 /** Build the new commit (preserved author, current committer, single parent); returns its id and message subject (reflog). */
 const createPickCommit = async (
