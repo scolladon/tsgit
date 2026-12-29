@@ -91,7 +91,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 - **Trigger:** git's own behaviour is destructive or unsafe at an edge (it follows a symlink out of the work tree, or deletes more than a user may expect), and a design proposes that tsgit diverge for safety.
 - **Rule:** copy git; a destructive edge git itself has is not a reason to diverge, and the PR states the edge.
-- **Evidence:** R-1485, R-1596
+- **Evidence:** R-1485, R-1596, R-1621
 - **Counter-cases:** none
 
 ## D-14 — A second mechanism the first does not need ships as its own change when the design outgrows its row
