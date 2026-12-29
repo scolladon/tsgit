@@ -110,14 +110,6 @@ A damaged object, ref, index or state file, or a file the process cannot read.
   tsgit: {"code":"UNEXPECTED_OBJECT_TYPE","expected":"tree","actual":"blob","id":"e18d4f97…"}   (main: same)
   ```
 
-- **32.98** `submodule.list` lists a submodule whose gitfile is broken or garbage where git dies — git 2.56.1 `submodule status` exits 128 with `fatal: gitfile does not point to a valid repository: m/.git` (`gitdir: /nonexistent`) or `fatal: invalid gitfile format: m/.git` (garbage), active or not; tsgit returns the entry, `probeGitlinkCheckout` merging both faults into `unparsed-gitfile`. Pre-existing on main. Locus: `src/application/commands/submodule.ts`.
-  Not folded: out of scope.
-  ```
-  gitdir: /nonexistent -> git: fatal: gitfile does not point to a valid repository: m/.git (128); tsgit: entries [m]
-  garbage gitfile      -> git: fatal: invalid gitfile format: m/.git (128);                     tsgit: entries [m]
-  # main a9c5bcd5: same
-  ```
-
 - **32.101** (rebase) An interactive rebase with an invalid `diff.algorithm` detaches HEAD and throws before it writes `rebase-merge/`, where git writes `rebase-merge/` and then dies at the first pick — pinned against git 2.56.1. git `rebase -i other` exits 128 (`fatal: unknown value for config 'diff.algorithm': bogus`), leaves HEAD detached at `other` and writes `rebase-merge/`; tsgit `rebase.run({ upstream: 'other', interactive: [...] })` throws `CONFIG_UNKNOWN_VALUE { key: 'diff.algorithm', value: 'bogus' }`, leaves HEAD detached at `other` and writes no `rebase-merge/` to abort. `rebaseRunInteractive` detaches before the first line reads the diff config. Pre-existing on main. Locus: `src/application/commands/rebase.ts`. A plain rebase differs too: git stops with the first pick recorded, tsgit with none. A malformed `core.bigFileThreshold` met mid-rebase, with every tracked file's stat data clean, leaves the same state gap: git has written `done`, `end`, `msgnum` and `author-script`, tsgit has not; index, HEAD and work tree match.
   ```
   diff.algorithm=bogus, rebase main, two commits to replay
@@ -1004,6 +996,21 @@ A well-formed repository, but a configuration, layout or argument shape few call
   git fetch --prune origin                          fetch --prune origin: fast-forward
   git fetch -q --prune origin                       fetch -q --prune origin: fast-forward
   tsgit fetch, remote "origin", prune true          fetch origin: fast-forward
+  ```
+
+- **(submodule, `core.worktree`)** `submodule.deinit` and `rm` go on over a submodule whose repository records another directory in `core.worktree`, where git 2.56.1 refuses with exit 128 and exit 1. Locus: `src/application/commands/submodule.ts`, `src/application/commands/internal/submodule-absorb.ts`. Not folded: out of scope.
+  ```
+  submodule update --init; git config -f .git/modules/a/config core.worktree ../../../elsewhere (a directory that exists)
+  git rm a                  exit 1              tsgit rm            removes a
+  git submodule deinit a    exit 128            tsgit deinit        empties a
+  ```
+
+- **(submodule add, reflog)** `submodule.add` with `branch`, over a branch that is there already, does not write git's `branch: Reset to origin/<branch>` line — pinned against git 2.56.1. The branch of the remote's `HEAD` is one, for the clone makes it. Locus: `checkoutTrackingBranch` in `src/application/commands/submodule.ts`. Not folded: out of scope.
+  ```
+  submodule add -b main <url> a; the module's reflogs
+                          git                              tsgit
+  logs/HEAD               clone, Reset, checkout           clone, checkout
+  logs/refs/heads/main    clone                            clone, "branch: Created from origin/main"
   ```
 
 - **(config writes over several values)** `remote.setUrl`, `remote.rename`, `submodule.sync` and `branch.create` with tracking replace the first value of a key that holds several, where git refuses, or warns and keeps them all — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the raw-ref-name-bytes run. `setUrl` then returns the last value, not the one it wrote. Locus: `setConfigEntryInText` in `src/application/primitives/update-config.ts`. Not folded: out of scope.
