@@ -913,3 +913,217 @@ describe('parseTrailersPlaceholder', () => {
     });
   });
 });
+
+const only = (message: string, config: TrailerConfig = {}): string => {
+  const sut = formatTrailers;
+  const options = { ...DEFAULT_TRAILER_OPTIONS, onlyTrailers: true };
+  return decode(sut(encode(message), options, config));
+};
+
+describe('formatTrailers with configured tokens', () => {
+  describe('Given a token without a key named ahead of a keyed token it starts like, When formatting', () => {
+    it('Then the trailer keeps its token as written', () => {
+      // Arrange
+      const keys = new Map([
+        ['acked-by', undefined],
+        ['acked', 'X'],
+      ]);
+
+      // Act
+      const result = only('s\n\nacked: b\n', { keys });
+
+      // Assert
+      expect(result).toBe('acked: b\n');
+    });
+  });
+
+  describe('Given a keyed token named ahead of a token starting like it, When formatting', () => {
+    it('Then the trailer takes the key', () => {
+      // Arrange
+      const keys = new Map([
+        ['acked', 'X'],
+        ['acked-by', undefined],
+      ]);
+
+      // Act
+      const result = only('s\n\nacked: b\n', { keys });
+
+      // Assert
+      expect(result).toBe('X: b\n');
+    });
+  });
+
+  describe('Given a token without a key opening a paragraph with a plain line, When formatting', () => {
+    it('Then the paragraph is a trailer block', () => {
+      // Arrange
+      const keys = new Map([['Acked', undefined]]);
+
+      // Act
+      const result = block('s\n\nAcked: b\nplain\n', { keys });
+
+      // Assert
+      expect(result).toBe('Acked: b\nplain\n');
+    });
+  });
+
+  describe('Given a token without a key that the trailer does not start like, When formatting', () => {
+    it('Then the paragraph is not a trailer block', () => {
+      // Arrange
+      const keys = new Map([['Other', undefined]]);
+
+      // Act
+      const result = block('s\n\nAcked: b\nplain\n', { keys });
+
+      // Assert
+      expect(result).toBe('');
+    });
+  });
+});
+
+describe('formatTrailers with a configured comment', () => {
+  describe.each([
+    { comment: ';', note: '; note', cut: '; ------------------------ >8 ------------------------' },
+    {
+      comment: '//',
+      note: '// note',
+      cut: '// ------------------------ >8 ------------------------',
+    },
+  ])('Given the comment $comment', ({ comment, note, cut }) => {
+    describe('When a comment line follows the trailer', () => {
+      it('Then the trailer is still a block', () => {
+        // Arrange
+        const message = `s\n\nFoo: a\n${note}\n`;
+
+        // Act
+        const result = block(message, { comment });
+
+        // Assert
+        expect(result).toBe('Foo: a\n');
+      });
+    });
+
+    describe('When a cut line and text follow the trailer', () => {
+      it('Then everything from the cut line is ignored', () => {
+        // Arrange
+        const message = `s\n\nFoo: a\n${cut}\ntext\n`;
+
+        // Act
+        const result = block(message, { comment });
+
+        // Assert
+        expect(result).toBe('Foo: a\n');
+      });
+    });
+  });
+
+  describe('Given the comment ; and a line opened by #', () => {
+    describe('When it follows the trailer', () => {
+      it('Then it is a plain line and there is no block', () => {
+        // Arrange
+        const message = 's\n\nFoo: a\n# note\n';
+
+        // Act
+        const result = block(message, { comment: ';' });
+
+        // Assert
+        expect(result).toBe('');
+      });
+    });
+
+    describe('When it is a cut line followed by text', () => {
+      it('Then nothing is cut and there is no block', () => {
+        // Arrange
+        const message =
+          's\n\nFoo: a\n# ------------------------ >8 ------------------------\ntext\n';
+
+        // Act
+        const result = block(message, { comment: ';' });
+
+        // Assert
+        expect(result).toBe('');
+      });
+    });
+  });
+
+  describe('Given the comment ; on a line inside a block', () => {
+    describe('When formatting only the trailers', () => {
+      it('Then the comment line is dropped', () => {
+        // Arrange
+        const message = 's\n\nFoo: a\n; note: x\nBar: b\n';
+
+        // Act
+        const result = only(message, { comment: ';' });
+
+        // Assert
+        expect(result).toBe('Foo: a\nBar: b\n');
+      });
+    });
+  });
+
+  describe('Given the comment ; on a line inside a block with a plain line kept', () => {
+    describe('When formatting only the values', () => {
+      it('Then the comment line is dropped', () => {
+        // Arrange
+        const sut = formatTrailers;
+        const message = encode('s\n\nSigned-off-by: a\n; note\nplain\n');
+        const options = { ...DEFAULT_TRAILER_OPTIONS, valueOnly: true };
+
+        // Act
+        const result = decode(sut(message, options, { comment: ';' }));
+
+        // Assert
+        expect(result).toBe('a\nplain\n');
+      });
+    });
+  });
+});
+
+describe('formatTrailers with non-ASCII config texts', () => {
+  describe('Given a key holding é', () => {
+    describe('When formatting only the trailers', () => {
+      it('Then the key is written in UTF-8', () => {
+        // Arrange
+        const sut = formatTrailers;
+        const options = { ...DEFAULT_TRAILER_OPTIONS, onlyTrailers: true };
+
+        // Act
+        const result = sut(encode('s\n\nack: a\n'), options, { keys: new Map([['ack', 'Ré']]) });
+
+        // Assert
+        expect(result).toEqual(encode('Ré: a\n'));
+      });
+    });
+  });
+
+  describe('Given the comment §', () => {
+    describe('When a line opened by it follows the trailer', () => {
+      it('Then it is a comment line', () => {
+        // Arrange
+        const sut = formatTrailers;
+        const options = { ...DEFAULT_TRAILER_OPTIONS, onlyTrailers: true };
+
+        // Act
+        const result = sut(encode('s\n\nbody\n\nFoo: a\n§ note\n'), options, { comment: '§' });
+
+        // Assert
+        expect(result).toEqual(encode('Foo: a\n'));
+      });
+    });
+  });
+
+  describe('Given trailer separators opening with §', () => {
+    describe('When formatting only the trailers', () => {
+      it('Then the glue is its first byte, as git takes it', () => {
+        // Arrange
+        const sut = formatTrailers;
+        const options = { ...DEFAULT_TRAILER_OPTIONS, onlyTrailers: true };
+
+        // Act
+        const result = sut(encode('s\n\nFoo= a\n'), options, { separators: '§=' });
+
+        // Assert
+        expect(result).toEqual(Uint8Array.from([...encode('Foo'), 0xc2, 0x20, 0x61, 0x0a]));
+      });
+    });
+  });
+});

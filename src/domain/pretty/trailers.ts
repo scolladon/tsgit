@@ -1,9 +1,12 @@
+import { encodeEscaped } from '../objects/encoding.js';
 import { isGitSpace } from './ascii.js';
 
 export interface TrailerConfig {
   readonly separators?: string;
-  /** Canonical key by configured token name (as written; matched case-insensitively). */
-  readonly keys?: ReadonlyMap<string, string>;
+  /** Canonical key, if any, by configured token name (as written; matched case-insensitively). */
+  readonly keys?: ReadonlyMap<string, string | undefined>;
+  /** What opens a comment line, `#` by default. */
+  readonly comment?: string;
 }
 
 export interface TrailerOptions {
@@ -26,13 +29,12 @@ export const DEFAULT_TRAILER_OPTIONS: TrailerOptions = {
 };
 
 const LINE_FEED = '\n';
-const COMMENT = '#';
+const DEFAULT_COMMENT = '#';
 const DEFAULT_SEPARATORS = ':';
 const GENERATED_PREFIXES: ReadonlyArray<string> = [
   'Signed-off-by: ',
   '(cherry picked from commit ',
 ];
-const CUT_LINE = '# ------------------------ >8 ------------------------\n';
 const OLD_CONFLICTS = 'Conflicts:\n';
 const TRAILER_RATIO = 3;
 const LATIN1_CHUNK = 8_192;
@@ -71,7 +73,8 @@ const isBlankLine = (text: string, at: number): boolean => {
   return cursor === text.length || text[cursor] === LINE_FEED;
 };
 
-const isCommentLine = (text: string, at: number): boolean => text.startsWith(COMMENT, at);
+const isCommentLine = (text: string, at: number, comment: string): boolean =>
+  text.startsWith(comment, at);
 
 const isAlphanumeric = (char: string): boolean => /^[A-Za-z0-9]$/.test(char);
 
@@ -97,19 +100,23 @@ const findSeparator = (line: string, separators: string): number => {
   return -1;
 };
 
-const cutLineStart = (text: string): number => {
-  if (text.startsWith(CUT_LINE)) return 0;
-  const found = text.indexOf(`${LINE_FEED}${CUT_LINE}`);
+const cutLine = (comment: string): string =>
+  `${comment} ------------------------ >8 ------------------------\n`;
+
+const cutLineStart = (text: string, comment: string): number => {
+  const marker = cutLine(comment);
+  if (text.startsWith(marker)) return 0;
+  const found = text.indexOf(`${LINE_FEED}${marker}`);
   return found === -1 ? text.length : found + 1;
 };
 
 /** `ignored_log_message_bytes`: trailing comments, blank lines, old conflict lists and cut lines. */
-const endOfLogMessage = (text: string): number => {
-  const cutoff = cutLineStart(text);
+const endOfLogMessage = (text: string, comment: string): number => {
+  const cutoff = cutLineStart(text, comment);
   let commentStart = 0;
   let inConflicts = false;
   for (let line = 0; line < cutoff; line = nextLine(text, line)) {
-    if (isCommentLine(text, line) || text[line] === LINE_FEED) {
+    if (isCommentLine(text, line, comment) || text[line] === LINE_FEED) {
       commentStart ||= line;
     } else if (text.startsWith(OLD_CONFLICTS, line)) {
       inConflicts = true;
@@ -126,8 +133,17 @@ const endOfLogMessage = (text: string): number => {
 const sameStart = (token: string, name: string, length: number): boolean =>
   token.slice(0, length).toLowerCase() === name.slice(0, length).toLowerCase();
 
-const namesConfiguredToken = (line: string, length: number, keys: ReadonlyMap<string, string>) =>
-  [...keys].some(([name, key]) => sameStart(line, name, length) || sameStart(line, key, length));
+type ConfiguredTokens = ReadonlyMap<string, string | undefined>;
+
+/** A configured token answers to its name and to its key. */
+const startsAlike = (
+  text: string,
+  [name, key]: readonly [string, string | undefined],
+  length: number,
+): boolean => sameStart(text, name, length) || (key !== undefined && sameStart(text, key, length));
+
+const namesConfiguredToken = (line: string, length: number, keys: ConfiguredTokens): boolean =>
+  [...keys].some((entry) => startsAlike(line, entry, length));
 
 interface Tally {
   readonly onlySpaces: boolean;
@@ -147,7 +163,8 @@ const START_TALLY: Tally = {
 
 interface Grammar {
   readonly separators: string;
-  readonly keys: ReadonlyMap<string, string>;
+  readonly keys: ConfiguredTokens;
+  readonly comment: string;
 }
 
 const countLine = (tally: Tally, line: string, grammar: Grammar): Tally => {
@@ -176,7 +193,7 @@ const trailerBlockStart = (text: string, grammar: Grammar): number => {
   // git stops at the end of the title; the title holds no blank line, so scanning it can only fall through to `text.length`.
   let tally = START_TALLY;
   for (let line = lastLine(text, text.length); line >= 0; line = lastLine(text, line)) {
-    if (isCommentLine(text, line)) {
+    if (isCommentLine(text, line, grammar.comment)) {
       tally = { ...tally, plain: tally.plain + tally.continuations, continuations: 0 };
     } else if (!isBlankLine(text, line)) {
       tally = countLine(tally, text.slice(line), grammar);
@@ -198,7 +215,7 @@ interface Item {
 }
 
 const locateBlock = (whole: string, grammar: Grammar): Block => {
-  const end = endOfLogMessage(whole);
+  const end = endOfLogMessage(whole, grammar.comment);
   const text = whole.slice(0, end);
   return { start: trailerBlockStart(text, grammar), end };
 };
@@ -235,16 +252,14 @@ const tokenLength = (token: string): number => {
   return length;
 };
 
-const canonicalToken = (token: string, keys: ReadonlyMap<string, string>): string => {
+const canonicalToken = (token: string, keys: ConfiguredTokens): string => {
   const length = tokenLength(token);
-  const configured = [...keys].find(
-    ([name, key]) => sameStart(token, name, length) || sameStart(token, key, length),
-  );
-  return configured ? configured[1] : token;
+  const configured = [...keys].find((entry) => startsAlike(token, entry, length));
+  return configured?.[1] ?? token;
 };
 
 const parseEntry = (entry: string, options: TrailerOptions, grammar: Grammar): Item | undefined => {
-  if (isCommentLine(entry, 0)) return undefined;
+  if (isCommentLine(entry, 0, grammar.comment)) return undefined;
   const separator = findSeparator(entry, grammar.separators);
   if (separator < 1) {
     return options.onlyTrailers ? undefined : { token: undefined, value: entry.replace(/\n$/, '') };
@@ -301,20 +316,36 @@ const joinRendered = (rendered: ReadonlyArray<string>, separator: string | undef
     ? rendered.map((piece) => `${piece}${LINE_FEED}`).join('')
     : rendered.join(separator);
 
+/** The message is matched one code unit per byte, so a config text is too. */
+const toConfigBytes = (text: string): string => toByteString(encodeEscaped(text));
+
+const toTokenBytes = (keys: ConfiguredTokens): ConfiguredTokens =>
+  new Map(
+    [...keys].map(([name, key]) => [
+      toConfigBytes(name),
+      key === undefined ? undefined : toConfigBytes(key),
+    ]),
+  );
+
+const grammarOf = (config: TrailerConfig): Grammar => ({
+  separators: toConfigBytes(config.separators ?? DEFAULT_SEPARATORS),
+  keys: toTokenBytes(config.keys ?? new Map()),
+  comment: toConfigBytes(config.comment ?? DEFAULT_COMMENT),
+});
+
 export const formatTrailers = (
   message: Uint8Array,
   options: TrailerOptions,
   config: TrailerConfig = {},
 ): Uint8Array => {
   const whole = toByteString(message);
-  const separators = config.separators ?? DEFAULT_SEPARATORS;
-  const grammar = { separators, keys: config.keys ?? new Map() };
+  const grammar = grammarOf(config);
   const { start, end } = locateBlock(whole, grammar);
   const block = whole.slice(start, end);
   if (!hasFilters(options)) return fromByteString(block);
-  const rendered = blockEntries(block, separators)
+  const rendered = blockEntries(block, grammar.separators)
     .map((entry) => parseEntry(entry, options, grammar))
-    .map((item) => item && renderItem(item, options, separators))
+    .map((item) => item && renderItem(item, options, grammar.separators))
     .filter((piece): piece is string => piece !== undefined);
   return fromByteString(joinRendered(rendered, options.separator));
 };

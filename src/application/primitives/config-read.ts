@@ -95,6 +95,8 @@ export interface ParsedConfig {
     readonly looseCompression?: number;
     /** `core.maxTreeDepth` — max tree-recursion depth; git defaults to 2048 when unset. */
     readonly maxTreeDepth?: number;
+    /** `core.commentChar` or `core.commentString`, the last entry of the two; absent for `auto`, an empty value or none. */
+    readonly commentString?: string;
     /** `core.sshCommand` — shell string resolved by `resolveSshCommand` ahead of `GIT_SSH`. */
     readonly sshCommand?: string;
     /**
@@ -255,8 +257,11 @@ export interface ParsedConfig {
   readonly trailer?: {
     /** `trailer.separators` — characters accepted as the key/value separator. */
     readonly separators?: string;
-    /** `trailer.<token>.key` — canonical key by token (subsection name, verbatim). */
-    readonly keys?: ReadonlyMap<string, string>;
+    /**
+     * Tokens named by `trailer.<token>.{key,command,cmd,where,ifexists,ifmissing}`, in file order
+     * (subsection name, first spelling), each with its `trailer.<token>.key` when it has one.
+     */
+    readonly keys?: ReadonlyMap<string, string | undefined>;
   };
   /** `[gpg]` — signing backend selection and the external program(s) invoked to sign/verify. */
   readonly gpg?: {
@@ -1410,7 +1415,7 @@ const GPG_SSH_FIELDS: ReadonlyMap<string, keyof MutableGpgSsh> = new Map(
   ]),
 );
 
-type MutableTrailer = { separators?: string; keys?: ReadonlyMap<string, string> };
+type MutableTrailer = { separators?: string; keys?: ReadonlyMap<string, string | undefined> };
 
 interface MutableParsedConfig {
   core?: MutableCore;
@@ -1524,6 +1529,7 @@ type MutableCore = {
   looseCompression?: number;
   maxTreeDepth?: number;
   sshCommand?: string;
+  commentString?: string;
   deltaBaseCacheLimit?: number;
   packedGitWindowSize?: number;
   packedGitLimit?: number;
@@ -1751,12 +1757,22 @@ const applyCoreBooleanEntry = (
   return { ...core, [field]: parsed.value };
 };
 
+const AUTO_COMMENT = 'auto';
+const COMMENT_KEYS: ReadonlySet<string> = new Set(['commentchar', 'commentstring']);
+
 /** git sets `core_eol` on every `core.eol` line: an unrecognised, empty or valueless one unsets an earlier value. */
 const applyCoreEol = (core: MutableCore, value: string | null): MutableCore => {
   const lowered = value?.toLowerCase();
   const eol = CORE_EOL_VALUES.find((candidate) => candidate === lowered);
   if (eol !== undefined) return { ...core, eol };
   const { eol: _unset, ...rest } = core;
+  return rest;
+};
+
+/** Either spelling sets the one comment string; `auto`, an empty value or a valueless key leaves none. */
+const applyCoreComment = (core: MutableCore, value: string | null): MutableCore => {
+  if (value && value.toLowerCase() !== AUTO_COMMENT) return { ...core, commentString: value };
+  const { commentString: _unset, ...rest } = core;
   return rest;
 };
 
@@ -1786,6 +1802,7 @@ const applyCoreEntry = (
 ): MutableCore | undefined => {
   if (CORE_BOOLEAN_KEYS.has(lowered)) return applyCoreBooleanEntry(core, lowered, value);
   if (lowered === 'eol') return applyCoreEol(core, value);
+  if (COMMENT_KEYS.has(lowered)) return applyCoreComment(core, value);
   if (lowered === 'untrackedcache') return applyCoreUntrackedCache(core, value);
   if (lowered === 'checkstat') return applyCoreCheckStat(core, value);
   // String-typed and int-typed fields skip null (valueless key treated as absent).
@@ -2469,15 +2486,29 @@ const mergeTrailer = (acc: { trailer?: MutableTrailer }, sec: IniSection): void 
   }
 };
 
+/** git reads these only with a value; `where`, `ifexists` and `ifmissing` count without one. */
+const TRAILER_VALUED_KEYS: ReadonlySet<string> = new Set(['key', 'command', 'cmd']);
+const TRAILER_PLACEMENT_KEYS: ReadonlySet<string> = new Set(['where', 'ifexists', 'ifmissing']);
+
+const namesTrailerToken = (lowered: string, value: string | null): boolean =>
+  TRAILER_PLACEMENT_KEYS.has(lowered) || (TRAILER_VALUED_KEYS.has(lowered) && value !== null);
+
+/** A token met again in another case is the same token: it keeps its first spelling. */
+const firstSpelling = (keys: ReadonlyMap<string, string | undefined>, token: string): string =>
+  [...keys.keys()].find((name) => name.toLowerCase() === token.toLowerCase()) ?? token;
+
 const mergeTrailerKey = (
   acc: { trailer?: MutableTrailer },
   token: string,
   sec: IniSection,
 ): void => {
   for (const { key, value } of sec.entries) {
-    if (value === null || key.toLowerCase() !== 'key') continue;
-    const keys = new Map(acc.trailer?.keys).set(token, value);
-    acc.trailer = { ...acc.trailer, keys };
+    const lowered = key.toLowerCase();
+    if (!namesTrailerToken(lowered, value)) continue;
+    const keys = new Map(acc.trailer?.keys);
+    const name = firstSpelling(keys, token);
+    const canonical = lowered === 'key' ? (value ?? undefined) : keys.get(name);
+    acc.trailer = { ...acc.trailer, keys: keys.set(name, canonical) };
   }
 };
 
@@ -2509,8 +2540,13 @@ const finalizeCoreIdentityFields = (core: MutableCore): ParsedConfig['core'] => 
   ...(core.sparseCheckoutCone !== undefined ? { sparseCheckoutCone: core.sparseCheckoutCone } : {}),
   ...(core.ignoreCase !== undefined ? { ignoreCase: core.ignoreCase } : {}),
   ...(core.fileMode !== undefined ? { fileMode: core.fileMode } : {}),
-  ...(core.sshCommand !== undefined ? { sshCommand: core.sshCommand } : {}),
   ...(core.untrackedCache !== undefined ? { untrackedCache: core.untrackedCache } : {}),
+});
+
+/** The `[core]` fields holding a free string that is no path. */
+const finalizeCoreTextFields = (core: MutableCore): ParsedConfig['core'] => ({
+  ...(core.sshCommand !== undefined ? { sshCommand: core.sshCommand } : {}),
+  ...(core.commentString !== undefined ? { commentString: core.commentString } : {}),
 });
 
 /** The `[core]` fields that switch a work-tree behaviour on or off. */
@@ -2548,6 +2584,7 @@ const finalizeCore = (core: MutableCore | undefined): ParsedConfig['core'] => {
   // looseCompressionFromLoose is transient (precedence flag) — not projected to ParsedConfig
   return {
     ...finalizeCoreIdentityFields(core),
+    ...finalizeCoreTextFields(core),
     ...finalizeCoreCapabilityFields(core),
     ...finalizeCoreSizeFields(core),
   };

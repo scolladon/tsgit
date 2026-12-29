@@ -976,6 +976,117 @@ describe.skipIf(!GIT_AVAILABLE)('archive export-subst interop', () => {
     });
   });
 
+  const PLAIN_MESSAGE = 's\n\nAcked: b\nplain\n';
+  const NO_BLOCK = { full: '[]', only: '[]', valueonly: '[]' };
+  const PLAIN_BLOCK = {
+    full: '[Acked: b\nplain\n]',
+    only: '[Acked: b\n]',
+    valueonly: '[b\nplain\n]',
+  };
+
+  describe.each([
+    {
+      context: 'a token named ahead of a keyed token it starts like',
+      slug: 'name-first',
+      config: [
+        ['trailer.acked-by.where', 'end'],
+        ['trailer.acked.key', 'X'],
+      ],
+      message: 's\n\nacked: b\n',
+      expected: { full: '[acked: b\n]', only: '[acked: b\n]', valueonly: '[b\n]' },
+    },
+    {
+      context: 'a keyed token named ahead of a token starting like it',
+      slug: 'key-first',
+      config: [
+        ['trailer.acked.key', 'X'],
+        ['trailer.acked-by.where', 'end'],
+      ],
+      message: 's\n\nacked: b\n',
+      expected: { full: '[acked: b\n]', only: '[X: b\n]', valueonly: '[b\n]' },
+    },
+    {
+      context: 'no trailer config',
+      slug: 'unconfigured',
+      config: [],
+      message: PLAIN_MESSAGE,
+      expected: NO_BLOCK,
+    },
+    {
+      context: 'a token section holding an unknown key',
+      slug: 'unknown-key',
+      config: [['trailer.Acked.foo', 'x']],
+      message: PLAIN_MESSAGE,
+      expected: NO_BLOCK,
+    },
+    {
+      context: 'a token named by where alone',
+      slug: 'where-only',
+      config: [['trailer.Acked.where', 'end']],
+      message: PLAIN_MESSAGE,
+      expected: PLAIN_BLOCK,
+    },
+    {
+      context: 'a token named by ifexists alone',
+      slug: 'ifexists-only',
+      config: [['trailer.Acked.ifexists', 'replace']],
+      message: PLAIN_MESSAGE,
+      expected: PLAIN_BLOCK,
+    },
+    {
+      context: 'a token named by ifmissing alone',
+      slug: 'ifmissing-only',
+      config: [['trailer.Acked.ifmissing', 'add']],
+      message: PLAIN_MESSAGE,
+      expected: PLAIN_BLOCK,
+    },
+    {
+      context: 'a token named by command alone',
+      slug: 'command-only',
+      config: [['trailer.Acked.command', 'x']],
+      message: PLAIN_MESSAGE,
+      expected: PLAIN_BLOCK,
+    },
+    {
+      context: 'a token named by cmd alone',
+      slug: 'cmd-only',
+      config: [['trailer.Acked.cmd', 'x']],
+      message: PLAIN_MESSAGE,
+      expected: PLAIN_BLOCK,
+    },
+    {
+      context: 'another token whose key is the trailer',
+      slug: 'key-names',
+      config: [['trailer.q.key', 'Acked']],
+      message: PLAIN_MESSAGE,
+      expected: PLAIN_BLOCK,
+    },
+    {
+      context: 'a key holding a non-ASCII character',
+      slug: 'utf8-key',
+      config: [['trailer.ack.key', 'R\u00e9']],
+      message: 's\n\nack: a\n',
+      expected: { full: '[ack: a\n]', only: '[R\u00c3\u00a9: a\n]', valueonly: '[a\n]' },
+    },
+  ])('Given $context', ({ slug, config, message, expected }) => {
+    describe('When the trailers placeholders are expanded', () => {
+      it('Then each form expands to the bytes git writes', async () => {
+        // Arrange
+        const dir = await makeSubstRepo(slug, {});
+        for (const [key, value] of config) git(dir, 'config', key as string, value as string);
+        writeLayout(dir, {
+          full: '[$Format:%(trailers)$]',
+          only: '[$Format:%(trailers:only)$]',
+          valueonly: '[$Format:%(trailers:valueonly)$]',
+        });
+        commitAll(dir, message);
+
+        // Act / Assert
+        await expectSameExpansion(dir, 'HEAD', expected);
+      });
+    });
+  });
+
   describe('Given $Format: occurrences with unusual terminators', () => {
     describe('When the commit is archived', () => {
       it('Then the first later $ terminates, a missing one keeps the tail, a NUL ends the format', async () => {
