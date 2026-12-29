@@ -132,22 +132,29 @@ describe('Given a superproject pinning a registered submodule', () => {
       expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/lib/lib.txt`)).toBe('lib v1\n');
     });
 
-    it('Then a subsectionless [submodule] active does NOT refuse — only the per-instance form can', async () => {
-      // Arrange — mirrors submoduleList's sibling test: git ignores the
-      // subsectionless `[submodule] active` form, only `submodule.<n>.active`
-      // can refuse. Appended after seedSuper's own config write.
+    it('Then a subsectionless [submodule] active is a pathspec that leaves the submodule out', async () => {
+      // Arrange
       const { ctx } = await seedSuper({ register: true });
-      const existingConfig = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
-      await ctx.fs.writeUtf8(
-        `${ctx.layout.gitDir}/config`,
-        `${existingConfig}[submodule]\n\tactive = maybe\n`,
-      );
+      await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('[submodule]\n\tactive = maybe\n'));
       __resetConfigCacheForTests();
 
       // Act
       const result = await submoduleUpdate(ctx, { paths: ['lib'] });
 
-      // Assert — the update proceeds normally, exactly like the unguarded case
+      // Assert
+      expect(result.entries).toEqual([]);
+    });
+
+    it('Then a subsectionless [submodule] active matching every path updates it', async () => {
+      // Arrange
+      const { ctx } = await seedSuper({ register: true });
+      await ctx.fs.append(`${ctx.layout.gitDir}/config`, encode('[submodule]\n\tactive = .\n'));
+      __resetConfigCacheForTests();
+
+      // Act
+      const result = await submoduleUpdate(ctx, { paths: ['lib'] });
+
+      // Assert
       expect(result.entries[0]).toMatchObject({ cloned: true, changed: true, mode: 'checkout' });
     });
 
@@ -985,6 +992,507 @@ describe('commands/submodule — first clone by update', () => {
         expect(result).toEqual({ code: 'SUBMODULE_GIT_DIR_NESTED', name: 'a/b', inside: 'a' });
         expect(requests).toEqual([]);
         expect(await ctx.fs.exists(`${moduleA}/b`)).toBe(false);
+      });
+    });
+  });
+});
+
+interface Gitlinks {
+  readonly ctx: Context;
+  readonly requests: ReadonlyArray<string>;
+  readonly pinned: ObjectId;
+}
+
+interface Selection {
+  /** The text of `.gitmodules`. */
+  readonly gitmodules: string;
+  readonly config?: string;
+  /** Gitlink paths, `lib` alone by default. */
+  readonly gitlinks?: ReadonlyArray<string>;
+  /** Index entries beside the gitlinks. */
+  readonly beside?: (pinned: ObjectId, blob: ObjectId) => ReadonlyArray<IndexEntry>;
+}
+
+const rowText = (name: string, path = name, url: string = SUB_URL): string =>
+  `[submodule "${name}"]\n\tpath = ${path}\n\turl = ${url}\n`;
+
+const registration = (name: string, lines = `\turl = ${SUB_URL}\n`): string =>
+  `[submodule "${name}"]\n${lines}`;
+
+/** A superproject whose index holds a gitlink at each of `gitlinks`, pinned at the remote's tip. */
+const seedSelection = async (selection: Selection): Promise<Gitlinks> => {
+  const base = await buildSeededContext();
+  const remote = await buildSubmoduleRemote(base, {
+    branches: [{ name: 'main', file: 'lib.txt', content: 'lib v1\n' }],
+    head: 'main',
+  });
+  const pinned = remote.commits.get('main') as ObjectId;
+  const blob = (await writeObject(base, {
+    type: 'blob',
+    id: '' as ObjectId,
+    content: ENCODER.encode(selection.gitmodules),
+  })) as ObjectId;
+  await base.fs.writeUtf8(`${base.layout.gitDir}/HEAD`, 'ref: refs/heads/main\n');
+  await base.fs.writeUtf8(`${base.layout.workDir}/.gitmodules`, selection.gitmodules);
+  const gitlinks = (selection.gitlinks ?? ['lib']).map((path) =>
+    entry(path, pinned, FILE_MODE.GITLINK),
+  );
+  const lock = await acquireIndexLock(base);
+  await lock.commit([...gitlinks, ...(selection.beside?.(pinned, blob) ?? [])], 'update');
+  await base.fs.writeUtf8(`${base.layout.gitDir}/config`, selection.config ?? '');
+  __resetConfigCacheForTests();
+  return { ...observed(withTransport(base, remote.transport)), pinned };
+};
+
+const pathsOf = ({ entries }: { entries: ReadonlyArray<{ path: string }> }): string[] =>
+  entries.map((updated) => updated.path);
+
+const configText = (ctx: Context): Promise<string> =>
+  ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+
+const hasModules = (ctx: Context): Promise<boolean> =>
+  ctx.fs.exists(`${ctx.layout.gitDir}/modules`);
+
+describe('commands/submodule — what update selects', () => {
+  describe('Given an inactive submodule with a url', () => {
+    describe('When update runs', () => {
+      it('Then it is left out and nothing is requested', async () => {
+        // Arrange
+        const { ctx, requests } = await seedSelection({
+          gitmodules: rowText('lib'),
+          config: registration('lib', `\turl = ${SUB_URL}\n\tactive = false\n`),
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([]);
+        expect(requests).toEqual([]);
+      });
+    });
+  });
+
+  describe.each([
+    { given: 'submodule.<name>.active', config: registration('lib', '\tactive = true\n') },
+    { given: 'submodule.active matching', config: '[submodule]\n\tactive = lib\n' },
+  ])('Given $given and no url in the config', ({ config }) => {
+    describe('When update runs', () => {
+      it('Then it clones from the url of .gitmodules', async () => {
+        // Arrange
+        const { ctx, requests, pinned } = await seedSelection({
+          gitmodules: rowText('lib'),
+          config,
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries[0]).toMatchObject({ id: pinned, cloned: true });
+        expect(requests[0]?.startsWith(SUB_URL)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a relative url in .gitmodules alone', () => {
+    describe('When update runs', () => {
+      it('Then it clones from the url resolved against the remote', async () => {
+        // Arrange
+        const { ctx, requests } = await seedSelection({
+          gitmodules: rowText('lib', 'lib', '../sub.git'),
+          config: `[remote "origin"]\n\turl = https://remote.example/super.git\n${registration('lib', '\tactive = true\n')}`,
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(requests[0]?.startsWith(SUB_URL)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given an active submodule with no url anywhere', () => {
+    describe('When update runs', () => {
+      it('Then it refuses with INVALID_OPTION and nothing is requested', async () => {
+        // Arrange
+        const { ctx, requests } = await seedSelection({
+          gitmodules: '[submodule "lib"]\n\tpath = lib\n',
+          config: registration('lib', '\tactive = true\n'),
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'submodule.lib.url',
+          reason: 'no url in .gitmodules',
+        });
+        expect(requests).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given rows of .gitmodules in another order than the index', () => {
+    describe('When update runs', () => {
+      it('Then the entries follow the index', async () => {
+        // Arrange
+        const { ctx } = await seedSelection({
+          gitmodules: rowText('b') + rowText('a'),
+          config: registration('a') + registration('b'),
+          gitlinks: ['a', 'b'],
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(pathsOf(result)).toEqual(['a', 'b']);
+      });
+    });
+  });
+
+  describe.each([
+    { given: 'at stage 2 beside a file at stage 3', gitlink: 2, file: 3 },
+    { given: 'at stage 3 beside a file at stage 2', gitlink: 3, file: 2 },
+  ] as const)('Given an unmerged path, the gitlink $given', ({ gitlink, file }) => {
+    const seedUnmerged = () =>
+      seedSelection({
+        gitmodules: rowText('lib'),
+        config: registration('lib'),
+        gitlinks: [],
+        beside: (pinned, blob) =>
+          [
+            {
+              ...entry('lib', pinned, FILE_MODE.GITLINK),
+              flags: { ...STAGE0_FLAGS, stage: gitlink },
+            },
+            { ...entry('lib', blob, FILE_MODE.REGULAR), flags: { ...STAGE0_FLAGS, stage: file } },
+          ].sort((left, right) => left.flags.stage - right.flags.stage),
+      });
+
+    describe('When update runs', () => {
+      it('Then the path is left out and nothing is requested', async () => {
+        // Arrange
+        const { ctx, requests } = await seedUnmerged();
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([]);
+        expect(requests).toEqual([]);
+      });
+    });
+
+    describe('When update runs with init', () => {
+      it('Then the path is left out and nothing is requested', async () => {
+        // Arrange
+        const { ctx, requests } = await seedUnmerged();
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx, { init: true });
+
+        // Assert
+        expect(result.entries).toEqual([]);
+        expect(requests).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a gitlink without a row after one with a row', () => {
+    const seedSecondUnnamed = () =>
+      seedSelection({ gitmodules: rowText('a'), config: '', gitlinks: ['a', 'b'] });
+
+    describe('When update runs with init', () => {
+      it('Then it registers the first, refuses the second and requests nothing', async () => {
+        // Arrange
+        const { ctx, requests } = await seedSecondUnnamed();
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { init: true }));
+
+        // Assert
+        expect(result).toEqual({ code: 'SUBMODULE_NAME_NOT_FOUND', path: 'b' });
+        expect((await readConfig(ctx)).submodule?.get('a')?.url).toBe(SUB_URL);
+        expect(requests).toEqual([]);
+      });
+    });
+
+    describe('When update runs without init', () => {
+      it('Then it leaves the gitlink without a row out', async () => {
+        // Arrange
+        const { ctx } = await seedSelection({
+          gitmodules: rowText('a'),
+          config: registration('a'),
+          gitlinks: ['a', 'b'],
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(pathsOf(result)).toEqual(['a']);
+      });
+    });
+  });
+
+  describe('Given a row without a gitlink', () => {
+    const seedRowOnly = () => seedSelection({ gitmodules: rowText('lib') + rowText('b') });
+
+    describe('When update runs with init', () => {
+      it('Then the row is neither registered nor updated', async () => {
+        // Arrange
+        const { ctx } = await seedRowOnly();
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx, { init: true });
+
+        // Assert
+        expect(pathsOf(result)).toEqual(['lib']);
+        expect((await readConfig(ctx)).submodule?.has('b')).toBe(false);
+      });
+    });
+
+    describe.each([{ paths: ['b'] }, { paths: ['lib', 'b'] }])(
+      'When update names $paths with init',
+      ({ paths }) => {
+        it('Then it refuses with PATHSPEC_NO_MATCH and nothing is done', async () => {
+          // Arrange
+          const { ctx, requests } = await seedRowOnly();
+          const sut = submoduleUpdate;
+
+          // Act
+          const result = await refusalOf(sut(ctx, { init: true, paths }));
+
+          // Assert
+          expect(result).toEqual({ code: 'PATHSPEC_NO_MATCH', pattern: 'b', patterns: ['b'] });
+          expect(await configText(ctx)).toBe('');
+          expect(requests).toEqual([]);
+          expect(await hasModules(ctx)).toBe(false);
+        });
+      },
+    );
+  });
+
+  describe('Given submodules c, b and a and a tracked file k', () => {
+    const seedThree = () =>
+      seedSelection({
+        gitmodules: rowText('c') + rowText('b') + rowText('a'),
+        config: registration('a') + registration('b') + registration('c'),
+        gitlinks: ['a', 'b', 'c'],
+        beside: (_pinned, blob) => [entry('k', blob, FILE_MODE.REGULAR)],
+      });
+
+    describe.each([
+      { paths: ['k'], selected: [] },
+      { paths: ['a', 'k'], selected: ['a'] },
+      { paths: ['c', 'b', 'a'], selected: ['a', 'b', 'c'] },
+    ])('When update names $paths', ({ paths, selected }) => {
+      it('Then it takes the submodules named, in index order', async () => {
+        // Arrange
+        const { ctx } = await seedThree();
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx, { paths });
+
+        // Assert
+        expect(pathsOf(result)).toEqual(selected);
+      });
+    });
+  });
+
+  describe('Given a row without a url after a good one', () => {
+    describe('When update runs with init', () => {
+      it('Then it refuses before any clone', async () => {
+        // Arrange
+        const { ctx, requests } = await seedSelection({
+          gitmodules: `${rowText('a')}[submodule "b"]\n\tpath = b\n`,
+          gitlinks: ['a', 'b'],
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { init: true }));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'submodule.b.url',
+          reason: 'no url in .gitmodules',
+        });
+        expect(requests).toEqual([]);
+        expect(await hasModules(ctx)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given .gitmodules staged and missing from the work tree', () => {
+    describe('When update runs with init', () => {
+      it('Then it reads the staged file', async () => {
+        // Arrange
+        const { ctx } = await seedSelection({
+          gitmodules: rowText('lib'),
+          beside: (_pinned, blob) => [entry('.gitmodules', blob, FILE_MODE.REGULAR)],
+        });
+        await ctx.fs.rm(inWork(ctx, '.gitmodules'));
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx, { init: true });
+
+        // Assert
+        expect(pathsOf(result)).toEqual(['lib']);
+      });
+    });
+  });
+
+  describe('Given two rows for one path', () => {
+    describe('When update runs with init', () => {
+      it('Then the last row names the submodule', async () => {
+        // Arrange
+        const { ctx } = await seedSelection({
+          gitmodules: rowText('first', 'lib') + rowText('last', 'lib'),
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx, { init: true });
+
+        // Assert
+        expect(result.entries.map((updated) => updated.name)).toEqual(['last']);
+      });
+    });
+  });
+
+  describe.each([
+    { given: 'a link to an empty directory at the path', at: 'lib', link: 'lib', target: 'real' },
+    { given: 'a dangling link at the path', at: 'lib', link: 'lib', target: 'nowhere' },
+    { given: 'a link above the path', at: 'libs/lib', link: 'libs', target: 'real' },
+  ])('Given $given', ({ at, link, target }) => {
+    const seedLinked = async (config: string): Promise<Gitlinks> => {
+      const seeded = await seedSelection({
+        gitmodules: rowText('lib', at),
+        config,
+        gitlinks: [at],
+      });
+      await seeded.ctx.fs.mkdir(inWork(seeded.ctx, 'real'));
+      await seeded.ctx.fs.symlink(inWork(seeded.ctx, target), inWork(seeded.ctx, link));
+      return seeded;
+    };
+
+    describe('When update runs', () => {
+      it('Then it refuses with SUBMODULE_PATH_IS_SYMLINK and writes nothing through it', async () => {
+        // Arrange
+        const { ctx, requests } = await seedLinked(registration('lib'));
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'SUBMODULE_PATH_IS_SYMLINK',
+          path: at,
+          ...(at === link ? {} : { component: link }),
+        });
+        expect(requests).toEqual([]);
+        expect(await hasModules(ctx)).toBe(false);
+        expect(await ctx.fs.readdir(inWork(ctx, 'real'))).toEqual([]);
+        expect(await ctx.fs.exists(inWork(ctx, 'nowhere'))).toBe(false);
+      });
+    });
+
+    describe('When update runs with update = none', () => {
+      it('Then it answers an entry and does nothing', async () => {
+        // Arrange
+        const { ctx } = await seedLinked(
+          registration('lib', `\turl = ${SUB_URL}\n\tupdate = none\n`),
+        );
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries[0]).toMatchObject({ mode: 'none', changed: false });
+      });
+    });
+  });
+
+  describe('Given a link that appears above the second path while the first is cloned', () => {
+    describe('When update runs', () => {
+      it('Then the second is refused', async () => {
+        // Arrange
+        const seeded = await seedSelection({
+          gitmodules: rowText('a', 'libs/a') + rowText('b', 'libs/b'),
+          config: registration('a') + registration('b'),
+          gitlinks: ['libs/a', 'libs/b'],
+        });
+        await seeded.ctx.fs.mkdir(inWork(seeded.ctx, 'real'));
+        let linked = false;
+        const transport: HttpTransport = {
+          request: async (request) => {
+            if (!linked) {
+              linked = true;
+              await seeded.ctx.fs.symlink(inWork(seeded.ctx, 'real'), inWork(seeded.ctx, 'libs'));
+            }
+            return seeded.ctx.transport.request(request);
+          },
+        };
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(withTransport(seeded.ctx, transport)));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'SUBMODULE_PATH_IS_SYMLINK',
+          path: 'libs/b',
+          component: 'libs',
+        });
+      });
+    });
+  });
+});
+
+describe('commands/submodule — a valueless url and init', () => {
+  describe('Given submodule.lib.url without a value', () => {
+    describe('When update runs with init', () => {
+      it('Then it refuses with CONFIG_MISSING_VALUE and writes nothing', async () => {
+        // Arrange
+        const { ctx, requests } = await seedSelection({
+          gitmodules: rowText('lib'),
+          config: VALUELESS_URL_CONFIG,
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { init: true }));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'submodule.lib.url',
+          line: VALUELESS_URL_LINE,
+          source: `${ctx.layout.gitDir}/config`,
+        });
+        expect(await configText(ctx)).toBe(VALUELESS_URL_CONFIG);
+        expect(requests).toEqual([]);
       });
     });
   });

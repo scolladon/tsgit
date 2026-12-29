@@ -329,7 +329,10 @@ const registrationOps = (
     : []),
 ];
 
-const resolveRowUrl = (run: InitRun, { name, url }: PathedRow): Promise<string> => {
+const resolveRowUrl = (
+  run: Pick<InitRun, 'resolveUrl'>,
+  { name, url }: PathedRow,
+): Promise<string> => {
   if (url === undefined) throw invalidOption(`submodule.${name}.url`, 'no url in .gitmodules');
   return run.resolveUrl(url);
 };
@@ -353,6 +356,12 @@ const writeRegistration = async (
   };
 };
 
+/** git dies on a url without a value where no other line gives it one, before any write. */
+const assertUrlHasValue = async (ctx: Context, name: string): Promise<void> => {
+  if ((await readConfig(ctx)).submodule?.get(name)?.url !== undefined) return;
+  await assertNoValuelessConfig(ctx, 'submodule', name, ['url']);
+};
+
 /** One gitlink's registration; `undefined` for one the scope leaves out. */
 const registerSubmodule = async (
   run: InitRun,
@@ -362,6 +371,7 @@ const registerSubmodule = async (
   const active = row !== undefined && (await isSubmoduleActive(run.ctx, row.name, path));
   if (run.scope === 'active-only' && !active) return undefined;
   if (row === undefined) throw submoduleNameNotFound(path);
+  await assertUrlHasValue(run.ctx, row.name);
   if (!active) {
     await updateConfigOperations(run.ctx, [setSubmoduleOp(row.name, 'active', 'true')]);
   }
@@ -394,8 +404,8 @@ const registerEach = async (
   return entries;
 };
 
-/** {@link submoduleInit}, resolving relative urls through `shared` when a caller
- *  inits row by row within one command. */
+/** {@link submoduleInit}, resolving relative urls through `shared` when the caller
+ *  resolves urls of its own within one command. */
 const initSubmodules = async (
   ctx: Context,
   opts: SubmoduleInitOptions,
@@ -987,7 +997,7 @@ export const submoduleAdd = async (
 };
 
 export interface SubmoduleUpdateOptions {
-  /** Submodule paths to update. Default: every registered submodule. */
+  /** Submodule paths to update. Default: every active submodule of the index. */
   readonly paths?: ReadonlyArray<string>;
   /** `--init`: register an unregistered submodule before updating it. */
   readonly init?: boolean;
@@ -1011,13 +1021,6 @@ export interface SubmoduleUpdateEntry {
 export interface SubmoduleUpdateResult {
   readonly entries: ReadonlyArray<SubmoduleUpdateEntry>;
 }
-
-/** The pinned gitlink oid recorded in the superproject index for `path`. */
-const gitlinkFromIndex = (
-  index: Awaited<ReturnType<typeof readIndex>>,
-  path: string,
-): ObjectId | undefined =>
-  index.entries.find((e) => e.path === path && e.mode === FILE_MODE.GITLINK)?.id;
 
 /**
  * The update mode git applies, by precedence: `opts.mode` (CLI) over config
@@ -1068,14 +1071,86 @@ const reconcileSubmodule = async (
   return (await resolveRef(child, HEAD_REF)) !== before;
 };
 
+/** What every submodule of one `update` run reads. */
+interface UpdateRun {
+  readonly ctx: Context;
+  readonly workDir: string;
+  readonly opts: SubmoduleUpdateOptions;
+  readonly rows: ReadonlyArray<GitmodulesRow>;
+  readonly updateModes: ReadonlyMap<string, SubmoduleUpdateMode>;
+  readonly config: ParsedConfig;
+  readonly resolveUrl: SubmoduleUrlResolver;
+}
+
+type SelectedSubmodule = Omit<SubmoduleUpdateEntry, 'cloned' | 'changed'>;
+
+/** The url the config records, else the one of `.gitmodules`, resolved. */
+const updateUrl = async (run: UpdateRun, row: PathedRow): Promise<string> =>
+  run.config.submodule?.get(row.name)?.url ?? resolveRowUrl(run, row);
+
+/** Clone the module when it is missing, then reconcile it to the pin. */
+const bringToPin = async (
+  run: UpdateRun,
+  selected: SelectedSubmodule,
+  url: string,
+): Promise<SubmoduleUpdateEntry> => {
+  const { name, path, id, mode } = selected;
+  // A scanner per submodule: the checkout of an earlier one can change the tree.
+  await validateSubmodulePath(run.ctx, createLeadingPathScanner(run.ctx), path);
+  const child = deriveSubmoduleCloneContext(run.ctx, name, path);
+  // Verdict: discovery-tier — a presence probe (already-cloned guard), not
+  // a content read; unaffected by what HEAD's content becomes on any backend.
+  const cloned = !(await run.ctx.fs.exists(`${child.layout.gitDir}/HEAD`));
+  if (cloned) {
+    await cloneSubmoduleInto(run.ctx, run.workDir, child, url, name, path);
+    // Materialise the clone's checked-out branch so a rebase/merge reconcile
+    // sees a clean working tree (clone fetches objects only) — git's clone
+    // checkout. `checkout` mode re-materialises at the pin below.
+    await materializeWorktreeFromHead(child);
+  }
+  await readObject(child, id);
+  return { ...selected, cloned, changed: await reconcileSubmodule(child, id, mode) };
+};
+
+/** One gitlink's update; `undefined` for one git leaves out. */
+const selectedUpdate = async (
+  run: UpdateRun,
+  entry: IndexEntry,
+): Promise<SubmoduleUpdateEntry | undefined> => {
+  const row = isStageZero(entry) ? rowAt(run.rows, entry.path) : undefined;
+  if (row === undefined) return undefined;
+  // git reads `submodule.<n>.update` before `url` and refuses a valueless one
+  // with strict priority, regardless of file-line order.
+  await assertNoValuelessConfig(run.ctx, 'submodule', row.name, ['update']);
+  await assertUrlHasValue(run.ctx, row.name);
+  if (!(await isSubmoduleActive(run.ctx, row.name, entry.path))) return undefined;
+  const mode = resolveUpdateMode(run.opts, run.config, run.updateModes.get(row.name), row.name);
+  const selected = { name: row.name, path: entry.path, id: entry.id, mode };
+  if (mode === 'none') return { ...selected, cloned: false, changed: false };
+  return bringToPin(run, selected, await updateUrl(run, row));
+};
+
+const updateEach = async (
+  run: UpdateRun,
+  gitlinks: ReadonlyArray<IndexEntry>,
+): Promise<ReadonlyArray<SubmoduleUpdateEntry>> => {
+  const entries: SubmoduleUpdateEntry[] = [];
+  for (const gitlink of gitlinks) {
+    const entry = await selectedUpdate(run, gitlink);
+    if (entry !== undefined) entries.push(entry);
+  }
+  return entries;
+};
+
 /**
- * Clone-if-missing + reconcile each registered, selected submodule to its pinned
- * commit (`git submodule update`). The pinned oid is read from the superproject
- * index gitlink; the module is cloned into `.git/modules/<name>` when absent,
- * then brought to the pin per its `update` mode (`checkout`/`rebase`/`merge`/
- * `none`; `opts.mode` overrides). An unregistered submodule is skipped unless
- * `init`. Refuses `OBJECT_NOT_FOUND` when the pin is absent after cloning (the
- * remote-advanced case — tsgit has no incremental fetch).
+ * Clone-if-missing + reconcile each active, selected submodule to its pinned
+ * commit (`git submodule update`), in the order of the gitlinks of the index; an
+ * unmerged one and one without a `.gitmodules` row are left out. With `init`, the
+ * whole of `init` runs first. The module is cloned into `.git/modules/<name>` when
+ * absent, then brought to the pin per its `update` mode
+ * (`checkout`/`rebase`/`merge`/`none`; `opts.mode` overrides). Refuses
+ * `OBJECT_NOT_FOUND` when the pin is absent after cloning (the remote-advanced
+ * case — tsgit has no incremental fetch).
  */
 export const submoduleUpdate = async (
   ctx: Context,
@@ -1083,58 +1158,18 @@ export const submoduleUpdate = async (
 ): Promise<SubmoduleUpdateResult> => {
   await assertOperationalRepository(ctx);
   const workDir = requireWorkTree(ctx, 'submodule update');
-  const rows = await readWorktreeGitmodules(ctx, workDir);
-  const selected = selectRows(rows, opts.paths);
-  const updateModes = validateUpdateModes(rows);
   const index = await readIndex(ctx);
-  let config = await readConfig(ctx);
+  const gitlinks = selectGitlinks(index, opts.paths);
+  const rows = await readGitmodulesRows(ctx, { workDir, entries: index.entries });
+  const updateModes = validateUpdateModes(rows);
   const resolveUrl = createSubmoduleUrlResolver(ctx, workDir);
-  // A subsectionless `[submodule] active` is inert in git — only the
-  // per-instance `submodule.<name>.active` form can refuse.
+  // A subsectionless `[submodule] active` is a pathspec, not a boolean — only
+  // the per-instance `submodule.<name>.active` form can refuse.
   await assertValidBooleanConfigInSection(ctx, 'submodule', ['active'], {
     requireSubsection: true,
   });
-  const entries: SubmoduleUpdateEntry[] = [];
-  for (const row of selected) {
-    const pinned = gitlinkFromIndex(index, row.path);
-    if (pinned === undefined) continue;
-    // git reads `submodule.<n>.update` before `url` and refuses a valueless one
-    // with strict priority, regardless of file-line order — so this guard fires
-    // before the url-undefined branch below.
-    await assertNoValuelessConfig(ctx, 'submodule', row.name, ['update']);
-    if (config.submodule?.get(row.name)?.url === undefined) {
-      await assertNoValuelessConfig(ctx, 'submodule', row.name, ['url']);
-      if (opts.init !== true) continue;
-      await initSubmodules(ctx, { paths: [row.path] }, resolveUrl);
-      config = await readConfig(ctx);
-    }
-    const mode = resolveUpdateMode(opts, config, updateModes.get(row.name), row.name);
-    if (mode === 'none') {
-      entries.push({
-        name: row.name,
-        path: row.path as FilePath,
-        id: pinned,
-        mode,
-        cloned: false,
-        changed: false,
-      });
-      continue;
-    }
-    const url = config.submodule?.get(row.name)?.url ?? row.url ?? '';
-    const child = deriveSubmoduleCloneContext(ctx, row.name, row.path as FilePath);
-    // Verdict: discovery-tier — a presence probe (already-cloned guard), not
-    // a content read; unaffected by what HEAD's content becomes on any backend.
-    const cloned = !(await ctx.fs.exists(`${child.layout.gitDir}/HEAD`));
-    if (cloned) {
-      await cloneSubmoduleInto(ctx, workDir, child, url, row.name, row.path);
-      // Materialise the clone's checked-out branch so a rebase/merge reconcile
-      // sees a clean working tree (clone fetches objects only) — git's clone
-      // checkout. `checkout` mode re-materialises at the pin below.
-      await materializeWorktreeFromHead(child);
-    }
-    await readObject(child, pinned);
-    const changed = await reconcileSubmodule(child, pinned, mode);
-    entries.push({ name: row.name, path: row.path as FilePath, id: pinned, mode, cloned, changed });
-  }
-  return { entries };
+  if (opts.init === true) await initSubmodules(ctx, opts, resolveUrl);
+  const config = await readConfig(ctx);
+  const run = { ctx, workDir, opts, rows, updateModes, config, resolveUrl };
+  return { entries: await updateEach(run, gitlinks) };
 };

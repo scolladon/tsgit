@@ -76,6 +76,51 @@ const GITMODULES_ONE = '[submodule "libs/a"]\n\tpath = libs/a\n\turl = ../a\n';
 const ORIGIN = '[remote "origin"]\n\turl = https://h.x/g/super.git\n';
 
 describe('commands/submodule — init', () => {
+  describe('Given a url without a value', () => {
+    describe('When init runs', () => {
+      it('Then it refuses with CONFIG_MISSING_VALUE and writes nothing', async () => {
+        // Arrange
+        const config = '[submodule "libs/a"]\n\turl\n';
+        const ctx = await seed({ gitmodules: GITMODULES_ONE, config });
+        const sut = submoduleInit;
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut(ctx);
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'submodule.libs/a.url',
+          line: 2,
+          source: `${ctx.layout.gitDir}/config`,
+        });
+        expect(await readConfigText(ctx)).toBe(config);
+      });
+    });
+  });
+
+  describe('Given a url without a value beside a line that gives one', () => {
+    describe('When init runs', () => {
+      it('Then it keeps the url given', async () => {
+        // Arrange
+        const config = '[submodule "libs/a"]\n\turl\n\turl = ../kept\n';
+        const ctx = await seed({ gitmodules: GITMODULES_ONE, config });
+        const sut = submoduleInit;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries[0]).toMatchObject({ url: '../kept', registered: false });
+      });
+    });
+  });
+
   describe('Given an un-registered submodule with a relative url', () => {
     describe('When init runs', () => {
       it('Then it writes active + resolved url in git key order', async () => {

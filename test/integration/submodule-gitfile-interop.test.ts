@@ -8,13 +8,14 @@
  *   unique:         removing, registering, adding and cloning submodules leaves git's directories, index, config and module repositories
  *   interopSurface: submodule
  */
-import { mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { fsck } from '../../src/application/commands/fsck.js';
 import { type RmOptions, rm } from '../../src/application/commands/rm.js';
 import {
   type SubmoduleInitResult,
+  type SubmoduleUpdateResult,
   submoduleAdd,
   submoduleInit,
   submoduleUpdate,
@@ -1175,6 +1176,379 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule add through the .git file i
           // Assert
           expect(result.git.exitCodes).toEqual([ADD_FATAL]);
           expect(result.ours.attempts).toEqual([{ error: { code: 'NOT_A_DIRECTORY', path: at } }]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+const updateWith =
+  (options: { readonly init?: true; readonly paths?: ReadonlyArray<string> }) =>
+  (ctx: Context): Promise<SubmoduleUpdateResult> =>
+    submoduleUpdate(ctx, options);
+
+const updateArgsWith = ({
+  init: withInit,
+  paths = [],
+}: {
+  readonly init?: true;
+  readonly paths?: ReadonlyArray<string>;
+}): ReadonlyArray<string> => [
+  'submodule',
+  '-q',
+  'update',
+  ...(withInit === undefined ? [] : ['--init']),
+  '--',
+  ...paths,
+];
+
+const updatedPaths = (attempted: Attempt | undefined): ReadonlyArray<string> | undefined =>
+  attempted !== undefined && 'result' in attempted
+    ? (attempted.result as SubmoduleUpdateResult).entries.map((entry) => entry.path)
+    : undefined;
+
+/** `three` with git's `init` run first, then `change`. */
+const initialised = (change: (dir: string) => void = () => {}): ((dir: string) => void) =>
+  three((dir) => {
+    theirs(dir, 'submodule', '-q', 'init');
+    change(dir);
+  });
+
+const withoutRowB = rewriteGitmodules(() => gitmodulesOf([own('a'), own('c')]));
+const rowB2 = rewriteGitmodules((current) => `${current}${row('b2', 'b')}`);
+const removeGitmodules = (dir: string): void => rmSync(path.join(dir, '.gitmodules'));
+const dropGitlinkB = (dir: string): void => {
+  theirs(dir, 'update-index', '--force-remove', 'b');
+};
+
+/** `b` unmerged between a gitlink and a file. */
+const unmergeWithFile =
+  (gitlinkStage: number, fileStage: number) =>
+  (dir: string): void => {
+    const [, commit] = theirs(dir, 'ls-files', '-s', '--', 'b').split(/\s+/);
+    const [, blob] = theirs(dir, 'ls-files', '-s', '--', 'k').split(/\s+/);
+    theirs(dir, 'update-index', '--force-remove', 'b');
+    const stages = `160000 ${commit} ${gitlinkStage}\tb\n100644 ${blob} ${fileStage}\tb\n`;
+    runGit(['-C', dir, 'update-index', '--index-info'], { input: stages });
+  };
+
+/** `a`, registered, with `lines` in its own config section and no url there. */
+const withoutUrl =
+  (...settings: ReadonlyArray<readonly [string, string]>) =>
+  (dir: string): void => {
+    registered(dir, [own('a')]);
+    for (const [key, value] of settings) theirs(dir, 'config', key, value);
+  };
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update selection interop', () => {
+  describe.each([
+    { given: 'rows out of index order', seed: three(), init: true, selected: ['a', 'b', 'c'] },
+    {
+      given: 'a row without a gitlink',
+      seed: withoutGitlinkB,
+      init: true,
+      selected: ['a', 'c'],
+    },
+    {
+      given: 'a row without a gitlink, once initialised',
+      seed: initialised(dropGitlinkB),
+      selected: ['a', 'c'],
+    },
+    { given: 'a tracked file named alone', seed: three(), init: true, paths: ['k'], selected: [] },
+    {
+      given: 'a submodule and a tracked file',
+      seed: three(),
+      init: true,
+      paths: ['a', 'k'],
+      selected: ['a'],
+    },
+    {
+      given: 'a submodule and a tracked file, once initialised',
+      seed: initialised(),
+      paths: ['a', 'k'],
+      selected: ['a'],
+    },
+    {
+      given: 'three submodules named backwards',
+      seed: three(),
+      init: true,
+      paths: ['c', 'b', 'a'],
+      selected: ['a', 'b', 'c'],
+    },
+    {
+      given: 'three initialised submodules named backwards',
+      seed: initialised(),
+      paths: ['c', 'b', 'a'],
+      selected: ['a', 'b', 'c'],
+    },
+    {
+      given: 'a gitlink without a row, once initialised',
+      seed: initialised(withoutRowB),
+      selected: ['a', 'c'],
+    },
+    { given: 'an unmerged gitlink', seed: initialised(unmerge('b')), selected: ['a', 'c'] },
+    {
+      given: 'an unmerged gitlink never initialised',
+      seed: three(unmerge('b')),
+      init: true,
+      selected: ['a', 'c'],
+    },
+    {
+      given: 'a path unmerged between a gitlink at stage 2 and a file',
+      seed: three(unmergeWithFile(2, 3)),
+      init: true,
+      selected: ['a', 'c'],
+    },
+    {
+      given: 'a path unmerged between a file and a gitlink at stage 3',
+      seed: initialised(unmergeWithFile(3, 2)),
+      selected: ['a', 'c'],
+    },
+    {
+      given: 'a deactivated submodule with a url',
+      seed: initialised((dir) => theirs(dir, 'config', 'submodule.a.active', 'false')),
+      selected: ['b', 'c'],
+    },
+    {
+      given: 'an active submodule without a url',
+      seed: withoutUrl(['submodule.a.active', 'true']),
+      selected: ['a'],
+    },
+    {
+      given: 'submodule.active matching a submodule without a url',
+      seed: withoutUrl(['submodule.active', 'a']),
+      selected: ['a'],
+    },
+    {
+      given: '.gitmodules removed from the work tree',
+      seed: three(removeGitmodules),
+      init: true,
+      selected: ['a', 'b', 'c'],
+    },
+    {
+      given: 'a second row for one path',
+      seed: three(rowB2),
+      init: true,
+      selected: ['a', 'b', 'c'],
+    },
+    {
+      given: 'an unmerged .gitmodules, once initialised',
+      seed: initialised(unmerge('.gitmodules')),
+      selected: [],
+    },
+    {
+      given: 'a deinitialised submodule',
+      seed: (dir: string) => {
+        updated(dir, [own('a')]);
+        theirs(dir, 'submodule', '-q', 'deinit', 'a');
+      },
+      selected: [],
+    },
+  ])('Given $given', ({ seed, init: withInit, paths, selected }) => {
+    describe('When update runs', () => {
+      it(
+        'Then the state is the one git leaves',
+        async () => {
+          // Arrange
+          const options = { ...(withInit ? { init: true as const } : {}), ...(paths && { paths }) };
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, updateArgsWith(options), updateWith(options));
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(updatedPaths(result.ours.attempts[0])).toEqual(selected);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(SAFE_NAMES.map(own))('Given the submodule $name never cloned', (sub) => {
+    describe('When update runs with init', () => {
+      it(
+        'Then it is checked out as git checks it out',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut((dir) => registered(dir, [sub]), updateArgs, update);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(updatedPaths(result.ours.attempts[0])).toEqual([sub.path]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    {
+      given: 'a named row without a gitlink',
+      seed: withoutGitlinkB,
+      options: { init: true as const, paths: ['b'] },
+      exitCode: INIT_NO_MATCH,
+      refusal: noMatch('b'),
+    },
+    {
+      given: 'a named row without a gitlink, once initialised',
+      seed: initialised(dropGitlinkB),
+      options: { paths: ['b'] },
+      exitCode: INIT_NO_MATCH,
+      refusal: noMatch('b'),
+    },
+    {
+      given: 'a row without a gitlink named after a good one',
+      seed: withoutGitlinkB,
+      options: { init: true as const, paths: ['a', 'b'] },
+      exitCode: INIT_NO_MATCH,
+      refusal: noMatch('b'),
+    },
+    {
+      given: 'an unknown path named after a good one',
+      seed: initialised(),
+      options: { paths: ['a', 'nope'] },
+      exitCode: INIT_NO_MATCH,
+      refusal: noMatch('nope'),
+    },
+    {
+      given: 'a gitlink without a row after a good one',
+      seed: three(withoutRowB),
+      options: { init: true as const },
+      exitCode: INIT_FATAL,
+      refusal: noName('b'),
+    },
+    {
+      given: 'a row without a url after a good one',
+      seed: three(
+        rewriteGitmodules(
+          () => `${gitmodulesOf([own('a'), own('c')])}[submodule "b"]\n\tpath = b\n`,
+        ),
+      ),
+      options: { init: true as const },
+      exitCode: INIT_FATAL,
+      refusal: noUrl('b'),
+    },
+    {
+      given: 'an unmerged .gitmodules',
+      seed: three(unmerge('.gitmodules')),
+      options: { init: true as const },
+      exitCode: INIT_FATAL,
+      refusal: noName('a'),
+    },
+  ])('Given $given', ({ seed, options, exitCode, refusal }) => {
+    describe('When update runs', () => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, updateArgsWith(options), updateWith(options));
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([exitCode]);
+          expect(result.ours.attempts).toEqual([refusal]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    { command: 'init', call: init(), args: ['submodule', '-q', 'init'] },
+    { command: 'update --init', call: update, args: updateArgs },
+  ])('Given a url without a value, for $command', ({ call, args }) => {
+    describe('When it runs', () => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(
+            (dir) => {
+              registered(dir, [own('a')]);
+              appendFileSync(path.join(dir, '.git/config'), '[submodule "a"]\n\turl\n');
+            },
+            args,
+            call,
+          );
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([INIT_FATAL]);
+          expect(result.ours.attempts).toEqual([
+            {
+              error: expect.objectContaining({
+                code: 'CONFIG_MISSING_VALUE',
+                key: 'submodule.a.url',
+              }),
+            },
+          ]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    {
+      given: 'a symbolic link to an empty directory at the path',
+      at: 'p',
+      change: (dir: string) => {
+        makeDirectory(dir, 'elsewhere');
+        linkAt(dir, 'p', 'elsewhere');
+      },
+      refusal: { error: { code: 'SUBMODULE_PATH_IS_SYMLINK', path: 'p' } },
+    },
+    {
+      given: 'a dangling symbolic link at the path',
+      at: 'p',
+      change: (dir: string) => linkAt(dir, 'p', 'nowhere'),
+      refusal: { error: { code: 'SUBMODULE_PATH_IS_SYMLINK', path: 'p' } },
+    },
+    {
+      given: 'a symbolic link above the path',
+      at: 'libs/p',
+      change: (dir: string) => {
+        makeDirectory(dir, 'real');
+        linkAt(dir, 'libs', 'real');
+      },
+      refusal: { error: { code: 'SUBMODULE_PATH_IS_SYMLINK', path: 'libs/p', component: 'libs' } },
+    },
+  ])('Given $given', ({ at, change, refusal }) => {
+    describe('When update runs with init', () => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(
+            (dir) => {
+              registered(dir, [{ name: 'm', path: at }]);
+              rmSync(path.join(dir, at.split('/')[0] as string), { recursive: true, force: true });
+              change(dir);
+            },
+            updateArgs,
+            update,
+          );
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([UPDATE_REFUSED]);
+          expect(result.ours.attempts).toEqual([refusal]);
           expect(result.ours.state).toEqual(result.git.state);
         },
         ROW_TIMEOUT,
