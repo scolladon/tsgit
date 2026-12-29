@@ -73,7 +73,7 @@ Then the removal:
 - A literal pathspec never selects a lossy twin: an entry whose name is not valid UTF-8 is matched only by a pathspec that decodes to the same bytes, never by its U+FFFD view alone.
 - A lossy entry is never unlinked on disk; only its index entry is removed.
 - Where the file of a lossy entry is still on disk (Linux), the safety valve above refuses staged or edited content; otherwise `rm` drops the entry and leaves the file. It compares bytes and mode as they are, so it also refuses a file that differs only by a clean filter, an end-of-line conversion or `core.fileMode = false`, where git accepts. See [known divergences](../../known-divergences.md).
-- Without `cached`, directories the removal leaves empty are pruned, as git does.
+- Without `cached`, directories the removal leaves empty are pruned, as git does. The parent directories of a removed submodule stay.
 - The `HEAD` comparison looks the path up by raw bytes.
 
 ## Examples

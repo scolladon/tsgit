@@ -3062,3 +3062,129 @@ describe('rm editing .gitmodules for the gitlinks it removes', () => {
     });
   });
 });
+
+/** The committed submodule fixture at `path`, with `files` committed beside it. */
+const withSubmoduleBeside = async (
+  path: string,
+  files: ReadonlyArray<string>,
+): Promise<Context> => {
+  const { ctx } = await withSubmodule(path, 'm');
+  for (const file of files) await ctx.fs.writeUtf8(work(ctx, file), 'x\n');
+  await add(ctx, files);
+  await commit(ctx, { message: 'beside', author: AUTHOR });
+  return ctx;
+};
+
+const existing = async (
+  ctx: Context,
+  paths: ReadonlyArray<string>,
+): Promise<ReadonlyArray<string>> => {
+  const present = await Promise.all(paths.map((path) => ctx.fs.exists(work(ctx, path))));
+  return paths.filter((_, at) => present[at]);
+};
+
+describe('Given a submodule two directories deep', () => {
+  describe('When rm names it', () => {
+    it('Then the parent directories stay', async () => {
+      // Arrange
+      const { ctx } = await withSubmodule('x/y/s', 'm');
+      const sut = rm;
+
+      // Act
+      await sut(ctx, ['x/y/s']);
+
+      // Assert
+      expect(await existing(ctx, ['x', 'x/y', 'x/y/s'])).toEqual(['x', 'x/y']);
+      expect(await ctx.fs.readdir(work(ctx, 'x/y'))).toEqual([]);
+    });
+  });
+});
+
+describe.each([
+  {
+    given: 'a file that leaves the directory of the submodule before it goes',
+    submodule: 'q/f',
+    file: 'q/a',
+    left: ['q'],
+  },
+  {
+    given: 'a file that leaves the directory of the submodule after it went',
+    submodule: 'q/f',
+    file: 'q/z',
+    left: [],
+  },
+  {
+    given: 'a file in another directory, before the submodule in index order',
+    submodule: 'q/f',
+    file: 'p/a',
+    left: ['q'],
+  },
+  {
+    given: 'a file in another directory, after the submodule in index order',
+    submodule: 'q/f',
+    file: 'r/a',
+    left: ['q'],
+  },
+  {
+    given: 'a file in a directory above the submodule',
+    submodule: 'd/e/s',
+    file: 'd/a',
+    left: ['d', 'd/e'],
+  },
+])('Given $given', ({ submodule, file, left }) => {
+  describe('When rm names both', () => {
+    it('Then only the directories git leaves remain', async () => {
+      // Arrange
+      const ctx = await withSubmoduleBeside(submodule, [file]);
+      const parents = ['d', 'd/e', 'p', 'q', 'r'];
+      const sut = rm;
+
+      // Act
+      await sut(ctx, [file, submodule]);
+
+      // Assert
+      expect(await existing(ctx, parents)).toEqual(left);
+    });
+  });
+});
+
+describe('Given tracked files two directories deep and no submodule', () => {
+  describe('When rm names them', () => {
+    it('Then every directory they empty is pruned', async () => {
+      // Arrange
+      const ctx = await seedAndStage({ 'd/e/a': 'a', 'd/b': 'b' });
+      const sut = rm;
+
+      // Act
+      await sut(ctx, ['d/b', 'd/e/a']);
+
+      // Assert
+      expect(await existing(ctx, ['d/e', 'd'])).toEqual([]);
+    });
+  });
+});
+
+describe('Given an embedded repository under a name that ends in a CR', () => {
+  describe('When rm forces the removal of the submodule', () => {
+    it('Then GITFILE_NOT_A_REPOSITORY refuses after the repository moved', async () => {
+      // Arrange
+      const { ctx } = await withStagedGitmodules(
+        '[submodule "sub\r"]\n\tpath = sub\n\turl = ../up\n',
+      );
+      await embedSubmoduleRepository(ctx);
+      const headBytes = await ctx.fs.readUtf8(work(ctx, 'sub/.git/HEAD'));
+      const sut = rm;
+
+      // Act
+      const err = await expectError(
+        () => sut(ctx, ['sub'], { force: true }),
+        'GITFILE_NOT_A_REPOSITORY',
+      );
+
+      // Assert
+      expect(err.data).toEqual({ code: 'GITFILE_NOT_A_REPOSITORY', path: 'sub/.git' });
+      expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/modules/sub\r/HEAD`)).toBe(headBytes);
+      expect(await indexIdOf(ctx, 'sub')).toBeDefined();
+    });
+  });
+});

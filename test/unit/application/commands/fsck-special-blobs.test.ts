@@ -494,3 +494,37 @@ describe('Given a queued .gitmodules blob whose pack cannot be read for a reason
     });
   });
 });
+
+describe.each([
+  { label: 'a tab', name: 't\tb', msgIds: [] },
+  { label: 'a final CR', name: 'Icon\r', msgIds: [] },
+  { label: 'a parent directory that ends in a CR', name: '../x\r', msgIds: ['gitmodulesName'] },
+])('Given a .gitmodules blob naming a submodule with $label', ({ name, msgIds }) => {
+  describe('When fsck runs', () => {
+    it('Then the name is judged as git judges it', async () => {
+      // Arrange
+      const ctx = await initCtx();
+      const blobId = await writeObject(ctx, {
+        type: 'blob',
+        id: '' as ObjectId,
+        content: enc.encode(`[submodule "${name}"]\n\tpath = x\n\turl = ../up\n`),
+      });
+      await writeObject(ctx, {
+        type: 'tree',
+        id: '' as ObjectId,
+        entries: [treeEntry(FILE_MODE.REGULAR, '.gitmodules', blobId)],
+      });
+      const sut = fsck;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(
+        result.findings.flatMap((finding) =>
+          finding.type === 'bad-object' && finding.id === blobId ? [finding.msgId] : [],
+        ),
+      ).toEqual(msgIds);
+    });
+  });
+});
