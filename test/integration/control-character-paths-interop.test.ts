@@ -631,10 +631,10 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then it lists what git lists', async () => {
         // Arrange
         await seedBoth(seed);
-        const sut = await openOurs();
+        const repo = await openOurs();
 
         // Act
-        const result = await statusColumns(sut);
+        const result = await statusColumns(repo);
 
         // Assert
         expect(result).toEqual(gitStatusColumns(pair.peer));
@@ -647,11 +647,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then they leave the same repository', async () => {
         // Arrange
         await seedBoth(row.seed);
-        const sut = await openOurs();
+        const repo = await openOurs();
         row.git(pair.peer);
 
         // Act
-        await row.tsgit(sut);
+        await row.tsgit(repo);
 
         // Assert
         expect(await snapshot(pair.ours)).toEqual(await snapshot(pair.peer));
@@ -664,11 +664,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then they are reported as ignored and nothing is staged, as git refuses them', async () => {
         // Arrange
         await seedBoth(ignored);
-        const sut = await openOurs();
+        const repo = await openOurs();
         const peer = tryRunGitWithExit(['-C', pair.peer, 'add', '--', ...NAMES]);
 
         // Act
-        const result = await sut.add(NAMES);
+        const result = await repo.add(NAMES);
 
         // Assert
         expect(peer.exitCode).toBe(GIT_FAILED_EXIT);
@@ -682,11 +682,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
     describe('When it is added', () => {
       it('Then it matches nothing, as for git', async () => {
         // Arrange
-        const sut = await openOurs();
+        const repo = await openOurs();
         const peer = tryRunGitWithExit(['-C', pair.peer, 'add', '--', name]);
 
         // Act
-        const result = await errorData(() => sut.add([name]));
+        const result = await errorData(() => repo.add([name]));
 
         // Assert
         expect(peer.exitCode).toBe(GIT_REFUSED_EXIT);
@@ -700,11 +700,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
     describe('When it is added', () => {
       it('Then it matches nothing, as for git', async () => {
         // Arrange
-        const sut = await openOurs();
+        const repo = await openOurs();
         const peer = tryRunGitWithExit(['-C', pair.peer, 'add', '--', pathspec]);
 
         // Act
-        const result = await errorData(() => sut.add([pathspec]));
+        const result = await errorData(() => repo.add([pathspec]));
 
         // Assert
         expect(peer.exitCode).toBe(GIT_REFUSED_EXIT);
@@ -723,10 +723,10 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then it is refused as outside the repository and nothing is staged', async () => {
         // Arrange
         await seedBoth(untracked);
-        const sut = await openOurs();
+        const repo = await openOurs();
 
         // Act
-        const result = await errorData(() => sut.add([pathspec]));
+        const result = await errorData(() => repo.add([pathspec]));
 
         // Assert
         expect(result).toEqual({ code: 'PATHSPEC_OUTSIDE_REPO', path: pathspec });
@@ -740,12 +740,12 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then they are refused as for git, and kept', async () => {
         // Arrange
         await seedBoth(modified);
-        const sut = await openOurs();
+        const repo = await openOurs();
         const before = await snapshot(pair.ours);
         const peer = tryRunGitWithExit(['-C', pair.peer, 'rm', '-q', '--', ...NAMES]);
 
         // Act
-        const result = await errorData(() => sut.rm(NAMES));
+        const result = await errorData(() => repo.rm(NAMES));
 
         // Assert
         expect(peer.exitCode).toBe(GIT_FAILED_EXIT);
@@ -760,11 +760,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then the stash and the repository are the ones git makes', async () => {
         // Arrange
         await seedBoth(seed);
-        const sut = await openOurs();
+        const repo = await openOurs();
         git(pair.peer, 'stash', 'push', '-q', '-u');
 
         // Act
-        await sut.stash.push({ includeUntracked: true });
+        await repo.stash.push({ includeUntracked: true });
 
         // Assert
         expect(stashTrees(pair.ours)).toEqual(stashTrees(pair.peer));
@@ -776,13 +776,13 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then the files are restored as git restores them', async () => {
         // Arrange
         await seedBoth(seed);
-        const sut = await openOurs();
+        const repo = await openOurs();
         git(pair.peer, 'stash', 'push', '-q', '-u');
-        await sut.stash.push({ includeUntracked: true });
+        await repo.stash.push({ includeUntracked: true });
         git(pair.peer, 'stash', 'apply', '-q');
 
         // Act
-        await sut.stash.apply();
+        await repo.stash.apply();
 
         // Assert
         expect(await snapshot(pair.ours)).toEqual(await snapshot(pair.peer));
@@ -797,11 +797,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
         await seedBoth(modified);
         git(pair.peer, 'stash', 'push', '-q');
         git(pair.ours, 'stash', 'push', '-q');
-        const sut = await openOurs();
+        const repo = await openOurs();
         git(pair.peer, 'stash', 'apply', '-q');
 
         // Act
-        await sut.stash.apply();
+        await repo.stash.apply();
 
         // Assert
         expect(await snapshot(pair.ours)).toEqual(await snapshot(pair.peer));
@@ -814,11 +814,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then it is found, as by git', async () => {
         // Arrange
         await seedBoth(tracked);
-        const sut = await openOurs();
+        const repo = await openOurs();
         const peer = git(pair.peer, 'grep', '-l', '-z', '-e', 'content', '--', name);
 
         // Act
-        const result = await sut.grep({ patterns: [/content/], paths: [name] });
+        const result = await repo.grep({ patterns: [/content/], paths: [name] });
 
         // Assert
         expect(result.paths.map((hit) => `${hit.path}\0`).join('')).toBe(peer);
@@ -831,11 +831,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then it reports the lines git reports', async () => {
         // Arrange
         await seedBoth(blamed(name, 2, edit));
-        const sut = await openOurs();
+        const repo = await openOurs();
         const peer = gitBlameRows(pair.peer, name);
 
         // Act
-        const result = await blameRows(sut, name);
+        const result = await blameRows(repo, name);
 
         // Assert
         expect(peer).toHaveLength(2);
@@ -853,11 +853,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
           commitAll(dir, 'base');
           await writeAll(dir, loose);
         });
-        const sut = await openOurs();
+        const repo = await openOurs();
         const peer = tryRunGitWithExit(['-C', pair.peer, 'blame', '--porcelain', '--', 'a\\b']);
 
         // Act
-        const result = await errorData(() => sut.blame('a\\b', { worktree: true }));
+        const result = await errorData(() => repo.blame('a\\b', { worktree: true }));
 
         // Assert
         expect(peer.exitCode).toBe(GIT_REFUSED_EXIT);
@@ -873,11 +873,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
         it('Then it reports the lines git reports', async () => {
           // Arrange
           await seedBoth(blamed(name, 3, true));
-          const sut = await openOurs();
+          const repo = await openOurs();
           const peer = gitBlameRows(pair.peer, name);
 
           // Act
-          const result = await blameRows(sut, name);
+          const result = await blameRows(repo, name);
 
           // Assert
           expect(peer).toHaveLength(3);
@@ -896,11 +896,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
         const ourWorktree = await linkedWorktree(pair.ours);
         await writeAll(peerWorktree, NAMES);
         await writeAll(ourWorktree, NAMES);
-        const sut = await openOurs();
+        const repo = await openOurs();
         const peer = tryRunGitWithExit(['-C', pair.peer, 'worktree', 'remove', peerWorktree]);
 
         // Act
-        const result = await errorData(() => sut.worktree.remove(ourWorktree));
+        const result = await errorData(() => repo.worktree.remove(ourWorktree));
 
         // Assert
         expect(peer.exitCode).toBe(GIT_REFUSED_EXIT);
@@ -917,11 +917,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
         await seedBoth(tracked);
         const peerWorktree = await linkedWorktree(pair.peer);
         const ourWorktree = await linkedWorktree(pair.ours);
-        const sut = await openOurs();
+        const repo = await openOurs();
         git(pair.peer, 'worktree', 'remove', peerWorktree);
 
         // Act
-        await sut.worktree.remove(ourWorktree);
+        await repo.worktree.remove(ourWorktree);
 
         // Assert
         await expect(lstat(ourWorktree)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -943,10 +943,10 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
           }
           commitAll(dir, 'base');
         });
-        const sut = await openOurs();
+        const repo = await openOurs();
 
         // Act
-        const result = await statusColumns(sut);
+        const result = await statusColumns(repo);
 
         // Assert
         expect(git(pair.ours, 'ls-files', '-s', '-z').match(/160000 /g)).toHaveLength(NAMES.length);
@@ -960,10 +960,10 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then every one of them is listed, as by git', async () => {
         // Arrange
         await seedBoth((dir) => writeAll(dir, UNUSUAL_NAMES));
-        const sut = await openOurs();
+        const repo = await openOurs();
 
         // Act
-        const result = await statusColumns(sut);
+        const result = await statusColumns(repo);
 
         // Assert
         expect(result.untracked).toEqual([...UNUSUAL_NAMES].sort());
@@ -975,11 +975,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then tsgit builds the index git builds', async () => {
         // Arrange
         await seedBoth((dir) => writeAll(dir, UNUSUAL_NAMES));
-        const sut = await openOurs();
+        const repo = await openOurs();
         git(pair.peer, 'add', '-A');
 
         // Act
-        await sut.add([], { all: true });
+        await repo.add([], { all: true });
 
         // Assert
         expect(await snapshot(pair.ours)).toEqual(await snapshot(pair.peer));
@@ -994,11 +994,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
         it('Then the index and the files are the ones git leaves', async () => {
           // Arrange
           await seedBoth(row.seed);
-          const sut = await openOurs();
+          const repo = await openOurs();
           const peer = tryRunGitWithExit(['-C', pair.peer, ...row.gitArguments]);
 
           // Act
-          await row.tsgit(sut);
+          await row.tsgit(repo);
 
           // Assert
           expect(peer.exitCode).toBe(GIT_FAILED_EXIT);
@@ -1013,11 +1013,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then it receives the paths git hands it', async () => {
         // Arrange
         await seedBoth(conflictingWithADriver);
-        const sut = await openOurs();
+        const repo = await openOurs();
         tryRunGitWithExit(['-C', pair.peer, 'merge', 'side']);
 
         // Act
-        await sut.merge.run({ rev: 'side' });
+        await repo.merge.run({ rev: 'side' });
 
         // Assert
         expect(await driverPaths(pair.ours)).toEqual(await driverPaths(pair.peer));
@@ -1031,11 +1031,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then the files written are the ones git writes', async () => {
         // Arrange
         await seedBoth(sideAddsTheNames);
-        const sut = await openOurs();
+        const repo = await openOurs();
         git(pair.peer, 'checkout', '-q', 'side');
 
         // Act
-        await sut.checkout({ rev: 'side' });
+        await repo.checkout({ rev: 'side' });
 
         // Assert
         expect(await snapshot(pair.ours)).toEqual(await snapshot(pair.peer));
@@ -1046,11 +1046,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then it is clean', async () => {
         // Arrange
         await seedBoth(sideAddsTheNames);
-        const sut = await openOurs();
-        await sut.checkout({ rev: 'side' });
+        const repo = await openOurs();
+        await repo.checkout({ rev: 'side' });
 
         // Act
-        const result = await sut.status();
+        const result = await repo.status();
 
         // Assert
         expect(result.clean).toBe(true);
@@ -1063,11 +1063,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then they leave the same repository', async () => {
         // Arrange
         await seedBoth(seedMove(row));
-        const sut = await openOurs();
+        const repo = await openOurs();
         git(pair.peer, 'mv', '--', ...row.sources, row.destination);
 
         // Act
-        await sut.mv(row.sources, row.destination);
+        await repo.mv(row.sources, row.destination);
 
         // Assert
         expect(await snapshot(pair.ours)).toEqual(await snapshot(pair.peer));
@@ -1080,7 +1080,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then it is refused as for git, and nothing moves', async () => {
         // Arrange
         await seedBoth(seedMove(row));
-        const sut = await openOurs();
+        const repo = await openOurs();
         const before = await snapshot(pair.ours);
         const peer = tryRunGitWithExit([
           '-C',
@@ -1092,7 +1092,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
         ]);
 
         // Act
-        const result = await errorData(() => sut.mv(row.sources, row.destination));
+        const result = await errorData(() => repo.mv(row.sources, row.destination));
 
         // Assert
         expect(peer.exitCode).toBe(GIT_REFUSED_EXIT);
@@ -1112,12 +1112,12 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       it('Then it is skipped and nothing moves, as with git mv -k', async () => {
         // Arrange
         await seedBoth(seedMove({ tracked: ['k'], sources: [], destination: 'z' }));
-        const sut = await openOurs();
+        const repo = await openOurs();
         const before = await snapshot(pair.ours);
         git(pair.peer, 'mv', '-k', '--', 'a\\b', 'z');
 
         // Act
-        const result = await sut.mv(['a\\b'], 'z', { skipErrors: true });
+        const result = await repo.mv(['a\\b'], 'z', { skipErrors: true });
 
         // Assert
         expect(result).toEqual({ moved: [], skipped: [{ source: 'a\\b', reason: 'bad-source' }] });
