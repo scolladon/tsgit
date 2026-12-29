@@ -2537,6 +2537,34 @@ describe('revert — the cleanup mode of a sequence', () => {
   });
 });
 
+describe('revert — the options file beside a lone stop', () => {
+  describe('Given a stored mode git does not know', () => {
+    describe.each([
+      { verb: '--continue', sut: revertContinue, kept: true },
+      { verb: '--skip', sut: revertSkip, kept: false },
+    ])('When $verb runs on a resolved index', ({ sut, kept }) => {
+      it('Then it refuses and leaves REVERT_HEAD as git does', async () => {
+        // Arrange
+        const { ctx } = await seedConflictStop();
+        await ctx.fs.mkdir(`${gitDir(ctx)}/sequencer`);
+        await ctx.fs.writeUtf8(
+          `${gitDir(ctx)}/sequencer/opts`,
+          '[options]\n\tdefault-msg-cleanup = bogus\n',
+        );
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'a\nRESOLVED\nc\n');
+        await add(ctx, ['f.txt']);
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_INVALID_ENUM_VALUE', value: 'bogus' });
+        expect(await exists(ctx, 'REVERT_HEAD')).toBe(kept);
+      });
+    });
+  });
+});
+
 describe('revert — the message under commit.cleanup strip', () => {
   const STRIP = '\n[commit]\n\tcleanup = strip\n';
 

@@ -324,18 +324,14 @@ const commitResolvedPick = async (
   );
 };
 
-/** Resume options: a multi-pick sequence's persisted opts win; else the input. */
+/** The stored options, read whenever their file is there; at a lone stop `allow-empty` is the caller's, as in git. */
 const resolveResumeOpts = async (
   ctx: Context,
   input: CherryPickContinueInput,
   { todoOnDisk }: ResumeState,
 ): Promise<SequencerOpts> => {
-  if (todoOnDisk !== undefined) return readSequencerOpts(ctx);
-  // equivalent-mutant (`recordOrigin`): this is the lone-pick resume (no sequencer), where
-  // the remaining-pick runSequence is unreachable (rest is empty) and commitResolvedPick
-  // ignores recordOrigin — its value is never observed. The line stays unsuppressed (a
-  // BooleanLiteral directive would also mask the killable `allowEmpty` default).
-  return { recordOrigin: false, allowEmpty: input.allowEmpty ?? false, noCommit: false };
+  const stored = await readSequencerOpts(ctx);
+  return todoOnDisk === undefined ? { ...stored, allowEmpty: input.allowEmpty ?? false } : stored;
 };
 
 /** The picks a resume has left: committed one by one, or applied unstaged when the sequence is `--no-commit`. */

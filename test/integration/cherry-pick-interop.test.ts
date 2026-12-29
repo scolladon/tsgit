@@ -31,6 +31,7 @@ import {
   appendFileSync,
   cpSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -2868,6 +2869,9 @@ describe.skipIf(!GIT_AVAILABLE)(
       return { twins, repo };
     };
 
+    const INVALID_WORD = 'CONFIG_INVALID_ENUM_VALUE';
+    const NO_VALUE = 'CONFIG_MISSING_VALUE';
+
     const REFUSED_ENTRIES = [
       { label: 'bogus', entries: '\tdefault-msg-cleanup = bogus\n' },
       {
@@ -2969,6 +2973,60 @@ describe.skipIf(!GIT_AVAILABLE)(
 
           // Assert
           expect(peer).toEqual([0]);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    /** A lone conflict beside a hand-written options file and no todo. */
+    const loneStopWith = async (entries: string) => {
+      const twins = twinsWith('lone-options', RAW_MESSAGE, unconfigured);
+      const repo = await open({ cwd: twins.ours });
+      peerPick(twins.git, ['cf']);
+      await withFixedClock(() => repo.cherryPick.run({ commits: ['cf'] }));
+      for (const dir of [twins.git, twins.ours]) {
+        mkdirSync(path.join(dir, '.git', 'sequencer'));
+        writeFileSync(path.join(dir, '.git', 'sequencer', 'opts'), `[options]\n${entries}`);
+      }
+      return { twins, repo };
+    };
+
+    describe.each([
+      { label: 'bogus', entries: '\tdefault-msg-cleanup = bogus\n', code: INVALID_WORD },
+      { label: 'no value', entries: '\tdefault-msg-cleanup\n', code: NO_VALUE },
+    ])('Given a lone stop and opts holding $label by hand', ({ entries, code }) => {
+      describe('When both tools continue the resolved conflict', () => {
+        it('Then both refuse before committing and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await loneStopWith(entries);
+          resolveClash(twins.git);
+          resolveClash(twins.ours);
+          const sut = repo.cherryPick.continue;
+
+          // Act
+          const peer = peerPick(twins.git, ['--continue']);
+          const caught = await sut().catch((error: unknown) => error);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect((caught as TsgitError).data.code).toBe(code);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+
+      describe('When both tools skip', () => {
+        it('Then both refuse after the reset and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await loneStopWith(entries);
+          const sut = repo.cherryPick.skip;
+
+          // Act
+          const peer = peerPick(twins.git, ['--skip']);
+          const caught = await sut().catch((error: unknown) => error);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect((caught as TsgitError).data.code).toBe(code);
           expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
         });
       });

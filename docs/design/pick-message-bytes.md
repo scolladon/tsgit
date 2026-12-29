@@ -293,8 +293,9 @@ export interface SequencerOpts { /* … */ readonly cleanup?: SequencerCleanup |
   `CONFIG_MISSING_VALUE` and any other word with `CONFIG_INVALID_ENUM_VALUE`, both naming the file (D7).
 - A fresh run stores the config's mode. A resume keeps what it read and never adds the config's to it (D2, D6). The commit computes
   `opts.cleanup ?? commit.cleanup`.
-- `revert` stores and keeps it too. `REVERT_SEQUENCER_OPTS` stays the default; the run adds the mode, the resume passes what it
-  read, and `revertContinue` reads the file before it commits the resolution, as git does (D7).
+- `revert` stores and keeps it too. The run adds the mode, the resume passes what it read, and `revertContinue` reads the file
+  before it commits the resolution, as git does (D7). Both commands read the file at a lone stop too: a mode git does not know
+  refuses there as well.
 
 ### 5. The valueless `commit.cleanup`
 

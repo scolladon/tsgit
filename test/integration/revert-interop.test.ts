@@ -28,6 +28,7 @@
 import {
   appendFileSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -1347,6 +1348,55 @@ describe.skipIf(!GIT_AVAILABLE)(
     };
 
     const BOGUS = '\tdefault-msg-cleanup = bogus\n';
+
+    /** A lone conflict beside a hand-written options file and no todo. */
+    const loneStopWith = async (entries: string) => {
+      const twins = twinsOf('lone-options');
+      const { repo } = await stopBoth(twins, ['cf'], false);
+      for (const dir of [twins.git, twins.ours]) {
+        mkdirSync(path.join(dir, '.git', 'sequencer'));
+        writeFileSync(path.join(dir, '.git', 'sequencer', 'opts'), `[options]\n${entries}`);
+      }
+      return { twins, repo };
+    };
+
+    describe('Given a lone stop and opts holding bogus by hand', () => {
+      describe('When both tools continue the resolved conflict', () => {
+        it('Then both refuse before committing and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await loneStopWith(BOGUS);
+          resolveClash(twins.git);
+          resolveClash(twins.ours);
+          const sut = repo.revert.continue;
+
+          // Act
+          const peer = peerRevert(twins.git, ['--continue']);
+          const caught = await sut().catch((error: unknown) => error);
+
+          // Assert
+          expect(peer).toBe(128);
+          expect((caught as TsgitError).data.code).toBe('CONFIG_INVALID_ENUM_VALUE');
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+
+      describe('When both tools skip', () => {
+        it('Then both refuse after the reset and leave the same state', async () => {
+          // Arrange
+          const { twins, repo } = await loneStopWith(BOGUS);
+          const sut = repo.revert.skip;
+
+          // Act
+          const peer = peerRevert(twins.git, ['--skip']);
+          const caught = await sut().catch((error: unknown) => error);
+
+          // Assert
+          expect(peer).toBe(128);
+          expect((caught as TsgitError).data.code).toBe('CONFIG_INVALID_ENUM_VALUE');
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
 
     describe('Given opts holding default by hand and a second conflict ahead', () => {
       describe('When both tools skip', () => {

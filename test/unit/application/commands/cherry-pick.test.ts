@@ -4448,6 +4448,68 @@ describe('cherryPick — the cleanup mode of a sequence', () => {
   });
 });
 
+describe('cherryPick — the options file beside a lone stop', () => {
+  const loneStopWith = async (entry: string) => {
+    const { ctx, feature } = await seedUnpickedConflict();
+    await cherryPickRun(ctx, { commits: [feature] });
+    await ctx.fs.mkdir(`${ctx.layout.gitDir}/sequencer`);
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/sequencer/opts`, `[options]\n\t${entry}\n`);
+    return { ctx, feature };
+  };
+
+  describe('Given a stored mode git does not know', () => {
+    describe('When continued on a resolved index', () => {
+      it('Then it refuses before committing', async () => {
+        // Arrange
+        const { ctx, feature } = await loneStopWith('default-msg-cleanup = bogus');
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'resolved\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickContinue;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_INVALID_ENUM_VALUE', value: 'bogus' });
+        expect(await gitFile(ctx, 'CHERRY_PICK_HEAD')).toBe(`${feature}\n`);
+      });
+    });
+
+    describe('When skipped', () => {
+      it('Then it refuses after dropping the pick', async () => {
+        // Arrange
+        const { ctx } = await loneStopWith('default-msg-cleanup = bogus');
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_INVALID_ENUM_VALUE', value: 'bogus' });
+        expect(await hasGitFile(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a stored allow-empty and a resolution that changes nothing', () => {
+    describe('When continued without allowEmpty', () => {
+      it('Then it stops empty: only a sequence keeps the flag', async () => {
+        // Arrange
+        const { ctx, feature } = await loneStopWith('allow-empty = true');
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nMAIN\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickContinue;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toEqual({ kind: 'empty', commit: feature, remaining: 0 });
+      });
+    });
+  });
+});
+
 describe('cherryPick — a commit.cleanup with no value', () => {
   const dropCleanupValue = async (ctx: Context): Promise<Record<string, unknown>> => {
     const config = `${ctx.layout.gitDir}/config`;
