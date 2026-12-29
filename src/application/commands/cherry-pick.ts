@@ -11,6 +11,7 @@ import { sortedRecordedPaths } from '../../domain/diff/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
 import { skipLeadingBlankLines, subjectLine } from '../../domain/objects/commit-message.js';
 import type { FilePath, ObjectId, RefName } from '../../domain/objects/index.js';
+import { hasTrailerBlock } from '../../domain/pretty/trailers.js';
 import { cherryPickReflog, commitCherryPickReflog } from '../../domain/reflog/reflog-messages.js';
 import {
   CHERRY_PICK,
@@ -29,7 +30,7 @@ import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import {
   clearCherryPickHead,
-  conflictMergeMsg,
+  conflictsHint,
   readCherryPickHead,
   writeCherryPickHead,
 } from './internal/cherry-pick-state.js';
@@ -141,12 +142,15 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
     writeMergeMsg(ctx, withConflictBlock(draft, conflicts)),
 };
 
-/** The draft, with git's `# Conflicts:` block when the replay stopped on some. */
+/**
+ * The draft as it is, with git's `# Conflicts:` block when the replay stopped on some: a blank line
+ * that opens the draft is the one above an `-x` footer on an empty message.
+ */
 const withConflictBlock = (
   draft: string,
   conflicts: ReadonlyArray<MergeConflict> | undefined,
 ): string =>
-  conflicts !== undefined ? conflictMergeMsg(draft, sortedRecordedPaths(conflicts)) : draft;
+  conflicts !== undefined ? `${draft}${conflictsHint(sortedRecordedPaths(conflicts))}` : draft;
 
 /**
  * git's `prepare_revs` for a pick: a walked range is replayed oldest first,
@@ -207,9 +211,12 @@ const stopRun = async (
     : { kind: 'empty', commit: stop.source, remaining };
 };
 
-/** git's `-x` footer: a blank line then the line `(cherry picked from commit <full-oid>)`. */
-const appendCherryPickOrigin = (message: string, source: ObjectId): string =>
-  `${message.replace(/\s+$/, '')}\n\n(cherry picked from commit ${source})\n`;
+/** git's `-x` footer: it joins a trailer block, else follows a blank line; no byte above is touched. */
+const appendCherryPickOrigin = (message: string, source: ObjectId): string => {
+  const text = message === '' || message.endsWith('\n') ? message : `${message}\n`;
+  const gap = hasTrailerBlock(text) ? '' : '\n';
+  return `${text}${gap}(cherry picked from commit ${source})\n`;
+};
 
 /** `commit.cleanup`; a draft carrying the `-x` footer gets `whitespace` when it names no mode. */
 const draftCleanupMode = async (

@@ -333,6 +333,12 @@ const grammarOf = (config: TrailerConfig): Grammar => ({
   comment: toConfigBytes(config.comment ?? DEFAULT_COMMENT),
 });
 
+/** Whether git would find a trailer block at the end of `message`: what `-x` appends to. */
+export const hasTrailerBlock = (message: string, config: TrailerConfig = {}): boolean => {
+  const { start, end } = locateBlock(message, grammarOf(config));
+  return start < end;
+};
+
 export const formatTrailers = (
   message: Uint8Array,
   options: TrailerOptions,

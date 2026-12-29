@@ -2412,6 +2412,97 @@ describe('cherryPickRun — the comment lines of a picked message', () => {
   });
 });
 
+/** The draft `-n -x` leaves for a commit holding `message`. */
+const originDraft = async (
+  ctx: Context,
+  message: string,
+): Promise<{ readonly source: ObjectId; readonly draft: string }> => {
+  const source = await makeCleanRootPick(ctx, 'x.txt', message);
+  await cherryPickRun(ctx, { commits: [source], noCommit: true, recordOrigin: true });
+  return { source, draft: await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`) };
+};
+
+describe('cherryPickRun — where the -x line goes', () => {
+  describe('Given a source message', () => {
+    describe('When run with noCommit and recordOrigin', () => {
+      it.each([
+        {
+          label: 'ending in a sign-off',
+          message: 's\n\nSigned-off-by: a <a@x>\n',
+          above: 's\n\nSigned-off-by: a <a@x>\n',
+        },
+        {
+          label: 'whose trailer has no final line feed',
+          message: 's\n\nFoo: a',
+          above: 's\n\nFoo: a\n',
+        },
+        { label: 'ending in blank lines', message: 's\n\n\n', above: 's\n\n\n\n' },
+        { label: 'ending in blanks', message: 's  \n', above: 's  \n\n' },
+        { label: 'with CRLF line ends', message: 's\r\n', above: 's\r\n\n' },
+        { label: 'with no text', message: '', above: '\n' },
+      ])('Then the footer follows the bytes of a message $label', async ({ message, above }) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        const sut = originDraft;
+
+        // Act
+        const result = await sut(ctx, message);
+
+        // Assert
+        expect(result.draft).toBe(`${above}(cherry picked from commit ${result.source})\n`);
+      });
+    });
+  });
+
+  describe('Given a commit with an empty message that conflicts', () => {
+    describe('When run with recordOrigin', () => {
+      it('Then MERGE_MSG opens with the line feed above the footer', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        const { tree, parents, author } = await readCommit(ctx, feature);
+        const source = await createCommit(ctx, {
+          tree,
+          parents,
+          author,
+          committer: author,
+          message: '',
+          extraHeaders: [],
+        });
+        const sut = cherryPickRun;
+
+        // Act
+        await sut(ctx, { commits: [source], recordOrigin: true });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(
+          `\n(cherry picked from commit ${source})\n\n# Conflicts:\n#\tf.txt\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given commit.cleanup verbatim and a source message ending in blanks', () => {
+    describe('When run with recordOrigin', () => {
+      it.each([
+        { label: 'spaces and tabs', message: 's \t \n', above: 's \t \n\n' },
+        { label: 'a tab and no final line feed', message: 's\t', above: 's\t\n\n' },
+        { label: 'several line feeds', message: 's\n\n\n\n', above: 's\n\n\n\n\n' },
+      ])('Then $label are committed above the footer', async ({ message, above }) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'verbatim');
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, message, { recordOrigin: true });
+
+        // Assert
+        expect(result.message).toBe(`${above}(cherry picked from commit ${result.source})\n`);
+      });
+    });
+  });
+});
+
 const CUT_LINE = 's\n\n# ------------------------ >8 ------------------------\nbelow\n';
 
 describe('cherryPickRun — commit.cleanup over a picked message', () => {

@@ -58,6 +58,71 @@ const CLEAN_PICK_MESSAGES = [
   { label: 'is two spaces', message: '  ' },
 ];
 
+const CUT_LINE = '# ------------------------ >8 ------------------------\n';
+const EARLIER_FOOTER = `(cherry picked from commit ${'a'.repeat(40)})\n`;
+
+/** Held one code unit per byte, so a row can carry a byte no UTF-8 text holds. */
+const FOOTER_MESSAGES = [
+  ...[
+    'Signed-off-by: a <a@x>\n',
+    'Co-authored-by: b\n',
+    'Note: something\n',
+    EARLIER_FOOTER,
+    'Foo: a',
+    'Foo: a\n  \n',
+    'Foo: a\n\n',
+    'Foo: a\n\n\n',
+    'Foo: a\n# note\n',
+    'Foo: a\n\n# note\n',
+    'Foo: a\n# note\nBar: b\n',
+    'p\np\np\nSigned-off-by: a\n',
+    'p\np\np\np\nSigned-off-by: a\n',
+    'Co-authored-by: b\nplain\n',
+    'Acked: b\nplain\n',
+    'Foo: a\n  more\n',
+    'plain\n  more\nSigned-off-by: a\n',
+    '  more\nSigned-off-by: a\n',
+    'b\n---\n\nFoo: a\n',
+    'Foo: a\n---\n',
+    'Foo: a\n\n---\n',
+    `Foo: a\n${CUT_LINE}text\n`,
+    'Foo: a\n\nConflicts:\n\tf\n',
+    'Foo: a\n\n# Conflicts:\n#\tf\n',
+    `${CUT_LINE}Foo: a\n`,
+    `b\n${CUT_LINE}Foo: a\n`,
+    'Bug #42',
+    'https://x.y/z',
+    'https://x.y/z\nZed: 1\n',
+    'Foo ://x',
+    '\f\nFoo: a\n',
+    'Foo: a\n\fbar\n',
+    'Foo: caf\xe9\n',
+    'F\xe9: a\n',
+  ].map((paragraph) => `s\n\n${paragraph}`),
+  's\r\n\r\nFoo: a\r\n',
+  's\n',
+  'fix: x\n',
+  'Signed-off-by: a\n',
+  EARLIER_FOOTER,
+].map((message) => ({ label: JSON.stringify(message), message }));
+
+/** Endings `whitespace` would rewrite and `verbatim` keeps. */
+const VERBATIM_MESSAGES = [
+  ...CLEAN_PICK_MESSAGES,
+  { label: 'ends with spaces and tabs', message: 's \t \n' },
+  { label: 'ends with a tab and no final LF', message: 's\t' },
+  { label: 'ends with several line feeds', message: 's\n\n\n\n' },
+  { label: 'ends a trailer with blanks and line feeds', message: 's\n\nFoo: a \t\n\n\n' },
+];
+
+/**
+ * The `whitespace` cleanup `-x` commits through drops a form feed or a vertical tab that ends a
+ * line, where git keeps it: such a message is compared as a draft and under `verbatim` only.
+ */
+const CONTROL_ENDS_A_LINE = /[\f\v]\n/;
+const cleansAsGit = ({ message }: { readonly message: string }): boolean =>
+  !CONTROL_ENDS_A_LINE.test(message);
+
 const PICK_ENV = { ...ENV, GIT_COMMITTER_DATE: '1700000000 +0000' };
 
 type Step = (repo: Repository) => Promise<{ readonly kind: string }>;
@@ -94,6 +159,12 @@ const REPLAYS: ReadonlyArray<Replay> = [
     args: ['side~1'],
     from: 'main',
     run: (repo) => repo.cherryPick.run({ commits: ['side~1'], noCommit: true }),
+  },
+  {
+    command: 'cherry-pick -x',
+    args: COMMITS,
+    from: 'main',
+    run: (repo) => repo.cherryPick.run({ commits: COMMITS, recordOrigin: true }),
   },
   {
     command: 'rebase',
@@ -154,8 +225,19 @@ const seedTwins = (message: string, from: string): { theirs: string; ours: strin
   return { theirs, ours };
 };
 
+/** Twins whose `side` commit holds `message`, one code unit per byte. */
+const seedFooterTwins = (message: string) => {
+  const twins = seedTwins('s\n', 'main');
+  const bytes = Buffer.from(message, 'latin1');
+  const rev = rewriteSide(twins.theirs, bytes);
+  rewriteSide(twins.ours, bytes);
+  return { ...twins, rev };
+};
+
 const headCommitOf = (dir: string): Uint8Array =>
   runGitBytes(['-C', dir, 'cat-file', 'commit', 'HEAD'], { env: ENV });
+
+const draftBytesOf = (dir: string): Uint8Array => readFileSync(path.join(dir, '.git/MERGE_MSG'));
 
 const statusOf = (dir: string): string => git(dir, 'status', '--porcelain');
 
@@ -198,10 +280,13 @@ describe.skipIf(!GIT_AVAILABLE)('raw commit message interop', () => {
 
   const open = trackedRepositories();
 
-  const pickBoth = async (theirs: string, ours: string, rev: string) => {
-    const peer = tryRunGitWithExit(['-C', theirs, 'cherry-pick', rev], { env: PICK_ENV });
+  const pickBoth = async (theirs: string, ours: string, rev: string, recordOrigin = false) => {
+    const flags = recordOrigin ? ['-x'] : [];
+    const peer = tryRunGitWithExit(['-C', theirs, 'cherry-pick', ...flags, rev], { env: PICK_ENV });
     const repo = await open({ cwd: ours });
-    const result = await withFixedClock(() => repo.cherryPick.run({ commits: [rev] }));
+    const result = await withFixedClock(() =>
+      repo.cherryPick.run({ commits: [rev], recordOrigin }),
+    );
     return { peer, result };
   };
 
@@ -242,6 +327,13 @@ describe.skipIf(!GIT_AVAILABLE)('raw commit message interop', () => {
           applied: [],
           args: ['-n', 'side'],
           run: (repo: Repository) => repo.cherryPick.run({ commits: ['side'], noCommit: true }),
+        },
+        {
+          title: 'cherry-pick -n -x it',
+          applied: [],
+          args: ['-n', '-x', 'side'],
+          run: (repo: Repository) =>
+            repo.cherryPick.run({ commits: ['side'], noCommit: true, recordOrigin: true }),
         },
         {
           title: 'cherry-pick it once more, to no effect',
@@ -326,6 +418,87 @@ describe.skipIf(!GIT_AVAILABLE)('raw commit message interop', () => {
             expect(result.kind).toBe('picked');
             expect(headCommitOf(ours)).toEqual(headCommitOf(theirs));
             expect(statusOf(ours)).toBe(statusOf(theirs));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each([
+    {
+      setting: 'commit.cleanup unset',
+      cleanup: undefined,
+      messages: CLEAN_PICK_MESSAGES.filter(cleansAsGit),
+    },
+    { setting: 'commit.cleanup verbatim', cleanup: 'verbatim', messages: VERBATIM_MESSAGES },
+  ])('Given $setting', ({ cleanup, messages }) => {
+    describe.each(messages)('When both tools pick -x a commit whose message $label', (row) => {
+      it(
+        'Then the commit is the same byte for byte',
+        async () => {
+          // Arrange
+          const { theirs, ours } = seedTwins(row.message, 'main');
+          if (cleanup !== undefined) {
+            for (const dir of [theirs, ours]) git(dir, 'config', 'commit.cleanup', cleanup);
+          }
+          const sut = pickBoth;
+
+          // Act
+          const { peer, result } = await sut(theirs, ours, 'side', true);
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(result.kind).toBe('picked');
+          expect(headCommitOf(ours)).toEqual(headCommitOf(theirs));
+          expect(statusOf(ours)).toBe(statusOf(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(FOOTER_MESSAGES)('Given a commit whose message is $label', ({ message }) => {
+    describe('When both tools cherry-pick -n -x it', () => {
+      it(
+        'Then the draft is the same byte for byte',
+        async () => {
+          // Arrange
+          const { theirs, ours, rev } = seedFooterTwins(message);
+          const sut = withRepo;
+
+          // Act
+          tryRunGitWithExit(['-C', theirs, 'cherry-pick', '-n', '-x', rev], { env: ENV });
+          await sut(ours, (repo) =>
+            repo.cherryPick.run({ commits: [rev], noCommit: true, recordOrigin: true }),
+          );
+
+          // Assert
+          expect(draftBytesOf(ours)).toEqual(draftBytesOf(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(FOOTER_MESSAGES.filter(cleansAsGit))(
+    'Given a commit whose message is $label',
+    ({ message }) => {
+      describe('When both tools pick -x it', () => {
+        it(
+          'Then the commit is the same byte for byte',
+          async () => {
+            // Arrange
+            const { theirs, ours, rev } = seedFooterTwins(message);
+            const sut = pickBoth;
+
+            // Act
+            const { peer, result } = await sut(theirs, ours, rev, true);
+
+            // Assert
+            expect(peer.exitCode).toBe(0);
+            expect(result.kind).toBe('picked');
+            expect(headCommitOf(ours)).toEqual(headCommitOf(theirs));
           },
           ROW_TIMEOUT,
         );

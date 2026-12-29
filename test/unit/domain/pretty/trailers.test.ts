@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_TRAILER_OPTIONS,
   formatTrailers,
+  hasTrailerBlock,
   parseTrailersPlaceholder,
   type TrailerConfig,
   type TrailerOptions,
@@ -14,6 +15,91 @@ const block = (message: string, config: TrailerConfig = {}): string => {
   const sut = formatTrailers;
   return decode(sut(encode(message), DEFAULT_TRAILER_OPTIONS, config));
 };
+
+const CUT = '# ------------------------ >8 ------------------------\n';
+const EARLIER_FOOTER = `(cherry picked from commit ${'a'.repeat(40)})\n`;
+
+const under = (paragraph: string): string => `s\n\n${paragraph}`;
+
+const WITH_BLOCK: ReadonlyArray<readonly [string, string]> = [
+  ['a sign-off', under('Signed-off-by: a <a@x>\n')],
+  ['a co-author', under('Co-authored-by: b\n')],
+  ['any token', under('Note: something\n')],
+  ['an earlier footer', under(EARLIER_FOOTER)],
+  ['a final line of blanks', under('Foo: a\n  \n')],
+  ['a final blank line', under('Foo: a\n\n')],
+  ['two final blank lines', under('Foo: a\n\n\n')],
+  ['a final comment', under('Foo: a\n# note\n')],
+  ['a blank line and a comment', under('Foo: a\n\n# note\n')],
+  ['a comment between trailers', under('Foo: a\n# note\nBar: b\n')],
+  ['CRLF line ends', 's\r\n\r\nFoo: a\r\n'],
+  ['a sign-off under three plain lines', under('p\np\np\nSigned-off-by: a\n')],
+  ['a continued trailer', under('Foo: a\n  more\n')],
+  ['a continued plain line and a sign-off', under('plain\n  more\nSigned-off-by: a\n')],
+  ['an indented line and a sign-off', under('  more\nSigned-off-by: a\n')],
+  ['a divider above the last paragraph', under('b\n---\n\nFoo: a\n')],
+  ['a cut line and text below', under(`Foo: a\n${CUT}text\n`)],
+  ['an old conflict list below', under('Foo: a\n\nConflicts:\n\tf\n')],
+  ['a commented conflict list below', under('Foo: a\n\n# Conflicts:\n#\tf\n')],
+  ['a spaced colon before two slashes', under('Foo ://x')],
+  ['a byte that is not UTF-8 in the value', under('Foo: caf\uDCE9\n')],
+];
+
+const WITHOUT_BLOCK: ReadonlyArray<readonly [string, string]> = [
+  ['only a title', 's\n'],
+  ['only a title with a colon', 'fix: x\n'],
+  ['only a sign-off as title', 'Signed-off-by: a\n'],
+  ['only a footer as title', EARLIER_FOOTER],
+  ['a sign-off under four plain lines', under('p\np\np\np\nSigned-off-by: a\n')],
+  ['a co-author and a plain line', under('Co-authored-by: b\nplain\n')],
+  ['an unknown token and a plain line', under('Acked: b\nplain\n')],
+  ['a divider below a trailer', under('Foo: a\n---\n')],
+  ['a divider paragraph below a trailer', under('Foo: a\n\n---\n')],
+  ['a trailer below a cut line', under(`${CUT}Foo: a\n`)],
+  ['a body, a cut line and a trailer', under(`b\n${CUT}Foo: a\n`)],
+  ['a number after a hash', under('Bug #42')],
+  ['a URL', under('https://x.y/z')],
+  ['a URL above a trailer', under('https://x.y/z\nZed: 1\n')],
+  ['a form feed line above the trailer', under('\f\nFoo: a\n')],
+  ['a line opened by a form feed', under('Foo: a\n\fbar\n')],
+  ['a byte that is not UTF-8 in the token', under('F\uDCE9: a\n')],
+  ['blanks after its title', 's  \n'],
+  ['blank lines after its title', 's\n\n\n'],
+  ['a CRLF title', 's\r\n'],
+  ['no text', ''],
+];
+
+describe('hasTrailerBlock', () => {
+  describe('Given a message git finds a trailer block in', () => {
+    describe('When asked for a block', () => {
+      it.each(WITH_BLOCK)('Then %s has one', (_label, message) => {
+        // Arrange
+        const sut = hasTrailerBlock;
+
+        // Act
+        const result = sut(message);
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a message git finds no trailer block in', () => {
+    describe('When asked for a block', () => {
+      it.each(WITHOUT_BLOCK)('Then %s has none', (_label, message) => {
+        // Arrange
+        const sut = hasTrailerBlock;
+
+        // Act
+        const result = sut(message);
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+});
 
 describe('formatTrailers block detection', () => {
   describe('Given a message whose last paragraph is made of trailer lines, When formatting', () => {
