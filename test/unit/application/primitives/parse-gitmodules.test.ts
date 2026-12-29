@@ -97,6 +97,58 @@ describe('Given .gitmodules text', () => {
     });
   });
 
+  describe.each([
+    ['t\tb', 't\tb'],
+    ['Icon\r', 'Icon\r'],
+    ['q\r/f', 'q\r/f'],
+  ])('When a section is named %j', (spelled, name) => {
+    it('Then the row is kept with its name', () => {
+      // Arrange
+      const text = `[submodule "${spelled}"]\n\tpath = p\n`;
+      const sut = parseGitmodules;
+      // Act
+      const result = sut(text);
+      // Assert
+      expect(result).toEqual([{ name, path: 'p' }]);
+    });
+  });
+
+  describe('When a section name holds a CR and a double-dot segment', () => {
+    it('Then the row is dropped', () => {
+      // Arrange
+      const text = '[submodule "a\r/../x"]\n\tpath = e\n[submodule "ok"]\n\tpath = o\n';
+      const sut = parseGitmodules;
+      // Act
+      const result = sut(text);
+      // Assert
+      expect(result.map((r) => r.name)).toEqual(['ok']);
+    });
+  });
+
+  describe('When a section name holds a raw LF', () => {
+    it('Then the text is refused at that line', () => {
+      // Arrange
+      const text = '[submodule "a\nb"]\n\tpath = p\n';
+      const sut = parseGitmodules;
+      // Act
+      let caught: unknown;
+      try {
+        sut(text);
+        expect.unreachable();
+      } catch (err) {
+        caught = err;
+      }
+      // Assert
+      expect(caught).toBeInstanceOf(TsgitError);
+      expect((caught as TsgitError).data).toEqual({
+        code: 'CONFIG_PARSE_ERROR',
+        line: 1,
+        source: '.gitmodules',
+        partialSectionName: 'submodule.a',
+      });
+    });
+  });
+
   describe('When a non-submodule section appears', () => {
     it('Then it is ignored', () => {
       // Arrange

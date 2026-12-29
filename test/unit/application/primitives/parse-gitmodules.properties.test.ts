@@ -15,10 +15,20 @@ const arbValue = (): fc.Arbitrary<string> =>
     .map((parts) => parts.join(''));
 
 const arbSafeName = (): fc.Arbitrary<string> =>
-  fc.constantFrom('a', 'libs/sub', 'x.y', 'foo', 'deep/nested/mod', 'm1');
+  fc.constantFrom(
+    'a',
+    'libs/sub',
+    'x.y',
+    'foo',
+    'deep/nested/mod',
+    'm1',
+    't\tb',
+    'Icon\r',
+    'q\r/f',
+  );
 
 const arbUnsafeName = (): fc.Arbitrary<string> =>
-  fc.constantFrom('../evil', '-flag', 'a/../b', '/abs', 'C:/x', '');
+  fc.constantFrom('../evil', '-flag', 'a/../b', '/abs', 'C:/x', '', 'a\r/../x');
 
 const arbRow = (name: string): fc.Arbitrary<GitmodulesRow> =>
   fc.record(
