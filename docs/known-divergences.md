@@ -1101,25 +1101,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   ```
   Not folded: needs a physical path resolution in the file system port.
 
-- **(ignore files, blank lines)** An ignore line made only of a tab, a vertical tab, a no-break space or U+2028 is dropped, where git reads it as a pattern — pre-existing, pinned against git 2.56.1. git drops a line only when it is empty or starts with `#`. Locus: the `/^\s*$/` test of `tokenizeIgnoreLine` in `src/domain/ignore/parse-gitignore.ts`, which the non-cone sparse parser shares. Not folded: out of scope.
-  ```
-  .gitignore holding one no-break space (\302\240); an untracked file of that name
-  git status --porcelain -uall    ?? .gitignore
-  tsgit status()                  untracked: .gitignore, and the file named \302\240
-  ```
-
-- **(ignore files, sparse patterns, NUL)** A NUL in a line of an ignore file or of a non-cone pattern file does not end the line, where git stops there — pre-existing, pinned against git 2.56.1. The non-cone case removes files git keeps; both are clean files of HEAD. Loci: `parseGitignore` in `src/domain/ignore/parse-gitignore.ts`, `parseNonCone` in `src/domain/sparse/parse-sparse-checkout.ts`. Not folded: out of scope.
-  ```
-  tracked d/f, e/f, t; core.sparseCheckoutCone=false; info/sparse-checkout '/*\n!/*/\n/d/\0x\n'
-  git sparse-checkout reapply      disk: d/f t
-  tsgit sparseCheckout.reapply     disk: t         { cone: false, materialized: 0, removed: 2, retained: [] }
-
-  .gitignore 'foo\0x\n', an untracked foo
-  git status --porcelain           ?? .gitignore
-  tsgit status()                   untracked: .gitignore, foo
-  ```
-
-- **(sparse-checkout, non-cone arguments)** Non-cone `sparseCheckout.set` and `add` apply the text they are about to write, read back as a pattern file, where git applies the arguments it holds in memory — pre-existing, pinned against git 2.56.1. The two differ for an argument that starts with `#`, one that ends in a space, and, on `add`, a line of the file that ends in CR and spaces. Both tools write the same file, and git's own next `reapply` gives tsgit's result. With `#h` as the only argument tsgit removes every tracked file. Written `\#h` it is the same pattern in both. Locus: `nonConePatterns` and `extendedPatterns` in `src/application/commands/sparse-checkout.ts`, `parseNonCone` in `src/domain/sparse/parse-sparse-checkout.ts`. Not folded: out of scope.
+- **(sparse-checkout, non-cone arguments)** Non-cone `sparseCheckout.set` and `add` apply the text they are about to write, read back as a pattern file, where git applies the arguments it holds in memory — pre-existing, pinned against git 2.56.1. The two differ for an argument that starts with `#`, one that ends in a space, and, on `add`, a line of the file that ends in CR and spaces, or in two CRs. Both tools write the same file, and git's own next `reapply` gives tsgit's result. With `#h` as the only argument tsgit removes every tracked file. Written `\#h` it is the same pattern in both. Locus: `nonConePatterns` and `extendedPatterns` in `src/application/commands/sparse-checkout.ts`. Not folded: out of scope.
   ```
   tracked #h/f, é/f, t; set --no-cone '#h' 'é/ '
                           disk after set    disk after git sparse-checkout reapply
@@ -1130,6 +1112,8 @@ A well-formed repository, but a configuration, layout or argument shape few call
                           disk after add    disk after git sparse-checkout reapply
   git                     e/f t             d/f e/f t
   tsgit                   d/f e/f t         d/f e/f t
+
+  the same with '/*\n!/*/\n/d/\r\r\n'
   ```
 
 - **(sparse-checkout, large cone)** `sparseCheckout.set` can write a pattern file larger than the 1,048,576 bytes tsgit reads, and `reapply`, `list` and `checkout` then refuse it — pre-existing, pinned against git 2.56.1, which has no such limit. `status` still works, and git reads the file. A `set` with fewer directories gets out of it. Locus: `MAX_SPARSE_PATTERN_FILE_BYTES` in `src/application/primitives/read-sparse-checkout.ts`; `src/application/primitives/write-sparse-checkout.ts` has no such check. Not folded: out of scope.
@@ -1210,6 +1194,29 @@ A well-formed repository, but a configuration, layout or argument shape few call
   .git/index -> gone/real, no directory gone
   git              exit 128 "fatal: Unable to create '…/.git/index.lock': No such file or directory"
   tsgit            FILE_NOT_FOUND .git/index; link; one unreferenced blob
+  ```
+
+- **(add, sparse checkout, embedded repository)** Under sparse checkout, `add` asks the patterns about an untracked embedded repository without its final slash, so it stages one git refuses, or reports in `sparse` one git stages — pre-existing, pinned against git 2.56.1. At the filing bar (data integrity), over the net-zero cap (R-1170) of the ignore-files-crlf run. In cone mode it takes a repository at the root of the work tree. In non-cone mode it takes a pattern that ends in a slash or in `/*`. The index gains or misses one gitlink; no content is lost. `add` with `all` and `add` of the name agree with each other. An empty pattern (a line of spaces, or one CR before the line end) needs a second change: git matches it against the final slash. Locus: `placementOf` and `sparseExclusionOf` in `src/application/commands/add.ts`. A fix asks the patterns about `nest/` for a directory entry. Not folded: out of scope.
+  ```
+  tracked foo; nest is an untracked repository with one commit; add nest, then git ls-files -s
+  pattern file             git                        tsgit
+  /foo  /nest/             160000 nest                not staged, sparse: ["nest"]
+  /foo  /nest/*            160000 nest                not staged, sparse: ["nest"]
+  /*  !/nest/              exit 1, not staged         160000 nest
+  /*  !/nest/*             exit 1, not staged         160000 nest
+  /foo\r\n\r\n             160000 nest                not staged, sparse: ["nest"]
+  cone d (tracked d/f)     exit 1, not staged         160000 nest
+  controls, the same in both tools: /foo /nest; /* !/nest; /foo; cone d with d/nest, and with e/nest
+  ```
+
+- **(add, sparse checkout, pathspec)** Under sparse checkout, `add` of one directory or of a glob reports in `sparse` an untracked embedded repository the pathspec does not reach — pre-existing, pinned against git 2.56.1, in cone and non-cone mode. At the filing bar, over the net-zero cap (R-1170) of the ignore-files-crlf run. The index is right in every case. git exits 0 when the pathspec itself is inside the patterns; a caller that reads a non-empty `sparse` as a failure reports one. An untracked file outside the pathspec is not reported. The walk passes every directory so that it can enter it, and only the kept repositories are then tested against the pathspec. Locus: the caller of `splitWalkBySparse` for a pathspec in `src/application/commands/add.ts`. A fix filters `outside` by the pathspec, as `reachedWalk` does for the kept repositories; make it with the row above. Not folded: out of scope.
+  ```
+  tracked foo, dir/f; untracked dir/new, other, and nest, a repository
+  pattern file       call           git                             tsgit sparse
+  /foo               add dir/       exit 1, names dir/new           ["dir/new","nest"]
+  /foo  /dir/        add dir/       exit 0, dir/new staged          ["nest"], dir/new staged
+  cone d             add d/         exit 0, d/new staged            ["e/nest"], d/new staged   (repository at e/nest)
+  control, core.sparseCheckout=false: sparse is empty
   ```
 
 ## Performance off the hot path

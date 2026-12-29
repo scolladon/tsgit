@@ -1,7 +1,7 @@
 import { compileGlob, type GlobMatcher } from '../pathspec/index.js';
 
 export interface IgnoreRule {
-  /** The line as written, after git's trailing-space trim (escapes kept). */
+  /** The pattern git keeps of the line, escapes kept; empty when nothing is left, as for a blank line in CRLF. */
   readonly pattern: string;
   /** True when the pattern starts with `!`. */
   readonly negated: boolean;
@@ -22,9 +22,9 @@ export interface IgnoreRule {
 
 export type IgnoreRuleset = ReadonlyArray<IgnoreRule>;
 
-/** A `.gitignore`-syntax line decomposed into its semantic parts. */
+/** A `.gitignore`-syntax pattern decomposed into its semantic parts. */
 export interface TokenizedIgnoreLine {
-  /** True when the line started with `!` (negation). */
+  /** True when the pattern started with `!` (negation). */
   readonly negated: boolean;
   /** True when the pattern is anchored to the repo root (contains a `/`). */
   readonly anchored: boolean;
@@ -36,6 +36,9 @@ export interface TokenizedIgnoreLine {
 
 const SPACE = ' ';
 const BACKSLASH = '\\';
+const COMMENT_MARK = '#';
+const CARRIAGE_RETURN = '\r';
+const NUL = '\0';
 
 /**
  * Where a line's unescaped trailing spaces start, scanned forwards as git's
@@ -57,27 +60,31 @@ const trailingSpaceStart = (line: string): number | undefined => {
 };
 
 /** `slice(0, undefined)` keeps the whole line when there is nothing to trim. */
-export const stripTrailingSpaces = (line: string): string =>
-  line.slice(0, trailingSpaceStart(line));
+const stripTrailingSpaces = (line: string): string => line.slice(0, trailingSpaceStart(line));
+
+/** The text a C string holds: what stands before its first NUL. */
+const beforeNul = (text: string): string => {
+  const end = text.indexOf(NUL);
+  return end === -1 ? text : text.slice(0, end);
+};
 
 /**
- * Decompose a single `.gitignore`-syntax line into its semantic parts.
- *
- * Returns `undefined` for comment (`#`) and blank lines — the caller drops
- * them. Shared by `parseGitignore` and the sparse-checkout non-cone parser so
- * the comment/blank/escape/`!`-/`/`-handling lives in exactly one place.
+ * What git's `add_patterns_from_buffer` keeps of one line of a pattern file, in
+ * its order: nothing of an empty line or a `#` comment, else the text without its
+ * final CR, cut at a NUL, then without its unescaped trailing spaces. The result
+ * may be empty: that pattern matches a path whose last component is empty, the root
+ * of the work tree or one asked with a final slash, and no entry of a walk.
  */
-export const tokenizeIgnoreLine = (rawLine: string): TokenizedIgnoreLine | undefined => {
-  // Stryker disable next-line ConditionalExpression,StringLiteral: equivalent — the next guard `/^\s*$/.test(rawLine)` also skips the empty string, so removing/altering this fast-path guard cannot change which lines are kept.
-  if (rawLine === '') return undefined;
-  if (/^\s*$/.test(rawLine)) return undefined;
-  // Comments start with `#` (unescaped) at line start.
-  if (rawLine.startsWith('#')) return undefined;
-  // Whitespace-only lines were filtered out above; stripTrailingSpaces
-  // therefore returns a non-empty string for every surviving rawLine.
-  const trimmed = stripTrailingSpaces(rawLine);
-  const negated = trimmed.startsWith('!');
-  const afterNegation = negated ? trimmed.slice(1) : trimmed;
+export const patternOfLine = (line: string): string | undefined => {
+  if (line === '' || line.startsWith(COMMENT_MARK)) return undefined;
+  const text = line.endsWith(CARRIAGE_RETURN) ? line.slice(0, -1) : line;
+  return stripTrailingSpaces(beforeNul(text));
+};
+
+/** Decompose a pattern, as `patternOfLine` keeps it, into its semantic parts. */
+export const tokenizeIgnorePattern = (pattern: string): TokenizedIgnoreLine => {
+  const negated = pattern.startsWith('!');
+  const afterNegation = negated ? pattern.slice(1) : pattern;
   const directoryOnly = afterNegation.endsWith('/');
   const withoutTrailingSlash = directoryOnly ? afterNegation.slice(0, -1) : afterNegation;
   // Stryker disable next-line MethodExpression: equivalent — any string that startsWith '/' (or endsWith '/') necessarily also includes '/', so the left operand can never change the `||` result; it collapses to `includes('/')`.
@@ -100,12 +107,11 @@ export const parseGitignore = (
   const out: IgnoreRule[] = [];
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i += 1) {
-    const rawLine = lines[i] as string;
-    const tokenized = tokenizeIgnoreLine(rawLine);
-    if (tokenized === undefined) continue;
-    const { negated, anchored, directoryOnly, cleanPattern } = tokenized;
+    const pattern = patternOfLine(lines[i] as string);
+    if (pattern === undefined) continue;
+    const { negated, anchored, directoryOnly, cleanPattern } = tokenizeIgnorePattern(pattern);
     out.push({
-      pattern: stripTrailingSpaces(rawLine),
+      pattern,
       negated,
       directoryOnly,
       anchored,

@@ -1,7 +1,8 @@
 import { invalidOption } from '../commands/error.js';
-import { tokenizeIgnoreLine } from '../ignore/index.js';
+import { tokenizeIgnorePattern } from '../ignore/index.js';
 import { coneLookup, coneMatcher, parseCone } from './cone.js';
 import { compileSparseRule, nonConeMatcher } from './non-cone.js';
+import { patternLines } from './pattern-lines.js';
 import type {
   SparseMatcher,
   SparseMatchOptions,
@@ -9,9 +10,9 @@ import type {
   SparseSpec,
 } from './sparse-pattern.js';
 
-/** Maximum UTF-8 byte length of a single sparse-checkout pattern line. */
+/** Maximum UTF-8 byte length of a single sparse-checkout pattern, as kept from its line. */
 export const MAX_SPARSE_PATTERN_BYTES = 256;
-/** Maximum number of pattern lines in a sparse-checkout file. */
+/** Maximum number of patterns in a sparse-checkout file, the empty ones left out. */
 export const MAX_SPARSE_PATTERNS = 2048;
 
 const PATTERN_ENCODER = new TextEncoder();
@@ -23,38 +24,34 @@ export interface ParsedSparseCheckout {
   readonly degraded: boolean;
 }
 
-/**
- * Parse the non-cone rules out of a pattern file, enforcing the per-pattern
- * budget — at most `MAX_SPARSE_PATTERNS` effective compiled rules (blank and
- * comment lines do not count), each at most `MAX_SPARSE_PATTERN_BYTES` UTF-8
- * bytes.
- */
-const parseNonCone = (
-  text: string,
+const assertPatternSize = (pattern: string): void => {
+  if (PATTERN_ENCODER.encode(pattern).byteLength <= MAX_SPARSE_PATTERN_BYTES) return;
+  throw invalidOption('patterns', `pattern exceeds max length ${MAX_SPARSE_PATTERN_BYTES} bytes`);
+};
+
+/** Compile kept patterns, at most `MAX_SPARSE_PATTERNS` of at most `MAX_SPARSE_PATTERN_BYTES` each. */
+const compileRules = (
+  patterns: ReadonlyArray<string>,
   options: { readonly caseFold?: boolean } = {},
 ): ReadonlyArray<SparseRule> => {
-  // Strip a trailing CR so a CRLF-terminated pattern file (Windows editors,
-  // `core.autocrlf`) matches correctly — `tokenizeIgnoreLine` does not, and an
-  // unstripped `\r` would compile into a rule that never matches a real path.
-  // Mirrors `parseCone`'s CRLF handling.
-  const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
-  const rules: SparseRule[] = [];
-  for (const line of lines) {
-    if (PATTERN_ENCODER.encode(line).byteLength > MAX_SPARSE_PATTERN_BYTES) {
-      throw invalidOption(
-        'patterns',
-        `pattern exceeds max length ${MAX_SPARSE_PATTERN_BYTES} bytes`,
-      );
-    }
-    const tokenized = tokenizeIgnoreLine(line);
-    if (tokenized === undefined) continue;
-    if (rules.length >= MAX_SPARSE_PATTERNS) {
-      throw invalidOption('patterns', `pattern file exceeds max ${MAX_SPARSE_PATTERNS} patterns`);
-    }
-    rules.push(compileSparseRule(tokenized, line, options));
+  if (patterns.length > MAX_SPARSE_PATTERNS) {
+    throw invalidOption('patterns', `pattern file exceeds max ${MAX_SPARSE_PATTERNS} patterns`);
   }
-  return rules;
+  return patterns.map((pattern) => {
+    assertPatternSize(pattern);
+    return compileSparseRule(tokenizeIgnorePattern(pattern), pattern, options);
+  });
 };
+
+/**
+ * An empty pattern matches only the root or a path with a final slash, and no
+ * caller here asks a sparse matcher about either: it is not compiled. Git does
+ * ask with a final slash, as about an untracked embedded repository it adds.
+ */
+const nonConeSpecOf = (text: string): SparseSpec => ({
+  mode: 'no-cone',
+  rules: compileRules(patternLines(text).filter((pattern) => pattern !== '')),
+});
 
 /**
  * Parse a `.git/info/sparse-checkout` pattern file. When `coneRequested` is
@@ -70,9 +67,9 @@ export const parseSparseCheckout = (
   if (coneRequested) {
     const cone = parseCone(text, options);
     if (cone !== undefined) return { spec: cone, degraded: false };
-    return { spec: { mode: 'no-cone', rules: parseNonCone(text) }, degraded: true };
+    return { spec: nonConeSpecOf(text), degraded: true };
   }
-  return { spec: { mode: 'no-cone', rules: parseNonCone(text) }, degraded: false };
+  return { spec: nonConeSpecOf(text), degraded: false };
 };
 
 /**
@@ -86,9 +83,12 @@ export const buildSparseMatcher = (
 ): SparseMatcher => {
   if (spec.mode === 'cone') return coneMatcher(spec, options);
   if (options.ignoreCase !== true) return nonConeMatcher(spec.rules);
-  // Rules are compiled at parse time, before the case rule is known: re-parse their own lines folded.
+  // Rules are compiled before the case rule is known: compile their patterns again, folded.
   return nonConeMatcher(
-    parseNonCone(spec.rules.map((rule) => rule.source).join('\n'), { caseFold: true }),
+    compileRules(
+      spec.rules.map((rule) => rule.source),
+      { caseFold: true },
+    ),
   );
 };
 

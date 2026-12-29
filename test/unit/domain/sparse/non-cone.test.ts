@@ -1,25 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { tokenizeIgnoreLine } from '../../../../src/domain/ignore/index.js';
+import { tokenizeIgnorePattern } from '../../../../src/domain/ignore/index.js';
 import { FilePath } from '../../../../src/domain/objects/object-id.js';
 import { compileSparseRule, nonConeMatcher } from '../../../../src/domain/sparse/non-cone.js';
 import type { SparseRule } from '../../../../src/domain/sparse/sparse-pattern.js';
 
 const path = (p: string): FilePath => FilePath.from(p);
 
-const rule = (line: string): SparseRule => {
-  const tokenized = tokenizeIgnoreLine(line);
-  if (tokenized === undefined) throw new Error(`unexpected skipped line: ${line}`);
-  return compileSparseRule(tokenized, line);
-};
+const rule = (line: string): SparseRule => compileSparseRule(tokenizeIgnorePattern(line), line);
 
 describe('compileSparseRule with caseFold', () => {
-  const tokenized = (line: string) => {
-    const tokens = tokenizeIgnoreLine(line);
-    if (tokens === undefined) throw new Error(`unexpected skipped line: ${line}`);
-    return tokens;
-  };
-
   describe('Given "/b/"', () => {
     describe('When tested against "B"', () => {
       it('Then it matches', () => {
@@ -27,7 +17,9 @@ describe('compileSparseRule with caseFold', () => {
         const sut = compileSparseRule;
 
         // Act
-        const result = sut(tokenized('/b/'), '/b/', { caseFold: true }).matcher.test('B');
+        const result = sut(tokenizeIgnorePattern('/b/'), '/b/', { caseFold: true }).matcher.test(
+          'B',
+        );
 
         // Assert
         expect(result).toBe(true);
@@ -42,7 +34,7 @@ describe('compileSparseRule with caseFold', () => {
         const sut = compileSparseRule;
 
         // Act
-        const result = sut(tokenized('/b/'), '/b/').matcher.test('B');
+        const result = sut(tokenizeIgnorePattern('/b/'), '/b/').matcher.test('B');
 
         // Assert
         expect(result).toBe(false);
@@ -57,7 +49,7 @@ describe('compileSparseRule with caseFold', () => {
         const sut = compileSparseRule;
 
         // Act
-        const result = sut(tokenized('!/B/x'), '!/B/x', { caseFold: true });
+        const result = sut(tokenizeIgnorePattern('!/B/x'), '!/B/x', { caseFold: true });
 
         // Assert
         expect(result.matcher.test('b/x')).toBe(true);
