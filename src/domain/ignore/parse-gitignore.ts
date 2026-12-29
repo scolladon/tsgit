@@ -1,7 +1,7 @@
 import { compileGlob, type GlobMatcher } from '../pathspec/index.js';
 
 export interface IgnoreRule {
-  /** The pattern git keeps of the line, escapes kept; empty for a line of spaces alone. */
+  /** The pattern git keeps of the line, escapes kept; empty when nothing is left, as for a blank line in CRLF. */
   readonly pattern: string;
   /** True when the pattern starts with `!`. */
   readonly negated: boolean;
@@ -72,7 +72,8 @@ const beforeNul = (text: string): string => {
  * What git's `add_patterns_from_buffer` keeps of one line of a pattern file, in
  * its order: nothing of an empty line or a `#` comment, else the text without its
  * final CR, cut at a NUL, then without its unescaped trailing spaces. The result
- * may be empty: that pattern matches the root of the work tree alone.
+ * may be empty: that pattern matches a path whose last component is empty, the root
+ * of the work tree or one asked with a final slash, and no entry of a walk.
  */
 export const patternOfLine = (line: string): string | undefined => {
   if (line === '' || line.startsWith(COMMENT_MARK)) return undefined;

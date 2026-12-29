@@ -43,7 +43,10 @@ const compileRules = (
   });
 };
 
-/** An empty pattern matches the root alone, which no sparse matcher is asked about: it is not compiled. */
+/**
+ * An empty pattern matches only the root or a path with a final slash, and no
+ * sparse matcher is asked about either: it is not compiled.
+ */
 const nonConeSpecOf = (text: string): SparseSpec => ({
   mode: 'no-cone',
   rules: compileRules(patternLines(text).filter((pattern) => pattern !== '')),

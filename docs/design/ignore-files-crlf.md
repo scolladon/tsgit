@@ -73,14 +73,15 @@ skip-worktree `.gitignore` of the index. The four agree.
 | L20 | `foo\0x\n`, `foo\0x\r\n`, `foo \0x\n` | `foo` | L1 `foo` | - |
 | L21 | `foo\r\0x\r\n` | `foo\r` | L1 `foo\r` | - |
 
-**E, the empty pattern.** A line that holds only a CR, only spaces, or a NUL first leaves an empty pattern. It matches no entry
-and overrides nothing for one. It does match the root of the work tree, which `check-ignore .` asks about.
+**E, the empty pattern.** A line that holds only a CR, only spaces, or a NUL first leaves an empty pattern. It matches a path whose
+last component is empty: the root of the work tree, which `check-ignore .` asks about, and any path asked with a final slash.
+It matches no entry of a walk and overrides nothing for one.
 
 | Row | File | `.` in git | `.` in main | another path |
 |---|---|---|---|---|
-| E1 | `\r\n`, `  \n`, `  \r\n`, `\0#\n` | L1, empty text | - | never matched |
-| E2 | `*\r\n\r\n` | L2, empty text | - | `foo` stays L1 `*` |
-| E3 | `*\r\n!\r\n` | negated by L2 `!` | - | `foo` stays L1 `*` |
+| E1 | `\r\n`, `  \n`, `  \r\n`, `\0#\n` | L1, empty text | - | `dir/`, `dir/sub/`, `dir/.`: L1, empty text; `dir`, `dir/sub`, `foo`: - |
+| E2 | `*\r\n\r\n` | L2, empty text | - | `foo` and `dir/` stay L1 `*` |
+| E3 | `*\r\n!\r\n` | negated by L2 `!` | - | `foo` and `dir/` stay L1 `*` |
 
 On the index source git answers nothing for `.`, because without `--no-index` it skips a pathspec that covers a tracked path. The E rows
 are therefore compared on the three files only.
@@ -139,7 +140,8 @@ parseGitignore (keeps line numbers)    patternLines(text)
  * What git's `add_patterns_from_buffer` keeps of one line of a pattern file, in
  * its order: nothing of an empty line or a `#` comment, else the text without its
  * final CR, cut at a NUL, then without its unescaped trailing spaces. The result
- * may be empty: that pattern matches the root of the work tree alone.
+ * may be empty: that pattern matches a path whose last component is empty, the root
+ * of the work tree or one asked with a final slash, and no entry of a walk.
  */
 export const patternOfLine = (line: string): string | undefined => {
   if (line === '' || line.startsWith(COMMENT_MARK)) return undefined;
@@ -175,7 +177,7 @@ const compileRules = (
 - `parseSparseCheckout` calls `compileRules` with the patterns of `patternLines(text)` that are not empty. `buildSparseMatcher` calls `compileRules(sources, { caseFold: true })`
   and no longer joins and parses again (S5).
 - The two caps keep their values and their error, and now judge the kept patterns (S6, S7). The sparse matcher is never asked
-  about the root, so an empty pattern decides nothing there: it is not compiled, and a line of spaces stays out of the 2048 as on main.
+  about the root or a path with a final slash, so an empty pattern decides nothing there: it is not compiled, and a line of spaces stays out of the 2048 as on main.
   `patternLines` still returns it, for `list`.
 - `cone.ts`: `parseCone` passes each line of `patternLines` to `readConeLine` as it is.
 
@@ -221,7 +223,7 @@ The red check for the change: with the CR cut removed from `patternOfLine`, the 
 
 - `docs/known-divergences.md`: the "blank lines" and "NUL" rows go. The "non-cone arguments" row stays; its locus becomes `nonConePatterns` and
   `extendedPatterns` alone, and it also covers a line that ends in two CRs.
-- `docs/use/primitives/is-ignored.md`: `source.pattern` has no final CR; an empty pattern is the second kind of rule that matches `.`.
+- `docs/use/primitives/is-ignored.md`: `source.pattern` has no final CR; an empty pattern is the second kind of rule that matches `.`, and it matches a path asked with a final slash.
 - `docs/use/commands/sparse-checkout.md`: how a line is read, and that the 256 bytes are those of the kept pattern.
 - `docs/use/primitives/internals.md`: the ignore readers' paragraph names the line rule.
 - `reports/api.json` is generated again, for the renamed domain function.

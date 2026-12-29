@@ -25816,7 +25816,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "The pattern git keeps of the line, escapes kept; empty for a line of spaces alone."
+										"text": "The pattern git keeps of the line, escapes kept; empty when nothing is left, as for a blank line in CRLF."
 									}
 								]
 							},
