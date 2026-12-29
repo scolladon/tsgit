@@ -521,6 +521,12 @@ const pickMessage = async (ctx: Context, message: string): Promise<string> => {
   return sequencerCleanup(config.commit?.cleanup, config.core?.commentString)(edited);
 };
 
+/** The same two steps over a group's running template, whose own lines open with `#` whatever is configured. */
+const templateMessage = async (ctx: Context, template: string): Promise<string> => {
+  const edited = await applyPickMessageHook(ctx, template);
+  return sequencerCleanup(await configuredCleanup(ctx))(edited);
+};
+
 /** Commit a clean pick's tree onto `ourId` and advance HEAD with `rebase (pick)`. */
 const commitPick = async (
   ctx: Context,
@@ -2486,7 +2492,8 @@ const amendGroupCommit = async (
  *  meld honours `commit.cleanup`. The group is left as it was on a refusal. */
 const meldMessage = async (ctx: Context, group: MeldGroup, isLast: boolean): Promise<string> => {
   const input = meldHookInput(group, isLast);
-  if (!isLast || fixupOnlyGroup(group)) return pickMessage(ctx, input);
+  if (!isLast) return templateMessage(ctx, input);
+  if (fixupOnlyGroup(group)) return pickMessage(ctx, input);
   const edited = await applyEditorMessageHook(ctx, input, group.inline);
   return sanitizeMessage(stripComments(edited), { allowEmpty: false });
 };

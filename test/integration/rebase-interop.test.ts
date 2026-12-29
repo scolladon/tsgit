@@ -277,6 +277,8 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interop', () => {
     type GroupAction = 'pick' | 'squash' | 'fixup';
 
     const COMMENTED = ['one\n\n# h\n; semi\n', 'two\n', 'three\n'];
+    const PLAIN = ['one\n\nbody\n', 'two\n', 'three\n'];
+    const SEMICOLON_STRIP = '[core]\n\tcommentChar = ";"\n[commit]\n\tcleanup = strip\n';
 
     /** One commit per message on `topic`, each adding its own file; the file `clash` is main's too. */
     const buildMessages = (
@@ -331,9 +333,19 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interop', () => {
       return { peerExit: peer.exitCode, kind: result.kind };
     };
 
+    const messageOf = (dir: string): string => {
+      const raw = git(dir, 'cat-file', 'commit', 'HEAD');
+      return raw.slice(raw.indexOf('\n\n') + 2);
+    };
     /** Every commit HEAD went through, with the line that logged it. */
     const headLog = (dir: string): string =>
       git(dir, 'log', '-g', '--format=%gs%x01%B%x02', 'HEAD');
+    const GROUPS: ReadonlyArray<ReadonlyArray<GroupAction>> = [
+      ['pick', 'fixup', 'fixup'],
+      ['pick', 'squash', 'squash'],
+      ['pick', 'fixup', 'squash'],
+    ];
+
     describe.each([
       { words: ['strip', 'bogus'] },
       { words: ['strip', '""'] },
@@ -352,6 +364,64 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interop', () => {
           expect(result).toEqual({ peerExit: 0, kind: 'rebased' });
           expect(headLog(pair.peer)).toContain('one\n\n; semi\n');
           expect(headLog(pair.ours)).toBe(headLog(pair.peer));
+        });
+      });
+    });
+
+    describe.each(GROUPS)(
+      'Given core.commentChar `;`, strip and the group %s %s %s',
+      (...group) => {
+        describe('When both tools rebase it', () => {
+          it('Then no line of the template stays in a commit or in the reflog', async () => {
+            // Arrange
+            const sut = rebaseBoth;
+
+            // Act
+            const result = await sut(SEMICOLON_STRIP, PLAIN, group);
+
+            // Assert
+            expect(result).toEqual({ peerExit: 0, kind: 'rebased' });
+            expect(headLog(pair.ours)).toBe(headLog(pair.peer));
+          });
+        });
+      },
+    );
+
+    describe.each([
+      ['pick', 'fixup', 'fixup'],
+      ['pick', 'squash', 'fixup'],
+    ] as const)(
+      'Given core.commentChar `;`, strip and a group %s %s whose next %s conflicts',
+      (...group) => {
+        describe('When both tools stop on it', () => {
+          it('Then HEAD holds the message git leaves there', async () => {
+            // Arrange
+            const sut = rebaseBoth;
+
+            // Act
+            const result = await sut(SEMICOLON_STRIP, PLAIN, group, ['a', 'b', 'clash']);
+
+            // Assert
+            expect(result).toEqual({ peerExit: 1, kind: 'conflict' });
+            expect(headLog(pair.ours)).toBe(headLog(pair.peer));
+          });
+        });
+      },
+    );
+
+    describe('Given core.commentChar `;`, strip and a group of fixups only', () => {
+      describe('When both tools rebase it', () => {
+        it('Then the last commit loses the `;` line and keeps the `#` line', async () => {
+          // Arrange
+          const sut = rebaseBoth;
+
+          // Act
+          const result = await sut(SEMICOLON_STRIP, COMMENTED, ['pick', 'fixup', 'fixup']);
+
+          // Assert
+          expect(result).toEqual({ peerExit: 0, kind: 'rebased' });
+          expect(messageOf(pair.peer)).toBe('one\n\n# h\n');
+          expect(messageOf(pair.ours)).toBe(messageOf(pair.peer));
         });
       });
     });

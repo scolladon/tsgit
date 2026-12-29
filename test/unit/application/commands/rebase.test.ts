@@ -8368,6 +8368,25 @@ describe('rebaseRun (flat pick commit hooks)', () => {
     });
   });
 
+  describe('Given commit.cleanup strip, core.commentChar `;` and a hook that appends comments', () => {
+    describe('When the rebase runs', () => {
+      it('Then only the lines opening with `;` are dropped', async () => {
+        // Arrange
+        const { ctx } = await seedFlatPicks(
+          { 'prepare-commit-msg': { rewrite: 'NEW t2\n\n# h\n; semi\n' } },
+          '\n[core]\n\tcommentChar = ";"\n[commit]\n\tcleanup = strip\n',
+        );
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe('NEW t2\n\n# h\n');
+      });
+    });
+  });
+
   describe('Given commit.cleanup whitespace and a hook that appends a comment', () => {
     describe('When the rebase runs', () => {
       it('Then only the whitespace is cleaned', async () => {
@@ -9049,6 +9068,34 @@ describe('rebaseRun (meld commit hooks)', () => {
         expect(await headMessage(ctx)).toBe('t1\n\nt3\n\nadded\n');
         expect((await reflogMessages(ctx, 'HEAD'))[2]).toBe('rebase (fixup): t1');
       });
+    });
+
+    describe('When a longer group melds under core.commentChar `;`', () => {
+      it.each([
+        ['fixup', 't1\n', 't1\n'],
+        ['squash', 't1\n\nt2\n', 't1\n\nt2\n\nt3\n'],
+      ] as const)(
+        'Then the first %s leaves no line of the template',
+        async (action, intermediate, final) => {
+          // Arrange
+          const seed = await seedMeldOntoBase(
+            {},
+            '\n[core]\n\tcommentChar = ";"\n[commit]\n\tcleanup = strip\n',
+          );
+          const { ctx, base } = seed;
+          const sut = rebaseRun;
+
+          // Act
+          await sut(ctx, { upstream: base, interactive: meldTodo(seed, action, action) });
+
+          // Assert
+          const entries = await readReflog(ctx, 'HEAD' as RefName);
+          const meld = await readCommit(ctx, entries[entries.length - 3]?.newId as ObjectId);
+          expect(meld.message).toBe(intermediate);
+          expect((await reflogMessages(ctx, 'HEAD'))[2]).toBe(`rebase (${action}): t1`);
+          expect(await headMessage(ctx)).toBe(final);
+        },
+      );
     });
 
     describe('When a fixup-only group melds', () => {
