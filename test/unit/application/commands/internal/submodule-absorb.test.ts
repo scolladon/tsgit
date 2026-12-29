@@ -4,9 +4,11 @@ import { commit } from '../../../../../src/application/commands/commit.js';
 import { init } from '../../../../../src/application/commands/init.js';
 import {
   absorbGitDirs,
+  connectWorkTreeAndGitDir,
   gitfileCheckoutOf,
   gitlinkLocalModification,
   isEmptyDirectory,
+  readableCheckout,
   validateSubmodulePath,
 } from '../../../../../src/application/commands/internal/submodule-absorb.js';
 import { status } from '../../../../../src/application/commands/status.js';
@@ -1039,6 +1041,232 @@ describe('absorbGitDirs', () => {
 
         // Assert
         expect(result).toEqual({ code: 'NOT_A_REPOSITORY', path: 'sub/.git' });
+      });
+    });
+  });
+  describe('Given an embedded repository whose name ends in a carriage return', () => {
+    describe('When it is absorbed', () => {
+      it('Then the repository has moved and the file it left refuses', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await embed(ctx, 'sub', `${ctx.layout.gitDir}/modules/sub`);
+        const rows = [{ name: 'a\r', path: 'sub' as FilePath, url: '../up' }];
+        const sut = absorbGitDirs;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], rows),
+        );
+
+        // Assert
+        expect(result).toEqual({ code: 'GITFILE_NOT_A_REPOSITORY', path: 'sub/.git' });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/modules/a\r/HEAD`)).toBe(true);
+      });
+    });
+  });
+  describe('Given a .git link to a repository beside the checkout', () => {
+    describe('When it is absorbed with the link written through', () => {
+      it('Then the link stays and the file is at the old place', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const beside = await repositoryLinkedFromBeside(ctx);
+        const headBytes = await ctx.fs.readUtf8(`${beside}/HEAD`);
+        const sut = absorbGitDirs;
+
+        // Act
+        await sut(
+          ctx,
+          createLeadingPathScanner(ctx),
+          ['sub' as FilePath],
+          ROWS_SUB,
+          'write-through',
+        );
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/modules/sub/HEAD`)).toBe(headBytes);
+        expect(await isSymbolicLink(ctx, work(ctx, 'sub/.git'))).toBe(true);
+        expect(await ctx.fs.readUtf8(beside)).toBe('gitdir: ../.git/modules/sub\n');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/modules/sub/config`)).toContain(
+          'worktree = ../../../sub',
+        );
+      });
+    });
+  });
+
+  describe('Given a nested .git link to a repository beside the nested checkout', () => {
+    describe('When it is absorbed with the link written through', () => {
+      it('Then the nested link stays and the file is at the old place', async () => {
+        // Arrange
+        const fixture = await withSubmodule();
+        const nested = await withNested(fixture);
+        const { ctx } = fixture;
+        const beside = work(ctx, 'sub/ext');
+        await ctx.fs.rename(nested.layout.gitDir, beside);
+        await ctx.fs.rm(work(ctx, 'sub/in/.git'));
+        await ctx.fs.symlink('../ext', work(ctx, 'sub/in/.git'));
+        const sut = absorbGitDirs;
+
+        // Act
+        await sut(
+          ctx,
+          createLeadingPathScanner(ctx),
+          ['sub' as FilePath],
+          ROWS_SUB,
+          'write-through',
+        );
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/modules/sub/modules/in/HEAD`)).toBe(true);
+        expect(await isSymbolicLink(ctx, work(ctx, 'sub/in/.git'))).toBe(true);
+        expect(await ctx.fs.readUtf8(beside)).toBe('gitdir: ../../.git/modules/sub/modules/in\n');
+      });
+    });
+    describe('When it is absorbed with no say about the link', () => {
+      it('Then a gitfile replaces the nested link', async () => {
+        // Arrange
+        const fixture = await withSubmodule();
+        const nested = await withNested(fixture);
+        const { ctx } = fixture;
+        const beside = work(ctx, 'sub/ext');
+        await ctx.fs.rename(nested.layout.gitDir, beside);
+        await ctx.fs.rm(work(ctx, 'sub/in/.git'));
+        await ctx.fs.symlink('../ext', work(ctx, 'sub/in/.git'));
+        const sut = absorbGitDirs;
+
+        // Act
+        await sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB);
+
+        // Assert
+        expect(await isSymbolicLink(ctx, work(ctx, 'sub/in/.git'))).toBe(false);
+        expect(await ctx.fs.readUtf8(work(ctx, 'sub/in/.git'))).toBe(
+          'gitdir: ../../.git/modules/sub/modules/in\n',
+        );
+        expect(await ctx.fs.exists(beside)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given an embedded repository holding a nested embedded repository', () => {
+    describe('When the matched gitlinks are absorbed', () => {
+      it('Then the file left is followed and both repositories move', async () => {
+        // Arrange
+        const fixture = await withSubmodule();
+        const nested = await withNested(fixture);
+        const { ctx } = fixture;
+        await embed(ctx, 'sub/in', nested.layout.gitDir);
+        await embed(ctx, 'sub', `${ctx.layout.gitDir}/modules/sub`);
+        const sut = absorbGitDirs;
+
+        // Act
+        await sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(work(ctx, 'sub/.git'))).toBe('gitdir: ../.git/modules/sub\n');
+        expect(await ctx.fs.readUtf8(work(ctx, 'sub/in/.git'))).toBe(
+          'gitdir: ../../.git/modules/sub/modules/in\n',
+        );
+      });
+    });
+  });
+});
+
+describe('connectWorkTreeAndGitDir', () => {
+  describe('Given a module directory whose name ends in a line feed', () => {
+    describe('When it is connected', () => {
+      it('Then the pointer ends in one line feed', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const moduleDir = `${ctx.layout.gitDir}/modules/a\n`;
+        await ctx.fs.mkdir(moduleDir);
+        const sut = connectWorkTreeAndGitDir;
+
+        // Act
+        await sut(ctx, 'sub' as FilePath, moduleDir);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(work(ctx, 'sub/.git'))).toBe('gitdir: ../.git/modules/a\n');
+        expect(await ctx.fs.readUtf8(`${moduleDir}/config`)).toContain('worktree = ../../../sub');
+      });
+    });
+  });
+  describe('Given a checkout and a module directory reached through symbolic links', () => {
+    describe('When it is connected', () => {
+      it('Then both pointers name the real paths', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await ctx.fs.mkdir(work(ctx, 'a/b'));
+        await ctx.fs.symlink('a/b', work(ctx, 'lnk'));
+        await ctx.fs.mkdir(`${ctx.layout.gitDir}/modules/deep/er/m`);
+        await ctx.fs.symlink('deep/er', `${ctx.layout.gitDir}/modules/alias`);
+        const sut = connectWorkTreeAndGitDir;
+
+        // Act
+        await sut(ctx, 'lnk' as FilePath, `${ctx.layout.gitDir}/modules/alias/m`);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(work(ctx, 'a/b/.git'))).toBe(
+          'gitdir: ../../.git/modules/deep/er/m\n',
+        );
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/modules/deep/er/m/config`)).toContain(
+          'worktree = ../../../../../a/b',
+        );
+      });
+    });
+  });
+
+  describe('Given a link chain longer than the followed limit', () => {
+    describe('When it is connected', () => {
+      it('Then the pointers are built from the paths as given', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await ctx.fs.mkdir(work(ctx, 'a/b'));
+        await ctx.fs.symlink('a/b', work(ctx, 'hop'));
+        await ctx.fs.symlink('hop', work(ctx, 'mid'));
+        await ctx.fs.symlink('mid', work(ctx, 'lnk'));
+        const moduleDir = `${ctx.layout.gitDir}/modules/sub`;
+        const sut = connectWorkTreeAndGitDir;
+
+        // Act
+        await sut({ ...ctx, symlinkHopLimit: 1 }, 'lnk' as FilePath, moduleDir);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(work(ctx, 'a/b/.git'))).toBe('gitdir: ../.git/modules/sub\n');
+        expect(await ctx.fs.readUtf8(`${moduleDir}/config`)).toContain('worktree = ../../../lnk');
+      });
+    });
+  });
+});
+
+describe('readableCheckout', () => {
+  describe('Given a checkout leading to a repository', () => {
+    describe('When it is read', () => {
+      it('Then the repository is answered as reached through the gitfile', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const sut = readableCheckout;
+
+        // Act
+        const result = await sut(ctx, 'sub' as FilePath);
+
+        // Assert
+        expect(result?.via).toBe('gitfile');
+      });
+    });
+  });
+
+  describe('Given a checkout without any .git', () => {
+    describe('When it is read', () => {
+      it('Then nothing is answered', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await ctx.fs.rm(work(ctx, 'sub/.git'));
+        const sut = readableCheckout;
+
+        // Act
+        const result = await sut(ctx, 'sub' as FilePath);
+
+        // Assert
+        expect(result).toBeUndefined();
       });
     });
   });
