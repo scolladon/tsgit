@@ -7,6 +7,7 @@ import {
   applyPickMessageHook,
   runPreCommitHook,
   sequencerCleanup,
+  sequencerCleanupMode,
 } from '../../../../../src/application/commands/internal/commit-hooks.js';
 import type { TsgitError } from '../../../../../src/domain/error.js';
 import type { HookName } from '../../../../../src/domain/hooks/index.js';
@@ -901,6 +902,38 @@ describe('commands/internal commit-hooks sequencerCleanup', () => {
 
         // Assert
         expect(result).toBe('s\n\n; semi\n');
+      });
+    });
+  });
+});
+
+describe('commands/internal commit-hooks sequencerCleanupMode', () => {
+  describe('Given a word that names a cleanup mode', () => {
+    describe('When the mode is read', () => {
+      it.each(['verbatim', 'whitespace', 'strip', 'scissors'])('Then %s names itself', (word) => {
+        // Arrange
+        const sut = sequencerCleanupMode;
+
+        // Act
+        const result = sut(word);
+
+        // Assert
+        expect(result).toBe(word);
+      });
+    });
+  });
+
+  describe('Given a word that names no cleanup mode', () => {
+    describe('When the mode is read', () => {
+      it.each(['default', 'bogus', 'STRIP', '', undefined])('Then %j names none', (word) => {
+        // Arrange
+        const sut = sequencerCleanupMode;
+
+        // Act
+        const result = sut(word);
+
+        // Assert
+        expect(result).toBeUndefined();
       });
     });
   });

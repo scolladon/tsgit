@@ -103,6 +103,7 @@ import {
   runGitOutcome,
   tsgitOutcomeOf,
 } from './occupant-displacement-fixtures.js';
+import { trackedRepositories } from './repository-lifecycle.js';
 
 const AUTHOR = {
   name: 'Ada',
@@ -2529,3 +2530,148 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('conflicted path holding a newline int
     });
   });
 });
+
+const RAW_MESSAGE = 's  \n\n# c\nbody\n\n\n';
+
+describe.skipIf(!GIT_AVAILABLE)(
+  'cherry-pick interop — the message of a pick',
+  { timeout: 60_000 },
+  () => {
+    let root = '';
+    let histories = 0;
+
+    beforeAll(() => {
+      root = makeScratchRoot('pick-message');
+    });
+    afterAll(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    const open = trackedRepositories();
+
+    const commitAs = (dir: string, tag: string, file: string, message: string): void => {
+      writeFileSync(path.join(dir, file), `${tag}\n`);
+      const messageFile = path.join(dir, '.git', 'message');
+      writeFileSync(messageFile, message);
+      runGitSteps(dir, [
+        ['add', file],
+        ['commit', '-q', '--cleanup=verbatim', '--allow-empty-message', '-F', messageFile],
+        ['tag', tag],
+      ]);
+    };
+
+    /** `side` holds cf and kf, which clash with `main`, and one and two, which do not. */
+    const buildMessageHistory = (dir: string, message: string): void => {
+      runGit(['init', '-q', '-b', 'main', dir]);
+      runGitSteps(dir, [
+        ['config', 'user.name', 'a'],
+        ['config', 'user.email', 'a@a'],
+      ]);
+      writeWork(dir, 'f', 'base\n');
+      writeWork(dir, 'k', 'base\n');
+      runGitSteps(dir, [
+        ['add', '.'],
+        ['commit', '-qm', 'base'],
+        ['checkout', '-qb', 'side'],
+      ]);
+      commitAs(dir, 'cf', 'f', message);
+      commitAs(dir, 'one', 'n', message);
+      commitAs(dir, 'kf', 'k', message);
+      commitAs(dir, 'two', 'o', message);
+      runGitSteps(dir, [['checkout', '-q', 'main']]);
+      writeWork(dir, 'f', 'main\n');
+      writeWork(dir, 'k', 'main\n');
+      runGitSteps(dir, [['commit', '-qam', 'main']]);
+    };
+
+    const twinsWith = (label: string, message: string, prepare: (dir: string) => void) => {
+      histories += 1;
+      const seed = path.join(root, `seed-${histories}`);
+      buildMessageHistory(seed, message);
+      const twins = copyTwins(seed, root, `${label}-${histories}`);
+      prepare(twins.git);
+      prepare(twins.ours);
+      return twins;
+    };
+
+    const cleanupSetTo =
+      (mode: string | undefined) =>
+      (dir: string): void => {
+        if (mode !== undefined) runGitSteps(dir, [['config', 'commit.cleanup', mode]]);
+      };
+
+    const resolveClash = (dir: string): void => {
+      writeWork(dir, 'f', 'resolved\n');
+      runGitSteps(dir, [['add', 'f']]);
+    };
+
+    describe.each([
+      { path: 'a single pick', args: ['one'], input: { commits: ['one'] } },
+      { path: 'a sequence', args: ['one', 'two'], input: { commits: ['one', 'two'] } },
+      {
+        path: 'a pick that allows an empty one',
+        args: ['--allow-empty', 'one'],
+        input: { commits: ['one'], allowEmpty: true },
+      },
+    ])('Given $path', ({ path: label, args, input }) => {
+      describe.each([undefined, 'strip', 'whitespace'])(
+        'When both tools run it with commit.cleanup %s',
+        (mode) => {
+          it('Then every commit and state file is the same', async () => {
+            // Arrange
+            const twins = twinsWith(label, RAW_MESSAGE, cleanupSetTo(mode));
+            const repo = await open({ cwd: twins.ours });
+            const sut = repo.cherryPick.run;
+
+            // Act
+            const peer = runGitSteps(twins.git, [['cherry-pick', ...args]]);
+            const result = await withFixedClock(() => sut(input));
+
+            // Assert
+            expect(peer).toEqual([0]);
+            expect(result.kind).toBe('picked');
+            expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+          });
+        },
+      );
+    });
+
+    describe.each([
+      {
+        verb: '--continue',
+        settle: resolveClash,
+        run: (repo: Repository) => repo.cherryPick.continue(),
+      },
+      {
+        verb: '--skip',
+        settle: (_dir: string): void => undefined,
+        run: (repo: Repository) => repo.cherryPick.skip(),
+      },
+    ])('Given a sequence stopped on a conflict', ({ verb, settle, run }) => {
+      describe.each([undefined, 'strip', 'whitespace'])(
+        `When both tools go on with ${verb} and commit.cleanup %s`,
+        (mode) => {
+          it('Then every commit and state file is the same', async () => {
+            // Arrange
+            const twins = twinsWith(verb, RAW_MESSAGE, cleanupSetTo(mode));
+            const repo = await open({ cwd: twins.ours });
+            runGitSteps(twins.git, [['cherry-pick', 'cf', 'one']]);
+            await withFixedClock(() => repo.cherryPick.run({ commits: ['cf', 'one'] }));
+            settle(twins.git);
+            settle(twins.ours);
+            const sut = run;
+
+            // Act
+            const peer = runGitSteps(twins.git, [['cherry-pick', verb]]);
+            const result = await withFixedClock(() => sut(repo));
+
+            // Assert
+            expect(peer).toEqual([0]);
+            expect(result.kind).toBe('picked');
+            expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+          });
+        },
+      );
+    });
+  },
+);

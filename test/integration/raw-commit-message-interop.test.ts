@@ -16,7 +16,15 @@ import * as path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openRepository } from '../../src/index.node.js';
 import type { Repository } from '../../src/repository.js';
-import { GIT_AVAILABLE, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import {
+  GIT_AVAILABLE,
+  runGit,
+  runGitBytes,
+  runGitEnv,
+  tryRunGitWithExit,
+} from './interop-helpers.js';
+import { withFixedClock } from './no-commit-state-fixtures.js';
+import { trackedRepositories } from './repository-lifecycle.js';
 
 const ROW_TIMEOUT = 60_000;
 const ENV = {
@@ -40,6 +48,17 @@ const MESSAGES = [
   { label: 'ends its subject with spaces', message: 's  \n' },
   { label: 'is empty', message: '' },
 ];
+
+const CLEAN_PICK_MESSAGES = [
+  ...MESSAGES,
+  { label: 'is one subject with a number', message: 'feat: add g (#12)' },
+  { label: 'holds several blank lines', message: 's\n\n\n\nb\n' },
+  { label: 'ends its lines with a form feed and a vertical tab', message: 's\f\n\nb\v\n' },
+  { label: 'is two line feeds', message: '\n\n' },
+  { label: 'is two spaces', message: '  ' },
+];
+
+const PICK_ENV = { ...ENV, GIT_COMMITTER_DATE: '1700000000 +0000' };
 
 type Step = (repo: Repository) => Promise<{ readonly kind: string }>;
 
@@ -135,6 +154,21 @@ const seedTwins = (message: string, from: string): { theirs: string; ours: strin
   return { theirs, ours };
 };
 
+const headCommitOf = (dir: string): Uint8Array =>
+  runGitBytes(['-C', dir, 'cat-file', 'commit', 'HEAD'], { env: ENV });
+
+const statusOf = (dir: string): string => git(dir, 'status', '--porcelain');
+
+/** Writes `side` again as a commit holding `message` byte for byte, and returns its id. */
+const rewriteSide = (dir: string, message: Buffer): string => {
+  const source = Buffer.from(runGitBytes(['-C', dir, 'cat-file', 'commit', 'side'], { env: ENV }));
+  const headers = source.subarray(0, source.indexOf('\n\n') + 2);
+  return runGit(['-C', dir, 'hash-object', '-t', 'commit', '-w', '--literally', '--stdin'], {
+    env: ENV,
+    input: Buffer.concat([headers, message]),
+  }).trim();
+};
+
 const readOrUndefined = (file: string): string | undefined =>
   existsSync(file) ? readFileSync(file, 'utf8') : undefined;
 
@@ -161,6 +195,15 @@ describe.skipIf(!GIT_AVAILABLE)('raw commit message interop', () => {
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
   });
+
+  const open = trackedRepositories();
+
+  const pickBoth = async (theirs: string, ours: string, rev: string) => {
+    const peer = tryRunGitWithExit(['-C', theirs, 'cherry-pick', rev], { env: PICK_ENV });
+    const repo = await open({ cwd: ours });
+    const result = await withFixedClock(() => repo.cherryPick.run({ commits: [rev] }));
+    return { peer, result };
+  };
 
   describe.each(ROWS)(
     'Given a clashing commit whose message $label',
@@ -263,4 +306,56 @@ describe.skipIf(!GIT_AVAILABLE)('raw commit message interop', () => {
       });
     },
   );
+
+  describe.each(CLEAN_PICK_MESSAGES)(
+    'Given a commit that applies cleanly, holding a message that $label',
+    ({ message }) => {
+      describe('When both tools pick it', () => {
+        it(
+          'Then the commit is the same byte for byte',
+          async () => {
+            // Arrange
+            const { theirs, ours } = seedTwins(message, 'main');
+            const sut = pickBoth;
+
+            // Act
+            const { peer, result } = await sut(theirs, ours, 'side');
+
+            // Assert
+            expect(peer.exitCode).toBe(0);
+            expect(result.kind).toBe('picked');
+            expect(headCommitOf(ours)).toEqual(headCommitOf(theirs));
+            expect(statusOf(ours)).toBe(statusOf(theirs));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe('Given a commit that applies cleanly, whose message is not UTF-8', () => {
+    describe('When both tools pick it', () => {
+      it(
+        'Then the commit is the same byte for byte',
+        async () => {
+          // Arrange
+          const { theirs, ours } = seedTwins('s\n', 'main');
+          const message = Buffer.from('caf\xe9', 'latin1');
+          const rev = rewriteSide(theirs, message);
+          rewriteSide(ours, message);
+          const sut = pickBoth;
+
+          // Act
+          const { peer, result } = await sut(theirs, ours, rev);
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(result.kind).toBe('picked');
+          expect(headCommitOf(ours)).toEqual(headCommitOf(theirs));
+          expect(statusOf(ours)).toBe(statusOf(theirs));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 });

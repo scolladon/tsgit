@@ -2,6 +2,7 @@ import { TsgitError } from '../../../domain/error.js';
 import { carriedCacheTreeOf } from '../../../domain/git-index/cache-tree-update.js';
 import type { ObjectId } from '../../../domain/objects/index.js';
 import type { Context } from '../../../ports/context.js';
+import { readConfig } from '../../primitives/config-read.js';
 import { readEscapedText, writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
 import { updateCacheTree } from '../../primitives/internal/update-cache-tree.js';
 import { readIndex } from '../../primitives/read-index.js';
@@ -131,9 +132,26 @@ export const applyEditorMessageHook = async (
   return edited;
 };
 
+const CLEANUP_VERBATIM = 'verbatim';
 const CLEANUP_STRIP = 'strip';
 const CLEANUP_WHITESPACE = 'whitespace';
 const CLEANUP_SCISSORS = 'scissors';
+const CLEANUP_MODES = [
+  CLEANUP_VERBATIM,
+  CLEANUP_WHITESPACE,
+  CLEANUP_STRIP,
+  CLEANUP_SCISSORS,
+] as const;
+
+export type SequencerCleanup = (typeof CLEANUP_MODES)[number];
+
+/** The mode a cleanup word names, case-sensitive; any other word names none. */
+export const sequencerCleanupMode = (raw: string | undefined): SequencerCleanup | undefined =>
+  CLEANUP_MODES.find((mode) => mode === raw);
+
+/** The mode `commit.cleanup` asks the sequencer for. */
+export const configuredCleanup = async (ctx: Context): Promise<SequencerCleanup | undefined> =>
+  sequencerCleanupMode((await readConfig(ctx)).commit?.cleanup);
 
 /**
  * git's `commit.cleanup` as the sequencer applies it to a hook-edited message:

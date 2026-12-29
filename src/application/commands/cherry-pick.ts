@@ -20,6 +20,7 @@ import {
   CHERRY_PICK_SKIP,
 } from '../../domain/sequencer/operation-labels.js';
 import type { Context } from '../../ports/context.js';
+import { readConfig } from '../primitives/config-read.js';
 import { createCommit } from '../primitives/create-commit.js';
 import {
   assertDiffConfigValid,
@@ -33,7 +34,11 @@ import {
   readCherryPickHead,
   writeCherryPickHead,
 } from './internal/cherry-pick-state.js';
-import { sanitizeMessage } from './internal/commit-message.js';
+import {
+  configuredCleanup,
+  type SequencerCleanup,
+  sequencerCleanup,
+} from './internal/commit-hooks.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, treeOf } from './internal/history-rewrite.js';
 import { writeMergeMsg } from './internal/merge-state.js';
@@ -204,17 +209,25 @@ const stopRun = async (
 
 /** git's `-x` footer: a blank line then the line `(cherry picked from commit <full-oid>)`. */
 const appendCherryPickOrigin = (message: string, source: ObjectId): string =>
-  // equivalent-mutant (`/\s$/`): sanitizeMessage re-runs stripspace on this draft, so the greedy
-  // `\s+$` and single-char `\s$` trailing-whitespace strips collapse to identical bytes.
-  // The same-line sibling `/\S+$/` (strip the last word) is NOT equivalent — picking -x a
-  // source message that lacks a trailing newline drops its final word — so the line stays
-  // unsuppressed (a Regex directive would also mask the killable `/\S+$/`).
   `${message.replace(/\s+$/, '')}\n\n(cherry picked from commit ${source})\n`;
 
 /** The message a pick drafts: the source message, optionally `-x`-stamped. */
 const messageDraft = (message: string, source: ObjectId, recordOrigin: boolean): string => {
   const text = skipLeadingBlankLines(message);
   return recordOrigin ? appendCherryPickOrigin(text, source) : text;
+};
+
+/** `commit.cleanup`; a draft carrying the `-x` footer gets `whitespace` when it names no mode. */
+const draftCleanupMode = async (
+  ctx: Context,
+  opts: PickOptions,
+): Promise<SequencerCleanup | undefined> =>
+  (await configuredCleanup(ctx)) ?? (opts.recordOrigin ? 'whitespace' : undefined);
+
+/** The draft as git's sequencer commits it; an emptied message is still committed. */
+const cleanedDraft = async (ctx: Context, draft: string, opts: PickOptions): Promise<string> => {
+  const comment = (await readConfig(ctx)).core?.commentString;
+  return sequencerCleanup(await draftCleanupMode(ctx, opts), comment)(draft);
 };
 
 /** Build the new commit: preserved author + message, current committer, single parent. */
@@ -232,9 +245,7 @@ const createPickCommit = async (
     parents: [parentId],
     author: cData.author,
     committer,
-    message: sanitizeMessage(messageDraft(cData.message, source, opts.recordOrigin), {
-      allowEmpty: false,
-    }),
+    message: await cleanedDraft(ctx, messageDraft(cData.message, source, opts.recordOrigin), opts),
     extraHeaders: [],
   });
 };

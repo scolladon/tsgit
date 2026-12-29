@@ -2284,19 +2284,269 @@ describe('cherryPickRun — HEAD resolution errors', () => {
   });
 });
 
-describe('cherryPickRun — empty source message', () => {
-  describe('Given a clean pick whose source commit carries an empty message', () => {
-    describe('When run without --allow-empty', () => {
-      it('Then the commit step refuses with EMPTY_COMMIT_MESSAGE', async () => {
-        // Arrange — createCommit stores the empty message verbatim.
+/** Picks a clean commit holding `message` and returns the source id and the message committed. */
+const pickedMessage = async (
+  ctx: Context,
+  message: string,
+  input: Omit<CherryPickRunInput, 'commits'> = {},
+): Promise<{ readonly source: ObjectId; readonly message: string | undefined }> => {
+  const source = await makeCleanRootPick(ctx, 'x.txt', message);
+  const result = await cherryPickRun(ctx, { ...input, commits: [source] });
+  if (result.kind !== 'picked') return { source, message: undefined };
+  const data = await readCommit(ctx, result.commits[0]?.created as ObjectId);
+  return { source, message: data.message };
+};
+
+describe('cherryPickRun — the message of a clean pick', () => {
+  describe('Given a source message no commit would have cleaned', () => {
+    describe('When run', () => {
+      it.each([
+        { label: 'without a final line feed', message: 'feat: add g (#12)' },
+        { label: 'with CRLF line ends', message: 's\r\n\r\nb\r\n' },
+        { label: 'with trailing blanks', message: 's  \n\nbody  \n\n' },
+        { label: 'with several inner blank lines', message: 's\n\n\n\nb\n' },
+        { label: 'with a form feed and a vertical tab', message: 's\f\n\nb\v\n' },
+      ])('Then the message $label is committed byte for byte', async ({ message }) => {
+        // Arrange
         const { ctx } = await seedFeature();
-        const source = await makeCleanRootPick(ctx, 'x.txt', '');
+        const sut = pickedMessage;
 
         // Act
-        const code = await codeOf(() => cherryPickRun(ctx, { commits: [source] }));
+        const result = await sut(ctx, message);
 
         // Assert
-        expect(code).toBe('EMPTY_COMMIT_MESSAGE');
+        expect(result.message).toBe(message);
+      });
+    });
+  });
+
+  describe('Given a source message that opens with blank lines', () => {
+    describe('When run', () => {
+      it('Then only the blank lines are dropped', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, '\n\n \t\ns\n');
+
+        // Assert
+        expect(result.message).toBe('s\n');
+      });
+    });
+  });
+
+  describe('Given a source commit with no message text', () => {
+    describe('When run without --allow-empty', () => {
+      it.each([
+        { label: 'an empty message', message: '' },
+        { label: 'two line feeds', message: '\n\n' },
+        { label: 'two spaces', message: '  ' },
+      ])('Then $label commits the empty message', async ({ message }) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, message);
+
+        // Assert
+        expect(result.message).toBe('');
+      });
+    });
+  });
+});
+
+const UNCLEANED = 's  \n\n# c\nbody';
+
+const setCleanup = (ctx: Context, value: string): Promise<void> =>
+  ctx.fs.append(
+    `${ctx.layout.gitDir}/config`,
+    encode(`\n[commit]\n\tcleanup = ${value === '' ? '""' : value}\n`),
+  );
+
+describe('cherryPickRun — the message of a pick that records its origin', () => {
+  describe('Given commit.cleanup unset, unknown or verbatim', () => {
+    describe('When run with recordOrigin', () => {
+      it.each([
+        { value: undefined, cleaned: 's\n\n# c\nbody' },
+        { value: 'bogus', cleaned: 's\n\n# c\nbody' },
+        { value: 'verbatim', cleaned: 's  \n\n# c\nbody' },
+      ])('Then commit.cleanup $value shapes the message before the footer', async (row) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        if (row.value !== undefined) await setCleanup(ctx, row.value);
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, UNCLEANED, { recordOrigin: true });
+
+        // Assert
+        expect(result.message).toBe(
+          `${row.cleaned}\n\n(cherry picked from commit ${result.source})\n`,
+        );
+      });
+    });
+  });
+});
+
+describe('cherryPickRun — the comment lines of a picked message', () => {
+  describe('Given core.commentChar `;` and commit.cleanup strip', () => {
+    describe('When run', () => {
+      it('Then only the lines opening with `;` are dropped', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await ctx.fs.append(
+          `${ctx.layout.gitDir}/config`,
+          encode('\n[core]\n\tcommentChar = ";"\n[commit]\n\tcleanup = strip\n'),
+        );
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, 's\n\n# h\n; semi\n');
+
+        // Assert
+        expect(result.message).toBe('s\n\n# h\n');
+      });
+    });
+  });
+});
+
+const CUT_LINE = 's\n\n# ------------------------ >8 ------------------------\nbelow\n';
+
+describe('cherryPickRun — commit.cleanup over a picked message', () => {
+  describe('Given a commit.cleanup value', () => {
+    describe('When run without recordOrigin', () => {
+      it.each([
+        { value: 'default', expected: UNCLEANED },
+        { value: 'bogus', expected: UNCLEANED },
+        { value: 'STRIP', expected: UNCLEANED },
+        { value: '', expected: UNCLEANED },
+        { value: 'verbatim', expected: UNCLEANED },
+        { value: 'whitespace', expected: 's\n\n# c\nbody\n' },
+        { value: 'scissors', expected: 's\n\n# c\nbody\n' },
+        { value: 'strip', expected: 's\n\nbody\n' },
+      ])('Then "$value" cleans the message as git does', async ({ value, expected }) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, value);
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, UNCLEANED);
+
+        // Assert
+        expect(result.message).toBe(expected);
+      });
+    });
+
+    describe('When run with recordOrigin', () => {
+      it.each([
+        { value: 'default', cleaned: 's\n\n# c\nbody' },
+        { value: 'STRIP', cleaned: 's\n\n# c\nbody' },
+        { value: '', cleaned: 's\n\n# c\nbody' },
+        { value: 'whitespace', cleaned: 's\n\n# c\nbody' },
+        { value: 'scissors', cleaned: 's\n\n# c\nbody' },
+        { value: 'strip', cleaned: 's\n\nbody' },
+      ])('Then "$value" cleans the message and keeps the footer', async (row) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, row.value);
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, UNCLEANED, { recordOrigin: true });
+
+        // Assert
+        expect(result.message).toBe(
+          `${row.cleaned}\n\n(cherry picked from commit ${result.source})\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given a source message of comment lines only and commit.cleanup strip', () => {
+    describe('When run', () => {
+      it('Then the empty message is committed', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'strip');
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, '# a\n# b\n');
+
+        // Assert
+        expect(result.message).toBe('');
+      });
+    });
+
+    describe('When run with recordOrigin', () => {
+      it('Then the footer alone is committed', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'strip');
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, '# a\n# b\n', { recordOrigin: true });
+
+        // Assert
+        expect(result.message).toBe(`(cherry picked from commit ${result.source})\n`);
+      });
+    });
+  });
+
+  describe('Given a source message holding a cut line', () => {
+    describe('When run under strip', () => {
+      it('Then the cut line is a comment and the text below it stays', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'strip');
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, CUT_LINE);
+
+        // Assert
+        expect(result.message).toBe('s\n\nbelow\n');
+      });
+    });
+
+    describe('When run under scissors', () => {
+      it('Then nothing is cut', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'scissors');
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, CUT_LINE);
+
+        // Assert
+        expect(result.message).toBe(CUT_LINE);
+      });
+    });
+  });
+
+  describe('Given commit.cleanup strip set after a sequence stopped', () => {
+    describe('When skipped', () => {
+      it('Then the remaining pick is cleaned as strip', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        const source = await makeCleanRootPick(ctx, 'x.txt', UNCLEANED);
+        await cherryPickRun(ctx, { commits: [feature, source] });
+        await setCleanup(ctx, 'strip');
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('picked');
+        if (result.kind !== 'picked') return;
+        const data = await readCommit(ctx, result.commits.at(-1)?.created as ObjectId);
+        expect(data.message).toBe('s\n\nbody\n');
       });
     });
   });
