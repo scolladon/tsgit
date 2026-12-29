@@ -2673,5 +2673,298 @@ describe.skipIf(!GIT_AVAILABLE)(
         },
       );
     });
+
+    const CUT_BELOW = '------------------------ >8 ------------------------\nbelow\n';
+
+    const configured =
+      (key: string, value: string) =>
+      (dir: string): void => {
+        runGitSteps(dir, [['config', key, value]]);
+      };
+    const unconfigured = (_dir: string): void => undefined;
+
+    describe.each([
+      {
+        label: 'a `#` separator',
+        message: 's\n\nBug #42\n',
+        set: configured('trailer.separators', '#'),
+      },
+      { label: 'the default separators', message: 's\n\nBug #42\n', set: unconfigured },
+      {
+        label: 'no separator at all',
+        message: 's\n\nNote: something\n',
+        set: configured('trailer.separators', ''),
+      },
+      {
+        label: 'a token key',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.q.key', 'Acked'),
+      },
+      {
+        label: 'a token where',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.Acked.where', 'end'),
+      },
+      {
+        label: 'a token ifexists',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.Acked.ifexists', 'add'),
+      },
+      {
+        label: 'a token ifmissing',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.Acked.ifmissing', 'add'),
+      },
+      {
+        label: 'a token command',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.Acked.command', 'true'),
+      },
+      {
+        label: 'a token cmd',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.Acked.cmd', 'true'),
+      },
+      {
+        label: 'an unknown token variable',
+        message: 's\n\nAcked: b\nplain\n',
+        set: configured('trailer.Acked.foo', 'x'),
+      },
+      { label: 'no token', message: 's\n\nAcked: b\nplain\n', set: unconfigured },
+      {
+        label: 'a `;` comment under a `;` comment string',
+        message: 's\n\nFoo: a\n; note\n',
+        set: configured('core.commentChar', ';'),
+      },
+      {
+        label: 'a `;` cut line under a `;` comment string',
+        message: `s\n\nFoo: a\n; ${CUT_BELOW}`,
+        set: configured('core.commentChar', ';'),
+      },
+      {
+        label: 'a `#` comment under a `;` comment string',
+        message: 's\n\nFoo: a\n# note\n',
+        set: configured('core.commentChar', ';'),
+      },
+      {
+        label: 'a `#` cut line under a `;` comment string',
+        message: `s\n\nFoo: a\n# ${CUT_BELOW}`,
+        set: configured('core.commentChar', ';'),
+      },
+    ])('Given a picked message and $label', ({ message, set }) => {
+      describe('When both tools pick it with -x', () => {
+        it('Then every commit and state file is the same', async () => {
+          // Arrange
+          const twins = twinsWith('origin', message, set);
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = runGitSteps(twins.git, [['cherry-pick', '-x', 'one']]);
+          await withFixedClock(() => sut({ commits: ['one'], recordOrigin: true }));
+
+          // Assert
+          expect(peer).toEqual([0]);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    const PICK_ENV = {
+      ...runGitEnv(),
+      GIT_AUTHOR_NAME: 'a',
+      GIT_AUTHOR_EMAIL: 'a@a',
+      GIT_COMMITTER_NAME: 'a',
+      GIT_COMMITTER_EMAIL: 'a@a',
+      GIT_AUTHOR_DATE: FIXED_DATE,
+      GIT_COMMITTER_DATE: FIXED_DATE,
+      GIT_EDITOR: 'true',
+    };
+    const peerPick = (dir: string, args: ReadonlyArray<string>) =>
+      tryRunGitWithExit(['-C', dir, 'cherry-pick', ...args], { env: PICK_ENV });
+
+    const appendConfig = (dir: string, block: string): void => {
+      appendFileSync(path.join(dir, '.git', 'config'), block);
+    };
+    const lineOf = (dir: string, entry: string): number =>
+      readFileSync(path.join(dir, '.git', 'config'), 'utf8')
+        .split('\n')
+        .indexOf(entry) + 1;
+
+    const SEPARATORS = '[trailer]\n\tseparators\n';
+
+    const refusesBoth = async (
+      twins: { readonly git: string; readonly ours: string },
+      peer: { readonly exitCode: number; readonly stderr: string },
+      act: () => Promise<unknown>,
+      key: string,
+    ): Promise<void> => {
+      // Act
+      const caught = await withFixedClock(act).catch((error: unknown) => error);
+
+      // Assert
+      expect(peer.exitCode).toBe(128);
+      expect(peer.stderr).toContain(`missing value for '${key}'`);
+      expect((caught as TsgitError).data).toEqual({
+        code: 'CONFIG_MISSING_VALUE',
+        key,
+        source: path.join(twins.ours, '.git', 'config'),
+        line: lineOf(twins.ours, `\t${key.slice(key.lastIndexOf('.') + 1)}`),
+      });
+      expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+    };
+
+    describe.each([
+      { key: 'trailer.separators', block: SEPARATORS },
+      { key: 'trailer.q.key', block: '[trailer "q"]\n\tkey\n' },
+      { key: 'trailer.q.command', block: '[trailer "q"]\n\tcommand\n' },
+      { key: 'trailer.q.cmd', block: '[trailer "q"]\n\tcmd\n' },
+      { key: 'trailer.separators', block: `[trailer "q"]\n\tkey\n${SEPARATORS}` },
+    ])('Given the config block $block', ({ key, block }) => {
+      describe('When both tools pick with -x', () => {
+        it('Then both refuse the key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith('valueless', 's\n', (dir) => appendConfig(dir, block));
+          const repo = await open({ cwd: twins.ours });
+          const peer = peerPick(twins.git, ['-x', 'one']);
+
+          // Act and Assert
+          await refusesBoth(
+            twins,
+            peer,
+            () => repo.cherryPick.run({ commits: ['one'], recordOrigin: true }),
+            key,
+          );
+        });
+      });
+    });
+
+    describe.each([
+      {
+        path: 'a sequence',
+        args: ['-x', 'one', 'two'],
+        input: { commits: ['one', 'two'], recordOrigin: true },
+        prepare: unconfigured,
+      },
+      {
+        path: 'a sequence that does not commit',
+        args: ['-n', '-x', 'one', 'two'],
+        input: { commits: ['one', 'two'], recordOrigin: true, noCommit: true },
+        prepare: unconfigured,
+      },
+      {
+        path: 'an untracked file in the way',
+        args: ['-x', 'one'],
+        input: { commits: ['one'], recordOrigin: true },
+        prepare: (dir: string): void => writeWork(dir, 'n', 'untracked\n'),
+      },
+    ])('Given a valueless trailer.separators and $path', ({ args, input, prepare }) => {
+      describe('When both tools pick with -x', () => {
+        it('Then both refuse the key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith('valueless-path', 's\n', (dir) => {
+            appendConfig(dir, SEPARATORS);
+            prepare(dir);
+          });
+          const repo = await open({ cwd: twins.ours });
+          const peer = peerPick(twins.git, args);
+
+          // Act and Assert
+          await refusesBoth(twins, peer, () => repo.cherryPick.run(input), 'trailer.separators');
+        });
+      });
+    });
+
+    describe.each([
+      {
+        verb: '--skip',
+        settle: (_dir: string): void => undefined,
+        run: (repo: Repository) => repo.cherryPick.skip(),
+      },
+      {
+        verb: '--continue',
+        settle: resolveClash,
+        run: (repo: Repository) => repo.cherryPick.continue(),
+      },
+    ])('Given a -x sequence stopped on a conflict', ({ verb, settle, run }) => {
+      describe(`When trailer.separators loses its value and both tools run ${verb}`, () => {
+        it('Then both refuse the key at the next pick and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith(`valueless${verb}`, 's\n', unconfigured);
+          const repo = await open({ cwd: twins.ours });
+          peerPick(twins.git, ['-x', 'cf', 'one']);
+          await withFixedClock(() =>
+            repo.cherryPick.run({ commits: ['cf', 'one'], recordOrigin: true }),
+          );
+          for (const dir of [twins.git, twins.ours]) {
+            settle(dir);
+            appendConfig(dir, SEPARATORS);
+          }
+          const peer = peerPick(twins.git, [verb]);
+
+          // Act and Assert
+          await refusesBoth(twins, peer, () => run(repo), 'trailer.separators');
+        });
+      });
+    });
+
+    describe.each([
+      {
+        label: 'a valueless trailer.separators and no -x',
+        block: SEPARATORS,
+        args: ['one'],
+        recordOrigin: false,
+      },
+      {
+        label: 'a valueless where, ifexists and ifmissing',
+        block: '[trailer]\n\twhere\n\tifexists\n\tifmissing\n[trailer "q"]\n\twhere\n',
+        args: ['-x', 'one'],
+        recordOrigin: true,
+      },
+    ])('Given $label', ({ block, args, recordOrigin }) => {
+      describe('When both tools pick', () => {
+        it('Then both commit the same', async () => {
+          // Arrange
+          const twins = twinsWith('inert', 's\n', (dir) => appendConfig(dir, block));
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, args);
+          await withFixedClock(() => sut({ commits: ['one'], recordOrigin }));
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given a valueless trailer.separators and a staged change', () => {
+      describe('When both tools pick with -x', () => {
+        it('Then both refuse the staged change first', async () => {
+          // Arrange
+          const twins = twinsWith('valueless-staged', 's\n', (dir) => {
+            appendConfig(dir, SEPARATORS);
+            writeWork(dir, 'staged', 'staged\n');
+            runGitSteps(dir, [['add', 'staged']]);
+          });
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, ['-x', 'one']);
+          const caught = await sut({ commits: ['one'], recordOrigin: true }).catch(
+            (error: unknown) => error,
+          );
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).not.toContain('missing value');
+          expect((caught as TsgitError).data).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
   },
 );

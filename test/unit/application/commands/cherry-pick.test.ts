@@ -3748,3 +3748,292 @@ describe('cherryPick over merge commits — the state a refusal leaves', () => {
     });
   });
 });
+
+const addConfig = (ctx: Context, block: string): Promise<void> =>
+  ctx.fs.append(`${ctx.layout.gitDir}/config`, encode(`\n${block}`));
+
+describe('cherryPickRun — the trailer grammar of the -x line', () => {
+  describe('Given trailer.separators `#` and a message ending in `Bug #42`', () => {
+    describe('When run with noCommit and recordOrigin', () => {
+      it('Then the footer joins the block', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await addConfig(ctx, '[trailer]\n\tseparators = "#"\n');
+        const sut = originDraft;
+
+        // Act
+        const result = await sut(ctx, 's\n\nBug #42\n');
+
+        // Assert
+        expect(result.draft).toBe(`s\n\nBug #42\n(cherry picked from commit ${result.source})\n`);
+      });
+    });
+  });
+});
+
+const SEPARATORS = '[trailer]\n\tseparators\n';
+
+/** The refusal of the valueless `entry` line of the config file. */
+const missingValueAt = async (
+  ctx: Context,
+  key: string,
+  entry: string,
+): Promise<Record<string, unknown>> => {
+  const source = `${ctx.layout.gitDir}/config`;
+  const line = (await ctx.fs.readUtf8(source)).split('\n').indexOf(entry) + 1;
+  return { code: 'CONFIG_MISSING_VALUE', key, source, line };
+};
+
+const gitFile = (ctx: Context, name: string): Promise<string> =>
+  ctx.fs.readUtf8(`${ctx.layout.gitDir}/${name}`);
+
+const hasGitFile = (ctx: Context, name: string): Promise<boolean> =>
+  ctx.fs.exists(`${ctx.layout.gitDir}/${name}`);
+
+describe('cherryPickRun — the trailer config the -x line reads', () => {
+  describe('Given a token or a comment string from the config', () => {
+    describe('When run with noCommit and recordOrigin', () => {
+      it.each([
+        {
+          label: 'a token with no key',
+          block: '[trailer "Acked"]\n\twhere = end\n',
+          message: 's\n\nAcked: b\nplain\n',
+        },
+        {
+          label: 'a `;` comment string',
+          block: '[core]\n\tcommentChar = ";"\n',
+          message: 's\n\nFoo: a\n; note\n',
+        },
+      ])('Then $label makes the footer join the block', async ({ block, message }) => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await addConfig(ctx, block);
+        const sut = originDraft;
+
+        // Act
+        const result = await sut(ctx, message);
+
+        // Assert
+        expect(result.draft).toBe(`${message}(cherry picked from commit ${result.source})\n`);
+      });
+    });
+  });
+
+  describe('Given a valueless trailer.separators', () => {
+    describe('When a single commit is picked with recordOrigin', () => {
+      it('Then refuses the key and merges nothing', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        await addConfig(ctx, SEPARATORS);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() => sut(ctx, { commits: [feature], recordOrigin: true }));
+
+        // Assert
+        expect(result).toEqual(await missingValueAt(ctx, 'trailer.separators', '\tseparators'));
+        expect(await hasGitFile(ctx, 'MERGE_MSG')).toBe(false);
+        expect(await hasGitFile(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+        expect(await hasGitFile(ctx, 'sequencer')).toBe(false);
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('l1\nMAIN\n');
+      });
+    });
+
+    describe('When a range is picked with recordOrigin', () => {
+      it.each([
+        { label: 'committing', noCommit: false, opts: '[options]\n\trecord-origin = true\n' },
+        {
+          label: 'not committing',
+          noCommit: true,
+          opts: '[options]\n\tno-commit = true\n\trecord-origin = true\n',
+        },
+      ])('Then $label keeps the whole todo in the sequencer', async ({ noCommit, opts }) => {
+        // Arrange
+        const { ctx, c1, feature } = await seedRange();
+        await addConfig(ctx, SEPARATORS);
+        const head = await resolveRef(ctx, 'HEAD' as RefName);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() =>
+          sut(ctx, { commits: [c1, feature], noCommit, recordOrigin: true }),
+        );
+
+        // Assert
+        expect(result).toEqual(await missingValueAt(ctx, 'trailer.separators', '\tseparators'));
+        expect(await gitFile(ctx, 'sequencer/todo')).toBe(
+          `pick ${c1.slice(0, 7)} c1 change\npick ${feature.slice(0, 7)} c2 add g\n`,
+        );
+        expect(await gitFile(ctx, 'sequencer/opts')).toBe(opts);
+        expect(await gitFile(ctx, 'sequencer/head')).toBe(`${head}\n`);
+        expect(await gitFile(ctx, 'sequencer/abort-safety')).toBe(`${head}\n`);
+        expect(await hasGitFile(ctx, 'MERGE_MSG')).toBe(false);
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('l1\nMAIN\n');
+      });
+    });
+
+    describe('When the range is picked without recordOrigin', () => {
+      it('Then the pick stops on its conflict', async () => {
+        // Arrange
+        const { ctx, c1 } = await seedRange();
+        await addConfig(ctx, SEPARATORS);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [c1] });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+      });
+    });
+  });
+
+  describe('Given a -x range stopped on a conflict, then a valueless trailer.separators', () => {
+    const stopped = async () => {
+      const seeded = await seedRange();
+      await cherryPickRun(seeded.ctx, {
+        commits: [seeded.c1, seeded.feature],
+        recordOrigin: true,
+      });
+      await addConfig(seeded.ctx, SEPARATORS);
+      return seeded;
+    };
+
+    describe('When skipped', () => {
+      it('Then the reset is done and the refused pick stays in the todo', async () => {
+        // Arrange
+        const { ctx, feature } = await stopped();
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toEqual(await missingValueAt(ctx, 'trailer.separators', '\tseparators'));
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('l1\nMAIN\n');
+        expect(await gitFile(ctx, 'sequencer/todo')).toBe(`pick ${feature.slice(0, 7)} c2 add g\n`);
+        expect(await hasGitFile(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+        expect(await hasGitFile(ctx, 'MERGE_MSG')).toBe(false);
+      });
+    });
+
+    describe('When continued with the conflict resolved', () => {
+      it('Then the resolution is committed and the refused pick stays in the todo', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await stopped();
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nRESOLVED\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickContinue;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toEqual(await missingValueAt(ctx, 'trailer.separators', '\tseparators'));
+        const head = await readCommit(ctx, await resolveRef(ctx, 'HEAD' as RefName));
+        expect(head.message).toBe(`c1 change\n\n(cherry picked from commit ${c1})\n`);
+        expect(await gitFile(ctx, 'sequencer/todo')).toBe(`pick ${feature.slice(0, 7)} c2 add g\n`);
+        expect(await hasGitFile(ctx, 'CHERRY_PICK_HEAD')).toBe(false);
+        expect(await hasGitFile(ctx, 'MERGE_MSG')).toBe(false);
+      });
+    });
+
+    describe('When aborted', () => {
+      it('Then the sequence goes', async () => {
+        // Arrange
+        const { ctx } = await stopped();
+        const sut = cherryPickAbort;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await hasGitFile(ctx, 'sequencer')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given valueless trailer.where, ifexists and ifmissing', () => {
+    describe('When picked with recordOrigin', () => {
+      it('Then the commit is made', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        await addConfig(ctx, '[trailer]\n\twhere\n\tifexists\n\tifmissing\n');
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [feature], recordOrigin: true });
+
+        // Assert
+        expect(result.kind).toBe('picked');
+      });
+    });
+  });
+
+  describe('Given a valueless token key above a valueless separators', () => {
+    describe('When picked with recordOrigin', () => {
+      it('Then separators is the key refused', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        await addConfig(ctx, `[trailer "q"]\n\tkey\n${SEPARATORS}`);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() => sut(ctx, { commits: [feature], recordOrigin: true }));
+
+        // Assert
+        expect(result).toEqual(await missingValueAt(ctx, 'trailer.separators', '\tseparators'));
+      });
+    });
+  });
+
+  describe('Given a valueless trailer.separators and another refusal', () => {
+    describe('When a change is staged', () => {
+      it('Then refuses with WORKING_TREE_DIRTY first', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        await addConfig(ctx, SEPARATORS);
+        await ctx.fs.writeUtf8(work(ctx, 'base.txt'), 'staged\n');
+        await add(ctx, ['base.txt']);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() => sut(ctx, { commits: [feature], recordOrigin: true }));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+      });
+    });
+
+    describe('When the commit is a merge', () => {
+      it('Then refuses with CHERRY_PICK_MERGE_NO_MAINLINE first', async () => {
+        // Arrange
+        const { ctx, mergeId } = await seedMerge();
+        await addConfig(ctx, SEPARATORS);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() => sut(ctx, { commits: [mergeId], recordOrigin: true }));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CHERRY_PICK_MERGE_NO_MAINLINE' });
+      });
+    });
+
+    describe('When an untracked file is in the way', () => {
+      it('Then refuses the config first', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        await addConfig(ctx, SEPARATORS);
+        await ctx.fs.writeUtf8(work(ctx, 'feat.txt'), 'untracked\n');
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() => sut(ctx, { commits: [feature], recordOrigin: true }));
+
+        // Assert
+        expect(result).toEqual(await missingValueAt(ctx, 'trailer.separators', '\tseparators'));
+      });
+    });
+  });
+});

@@ -11,7 +11,7 @@ import { sortedRecordedPaths } from '../../domain/diff/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
 import { skipLeadingBlankLines, subjectLine } from '../../domain/objects/commit-message.js';
 import type { FilePath, ObjectId, RefName } from '../../domain/objects/index.js';
-import { hasTrailerBlock } from '../../domain/pretty/trailers.js';
+import { hasTrailerBlock, type TrailerConfig } from '../../domain/pretty/trailers.js';
 import { cherryPickReflog, commitCherryPickReflog } from '../../domain/reflog/reflog-messages.js';
 import {
   CHERRY_PICK,
@@ -26,6 +26,7 @@ import {
   assertDiffConfigValid,
   assertOperationalRepositoryWithDiffConfig,
 } from '../primitives/internal/diff-config-gate.js';
+import { readTrailerConfig } from '../primitives/internal/trailer-config.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import {
@@ -134,9 +135,10 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
     return { baseTree, theirsTree: cData.tree };
   },
   labels: replayLabels,
-  draft: (_ctx, source, cData, opts) => {
+  draft: async (ctx, source, cData, opts) => {
     const text = skipLeadingBlankLines(cData.message);
-    return Promise.resolve(opts.recordOrigin ? appendCherryPickOrigin(text, source) : text);
+    if (!opts.recordOrigin) return text;
+    return appendCherryPickOrigin(text, source, await readTrailerConfig(ctx));
   },
   writeNoCommitMarkers: (ctx, { draft }, conflicts) =>
     writeMergeMsg(ctx, withConflictBlock(draft, conflicts)),
@@ -212,9 +214,13 @@ const stopRun = async (
 };
 
 /** git's `-x` footer: it joins a trailer block, else follows a blank line; no byte above is touched. */
-const appendCherryPickOrigin = (message: string, source: ObjectId): string => {
+const appendCherryPickOrigin = (
+  message: string,
+  source: ObjectId,
+  trailer: TrailerConfig,
+): string => {
   const text = message === '' || message.endsWith('\n') ? message : `${message}\n`;
-  const gap = hasTrailerBlock(text) ? '' : '\n';
+  const gap = hasTrailerBlock(text, trailer) ? '' : '\n';
   return `${text}${gap}(cherry picked from commit ${source})\n`;
 };
 
