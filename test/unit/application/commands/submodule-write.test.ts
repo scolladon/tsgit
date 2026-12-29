@@ -104,6 +104,57 @@ describe('commands/submodule — init', () => {
     });
   });
 
+  describe('Given a url without a value after a line that gives one', () => {
+    describe('When init runs', () => {
+      it('Then it refuses at the last line and writes nothing', async () => {
+        // Arrange
+        const config = '[submodule "libs/a"]\n\turl = ../kept\n\turl\n';
+        const ctx = await seed({ gitmodules: GITMODULES_ONE, config });
+        const sut = submoduleInit;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'submodule.libs/a.url',
+          line: 3,
+          source: `${ctx.layout.gitDir}/config`,
+        });
+        expect(await readConfigText(ctx)).toBe(config);
+      });
+    });
+  });
+
+  describe.each([
+    { given: 'alone', lines: '\tupdate\n', line: 4 },
+    { given: 'after a line that gives one', lines: '\tupdate = merge\n\tupdate\n', line: 5 },
+  ])('Given an update without a value, $given', ({ lines, line }) => {
+    describe('When init runs', () => {
+      it('Then it registers the url and refuses', async () => {
+        // Arrange
+        const config = `${ORIGIN}[submodule "libs/a"]\n${lines}`;
+        const ctx = await seed({ gitmodules: GITMODULES_ONE, config });
+        const sut = submoduleInit;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'submodule.libs/a.update',
+          line,
+          source: `${ctx.layout.gitDir}/config`,
+        });
+        expect(await readConfigText(ctx)).toBe(
+          `${config}\tactive = true\n\turl = https://h.x/g/a\n`,
+        );
+      });
+    });
+  });
+
   describe('Given a url without a value beside a line that gives one', () => {
     describe('When init runs', () => {
       it('Then it keeps the url given', async () => {

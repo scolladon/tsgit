@@ -836,6 +836,24 @@ describe('Given a superproject whose submodule.lib has co-occurring valueless ke
   });
 });
 
+describe('Given a submodule.lib.update without a value before a line that gives one', () => {
+  describe('When update runs', () => {
+    it('Then the last line decides', async () => {
+      // Arrange
+      const ctx = await seedSuperWithConfigText(
+        `[core]\n\trepositoryformatversion = 0\n[submodule "lib"]\n\turl = ${SUB_URL}\n\tupdate\n\tupdate = none\n`,
+      );
+      const sut = submoduleUpdate;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect(result.entries.map((e) => e.mode)).toEqual(['none']);
+    });
+  });
+});
+
 /** `[submodule "lib"]` with a boolean-refused `active` value, alongside a valued `url`. */
 const BAD_ACTIVE_CONFIG = `[core]\n\trepositoryformatversion = 0\n[submodule "lib"]\n\turl = ${SUB_URL}\n\tactive = maybe\n`;
 

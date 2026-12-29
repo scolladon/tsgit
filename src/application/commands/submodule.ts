@@ -10,6 +10,7 @@
  * `internal/submodule-namespace.ts`.
  */
 import {
+  configMissingValue,
   invalidOption,
   pathspecNoMatch,
   targetDirectoryNotEmpty,
@@ -60,7 +61,11 @@ import {
 } from '../../domain/submodule/relative-url.js';
 import { parseUpdateMode, type SubmoduleUpdateMode } from '../../domain/submodule/update-mode.js';
 import type { Context } from '../../ports/context.js';
-import { type ParsedConfig, readConfig } from '../primitives/config-read.js';
+import {
+  findLastSubsectionEntry,
+  type ParsedConfig,
+  readConfig,
+} from '../primitives/config-read.js';
 import { assertValidBooleanConfigInSection } from '../primitives/internal/boolean-config-guard.js';
 import { assertDiffConfigValid } from '../primitives/internal/diff-config-gate.js';
 import { readEscapedText, writeEscapedText } from '../primitives/internal/escaped-text-file.js';
@@ -75,7 +80,6 @@ import {
   deriveSubmoduleContext,
 } from '../primitives/internal/submodule-context.js';
 import { createLeadingPathScanner } from '../primitives/internal/symlinked-leading-path.js';
-import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
 import { leadingDirectoriesOf } from '../primitives/materialize-tree.js';
 import { materializeWorktreeFromHead } from '../primitives/materialize-worktree-from-head.js';
 import { type GitmodulesRow, parseGitmodules } from '../primitives/parse-gitmodules.js';
@@ -313,22 +317,6 @@ const setSubmoduleOp = (subsection: string, key: string, value: string): ConfigO
   value,
 });
 
-/** What `.git/config` already holds for one submodule name. */
-type RegisteredSubmodule = ReturnType<NonNullable<ParsedConfig['submodule']>['get']>;
-
-/** The url, then the update mode, each only where the config has none. */
-const registrationOps = (
-  known: RegisteredSubmodule,
-  row: PathedRow,
-  update: SubmoduleUpdateMode | undefined,
-  url: string,
-): ReadonlyArray<ConfigOperation> => [
-  ...(known?.url === undefined ? [setSubmoduleOp(row.name, 'url', url)] : []),
-  ...(known?.update === undefined && update !== undefined
-    ? [setSubmoduleOp(row.name, 'update', update)]
-    : []),
-];
-
 const resolveRowUrl = (
   run: Pick<InitRun, 'resolveUrl'>,
   { name, url }: PathedRow,
@@ -337,29 +325,34 @@ const resolveRowUrl = (
   return run.resolveUrl(url);
 };
 
+/** git reads a key by its last line, and dies when that line gives it no value. */
+const assertLastLineHasValue = async (
+  ctx: Context,
+  name: string,
+  key: 'url' | 'update',
+): Promise<void> => {
+  const last = await findLastSubsectionEntry(ctx, SUBMODULE_SECTION, name, key);
+  if (last?.value === null) throw configMissingValue(last.key, last.source, last.line);
+};
+
+/** The url, then the update mode, each written only where the config has none. */
 const writeRegistration = async (
-  run: InitRun,
+  { ctx, updateModes, ...run }: InitRun,
   row: PathedRow,
   path: FilePath,
 ): Promise<SubmoduleInitEntry> => {
-  const known = (await readConfig(run.ctx)).submodule?.get(row.name);
+  const { name } = row;
+  const known = (await readConfig(ctx)).submodule?.get(name);
   const url = known?.url ?? (await resolveRowUrl(run, row));
-  const update = run.updateModes.get(row.name);
-  const ops = registrationOps(known, row, update, url);
-  if (ops.length > 0) await updateConfigOperations(run.ctx, ops);
-  return {
-    name: row.name,
-    path,
-    url,
-    registered: known?.url === undefined,
-    ...(update !== undefined ? { update } : {}),
-  };
-};
-
-/** git dies on a url without a value where no other line gives it one, before any write. */
-const assertUrlHasValue = async (ctx: Context, name: string): Promise<void> => {
-  if ((await readConfig(ctx)).submodule?.get(name)?.url !== undefined) return;
-  await assertNoValuelessConfig(ctx, 'submodule', name, ['url']);
+  const registered = known?.url === undefined;
+  if (registered) await updateConfigOperations(ctx, [setSubmoduleOp(name, 'url', url)]);
+  await assertLastLineHasValue(ctx, name, 'update');
+  const update = updateModes.get(name);
+  if (update === undefined) return { name, path, url, registered };
+  if (known?.update === undefined) {
+    await updateConfigOperations(ctx, [setSubmoduleOp(name, 'update', update)]);
+  }
+  return { name, path, url, registered, update };
 };
 
 /** One gitlink's registration; `undefined` for one the scope leaves out. */
@@ -371,7 +364,7 @@ const registerSubmodule = async (
   const active = row !== undefined && (await isSubmoduleActive(run.ctx, row.name, path));
   if (run.scope === 'active-only' && !active) return undefined;
   if (row === undefined) throw submoduleNameNotFound(path);
-  await assertUrlHasValue(run.ctx, row.name);
+  await assertLastLineHasValue(run.ctx, row.name, 'url');
   if (!active) {
     await updateConfigOperations(run.ctx, [setSubmoduleOp(row.name, 'active', 'true')]);
   }
@@ -1121,8 +1114,8 @@ const selectedUpdate = async (
   if (row === undefined) return undefined;
   // git reads `submodule.<n>.update` before `url` and refuses a valueless one
   // with strict priority, regardless of file-line order.
-  await assertNoValuelessConfig(run.ctx, 'submodule', row.name, ['update']);
-  await assertUrlHasValue(run.ctx, row.name);
+  await assertLastLineHasValue(run.ctx, row.name, 'update');
+  await assertLastLineHasValue(run.ctx, row.name, 'url');
   if (!(await isSubmoduleActive(run.ctx, row.name, entry.path))) return undefined;
   const mode = resolveUpdateMode(run.opts, run.config, run.updateModes.get(row.name), row.name);
   const selected = { name: row.name, path: entry.path, id: entry.id, mode };

@@ -1464,10 +1464,21 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update selection interop', 
     });
   });
 
-  describe.each([
-    { command: 'init', call: init(), args: ['submodule', '-q', 'init'] },
-    { command: 'update --init', call: update, args: updateArgs },
-  ])('Given a url without a value, for $command', ({ call, args }) => {
+  describe.each(
+    [
+      { given: 'a url without a value', key: 'url', lines: '\turl\n' },
+      { given: 'a url whose last line has no value', key: 'url', lines: '\turl = x\n\turl\n' },
+      { given: 'an update without a value', key: 'update', lines: '\tupdate\n' },
+      {
+        given: 'an update whose last line has no value',
+        key: 'update',
+        lines: '\tupdate = merge\n\tupdate\n',
+      },
+    ].flatMap((row) => [
+      { ...row, command: 'init', call: init(), args: ['submodule', '-q', 'init'] },
+      { ...row, command: 'update --init', call: update, args: updateArgs },
+    ]),
+  )('Given $given, for $command', ({ call, args, key, lines }) => {
     describe('When it runs', () => {
       it(
         'Then both tools refuse and leave the same state',
@@ -1479,7 +1490,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update selection interop', 
           const result = await sut(
             (dir) => {
               registered(dir, [own('a')]);
-              appendFileSync(path.join(dir, '.git/config'), '[submodule "a"]\n\turl\n');
+              appendFileSync(path.join(dir, '.git/config'), `[submodule "a"]\n${lines}`);
             },
             args,
             call,
@@ -1491,7 +1502,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update selection interop', 
             {
               error: expect.objectContaining({
                 code: 'CONFIG_MISSING_VALUE',
-                key: 'submodule.a.url',
+                key: `submodule.a.${key}`,
               }),
             },
           ]);
