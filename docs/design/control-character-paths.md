@@ -1,7 +1,7 @@
 # Design — control characters in file names
 
 > Brief: one file whose name holds a control character, such as the `Icon\r` that macOS writes, makes `status`, `add` and `stash.push` throw for the whole command (backlog 32.127).
-> Status: self-reviewed ×2, revised against R-1590 to R-1598, then against R-1599 and R-1620 to R-1628
+> Status: self-reviewed ×2, revised against R-1590 to R-1598, then against R-1599 and R-1620 to R-1628, then against R-1629 to R-1635
 
 ## Context
 
@@ -42,7 +42,7 @@ tsgit   .git/modules/m/HEAD is there and at the pin -> nothing    p is empty, no
 
 R-1599 and R-1620 to R-1622 settle the rest of the submodule commands: they take their paths from the index, they follow the `.git` of a submodule wherever it leads, and they refuse an occupied directory. The change is breaking.
 
-Rulings that bind: R-1590 to R-1599 and R-1620 to R-1628 (R-1593 and R-1597 are superseded by R-1599), R-1051 (the walk admits `\` on a POSIX host), R-1074 (`rm` puts the `.git` file in place of a `.git` link),
+Rulings that bind: R-1590 to R-1599 and R-1620 to R-1635 (R-1593 and R-1597 are superseded by R-1599), R-1051 (the walk admits `\` on a POSIX host), R-1074 (`rm` puts the `.git` file in place of a `.git` link),
 R-1192 (no refusal for length), R-1004. Doctrine: D-2, D-3, D-4, D-5, D-6, D-10, D-11, D-12, D-13.
 
 ## Requirements
@@ -57,7 +57,7 @@ R-1192 (no refusal for length), R-1004. Doctrine: D-2, D-3, D-4, D-5, D-6, D-10,
 8. `add`, `update`, `sync`, `deinit` and `list` read a submodule's `.git` as git does, and refuse where git exits 128 on it. When it names a repository outside the superproject, they work there and write there where git writes.
 9. `init`, `sync`, `deinit` and `update` take their paths from the gitlinks of the index, in index order. A path the index does not hold refuses before anything is done.
 10. `add` and `update` clone into no directory that is occupied, as git.
-11. The file system of a submodule context reaches the superproject and the git directory its `.git` names, and nothing else.
+11. The file system of a submodule context reaches the superproject and the git directory its `.git` names. The checkout of `add`, and no other step of any command, also reaches the work tree that git directory records.
 12. No signature, type or error code is added or changed. Calls that returned now throw: the commit carries `!`.
 
 ## Design
@@ -174,6 +174,9 @@ A LF fails when git writes the config key. A final CR fails earlier, when git re
 | A6 | `submodule status`; `status`; `rm p`; `rm -f p`; `deinit a`; `rm a` | listed; ` M a`; removed; removed; exit 128 and exit 1, local modifications |
 | A7 | `a\r` alone, after S11: `sync`; `deinit`; `submodule status`; `status`; `rm`; `rm -f` | exit 128 each (`sync` has written `.git/config` by then) |
 | A8 | `a\r` alone: `deinit -f` | exit 0, emptied and unregistered |
+| A9 | `add`, where the repository read back records another work tree: another directory of the superproject, also with `branch`; a missing one; a file; an empty value; a key without a value | exit 0, checked out in that directory, `p` holds only its `.git`; exit 128 for the four others, after `p/.git` is written, nothing staged |
+
+A9 gives `FILE_NOT_FOUND` for a missing directory and for an empty value, `NOT_A_DIRECTORY` for a file, `CONFIG_MISSING_VALUE` for a key without a value. Run through a context and through `openRepository`: index, `status`, disk, config, `.git` files, and the `HEAD`, reflog, index and config of the module are git's.
 
 **U, `submodule update`, plain names.** The submodule was checked out by git at its pin, unless a row says otherwise.
 
@@ -266,6 +269,7 @@ New equals git on every O row, with two exceptions. O7 with a link keeps the sta
 
 An adapter that cannot reach outside its root answers without a write. Memory adapter, run: a `.git` file gives `GITFILE_NOT_A_REPOSITORY` for `update`, `sync`, `list` and `deinit`, and `deinit` with `force` empties the directory. A `.git` link gives `NOT_A_REPOSITORY` for `update`, `syncedRemote: false` for `sync`, and `SUBMODULE_HAS_MODIFICATIONS` for `deinit`.
 Browser adapter, by reading: it has no symbolic link; a path with `..` throws `PERMISSION_DENIED` inside, which the reader turns into `GITFILE_NOT_A_REPOSITORY`; an absolute path is read below the root of the store, where nothing is found.
+The work tree `add` checks out in follows the same bound. Memory adapter, run: inside the root it is as git; outside it gives `PERMISSION_DENIED`, with `<path>/.git` written and nothing staged. Browser adapter, by reading: inside the root it is as git; an outside path is read below the root, and gives `FILE_NOT_FOUND`.
 
 **N, hostile names, each alone.** Given to new as the name with a plain path, and as the path with a plain name. "refused" is `INVALID_OPTION` with nothing written.
 
@@ -334,15 +338,26 @@ add, update, sync, deinit, list      -> now the same reader
 - `checkedOutRepository(ctx, path)`: `(await readableCheckout(ctx, path))?.context()`, the context of the repository `.git` leads to, `undefined` when there is none. It keeps the file system the reader opened.
 
   ```
-  readableCheckout -> worktreeScopedFs(ctx, [gitDir] or [gitDir, commonDir])
+  readableCheckout           -> worktreeScopedFs(ctx, [gitDir] or [gitDir, commonDir])
+  inRecordedWorkTree (add)   -> worktreeScopedFs(child, [gitDir, commonDir, recorded work tree])
     node            ctx.worktreeFs(paths): the roots of the superproject + those paths, nothing else
     memory, browser no wider file system: the one of the superproject, bounded by its root
   ```
 
-  It is the same call `rm` and `status` make on main. The roots are the directories of the repository read back, never a work tree that its config names. Without a `.git` that leads outside, the extra paths are inside already.
+  The first line is the call `rm` and `status` make on main. Its roots are the directories of the repository read back, never a work tree that its config names. `update`, `sync`, `deinit`, `rm` and `list` have that reach and no more. The second line is for the checkout of `add` only (R-1629, R-1635).
 - The two refusals `deriveSubmoduleContext` made on the way stay, in one function of `submodule-context.ts` it shares with the reader's callers: a hostile path (`INVALID_INDEX_ENTRY`), and a name with no path on this host (`UNSUPPORTED_OPERATION`).
 - `recordWorkTree(child)`, git's `ensure_core_worktree`: a `core.worktree` that is set is rewritten to the submodule's path, an unset one stays unset.
-- `inRecordedWorkTree(child)`: the context at the work tree the repository names, for `add` only. `update` has just rewritten the key, `add` has not (A1 against A2).
+- `inRecordedWorkTree(child)`: the context at the work tree the repository records, for `add` only. `update` has just rewritten the key, `add` has not (A1 against A2).
+
+  ```
+  core.worktree   unset, or the path of the submodule  -> the context as it is
+                  no value                             -> CONFIG_MISSING_VALUE     (assertNoValuelessConfig)
+                  empty, or nothing there              -> FILE_NOT_FOUND
+                  not a directory                      -> NOT_A_DIRECTORY
+                  another directory                    -> its layout and cwd are that one, its file system reaches it
+  ```
+
+  The path is resolved with `realPathOf`, from the git directory, because git enters it with `chdir`. The gitlink of `<path>` is still staged through the context of the superproject.
 
 `connectWorkTreeAndGitDir` of `submodule-absorb.ts` writes the `.git` file and `core.worktree` for `rm`. `add` and `update` now use it too. It takes real paths, so that a linked worktree gets a right pointer (U16), and adds no LF after a name that ends in one (S10). When `.git` was a link whose repository has moved, a `DotGitLink` says what comes next: `'replace'` for `rm` (R-1074), `'write-through'` for `deinit` (O6). `submoduleGitfile` and `submoduleCoreWorktree` in `src/domain/submodule/gitlink-path.ts` lose their last caller and go, with their tests.
 
@@ -366,7 +381,7 @@ name rules -> .gitmodules there? -> link on the path? -> path in the index?     
   -> directory there? -> name used elsewhere?                          D1, D3, D6
   -> nested module -> something at the path? -> clone                  U13, D2
   -> write .git -> read it back                                        S9 stops here
-  -> checkout there -> stage the gitlink                               S10 stops after it
+  -> checkout in the work tree it records -> stage the gitlink         A9; S10 stops after it
   -> .gitmodules -> stage it -> .git/config
 ```
 
@@ -429,7 +444,7 @@ per path  link refused -> no row: nothing -> is the path a directory?
 | A value: `path`, `core.worktree` | `renderValue` writes a LF as `\n` and a TAB as `\t`, and quotes a value with a CR. The `x\n[core]…` row of N shows it. |
 | The `.git` file | It holds the name, not the path, as one last line. The reader takes the whole rest of the file as one path, a LF included, and cuts the end. What is read back decides, not what was written. |
 | `.git/modules/<name>` and the work tree | A `..` segment, an empty one and a NUL stay refused. A module inside another one is refused (U13), and so is a symbolic link on the path (U12), asked again before the checkout of `update`. |
-| The repository read back | Its file system reaches the superproject and the git directory `.git` names, nothing else. A checkout writes at the path of the submodule. Only a `.git` made on the disk leads outside, and then git's behaviour is the rule (O, R-1621). |
+| The repository read back | Its file system reaches the superproject and the git directory `.git` names, nothing else. A checkout writes at the path of the submodule, except that of `add`: it writes in the work tree the repository records, as git does, and its file system reaches that one directory more (A9, R-1629, R-1635). No checkout, clone or fetch writes a `.git`; when one made on the disk leads outside, git's behaviour is the rule (O, R-1621). |
 | A command line | tsgit starts no process with a submodule name or path. A leading `-` stays refused. |
 | `submodule.<name>.*` options of an error | `INVALID_OPTION` prints a control character as `\x0D`, except a TAB and a LF. |
 
@@ -508,12 +523,13 @@ The index and the trees already carry these names on main, through `checkout`, `
 | 16 | A symbolic link on the path, a module inside another (U12, U13) | a: refuse, with the two functions of `rm` · b: leave | a | **Settled: R-1627.** One call each, in the function this change rewrites. Level: contract. Trade-off: link-and-nested-module -> refuse. Basis: R-1627, DOCTRINE(D-3), PATTERN(src/application/commands/internal/submodule-absorb.ts). |
 | 17 | The reflog entry of a checkout that moves nothing | a: fix in `checkout.ts` · b: step around it in `update` | a | **Settled: R-1628.** b leaves `checkout` wrong. Level: mechanics. Trade-off: no-op-detached-switch -> no-entry. Basis: R-1628, DOCTRINE(D-2), REFERENCE(U1). |
 | 18 | A directory that holds files, or exists, where nothing was cloned yet | a: refuse as git · b: clone into it when no file is in the way | a | **Settled: R-1620.** Level: contract. Trade-off: occupied-submodule-directory -> refuse-as-git. Basis: R-1620, REFERENCE(U17 to U21, D1 to D4). |
-| 19 | Where `init`, `sync`, `deinit` and `update` take their paths | a: the gitlinks of the index · b: the rows of `.gitmodules` | a | **Settled: R-1622** for `sync` and `deinit`. `init` has the same cause, in the same function, so it follows. Level: contract. Trade-off: submodule-path-source -> index. Basis: R-1622, REFERENCE(V9 to V14), DOCTRINE(D-5). |
-| 20 | The error when `add` meets an existing directory | a: `FILE_EXISTS` · b: `TARGET_DIRECTORY_NOT_EMPTY` · c: a new code | a | git says "already exists", also for an empty one, so b would be false there. c adds to the public surface. The occupied path of `update` keeps b: git says "not an empty directory". Level: mechanics. Trade-off: add-existing-directory-code -> file-exists. Basis: R-1620, REFERENCE(D1). |
-| 21 | The `.git` file after `deinit` has moved the repository behind a link | a: written through the link, as git · b: in place of the link, as `rm` · c: a for both | a | R-1621 asks for git's writes. R-1074 settles `rm` alone, and its text stands. Level: mechanics. Trade-off: pointer-after-a-moved-link -> per-command. Basis: R-1621, R-1074, REFERENCE(O6, O7). |
-| 22 | The gate of `deinit` | a: `guardRemoval` of `rm` · b: the state of the submodule only | a | git runs `rm -n`. With b, V18 empties a directory git keeps. Level: contract. Trade-off: deinit-gate -> rm-guard. Basis: DOCTRINE(D-3, D-5), REFERENCE(V18). |
-| 23 | Activity, the copy of `update` by `init`, the remote `sync` writes, the checks of `add` (U23, V13 to V17, D5 to D7) | a: fold · b: ledger | a | The new selection rewrites these lines. D5 to D7 damage the index or lose rows on main. D-11 asks for the tally: the ruled list grew by these. Level: contract. Trade-off: other-checks-on-the-same-lines -> fold. Basis: DOCTRINE(D-3, D-5, D-11), REFERENCE(U23, V13 to V17, D5 to D7). |
-| 24 | How far a submodule context reaches | a: the roots of the superproject and the git directory read back · b: also the work tree its config names | a | The reader of `rm` and `status` already does a. No row needs b. Level: mechanics. Trade-off: submodule-file-system-roots -> git-directory-only. Basis: R-1621, PATTERN(src/application/commands/internal/submodule-absorb.ts). |
+| 19 | Where `init`, `sync`, `deinit` and `update` take their paths | a: the gitlinks of the index · b: the rows of `.gitmodules` | a | **Settled: R-1631** for `init`, as R-1622 did for the others. `init` has the same cause, in the same function. Level: contract. Trade-off: submodule-path-source -> index. Basis: R-1631, R-1622, REFERENCE(V9 to V14), DOCTRINE(D-5). |
+| 20 | The error when `add` meets an existing directory | a: `FILE_EXISTS` · b: `TARGET_DIRECTORY_NOT_EMPTY` · c: a new code | a | **Settled: R-1632.** git says "already exists", also for an empty one, so b would be false there. c adds to the public surface. The occupied path of `update` keeps b: git says "not an empty directory". Level: contract. Trade-off: add-existing-directory-code -> file-exists. Basis: R-1632, R-1620, REFERENCE(D1). |
+| 21 | The `.git` file after `deinit` has moved the repository behind a link | a: written through the link, as git · b: in place of the link, as `rm` · c: a for both | a | **Settled: R-1633.** R-1621 asks for git's writes. R-1074 settles `rm` alone, and its text stands. Level: mechanics. Trade-off: pointer-after-a-moved-link -> per-command. Basis: R-1633, R-1621, R-1074, REFERENCE(O6, O7). |
+| 22 | The gate of `deinit` | a: `guardRemoval` of `rm` · b: the state of the submodule only | a | **Settled: R-1634.** git runs `rm -n`. With b, V18 empties a directory git keeps. Level: contract. Trade-off: deinit-gate -> rm-guard. Basis: R-1634, DOCTRINE(D-3, D-5), REFERENCE(V18). |
+| 23 | Activity, the copy of `update` by `init`, the remote `sync` writes, the checks of `add` (U23, V13 to V17, D5 to D7) | a: fold · b: ledger | a | **Settled: R-1630.** The new selection rewrites these lines. D5 to D7 damage the index or lose rows on main. The tally went to the owner, as D-11 asks. Level: contract. Trade-off: submodule-check-folds -> one-change. Basis: R-1630, DOCTRINE(D-3, D-5, D-11), REFERENCE(U23, V13 to V17, D5 to D7). |
+| 24 | How far the file system of a submodule context reaches | a: the superproject and the git directory read back; for the checkout of `add`, also the work tree it records · b: the recorded work tree in every command | a | **Settled: R-1635.** The reader of `rm` and `status` already has the first reach. Only `add` works in a recorded work tree, so no other command needs more. Level: mechanics. Trade-off: submodule-file-system-roots -> per-command-need. Basis: R-1635, R-1621, R-1629, PATTERN(src/application/commands/internal/submodule-absorb.ts). |
+| 25 | The work tree `add` checks out in | a: the one the repository read back records, wherever it is · b: the same, bounded to the roots of the superproject | a | **Settled: R-1629**, against the first recommendation. Level: story. Trade-off: add-recorded-work-tree -> copy-git. Basis: R-1629, DOCTRINE(D-13), REFERENCE(A1, A9). |
 
 ## Test strategy
 
@@ -555,8 +571,8 @@ The cases of `gitlink-path.test.ts` (lines 11 to 47) and of its property sibling
 - `mv` and `blame`: a source, a destination and a blamed path with a backslash, each alone, on a POSIX context; the same three with `windowsPathSyntax: true` are refused with the path in `data`. `renameInWorkingTree`: each end alone on both hosts.
 - `name.test.ts`: every value of table N, each alone. `a\n`, `a\r`, `a\rb` and `a\r/b` are accepted.
 - `parse-gitmodules.test.ts`: a row named `t\tb`, `Icon\r` and `q\r/f` is kept; `a\r/../x` is dropped.
-- New `internal/submodule-checkout.test.ts`: the reader on a missing `.git`, a pointer that ends in CR, LF and CRLF, one with a LF inside, one that leads nowhere, garbage, an empty directory, a repository directory, one that leads outside: reached and written through a node context, `GITFILE_NOT_A_REPOSITORY` through a memory one. `recordWorkTree`: key set, set to the right value (no write), unset. `inRecordedWorkTree`: the same three.
-- `submodule-add.test.ts`: a final CR refuses with `GITFILE_NOT_A_REPOSITORY`, the clone and `.git` in place, index and config untouched; the same beside its shorter name works there, and restores an edited file; a LF refuses with the gitlink staged and `.gitmodules` untouched; a module inside another. Rows D1 to D7, each alone, with no request sent and nothing under `.git/modules`.
+- New `internal/submodule-checkout.test.ts`: the reader on a missing `.git`, a pointer that ends in CR, LF and CRLF, one with a LF inside, one that leads nowhere, garbage, an empty directory, a repository directory, one that leads outside: reached and written through a node context, `GITFILE_NOT_A_REPOSITORY` through a memory one. `recordWorkTree`: key set, set to the right value (no write), unset. `inRecordedWorkTree`: unset and the path of the submodule give the context back; another directory of the superproject; a directory outside its roots, reached and written through a node context, `PERMISSION_DENIED` through a memory one; a missing directory, a file, an empty value and a key without a value, each alone.
+- `submodule-add.test.ts`: a final CR refuses with `GITFILE_NOT_A_REPOSITORY`, the clone and `.git` in place, index and config untouched; the same beside its shorter name works there, and restores an edited file; add, where the repository read back records another work tree: the files are written there, `<path>` holds only its `.git`, and a missing directory refuses with nothing staged; a LF refuses with the gitlink staged and `.gitmodules` untouched; a module inside another. Rows D1 to D7, each alone, with no request sent and nothing under `.git/modules`.
 - `submodule-update.test.ts`: rows U1 to U23, each arm alone. Two rows of `.gitmodules` in the wrong order. For each pass: one refusal that lets the next row run, one that does not (an abort in pass 1, `OBJECT_NOT_FOUND` in pass 2).
 - `submodule-absorb.test.ts`: the pointer of a linked worktree; a name that ends in a LF; a `.git` link with each `DotGitLink`, one level and nested.
 - `checkout.test.ts`: a detached `HEAD` that stays logs nothing; the same commit from a branch, or to a branch, still logs.
@@ -566,22 +582,23 @@ The cases of `gitlink-path.test.ts` (lines 11 to 47) and of its property sibling
 **Properties.** `working-tree-path.properties.test.ts`: `codeUnit` starts at 0x01 and takes 0x7F; the header and the title lose "control-free". One new property: a safe path with a NUL put
 anywhere is refused by the three validators. `resolve-pathspec.properties.test.ts`: `codeUnit` takes the same range. `working-tree.properties.test.ts` needs no change.
 New file `test/unit/domain/submodule/name.properties.test.ts`: a safe name with a control character other than NUL put anywhere inside a segment stays safe, and with a NUL it does not; and `parseGitfilePointer` of the pointer to a safe name
-gives back that name without its final run of CR and LF, and nothing else is lost. The safe-name generators of `parse-gitmodules.properties.test.ts` and `test/unit/domain/submodule/arbitraries.ts` take control characters, without a LF.
+gives back that name without its final run of CR and LF, and nothing else is lost. `inRecordedWorkTree` gets no property: the path it resolves is the one `relativePathBetween` writes, and that function keeps its round-trip property.
+The safe-name generators of `parse-gitmodules.properties.test.ts` and `test/unit/domain/submodule/arbitraries.ts` take control characters, without a LF.
 
 **Interop.** New file `test/integration/control-character-paths-interop.test.ts`, skipped on Windows, where the fixture cannot create the names. Rows R1 to R18 on the eight names, against a twin repository
 that git runs in: index, status, disk, trees. Rows H, K, B. From W, the rows that read or write a path as text: the conflict stops of `merge`, `cherry-pick`, `revert` and `rebase`, `stash apply`, the merge driver, and
 a `checkout` that writes the file, followed by tsgit's own `status`.
 
-A second new file, `test/integration/submodule-gitfile-interop.test.ts`, on every host that can create the names: rows S, N and A through `http-backend-transport.ts`, on the ten names, then U, D, V and O with a plain name. For O the outside repository is a second temporary directory, compared file by file. Each compares the items listed above row S1 and those listed under table U.
+A second new file, `test/integration/submodule-gitfile-interop.test.ts`, on every host that can create the names: rows S, N and A through `http-backend-transport.ts`, on the ten names, then U, D, V and O with a plain name. For O the outside repository is a second temporary directory, compared file by file. A9 is the row "add, where the repository read back records another work tree". Each compares the items listed above row S1 and those listed under table U.
 `checkout-interop.test.ts` gets the no-op detached switch.
 
-The red check: with the old loop put back, every R row and H fail, and the W rows stay green. With the old `name.ts`, S1 to S11 and S14 fail. With the old `submodule.ts`, S9 to S11, every A row but A6, U1, U3 to U6, U8, U10 to U16, U18 to U23, D1 to D7 but the first case of D5, O1 to O3, O5, O6 and V fail. With `checkedOutRepository` on the file system of the superproject, O1 to O3 fail. With the old check in `mv.ts` and `blame.ts`, every B row fails.
+The red check: with the old loop put back, every R row and H fail, and the W rows stay green. With the old `name.ts`, S1 to S11 and S14 fail. With the old `submodule.ts`, S9 to S11, every A row but A6, U1, U3 to U6, U8, U10 to U16, U18 to U23, D1 to D7 but the first case of D5, O1 to O3, O5, O6 and V fail. With `checkedOutRepository` on the file system of the superproject, O1 to O3 fail. Without `inRecordedWorkTree`, A1 and A9 fail. With the file system of `checkedOutRepository` kept for the checkout of `add`, the unit case of a directory outside the roots fails. With the old check in `mv.ts` and `blame.ts`, every B row fails.
 
 **Docs.**
 
 - `docs/use/commands/add.md` and `docs/understand/security.md` already say that a control character is accepted. It was untrue for the walk and the pathspec, and becomes true. `security.md`: the paragraph on the walker says what it refuses.
 - `docs/use/errors.md`: `PATHSPEC_OUTSIDE_REPO`: also a NUL. The new places of `FILE_EXISTS` (D1), `TARGET_DIRECTORY_NOT_EMPTY` (D2, U18), `SUBMODULE_NAME_NOT_FOUND` (V12), `SUBMODULE_PATH_IS_SYMLINK`, `SUBMODULE_GIT_DIR_NESTED`, `GITFILE_NOT_A_REPOSITORY`, `SUBMODULE_HAS_MODIFICATIONS` (V18), `PATHSPEC_NO_MATCH` (V10).
-- `docs/understand/security.md`, the submodule names: a NUL, not "other control characters". A module inside another one is refused. A submodule's `.git` that names a repository outside is followed, and written, as git does; no checkout, clone or fetch writes a `.git`. An adapter that cannot reach it refuses. The page says such a name surfaces as `UNSUPPORTED_OPERATION`; the code drops the row or gives `INVALID_OPTION`. The sentence goes with the edit.
+- `docs/understand/security.md`, the submodule names: a NUL, not "other control characters". A module inside another one is refused. A submodule's `.git` that names a repository outside is followed, and written, as git does; no checkout, clone or fetch writes a `.git`. `add` checks out in the work tree that the repository records, as git does. An adapter that cannot reach either refuses. The page says such a name surfaces as `UNSUPPORTED_OPERATION`; the code drops the row or gives `INVALID_OPTION`. The sentence goes with the edit.
 - `docs/use/commands/submodule.md`, lines 55, 108 and 184: the same, and the index as the source of the paths. **What a caller must know of the calls that now throw**, one table in that page:
 
   | Call | Returned, now throws | What to do |
@@ -605,15 +622,15 @@ The red check: with the old loop put back, every R row and H fail, and the W row
 | 1 | The path guard, its comments, its unit rows and properties | `working-tree-path.ts`, `resolve-pathspec.ts`, `error.ts` | |
 | 2 | The backslash in `mv`, `renameInWorkingTree` and `blame`, with unit rows | `mv.ts`, `blame.ts`, `internal/working-tree.ts` | |
 | 3 | The submodule guard, with the `.gitmodules` and `fsck` unit rows, properties | `name.ts` | |
-| 4 | The reader of `.git`: the new file, `connectWorkTreeAndGitDir`, `DotGitLink`, S14 | `internal/submodule-checkout.ts`, `internal/submodule-absorb.ts`, `submodule-context.ts` | |
+| 4 | The reader of `.git`: the new file, `connectWorkTreeAndGitDir`, `DotGitLink`, S14; `inRecordedWorkTree` with its reach and its unit rows | `internal/submodule-checkout.ts`, `internal/submodule-absorb.ts`, `submodule-context.ts` | |
 | 5 | The no-op detached switch | `checkout.ts` | |
 | 6 | The parent directories after `rm` (S15); `guardRemoval` exported | `rm.ts` | |
 | 7 | The selection from the index, and `init`; the fixture of `submodule-write.test.ts` | `submodule.ts`, `internal/submodule-active.ts` | 3 |
-| 8 | `add` | `submodule.ts`, `internal/submodule-state.ts` | 4, 7 |
+| 8 | `add`, its checkout in the recorded work tree included, with the unit row | `submodule.ts`, `internal/submodule-state.ts` | 4, 7 |
 | 9 | `update`; `gitlink-path.ts` loses its two functions | `submodule.ts`, `gitlink-path.ts` | 5, 8 |
 | 10 | `sync`, `deinit` and `list` | `submodule.ts` | 6, 9 |
 | 11 | The interop file of paths: R, H, K, W and B | one new test file | 1, 2 |
-| 12 | The interop file of submodules: S, N, A, U, D, V and O | one new test file | 10 |
+| 12 | The interop file of submodules: S, N, A (A9 included), U, D, V and O | one new test file | 10 |
 | 13 | The docs, the ledger rows and `reports/api.json` | docs | 10 |
 
 ```
@@ -632,7 +649,7 @@ The red check: with the old loop put back, every R row and H fail, and the W row
 | 3 | `domain/submodule/name.ts`: `isUnsafeSubmoduleName(name: string): boolean`; `hasControlChar`, `CONTROL_CHAR_MAX`, `DEL_CHAR` | the same; the three others go |
 | 4 | `C/internal/submodule-absorb.ts`: private `readableCheckout(ctx, path)`, `refuseNestedModuleDir(ctx, name): Promise<void>`, `connectWorkTreeAndGitDir(ctx, path, moduleDir)`, `removeDotGitLink(ctx, path)`, `relocateGitDir(ctx, path, rows, checkout)`, `absorbGitDir(ctx, path, rows)`, `absorbNested(child)`; exported `absorbGitDirs(ctx, scanner, gitlinks, rows)`, `validateSubmodulePath(ctx, scanner, path)`, `isEmptyDirectory(ctx, absolute)` | the first three exported; `connectWorkTreeAndGitDir` takes a last `writePointer`; `pointerWriter` replaces `removeDotGitLink`; the last four take a last `link: DotGitLink`, `'replace'` by default in `absorbGitDirs` |
 | 4 | `P/internal/submodule-context.ts`: `deriveSubmoduleContext(ctx, name, treeRelPath, visited?)`, private `hasModulePath`, `isCheckedOut` | new export `reachesModule(ctx: Context, name: string, treeRelPath: FilePath): Promise<boolean>`, which the first one calls |
-| 4 | none | new `C/internal/submodule-checkout.ts`: `checkedOutRepository(ctx: Context, path: FilePath): Promise<Context \| undefined>`, `recordWorkTree(child: Context): Promise<void>`, `inRecordedWorkTree(child: Context): Promise<Context>` |
+| 4 | none | new `C/internal/submodule-checkout.ts`: `checkedOutRepository(ctx: Context, path: FilePath): Promise<Context \| undefined>`, `recordWorkTree(child: Context): Promise<void>`, `inRecordedWorkTree(child: Context): Promise<Context>`, which calls `assertNoValuelessConfig(ctx, section, subsection, keys)`, `realPathOf(ctx, absolute)`, `worktreeScopedFs(ctx, paths)` and `commonGitDir(ctx)`, all there on main |
 | 5 | `C/checkout.ts`: `finishSwitch(ctx: Context, finish: SwitchFinish): Promise<CheckoutResult>` | the same |
 | 6 | `C/rm.ts`: private `guardRemoval(ctx, workDir, index, removed, opts)`, `removeFromWorkTree`, `removeWorkingTree`; `pruneEmptiedDirectories(ctx, workDir, paths, new Set())` | `guardRemoval` exported |
 | 7 | `C/submodule.ts`: `readWorktreeGitmodules`, `selectRows(rows, paths)`, `registerOps`, `initEntry`, `initSelectedEntries`, `registrationOps`, `initSubmodules(ctx, opts, shared?)`. `C/internal/submodule-state.ts`: `readGitmodulesRows(ctx, { workDir, entries }): Promise<ReadonlyArray<GitmodulesRow>>` | `selectGitlinks({ entries }: GitIndex, paths): ReadonlyArray<IndexEntry>`, `rowAt(rows, path): PathedRow \| undefined`; the first six go once parts 9 and 10 have moved over. New `hasActivePathspecs(ctx: Context): Promise<boolean>` in `submodule-active.ts` |
