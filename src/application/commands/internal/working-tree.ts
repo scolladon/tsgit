@@ -143,8 +143,8 @@ export const renameInWorkingTree = async (
   rawFrom: string,
   rawTo: string,
 ): Promise<void> => {
-  const from = moveEnd(ctx, validatePath(rawFrom));
-  const to = moveEnd(ctx, validatePath(rawTo));
+  const from = moveEnd(ctx, validateWorkingTreePathOn(rawFrom, ctx));
+  const to = moveEnd(ctx, validateWorkingTreePathOn(rawTo, ctx));
   const stat = await ctx.fs.lstat(from.abs);
   if (!isPlainDirectory(stat)) return renameNamingDestination(ctx, ctx.fs.rename, from, to);
   const renameDirectory = ctx.fs.renameDirectory;

@@ -22,7 +22,7 @@ import {
   mvSourceDirectoryEmpty,
   mvSourceNotTracked,
 } from '../../domain/commands/error.js';
-import { basename, dirname, TsgitError } from '../../domain/error.js';
+import { dirname, TsgitError } from '../../domain/error.js';
 import {
   entriesAtLeadingDirectories,
   entriesBeneath,
@@ -49,6 +49,7 @@ import { emptyPathspec } from '../../domain/index.js';
 import { encode, wellFormed } from '../../domain/objects/encoding.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
 import { asciiLower } from '../../domain/pretty/ascii.js';
+import { validateWorkingTreePathOn } from '../../domain/working-tree-path.js';
 import type { Context } from '../../ports/context.js';
 import {
   type ComparisonScope,
@@ -72,7 +73,7 @@ import { readIndex } from '../primitives/read-index.js';
 import { readStatCheck } from '../primitives/read-stat-check.js';
 import { acquireIndexLock } from './internal/index-update.js';
 import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
-import { discardDirectory, renameInWorkingTree, validatePath } from './internal/working-tree.js';
+import { discardDirectory, renameInWorkingTree } from './internal/working-tree.js';
 
 export interface MvOptions {
   /** Overwrite an existing destination (a file source only). `-f`. */
@@ -160,7 +161,7 @@ export const mv = async (
   const lock = await acquireIndexLock(ctx);
   try {
     const index = await readIndexForMove(ctx);
-    const request = parseRequest(named, destination);
+    const request = parseRequest(ctx, named, destination);
     const plan = await planUnderLock(ctx, index, request, opts);
     if (opts.dryRun === true) return { moved: plannedMoves(plan.planned), skipped: plan.skipped };
     return await executePlan(ctx, lock, index, plan, opts);
@@ -183,15 +184,19 @@ const namedSources = ([first, ...rest]: ReadonlyArray<string>): NamedSources => 
   return [first, ...rest];
 };
 
-const validatedSource = (source: string): FilePath =>
-  validatePath(stripTrailingSlash(wellFormed(source)));
+const validatedEnd = (ctx: Context, end: string): FilePath =>
+  validateWorkingTreePathOn(stripTrailingSlash(wellFormed(end)), ctx);
 
-const parseRequest = ([first, ...rest]: NamedSources, destination: string): MvRequest => {
-  const firstSource = validatedSource(first);
-  const validatedSources = [firstSource, ...rest.map(validatedSource)];
+const parseRequest = (
+  ctx: Context,
+  [first, ...rest]: NamedSources,
+  destination: string,
+): MvRequest => {
+  const firstSource = validatedEnd(ctx, first);
+  const validatedSources = [firstSource, ...rest.map((source) => validatedEnd(ctx, source))];
   assertNoOverlappingSources(validatedSources);
   const wellFormedDestination = wellFormed(destination);
-  const destNoSlash = validatePath(stripTrailingSlash(wellFormedDestination));
+  const destNoSlash = validatedEnd(ctx, wellFormedDestination);
   return {
     sources: validatedSources,
     firstSource,
@@ -470,10 +475,13 @@ const buildPlan = async (
   return { planned, skipped };
 };
 
+// A tracked path is separated by `/` alone: a backslash is part of the name.
+const leafName = (path: FilePath): string => path.slice(path.lastIndexOf('/') + 1);
+
 const targetOf = (mode: DestinationMode, source: FilePath): FilePath =>
   mode.kind === 'rename'
     ? mode.target
-    : (joinPathSegment(mode.destDir, basename(source)) as FilePath);
+    : (joinPathSegment(mode.destDir, leafName(source)) as FilePath);
 
 const skippedMembersOf = ({
   skippedMembers,

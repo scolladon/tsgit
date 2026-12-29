@@ -792,6 +792,49 @@ describe('internal/working-tree', () => {
     });
   });
 
+  describe('renameInWorkingTree with a backslash in a name', () => {
+    describe.each([
+      { end: 'the source', from: 'a\\b', to: 'z', refused: 'a\\b' },
+      { end: 'the destination', from: 'k', to: 'a\\b', refused: 'a\\b' },
+    ])('Given a backslash in $end', ({ from, to, refused }) => {
+      describe('When the host is POSIX', () => {
+        it('Then it moves', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          const root = ctx.layout.workDir;
+          await ctx.fs.writeUtf8(`${root}/${from}`, 'data');
+          const sut = renameInWorkingTree;
+
+          // Act
+          await sut(ctx, from, to);
+
+          // Assert
+          expect(await ctx.fs.readUtf8(`${root}/${to}`)).toBe('data');
+          expect(await ctx.fs.exists(`${root}/${from}`)).toBe(false);
+        });
+      });
+
+      describe('When the host reads Windows path syntax', () => {
+        it('Then it is refused naming the path and nothing moves', async () => {
+          // Arrange
+          const base = createMemoryContext();
+          const ctx: Context = { ...base, windowsPathSyntax: true };
+          const root = ctx.layout.workDir;
+          await ctx.fs.writeUtf8(`${root}/${from}`, 'data');
+          const sut = renameInWorkingTree;
+
+          // Act
+          const error = await expectError(() => sut(ctx, from, to), 'PATHSPEC_OUTSIDE_REPO');
+
+          // Assert
+          expect(error.data).toEqual({ code: 'PATHSPEC_OUTSIDE_REPO', path: refused });
+          expect(await ctx.fs.exists(`${root}/${from}`)).toBe(true);
+          expect(await ctx.fs.exists(`${root}/${to}`)).toBe(false);
+        });
+      });
+    });
+  });
+
   describe('renameInWorkingTree', () => {
     describe('Given a directory containing a leaf file', () => {
       describe('When renameInWorkingTree moves the directory', () => {

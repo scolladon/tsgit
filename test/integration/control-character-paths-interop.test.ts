@@ -1,12 +1,13 @@
 /**
  * Cross-tool interop — files whose names hold control characters are listed,
- * staged, removed, stashed, restored and searched as git does it.
+ * staged, removed, moved, stashed, restored and searched as git does it, as are
+ * moved names that hold a backslash.
  *
  * @proves
- *   surface:        status, add, rm, stash, checkout, grep, worktree.remove
+ *   surface:        status, add, rm, stash, checkout, grep, mv, worktree.remove
  *   bucket:         cross-tool-interop
  *   unique:         a control character other than NUL is an ordinary file-name byte to every command, as it is to git
- *   interopSurface: status, add, rm, stash, checkout
+ *   interopSurface: status, add, rm, stash, checkout, mv
  */
 import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
@@ -431,6 +432,130 @@ const conflictingWithADriver = async (dir: string): Promise<void> => {
 const driverPaths = async (dir: string): Promise<ReadonlyArray<string>> =>
   (await readFile(path.join(dir, DRIVER_PATHS_FILE), 'latin1')).split('\0').sort();
 
+interface MoveRow {
+  readonly label: string;
+  readonly tracked: ReadonlyArray<string>;
+  readonly untracked?: ReadonlyArray<string>;
+  /** Directories the move needs and no seeded file creates. */
+  readonly directories?: ReadonlyArray<string>;
+  readonly sources: ReadonlyArray<string>;
+  readonly destination: string;
+}
+
+const seedMove =
+  ({ tracked: trackedNames, untracked: loose = [], directories = [] }: Omit<MoveRow, 'label'>) =>
+  async (dir: string): Promise<void> => {
+    await writeAll(dir, trackedNames);
+    commitAll(dir, 'base');
+    await writeAll(dir, loose, 'loose');
+    for (const directory of directories) {
+      await mkdir(path.join(dir, directory), { recursive: true });
+    }
+  };
+
+const BACKSLASH_MOVES: ReadonlyArray<MoveRow> = [
+  { label: 'a source', tracked: ['a\\b'], sources: ['a\\b'], destination: 'z' },
+  { label: 'a destination', tracked: ['k'], sources: ['k'], destination: 'a\\b' },
+  { label: 'both ends', tracked: ['a\\b'], sources: ['a\\b'], destination: 'c\\d' },
+  {
+    label: 'a directory moved into',
+    tracked: ['k', 'd\\e/t'],
+    sources: ['k'],
+    destination: 'd\\e',
+  },
+  {
+    label: 'a directory moved into, with a trailing slash',
+    tracked: ['k', 'd\\e/t'],
+    sources: ['k'],
+    destination: 'd\\e/',
+  },
+  {
+    label: 'a directory source with an untracked file',
+    tracked: ['d\\e/t'],
+    untracked: ['d\\e/u'],
+    sources: ['d\\e'],
+    destination: 'z',
+  },
+  { label: 'a directory destination', tracked: ['d/t'], sources: ['d'], destination: 'd\\e' },
+  {
+    label: 'a source into a directory',
+    tracked: ['c\\d', 'e/z'],
+    sources: ['c\\d'],
+    destination: 'e',
+  },
+  { label: 'the last character', tracked: ['k'], sources: ['k'], destination: 'd\\' },
+  { label: 'a carriage return after it', tracked: ['k'], sources: ['k'], destination: 'a\\b\r' },
+];
+
+const controlCharacterMoves = (name: string): ReadonlyArray<MoveRow> => {
+  const shown = JSON.stringify(name);
+  const parent = path.posix.dirname(name);
+  return [
+    { label: `${shown} as the source`, tracked: [name], sources: [name], destination: 'z' },
+    {
+      label: `${shown} as the destination`,
+      tracked: ['k'],
+      directories: [parent],
+      sources: ['k'],
+      destination: name,
+    },
+    {
+      label: `${shown} as the directory moved into`,
+      tracked: ['k', `${name}/t`],
+      sources: ['k'],
+      destination: name,
+    },
+    {
+      label: `${shown} as a directory source with an untracked file`,
+      tracked: [`${name}/t`],
+      untracked: [`${name}/u`],
+      sources: [name],
+      destination: 'z',
+    },
+    {
+      label: `${shown} as a directory destination`,
+      tracked: ['d/t'],
+      directories: [parent],
+      sources: ['d'],
+      destination: name,
+    },
+  ];
+};
+
+const MOVE_ROWS: ReadonlyArray<MoveRow> = [
+  ...BACKSLASH_MOVES,
+  ...NAMES.flatMap(controlCharacterMoves),
+];
+
+interface RefusedMoveRow extends MoveRow {
+  readonly code: string;
+}
+
+const REFUSED_MOVES: ReadonlyArray<RefusedMoveRow> = [
+  {
+    label: 'a missing source',
+    tracked: ['k'],
+    sources: ['a\\b'],
+    destination: 'z',
+    code: 'MV_BAD_SOURCE',
+  },
+  {
+    label: 'an untracked source',
+    tracked: ['k'],
+    untracked: ['a\\b'],
+    sources: ['a\\b'],
+    destination: 'z',
+    code: 'MV_SOURCE_NOT_TRACKED',
+  },
+  {
+    label: 'an existing destination',
+    tracked: ['a\\b', 'c\\d'],
+    sources: ['a\\b'],
+    destination: 'c\\d',
+    code: 'MV_DESTINATION_EXISTS',
+  },
+];
+
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () => {
   let pair: PeerPair;
 
@@ -820,6 +945,75 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
 
         // Assert
         expect(result.clean).toBe(true);
+      });
+    });
+  });
+
+  describe.each(MOVE_ROWS)('Given the move of $label', (row) => {
+    describe('When tsgit and git run it', () => {
+      it('Then they leave the same repository', async () => {
+        // Arrange
+        await seedBoth(seedMove(row));
+        const sut = await openOurs();
+        git(pair.peer, 'mv', '--', ...row.sources, row.destination);
+
+        // Act
+        await sut.mv(row.sources, row.destination);
+
+        // Assert
+        expect(await snapshot(pair.ours)).toEqual(await snapshot(pair.peer));
+      });
+    });
+  });
+
+  describe.each(REFUSED_MOVES)('Given a backslash name and $label', (row) => {
+    describe('When it is moved', () => {
+      it('Then it is refused as for git, and nothing moves', async () => {
+        // Arrange
+        await seedBoth(seedMove(row));
+        const sut = await openOurs();
+        const before = await snapshot(pair.ours);
+        const peer = tryRunGitWithExit([
+          '-C',
+          pair.peer,
+          'mv',
+          '--',
+          ...row.sources,
+          row.destination,
+        ]);
+
+        // Act
+        const result = await errorData(() => sut.mv(row.sources, row.destination));
+
+        // Assert
+        expect(peer.exitCode).toBe(GIT_REFUSED_EXIT);
+        expect(result).toEqual({
+          code: row.code,
+          source: row.sources[0],
+          destination: row.destination,
+        });
+        expect(await snapshot(pair.ours)).toEqual(before);
+        expect(await snapshot(pair.ours)).toEqual(await snapshot(pair.peer));
+      });
+    });
+  });
+
+  describe('Given a missing backslash name', () => {
+    describe('When it is moved with skipErrors', () => {
+      it('Then it is skipped and nothing moves, as with git mv -k', async () => {
+        // Arrange
+        await seedBoth(seedMove({ tracked: ['k'], sources: [], destination: 'z' }));
+        const sut = await openOurs();
+        const before = await snapshot(pair.ours);
+        git(pair.peer, 'mv', '-k', '--', 'a\\b', 'z');
+
+        // Act
+        const result = await sut.mv(['a\\b'], 'z', { skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [], skipped: [{ source: 'a\\b', reason: 'bad-source' }] });
+        expect(await snapshot(pair.ours)).toEqual(before);
+        expect(await snapshot(pair.ours)).toEqual(await snapshot(pair.peer));
       });
     });
   });

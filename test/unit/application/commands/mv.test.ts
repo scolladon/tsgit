@@ -3180,3 +3180,93 @@ describe('mv — an index holding unmerged paths', () => {
     });
   });
 });
+
+const BACKSLASH_ENDS = [
+  {
+    end: 'the source',
+    tree: { 'a\\b': 'a' },
+    sources: ['a\\b'],
+    destination: 'z',
+    moved: [{ from: 'a\\b', to: 'z' }],
+    refused: 'a\\b',
+  },
+  {
+    end: 'the destination',
+    tree: { k: 'k' },
+    sources: ['k'],
+    destination: 'a\\b',
+    moved: [{ from: 'k', to: 'a\\b' }],
+    refused: 'a\\b',
+  },
+  {
+    end: 'a second source',
+    tree: { a: 'a', 'c\\d': 'c', 'e/z': 'z' },
+    sources: ['a', 'c\\d'],
+    destination: 'e',
+    moved: [
+      { from: 'a', to: 'e/a' },
+      { from: 'c\\d', to: 'e/c\\d' },
+    ],
+    refused: 'c\\d',
+  },
+];
+
+describe('mv on a name holding a backslash', () => {
+  describe.each(BACKSLASH_ENDS)(
+    'Given a tracked file whose name holds a backslash, as $end',
+    ({ tree, sources, destination, moved, refused }) => {
+      describe('When mv runs on a POSIX host', () => {
+        it('Then it moves', async () => {
+          // Arrange
+          const ctx = await seedAndStage(tree);
+          const sut = mv;
+
+          // Act
+          const result = await sut(ctx, sources, destination);
+
+          // Assert
+          expect(result.moved).toEqual(moved);
+          for (const { from, to } of moved) {
+            expect(await exists(ctx, from)).toBe(false);
+            expect(await exists(ctx, to)).toBe(true);
+          }
+        });
+      });
+
+      describe('When mv runs under Windows path syntax', () => {
+        it('Then it is refused naming the path and nothing moves', async () => {
+          // Arrange
+          const seeded = await seedAndStage(tree);
+          const ctx: Context = { ...seeded, windowsPathSyntax: true };
+          const before = await indexView(ctx);
+          const sut = mv;
+
+          // Act
+          const error = await captureError(() => sut(ctx, sources, destination));
+
+          // Assert
+          expect(error?.data).toEqual({ code: 'PATHSPEC_OUTSIDE_REPO', path: refused });
+          expect(await indexView(ctx)).toEqual(before);
+          for (const path of Object.keys(tree)) expect(await exists(ctx, path)).toBe(true);
+        });
+      });
+    },
+  );
+
+  describe('Given a tracked file and a destination name holding a tab', () => {
+    describe('When mv runs under Windows path syntax', () => {
+      it('Then it moves', async () => {
+        // Arrange
+        const seeded = await seedAndStage({ k: 'k' });
+        const ctx: Context = { ...seeded, windowsPathSyntax: true };
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['k'], 't\tb');
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'k', to: 't\tb' }]);
+      });
+    });
+  });
+});
