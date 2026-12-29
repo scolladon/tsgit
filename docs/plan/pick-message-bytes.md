@@ -710,7 +710,7 @@ sequencer-state.ts:
 - `writeSequencerOpts` (:126) writes the file when any of the four is set.
 - `readSequencerOpts` (:144): each `default-msg-cleanup` entry, in file order, is checked: no value throws `configMissingValue(key, source, line)`, a word that is
   neither `default` nor one `sequencerCleanupMode` knows throws `configInvalidEnumValue(key, source, value, line)` (src/domain/commands/error.ts:1180 and :1389).
-  The last entry wins; `default` reads as `whitespace`. No entry leaves `cleanup` out.
+  The last entry wins; `default` reads as `strip`. No entry leaves `cleanup` out.
 - The directive on `hasTrueKey` (:138) says opts files are never hand-edited. Leave it: a valueless flag still reads as false.
 
 Pins of the opts file by hand, then `--skip`:
@@ -754,7 +754,7 @@ assertions at cherry-pick.test.ts:626, :772, :2741, :3033, :3146, :3253 stay tru
 
 1. RED sequencer-state.test.ts: the sweep of the 8 flag sets by 5 modes (none and the four), exact file text (or no file), read back equal. The rows with
    `allowEmpty` and `recordOrigin`, and those with a mode, fail: the order, and no fourth line. GREEN: write and read a valid word.
-2. RED, `default` reads as `whitespace`; the key in upper case; two valid entries, the last wins.
+2. RED, `default` reads as `strip`; the key in upper case; two valid entries, the last wins.
 3. RED, one test per refusal: `bogus`, `STRIP`, an empty value (`CONFIG_INVALID_ENUM_VALUE` with `value`), no value (`CONFIG_MISSING_VALUE`), each with
    `key` `options.default-msg-cleanup`, `source` the opts path and `line`; `bogus` on line 2 before `strip`, and after it; the entry under `[core]` is ignored. GREEN: the
    check.
@@ -773,7 +773,7 @@ npx vitest run test/unit/application/commands/internal/sequencer-state.test.ts t
 
 ### Commit
 
-`fix(cherry-pick)!: keep the cleanup mode of a sequence in sequencer/opts and refuse one git does not know`
+`fix(cherry-pick)!: keep the cleanup mode in sequencer/opts and refuse one git does not know`
 
 ## Part 10 — cherry-pick refuses a valueless commit.cleanup
 
@@ -849,7 +849,7 @@ replay-sequence.ts, `stopSequence` (:637): git writes `sequencer/opts` once, whe
 disk: `writeSequencerOpts` moves under the same `stop.seq.sequenceHead !== undefined` as `writeSequencerHead`.
 
 ```
-opts by hand "default-msg-cleanup = default", --skip, second stop:    git: the file unchanged    tsgit: "= whitespace"
+opts by hand "default-msg-cleanup = default", --skip, second stop:    git: the file unchanged    tsgit: "= strip"
 ```
 
 Pins:
@@ -870,7 +870,7 @@ Interop: revert-interop.test.ts, a new top-level block shaped as the one part 5 
 2. RED, a stopped range under `strip` writes the mode; the same with `noCommit`. Fails: the constant options. GREEN: the options as an argument.
 3. RED, `bogus` by hand and a resolved conflict: `revertContinue` refuses with `CONFIG_INVALID_ENUM_VALUE`, HEAD unmoved, `REVERT_HEAD` and `MERGE_MSG` still there. Fails: the
    resolution is committed first. GREEN: move the read. `revertSkip`, `revertAbort`: GUARD.
-4. RED, `default` by hand, `--skip`, a second conflict: the file is byte for byte the same. Fails: `whitespace` is written. GREEN: `stopSequence`. The
+4. RED, `default` by hand, `--skip`, a second conflict: the file is byte for byte the same. Fails: `strip` is written. GREEN: `stopSequence`. The
    refused `-n` resumes (:2282) and cherry-pick.test.ts:2727 are GUARDs.
 5. RED interop, before steps 1 and 2: the refusals, the stored line plain and `-n`, the file kept at a second stop, the by-hand rows.
 
