@@ -270,6 +270,7 @@ describe('resumeNoCommitReplay', () => {
           ctx,
           expect.objectContaining({ source: second, draft: 'drafted' }),
           undefined,
+          resume.opts,
         );
       });
     });

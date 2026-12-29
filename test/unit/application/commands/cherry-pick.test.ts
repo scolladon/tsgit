@@ -2643,6 +2643,129 @@ describe('cherryPickRun — commit.cleanup over a picked message', () => {
   });
 });
 
+const SCISSORS_BLOCK =
+  '\n# ------------------------ >8 ------------------------\n' +
+  '# Do not modify or remove the line above.\n' +
+  '# Everything below it will be ignored.\n' +
+  '#\n' +
+  '# Conflicts:\n';
+const PLAIN_BLOCK = '\n# Conflicts:\n';
+
+const mergeMsgIn = (ctx: Context): Promise<string> =>
+  ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`);
+
+describe('cherryPickRun — the cut line of the conflict block', () => {
+  describe('Given commit.cleanup scissors and a pick that conflicts', () => {
+    describe('When run', () => {
+      it.each([{ noCommit: false }, { noCommit: true }])(
+        'Then MERGE_MSG opens the block with the cut line, noCommit $noCommit',
+        async ({ noCommit }) => {
+          // Arrange
+          const { ctx, feature } = await seedUnpickedConflict();
+          await setCleanup(ctx, 'scissors');
+          const sut = cherryPickRun;
+
+          // Act
+          await sut(ctx, { commits: [feature], noCommit });
+
+          // Assert
+          expect(await mergeMsgIn(ctx)).toBe(`feat change\n${SCISSORS_BLOCK}#\tf.txt\n`);
+        },
+      );
+    });
+
+    describe('When the resolution is continued', () => {
+      it('Then the commit holds the message alone', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        await setCleanup(ctx, 'scissors');
+        await cherryPickRun(ctx, { commits: [feature] });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'resolved\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickContinue;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('picked');
+        if (result.kind !== 'picked') return;
+        const data = await readCommit(ctx, result.commits[0]?.created as ObjectId);
+        expect(data.message).toBe('feat change\n');
+      });
+    });
+  });
+
+  describe('Given commit.cleanup scissors and a pick already applied', () => {
+    describe('When run', () => {
+      it('Then the stop has no block', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'scissors');
+        const source = await makeCleanRootPick(ctx, 'x.txt', 's\n');
+        await cherryPickRun(ctx, { commits: [source] });
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [source] });
+
+        // Assert
+        expect(result.kind).toBe('empty');
+        expect(await mergeMsgIn(ctx)).toBe('s\n');
+      });
+    });
+  });
+
+  describe.each([
+    { stored: 'strip', current: 'scissors', block: PLAIN_BLOCK },
+    { stored: 'scissors', current: 'strip', block: SCISSORS_BLOCK },
+  ])(
+    'Given a sequence stored as $stored and commit.cleanup now $current',
+    ({ stored, current, block }) => {
+      const stopThenReconfigure = async (noCommit: boolean): Promise<Context> => {
+        const { ctx, c1, feature } = await seedDoubleConflict();
+        await setCleanup(ctx, stored);
+        await cherryPickRun(ctx, { commits: [c1, feature], noCommit });
+        await setCleanup(ctx, current);
+        return ctx;
+      };
+
+      describe('When a skip stops again', () => {
+        it('Then the block follows the stored mode', async () => {
+          // Arrange
+          const ctx = await stopThenReconfigure(false);
+          const sut = cherryPickSkip;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result.kind).toBe('conflict');
+          expect(await mergeMsgIn(ctx)).toBe(`c2 change b\n${block}#\tb.txt\n`);
+        });
+      });
+
+      describe('When a no-commit sequence is continued and stops again', () => {
+        it('Then the block follows the stored mode', async () => {
+          // Arrange
+          const ctx = await stopThenReconfigure(true);
+          await ctx.fs.writeUtf8(work(ctx, 'a.txt'), 'resolved\n');
+          await add(ctx, ['a.txt']);
+          await commit(ctx, { message: 'resolved', author: MAIN_AUTHOR });
+          const sut = cherryPickContinue;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result.kind).toBe('conflict');
+          expect(await mergeMsgIn(ctx)).toBe(`c2 change b\n${block}#\tb.txt\n`);
+        });
+      });
+    },
+  );
+});
+
 describe('cherryPickRun — index lock release', () => {
   describe('Given a redundant pick that stops empty', () => {
     describe('When run', () => {

@@ -2688,7 +2688,7 @@ describe.skipIf(!GIT_AVAILABLE)(
       return { repo, peer, result };
     };
 
-    describe.each(['strip', 'whitespace', 'verbatim'])(
+    describe.each(['strip', 'whitespace', 'verbatim', 'scissors'])(
       'Given commit.cleanup %s and a sequence that conflicts',
       (mode) => {
         describe.each([false, true])('When both tools run it with no-commit %s', (noCommit) => {
@@ -2709,30 +2709,79 @@ describe.skipIf(!GIT_AVAILABLE)(
       },
     );
 
-    describe('Given commit.cleanup scissors and a sequence that conflicts', () => {
-      describe.each([
-        { noCommit: false, lines: '' },
-        { noCommit: true, lines: '\tno-commit = true\n' },
-      ])('When both tools run it with no-commit $noCommit', ({ noCommit, lines }) => {
-        it('Then sequencer/opts is the same', async () => {
+    describe.each([
+      {
+        label: 'a single pick',
+        message: RAW_MESSAGE,
+        args: ['cf'],
+        input: { commits: ['cf'] },
+      },
+      {
+        label: 'a pick that records its origin',
+        message: RAW_MESSAGE,
+        args: ['-x', 'cf'],
+        input: { commits: ['cf'], recordOrigin: true },
+      },
+      {
+        label: 'a pick that does not commit',
+        message: RAW_MESSAGE,
+        args: ['-n', 'cf'],
+        input: { commits: ['cf'], noCommit: true },
+      },
+      {
+        label: 'an empty message under -x -n',
+        message: '',
+        args: ['-n', '-x', 'cf'],
+        input: { commits: ['cf'], recordOrigin: true, noCommit: true },
+      },
+    ])('Given commit.cleanup scissors and $label', ({ label, message, args, input }) => {
+      describe('When both tools stop on the conflict', () => {
+        it('Then every state file is the same', async () => {
           // Arrange
-          const twins = twinsWith(
-            `stored-scissors-${noCommit}`,
-            RAW_MESSAGE,
-            cleanupSetTo('scissors'),
-          );
-          const sut = stopBoth;
+          const twins = twinsWith(`cut-${label}`, message, cleanupSetTo('scissors'));
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
 
           // Act
-          await sut(twins, noCommit);
+          const peer = runGitSteps(twins.git, [['cherry-pick', ...args]]);
+          const result = await withFixedClock(() => sut(input));
 
           // Assert
-          const expected = `[options]\n${lines}\tdefault-msg-cleanup = scissors\n`;
-          expect(noCommitState(twins.git).state['sequencer/opts']).toBe(expected);
-          expect(noCommitState(twins.ours).state['sequencer/opts']).toBe(expected);
+          expect(peer).toEqual([1]);
+          expect(result.kind).toBe('conflict');
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
         });
       });
     });
+
+    describe.each([
+      { stored: 'strip', current: 'scissors' },
+      { stored: 'scissors', current: 'strip' },
+    ])(
+      'Given a sequence stopped under $stored, then commit.cleanup $current',
+      ({ stored, current }) => {
+        describe('When both tools skip to another conflict', () => {
+          it('Then every state file is the same', async () => {
+            // Arrange
+            const twins = twinsWith(`stopped-again-${stored}`, RAW_MESSAGE, cleanupSetTo(stored));
+            const repo = await open({ cwd: twins.ours });
+            runGitSteps(twins.git, [['cherry-pick', 'cf', 'kf']]);
+            await withFixedClock(() => repo.cherryPick.run({ commits: ['cf', 'kf'] }));
+            for (const dir of [twins.git, twins.ours]) cleanupSetTo(current)(dir);
+            const sut = repo.cherryPick.skip;
+
+            // Act
+            const peer = runGitSteps(twins.git, [['cherry-pick', '--skip']]);
+            const result = await withFixedClock(() => sut());
+
+            // Assert
+            expect(peer).toEqual([1]);
+            expect(result.kind).toBe('conflict');
+            expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+          });
+        });
+      },
+    );
 
     describe.each([
       { label: 'unset', change: ['config', '--unset', 'commit.cleanup'] },

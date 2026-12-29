@@ -134,9 +134,15 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
     if (!opts.recordOrigin) return text;
     return appendCherryPickOrigin(text, source, await readTrailerConfig(ctx));
   },
-  writeNoCommitMarkers: (ctx, { draft }, conflicts) =>
-    writeMergeMsg(ctx, withConflictBlock(draft, conflicts)),
+  writeNoCommitMarkers: async (ctx, { draft }, conflicts, opts) =>
+    writeMergeMsg(ctx, withConflictBlock(draft, conflicts, await sequenceCleanup(ctx, opts))),
 };
+
+/** The sequence's stored mode, else `commit.cleanup`. */
+const sequenceCleanup = async (
+  ctx: Context,
+  opts: SequencerOpts,
+): Promise<SequencerCleanup | undefined> => opts.cleanup ?? (await configuredCleanup(ctx));
 
 /**
  * The draft as it is, with git's `# Conflicts:` block when the replay stopped on some: a blank line
@@ -145,8 +151,11 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
 const withConflictBlock = (
   draft: string,
   conflicts: ReadonlyArray<MergeConflict> | undefined,
+  cleanup: SequencerCleanup | undefined,
 ): string =>
-  conflicts !== undefined ? `${draft}${conflictsHint(sortedRecordedPaths(conflicts))}` : draft;
+  conflicts !== undefined
+    ? `${draft}${conflictsHint(sortedRecordedPaths(conflicts), cleanup)}`
+    : draft;
 
 /**
  * git's `prepare_revs` for a pick: a walked range is replayed oldest first,
@@ -187,7 +196,7 @@ const stopRun = async (
   opts: SequencerOpts,
 ): Promise<CherryPickResult> => {
   const conflicts = outcome.kind === 'conflict' ? outcome.conflicts : undefined;
-  await persistStop(ctx, stop.source, stop.draft, conflicts);
+  await persistStop(ctx, stop, conflicts, await sequenceCleanup(ctx, opts));
   await finishReplayStop(ctx, CHERRY_PICK_COMMAND, outcome, stop, opts);
   const remaining = commitsAfterStop(stop);
   return outcome.kind === 'conflict'
@@ -211,15 +220,12 @@ const appendCherryPickOrigin = (
   return `${text}${gap}(cherry picked from commit ${source})\n`;
 };
 
-/**
- * The sequence's stored mode, else `commit.cleanup`; a draft carrying the `-x` footer gets
- * `whitespace` when neither names one.
- */
+/** A draft carrying the `-x` footer gets `whitespace` when no mode is named. */
 const draftCleanupMode = async (
   ctx: Context,
   opts: SequencerOpts,
 ): Promise<SequencerCleanup | undefined> =>
-  opts.cleanup ?? (await configuredCleanup(ctx)) ?? (opts.recordOrigin ? 'whitespace' : undefined);
+  (await sequenceCleanup(ctx, opts)) ?? (opts.recordOrigin ? 'whitespace' : undefined);
 
 /** The draft as git's sequencer commits it; an emptied message is still committed. */
 const cleanedDraft = async (ctx: Context, draft: string, opts: SequencerOpts): Promise<string> => {
@@ -270,13 +276,13 @@ const applyOnePick = async (
 /** Persist single-pick stop state (`CHERRY_PICK_HEAD` + `MERGE_MSG`). */
 const persistStop = async (
   ctx: Context,
-  source: ObjectId,
-  draft: string,
+  { source, draft }: StopContext,
   conflicts: ReadonlyArray<MergeConflict> | undefined,
+  cleanup: SequencerCleanup | undefined,
 ): Promise<void> => {
   await writeCherryPickHead(ctx, source);
   // An unclean pick with nothing unmerged (a directory rename split) still gets git's empty block.
-  await writeMergeMsg(ctx, withConflictBlock(draft, conflicts));
+  await writeMergeMsg(ctx, withConflictBlock(draft, conflicts, cleanup));
 };
 
 export const cherryPickRun = async (

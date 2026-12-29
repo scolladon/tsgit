@@ -161,6 +161,56 @@ describe('cherry-pick-state', () => {
     });
   });
 
+  describe('Given conflictsHint under a cleanup mode', () => {
+    const CUT_BLOCK =
+      '# ------------------------ >8 ------------------------\n' +
+      '# Do not modify or remove the line above.\n' +
+      '# Everything below it will be ignored.\n' +
+      '#\n';
+
+    describe('When the mode is scissors', () => {
+      it('Then the block opens with the cut line', () => {
+        // Arrange
+        const sut = conflictsHint;
+
+        // Act
+        const result = sut(['f' as FilePath], 'scissors');
+
+        // Assert
+        expect(result).toBe(`\n${CUT_BLOCK}# Conflicts:\n#\tf\n`);
+      });
+    });
+
+    describe('When the mode is not scissors', () => {
+      it.each(['strip', 'whitespace', 'verbatim', undefined] as const)(
+        'Then %s writes the block alone',
+        (mode) => {
+          // Arrange
+          const sut = conflictsHint;
+
+          // Act
+          const result = sut(['f' as FilePath], mode);
+
+          // Assert
+          expect(result).toBe('\n# Conflicts:\n#\tf\n');
+        },
+      );
+    });
+
+    describe('When a draft takes the block under scissors', () => {
+      it('Then conflictMergeMsg writes the cut line after the draft', () => {
+        // Arrange
+        const sut = conflictMergeMsg;
+
+        // Act
+        const result = sut('msg\n', ['f' as FilePath], 'scissors');
+
+        // Assert
+        expect(result).toBe(`msg\n\n${CUT_BLOCK}# Conflicts:\n#\tf\n`);
+      });
+    });
+  });
+
   describe('Given conflictsHint', () => {
     describe('When a conflicted path is listed', () => {
       it.each([

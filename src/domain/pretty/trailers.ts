@@ -100,7 +100,7 @@ const findSeparator = (line: string, separators: string): number => {
   return -1;
 };
 
-const cutLine = (comment: string): string =>
+export const cutLine = (comment = '#'): string =>
   `${comment} ------------------------ >8 ------------------------\n`;
 
 const cutLineStart = (text: string, comment: string): number => {

@@ -7,9 +7,11 @@
  */
 import { skipLeadingBlankLines } from '../../../domain/objects/commit-message.js';
 import type { FilePath, ObjectId, RefName } from '../../../domain/objects/index.js';
+import { cutLine } from '../../../domain/pretty/trailers.js';
 import { CHERRY_PICK_HEAD } from '../../../domain/refs/state-files.js';
 import type { Context } from '../../../ports/context.js';
 import { deleteRootRef, readRootRef, writeRootRef } from '../../primitives/internal/root-ref.js';
+import type { SequencerCleanup } from './commit-hooks.js';
 
 const CHERRY_PICK_HEAD_REF = CHERRY_PICK_HEAD as RefName;
 
@@ -30,8 +32,11 @@ export const clearCherryPickHead = (ctx: Context): Promise<void> =>
  * leading blank lines aside, then a LF and the `# Conflicts:` block. A message
  * with no final LF therefore gets no blank line before the block.
  */
-export const conflictMergeMsg = (draft: string, paths: ReadonlyArray<FilePath>): string =>
-  `${skipLeadingBlankLines(draft)}${conflictsHint(paths)}`;
+export const conflictMergeMsg = (
+  draft: string,
+  paths: ReadonlyArray<FilePath>,
+  cleanup?: SequencerCleanup,
+): string => `${skipLeadingBlankLines(draft)}${conflictsHint(paths, cleanup)}`;
 
 /** git comments line by line, so a newline inside a path cannot leak it into the message. */
 const commentLine = (line: string): string =>
@@ -39,6 +44,15 @@ const commentLine = (line: string): string =>
 
 const commentedPath = (path: FilePath): string => `\t${path}`.split('\n').map(commentLine).join('');
 
-/** git's `append_conflicts_hint`: a blank line, then the `# Conflicts:` block. */
-export const conflictsHint = (paths: ReadonlyArray<FilePath>): string =>
-  `\n# Conflicts:\n${paths.map(commentedPath).join('')}`;
+/** What git writes above the block under `scissors`: the comment character is `#` whatever is configured. */
+const scissorsPreamble = (): string =>
+  `${cutLine()}# Do not modify or remove the line above.\n# Everything below it will be ignored.\n#\n`;
+
+/** git's `append_conflicts_hint`: a blank line, the cut line under `scissors`, the `# Conflicts:` block. */
+export const conflictsHint = (
+  paths: ReadonlyArray<FilePath>,
+  cleanup?: SequencerCleanup,
+): string => {
+  const preamble = cleanup === 'scissors' ? scissorsPreamble() : '';
+  return `\n${preamble}# Conflicts:\n${paths.map(commentedPath).join('')}`;
+};

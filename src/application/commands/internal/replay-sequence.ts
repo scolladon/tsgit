@@ -122,6 +122,7 @@ export interface ReplayCommand {
     ctx: Context,
     replayed: Replayed,
     conflicts: ReadonlyArray<MergeConflict> | undefined,
+    opts: SequencerOpts,
   ) => Promise<void>;
 }
 
@@ -366,7 +367,7 @@ const applyNoCommit = async (
       return await refuseNoCommit(ctx, lock, command, { todo, resume, refused: replayed });
     await lock.commit(replayed.index.entries, 'replace');
     if (replayed.last !== undefined)
-      await command.writeNoCommitMarkers(ctx, replayed.last, undefined);
+      await command.writeNoCommitMarkers(ctx, replayed.last, undefined, resume.opts);
     await advanceAbortSafety(ctx, resume.seq, resume.currentHead);
     return { kind: 'no-commit', sources: todo };
   } finally {
@@ -381,7 +382,7 @@ const stopNoCommit = async (
   resume: NoCommitResume,
   stopped: Extract<AccumulatedReplays, { readonly kind: 'conflict' }>,
 ): Promise<NoCommitResult> => {
-  await command.writeNoCommitMarkers(ctx, stopped.replayed, stopped.conflicts);
+  await command.writeNoCommitMarkers(ctx, stopped.replayed, stopped.conflicts, resume.opts);
   await stopSequence(ctx, command, { ...resume, remaining: todo.slice(stopped.at) }, resume.opts);
   await advanceAbortSafety(ctx, resume.seq, resume.currentHead);
   return noCommitConflict(stopped, todo.length);
@@ -403,7 +404,7 @@ const keepRefusedNoCommit = async (
   const { at, last, index, isMoving } = refused;
   if (last !== undefined) {
     await lock.commit(index.entries, 'replace');
-    await command.writeNoCommitMarkers(ctx, last, undefined);
+    await command.writeNoCommitMarkers(ctx, last, undefined, resume.opts);
   }
   const { seq, currentHead } = resume;
   const safeHead = isMoving ? currentHead : headBeforeRefusal(seq, at, currentHead);
