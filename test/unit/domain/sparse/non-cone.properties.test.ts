@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { tokenizeIgnoreLine } from '../../../../src/domain/ignore/index.js';
+import { tokenizeIgnorePattern } from '../../../../src/domain/ignore/index.js';
 import { FilePath } from '../../../../src/domain/objects/object-id.js';
 import { compileSparseRule, nonConeMatcher } from '../../../../src/domain/sparse/non-cone.js';
 import type { SparseRule } from '../../../../src/domain/sparse/sparse-pattern.js';
@@ -11,12 +11,6 @@ const NUM_RUNS = 100;
 const arbLine = fc.stringMatching(/^\/[aAbB]{1,3}(\/[aAbB]{1,3})?\/?$/);
 const arbPath = fc.stringMatching(/^[aAbB]{1,3}(\/[aAbB]{1,3}){0,2}$/);
 const arbMask = arbCaseMask();
-
-const tokenized = (line: string) => {
-  const tokens = tokenizeIgnoreLine(line);
-  if (tokens === undefined) throw new Error(`unexpected skipped line: ${line}`);
-  return tokens;
-};
 
 describe('compileSparseRule properties', () => {
   describe('Given a folding rule', () => {
@@ -28,12 +22,14 @@ describe('compileSparseRule properties', () => {
             const sut = compileSparseRule;
 
             // Act
-            const result = sut(tokenized(line), line, { caseFold: true }).matcher.test(
+            const result = sut(tokenizeIgnorePattern(line), line, { caseFold: true }).matcher.test(
               flipAsciiCase(path, mask),
             );
 
             // Assert
-            expect(result).toBe(sut(tokenized(line), line, { caseFold: true }).matcher.test(path));
+            expect(result).toBe(
+              sut(tokenizeIgnorePattern(line), line, { caseFold: true }).matcher.test(path),
+            );
           }),
           { numRuns: NUM_RUNS },
         );
@@ -45,11 +41,13 @@ describe('compileSparseRule properties', () => {
         fc.assert(
           fc.property(arbLine, arbPath, (line, path) => {
             // Arrange
-            const exact = compileSparseRule(tokenized(line), line).matcher;
+            const exact = compileSparseRule(tokenizeIgnorePattern(line), line).matcher;
             const sut = compileSparseRule;
 
             // Act
-            const result = sut(tokenized(line), line, { caseFold: true }).matcher.test(path);
+            const result = sut(tokenizeIgnorePattern(line), line, { caseFold: true }).matcher.test(
+              path,
+            );
 
             // Assert
             expect(result || !exact.test(path)).toBe(true);
@@ -69,10 +67,12 @@ describe('compileSparseRule properties', () => {
             const sut = compileSparseRule;
 
             // Act
-            const result = sut(tokenized(line), line, { caseFold: false }).matcher.test(path);
+            const result = sut(tokenizeIgnorePattern(line), line, { caseFold: false }).matcher.test(
+              path,
+            );
 
             // Assert
-            expect(result).toBe(sut(tokenized(line), line).matcher.test(path));
+            expect(result).toBe(sut(tokenizeIgnorePattern(line), line).matcher.test(path));
           }),
           { numRuns: NUM_RUNS },
         );
@@ -87,7 +87,7 @@ const arbAnyLine = fc.stringMatching(/^!?\/?[abAB*?]{1,3}(\/[abAB*?]{1,3})?\/?$/
 const arbLiteralLine = fc.stringMatching(/^!?\/?[abAB]{1,3}(\/[abAB]{1,3})?\/?$/);
 const arbPolarity = fc.constantFrom('', '!');
 
-const ruleOf = (line: string): SparseRule => compileSparseRule(tokenized(line), line);
+const ruleOf = (line: string): SparseRule => compileSparseRule(tokenizeIgnorePattern(line), line);
 
 const unmemoised = (rules: ReadonlyArray<SparseRule>, path: string): boolean => {
   const verdict = (target: string, isDirectory: boolean): boolean | undefined =>

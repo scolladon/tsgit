@@ -1,5 +1,4 @@
 import { type SparseDirectoryFault, sparseDirectoryInvalid } from '../commands/error.js';
-import { stripTrailingSpaces } from '../ignore/parse-gitignore.js';
 import type { FilePath } from '../objects/object-id.js';
 import { normalizePathCopy } from '../path/normalize-path-copy.js';
 import { asciiLower } from '../pretty/ascii.js';
@@ -285,12 +284,6 @@ interface ConeDraft {
   full: boolean;
 }
 
-/** The line up to its first NUL, where git's comparison of a cone line stops. */
-const beforeNul = (line: string): string => {
-  const end = line.indexOf(NUL);
-  return end === -1 ? line : stripTrailingSpaces(line.slice(0, end));
-};
-
 /**
  * Undo the escapes, then cut a final wildcard: in git's order, so an escaped
  * star is cut as well. A backslash goes before any character, a line end included.
@@ -354,7 +347,7 @@ export const parseCone = (text: string, options: SparseMatchOptions = {}): ConeS
     parents: new Map(),
     full: false,
   };
-  if (!patternLines(text).every((line) => readConeLine(draft, beforeNul(line)))) return undefined;
+  if (!patternLines(text).every((line) => readConeLine(draft, line))) return undefined;
   return {
     mode: 'cone',
     recursive: new Set([...draft.recursive.values()].flat()),

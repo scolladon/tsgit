@@ -70,7 +70,8 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a4d5 | **loose raw ref names** | ~~32.121~~ | L | data-integrity: on Linux `gc` deletes the commits that only a branch with a raw name reaches; ruled right after ~~32.120~~ and before 32.115 ([R-1527](RULINGS.md)); decision point: how a path holds bytes across the file system port |
 | 4a4d6 | **sparse-checkout arguments** | ~~32.122~~ | S | data-integrity: a cone `set` that names a tracked file deletes ignored files outside the cone, where git refuses first; above the wrong-result rows; decision point: whether a caller can skip the checks, as `--skip-checks` does |
 | 4a4d7 | **add over an unreadable index** | ~~32.125~~ | S | data-integrity: `add` replaces an index of a form tsgit cannot read, and the next commit deletes every other file; `feature.manyFiles` is enough; above the wrong-result rows; own seam (`readIndexOrEmpty`) and pins |
-| 4a4d8 | **ignore files with CRLF** | 32.126 | S | data-integrity: a `.gitignore` checked out under `core.autocrlf = true` ignores nothing, so `add` with `all` commits `.env` and `stash.push` takes ignored files off the disk; above the wrong-result rows; own file (`parse-gitignore.ts`) and pins |
+| 4a4d8 | **ignore files with CRLF** | ~~32.126~~ | S | data-integrity: a `.gitignore` checked out under `core.autocrlf = true` ignores nothing, so `add` with `all` commits `.env` and `stash.push` takes ignored files off the disk; above the wrong-result rows; own file (`parse-gitignore.ts`) and pins |
+| 4a4d9 | **control characters in file names** | 32.127 | S | consumer API bug: one `Icon\r` file, which macOS writes in a folder with a custom icon, makes `status`, `add` with `all` and `stash.push` with untracked files throw, and no call can stage it; above the wrong-result rows; own file (`working-tree-path.ts`) and pins |
 | 4a4e | **pick message bytes** | ~~32.115~~ | S | wrong-result on the default path: a clean `cherry-pick` rewrites the message it copies, so the commit id differs from git's; the `-x` footer after a trailer block is part (b), same function and suites |
 | 4a4f | **pick and revert hooks** | 32.116 | S | wrong-result where one of the two hooks is installed: `prepare-commit-msg` and `post-commit` never run; reuses the rebase hook module |
 | 4a4g | **init file-system probes** | 32.123 | S | wrong-result on macOS: git stages both names of a case-only rename in a repository tsgit made, for `core.ignorecase` is missing; takes `core.logallrefupdates` with it, in the same config block |
@@ -1220,7 +1221,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   Fix: only an absent index is an empty one; let the two other codes out, as the other commands do. `rm.ts` and `mv.ts` hold the same list. They write nothing, but answer `PATHSPEC_NO_MATCH` and `MV_SOURCE_NOT_TRACKED` for a tracked file, and take the same fix. The unit test "Given the index file is present but corrupted" (`test/unit/application/commands/add.test.ts`) pins the defect under the title "Then the error propagates (no silent reset)", and flips. To pin first: `add` with `all`, with a glob and with `renormalize`, and an index file of zero bytes. Reading these three forms is not part of it; see "index forms" in [known-divergences](known-divergences.md). Decision point: whether the change is marked breaking, since a call that returned now throws. Shipped with rulings R-1563 to R-1570; the design is in [add-unreadable-index-refusal](design/add-unreadable-index-refusal.md).
   Not folded: out of scope.
 
-- [ ] **32.126** An ignore file whose lines end in CRLF ignores nothing — pre-existing at 3b25be88, pinned against git 2.56.1. It concerns `.gitignore`, `info/exclude` and `core.excludesFile`. With `core.autocrlf = true`, the checkout of a `.gitignore` committed with LF is enough, by git or by tsgit. `add` with `all` then commits the ignored files, `stash.push` with `includeUntracked` takes them off the disk, and a `checkout` refuses over one. Locus: `parseGitignore` in `src/domain/ignore/parse-gitignore.ts`, which splits on LF alone. Size S. Data integrity.
+- [x] **32.126** An ignore file whose lines end in CRLF ignores nothing — pre-existing at 3b25be88, pinned against git 2.56.1. It concerns `.gitignore`, `info/exclude` and `core.excludesFile`. With `core.autocrlf = true`, the checkout of a `.gitignore` committed with LF is enough, by git or by tsgit. `add` with `all` then commits the ignored files, `stash.push` with `includeUntracked` takes them off the disk, and a `checkout` refuses over one. Locus: `parseGitignore` in `src/domain/ignore/parse-gitignore.ts`, which splits on LF alone. Size S. Data integrity.
   ```
   .gitignore '.env\r\n'; an untracked .env; add --all, commit; git ls-tree -r --name-only HEAD
     git    .gitignore t
@@ -1239,5 +1240,24 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   'foo.log\r \n'           bar/x foo foo.log keep   the same
   'foo.log\r\r\n'          bar/x foo foo.log keep   the same
   ```
-  Fix: cut one CR before the LF or the end of the file, then the trailing spaces, in that order, as git does and as `parseNonCone` (`src/domain/sparse/parse-sparse-checkout.ts`) does already. The two rows "ignore files" of [known-divergences](known-divergences.md), on blank lines and on a NUL, sit in the same function: to be weighed at its design. To pin first: a `.gitignore` in a subdirectory, `info/exclude` and `core.excludesFile`, each with CRLF.
+  Fix: cut one CR before the LF or the end of the file, then the trailing spaces, in that order, as git does and as `parseNonCone` (`src/domain/sparse/parse-sparse-checkout.ts`) does already. The two rows "ignore files" of [known-divergences](known-divergences.md), on blank lines and on a NUL, sit in the same function: to be weighed at its design. To pin first: a `.gitignore` in a subdirectory, `info/exclude` and `core.excludesFile`, each with CRLF. Shipped with rulings R-1581 to R-1589; the design is in [ignore-files-crlf](design/ignore-files-crlf.md).
+  Not folded: out of scope.
+
+### Open (scoped 2026-12-29 — follow-ups surfaced by the ignore-files-crlf run, triaged)
+
+- [ ] **32.127** One file whose name holds a control character makes `status`, `add` and `stash.push` with `includeUntracked` throw — pre-existing at 01ee17b4, pinned against git 2.56.1. macOS writes such a file, `Icon\r`, in each folder that has a custom icon. git lists it, stages it and ignores it like any other. tsgit throws `PATHSPEC_OUTSIDE_REPO` for the whole command, even when the file is tracked and unchanged, or named in `.gitignore`. A literal `add`, `rm` or `mv` of the file throws too, so a caller cannot stage or remove it. The refused characters are 0x01 to 0x1F and 0x7F. `checkout` writes and removes such a file, so a switch can leave a tree `status` cannot read. Nothing is written when a command throws. Locus: `rejectTraversalShape` in `src/domain/working-tree-path.ts`, called by `stepEntry` in `src/application/primitives/walk-working-tree.ts` before the ignore rules, and by the pathspec and `mv` checks. Size S. Refusal mismatch; the call cannot be expressed.
+  ```
+  tracked t; an untracked Icon\r beside new
+                                        git                           tsgit
+  status                                ?? "Icon\r"  ?? new           PATHSPEC_OUTSIDE_REPO "Icon\r"
+  add -A, add .                         both staged                   the same
+  add 'Icon\r'                          staged                        the same
+  stash push -u                         both stashed                  the same
+  status, Icon\r in .gitignore          ?? .gitignore                 the same
+  status, Icon\r tracked, no change     clean                         the same
+  rm 'Icon\r', mv 'Icon\r' plain        exit 0                        the same
+  status, Icon\r in an ignored dir      ?? .gitignore                 untracked: .gitignore
+  names a<c>b, c = 01 07 09 0A 0D 1B 1F 7F: git lists each, tsgit status throws on each
+  ```
+  Fix: keep the refusal of NUL and drop it for the other control characters, in the walk and in the pathspec check. R-1051 (backslash) and R-1192 (length) did the same for their rules. Decision point: whether a Windows host keeps the refusal, as it does for a backslash. To pin first: git for Windows on a tree that holds such a name; `blame` and `grep` of such a path; a merge, a cherry-pick and a `stash apply` that write or remove the file; a directory with such a name. Ten unit cases pin the refusal today, in `working-tree-path.test.ts`, `resolve-pathspec.test.ts` and `internal/working-tree.test.ts`; they change to git's result.
   Not folded: out of scope.

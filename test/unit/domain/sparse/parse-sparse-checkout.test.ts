@@ -12,6 +12,9 @@ import {
 
 const path = (p: string): FilePath => FilePath.from(p);
 
+/** A pattern of `MAX_SPARSE_PATTERN_BYTES` bytes. */
+const AT_LIMIT = `/${'a'.repeat(MAX_SPARSE_PATTERN_BYTES - 1)}`;
+
 describe('parseSparseCheckout', () => {
   describe('Given file text and a coneRequested flag', () => {
     describe('When parsed', () => {
@@ -122,6 +125,76 @@ describe('parseSparseCheckout', () => {
           option: 'patterns',
           reason: `pattern exceeds max length ${MAX_SPARSE_PATTERN_BYTES} bytes`,
         });
+      });
+    });
+  });
+
+  describe('Given a line over the byte limit whose pattern is within it', () => {
+    describe('When parsed', () => {
+      it.each([
+        { label: 'a long comment', line: `#${'c'.repeat(300)}`, sources: [] },
+        {
+          label: 'long trailing spaces, then a CR',
+          line: `/d/${' '.repeat(300)}\r`,
+          sources: ['/d/'],
+        },
+        { label: 'a long text after a NUL', line: `/d/\0${'x'.repeat(300)}`, sources: ['/d/'] },
+        { label: 'a pattern of the limit, then a CR', line: `${AT_LIMIT}\r`, sources: [AT_LIMIT] },
+      ])('Then $label is accepted', ({ line, sources }) => {
+        // Arrange
+        const sut = parseSparseCheckout;
+
+        // Act
+        const result = sut(`${line}\n`, false);
+
+        // Assert
+        expect(result.spec).toMatchObject({
+          mode: 'no-cone',
+          rules: sources.map((source) => ({ source })),
+        });
+      });
+    });
+  });
+
+  describe('Given a pattern one byte over the limit, then a CR', () => {
+    describe('When parsed', () => {
+      it('Then it throws INVALID_OPTION', () => {
+        // Arrange
+        const sut = parseSparseCheckout;
+
+        // Act
+        let caught: unknown;
+        try {
+          sut(`${AT_LIMIT}a\r\n`, false);
+        } catch (error) {
+          caught = error;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'patterns',
+          reason: `pattern exceeds max length ${MAX_SPARSE_PATTERN_BYTES} bytes`,
+        });
+      });
+    });
+  });
+
+  describe('Given the maximum number of patterns beside lines that leave an empty one', () => {
+    describe('When parsed', () => {
+      it('Then the empty patterns are not compiled and do not count', () => {
+        // Arrange
+        const sut = parseSparseCheckout;
+        const reals = Array.from({ length: MAX_SPARSE_PATTERNS }, () => '/src/');
+
+        // Act
+        const result = sut(['   ', '\r', '\0x', ...reals].join('\n'), false);
+
+        // Assert
+        expect(result.spec.mode === 'no-cone' && result.spec.rules.map((r) => r.source)).toEqual(
+          reals,
+        );
       });
     });
   });
@@ -275,6 +348,60 @@ describe('buildSparseMatcher', () => {
         expect(sut(path('src/main.ts'))).toBe(false);
       });
     });
+  });
+
+  describe('Given a non-cone line that holds a NUL', () => {
+    describe('When directories are judged', () => {
+      it.each([
+        { label: 'the text before the NUL', text: '/*\n!/*/\n/d/\0x\n' },
+        { label: 'that text without its trailing spaces', text: '/*\n!/*/\n/d/ \0 \r\n' },
+      ])('Then the pattern is $label', ({ text }) => {
+        // Arrange
+        const { spec } = parseSparseCheckout(text, false);
+
+        // Act
+        const sut = buildSparseMatcher(spec);
+
+        // Assert
+        expect(sut(path('d/f'))).toBe(true);
+        expect(sut(path('e/f'))).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a non-cone line of one tab', () => {
+    describe('When directories are judged', () => {
+      it('Then the one named by a tab is in and another is not', () => {
+        // Arrange
+        const { spec } = parseSparseCheckout('/*\n!/*/\n\t\n', false);
+
+        // Act
+        const sut = buildSparseMatcher(spec);
+
+        // Assert
+        expect(sut(path('\t/f'))).toBe(true);
+        expect(sut(path('d/f'))).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a non-cone line that ends in two CRs', () => {
+    describe.each([{ ignoreCase: false }, { ignoreCase: true }])(
+      'When directories are judged with ignoreCase $ignoreCase',
+      (options) => {
+        it('Then the one whose name ends in a CR is in and the one without is not', () => {
+          // Arrange
+          const { spec } = parseSparseCheckout('x\r\r\n', false);
+
+          // Act
+          const sut = buildSparseMatcher(spec, options);
+
+          // Assert
+          expect(sut(path('x\r/f'))).toBe(true);
+          expect(sut(path('x/f'))).toBe(false);
+        });
+      },
+    );
   });
 
   describe('Given buildSparseMatcher with ignoreCase', () => {
