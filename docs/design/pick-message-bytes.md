@@ -97,7 +97,7 @@ wins. A cut line in the message is a comment line for `strip` and text for the r
 | D5 | stored `strip`, config now unset, `whitespace` or `verbatim`; `--skip` | cleans as `strip`: the stored mode wins | not read |
 | D6 | nothing stored, config now `strip`; `--skip` | cleans as `strip` | not read |
 | D7 | edited by hand: `bogus`, `STRIP`, no value; `--skip`, `--continue` | rc 128 "Invalid cleanup mode"; `--continue` leaves everything, `--skip` has already reset; `--abort` does not read it | goes on |
-| D8 | edited by hand: `default` | cleans as `whitespace` | not read |
+| D8 | edited by hand: `default` | cleans as `strip` | not read |
 
 **E. Valueless `commit.cleanup`.** git exits 128, "missing value for 'commit.cleanup'", and changes nothing.
 
@@ -289,7 +289,7 @@ export interface SequencerOpts { /* … */ readonly cleanup?: SequencerCleanup |
   there, beside `sequencerCleanup`.
 - `serializeOpts` writes `no-commit`, `allow-empty`, `record-origin`, `default-msg-cleanup` (D1, D4). `writeSequencerOpts` writes
   the file when any of the four is set.
-- `readSequencerOpts` takes the last `default-msg-cleanup`: `default` reads as `whitespace` (D8); no value refuses with
+- `readSequencerOpts` takes the last `default-msg-cleanup`: `default` reads as `strip` (D8); no value refuses with
   `CONFIG_MISSING_VALUE` and any other word with `CONFIG_INVALID_ENUM_VALUE`, both naming the file (D7).
 - A fresh run stores the config's mode. A resume keeps what it read and never adds the config's to it (D2, D6). The commit computes
   `opts.cleanup ?? sequencerCleanupMode(config)`.
