@@ -110,6 +110,10 @@ const cutLineStart = (text: string, comment: string): number => {
   return found === -1 ? text.length : found + 1;
 };
 
+/** What `git commit` keeps of a message under `scissors`: the text above its first cut line. */
+export const aboveCutLine = (text: string, comment = DEFAULT_COMMENT): string =>
+  text.slice(0, cutLineStart(text, comment));
+
 /** `ignored_log_message_bytes`: trailing comments, blank lines, old conflict lists and cut lines. */
 const endOfLogMessage = (text: string, comment: string): number => {
   const cutoff = cutLineStart(text, comment);

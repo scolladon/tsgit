@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  aboveCutLine,
   DEFAULT_TRAILER_OPTIONS,
   formatTrailers,
   hasTrailerBlock,
@@ -1239,6 +1240,37 @@ describe('formatTrailers with non-ASCII config texts', () => {
 
         // Assert
         expect(result).toEqual(Uint8Array.from([...encode('Foo'), 0xc2, 0x20, 0x61, 0x0a]));
+      });
+    });
+  });
+});
+
+describe('aboveCutLine', () => {
+  describe('Given a message and the comment string of its cut line', () => {
+    describe('When the text above the cut line is taken', () => {
+      it.each([
+        ['a cut line after text', `one\n${CUT}gone\n`, undefined, 'one\n'],
+        ['a cut line that opens the message', `${CUT}gone\n`, undefined, ''],
+        ['two cut lines', `one\n${CUT}two\n${CUT}`, undefined, 'one\n'],
+        ['no cut line', 'one\n\ntwo\n', undefined, 'one\n\ntwo\n'],
+        [
+          'a cut line with no line feed',
+          `one\n${CUT.trimEnd()}`,
+          undefined,
+          `one\n${CUT.trimEnd()}`,
+        ],
+        ['a cut line inside a line', `one ${CUT}`, undefined, `one ${CUT}`],
+        ['a `;` cut line under `;`', `one\n${CUT.replace('#', ';')}gone\n`, ';', 'one\n'],
+        ['a `#` cut line under `;`', `one\n${CUT}kept\n`, ';', `one\n${CUT}kept\n`],
+      ])('Then %s ends the text where git does', (_title, message, comment, expected) => {
+        // Arrange
+        const sut = aboveCutLine;
+
+        // Act
+        const result = sut(message, comment);
+
+        // Assert
+        expect(result).toBe(expected);
       });
     });
   });

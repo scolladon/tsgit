@@ -1,6 +1,8 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
+  aboveCutLine,
+  cutLine,
   DEFAULT_TRAILER_OPTIONS,
   formatTrailers,
   hasTrailerBlock,
@@ -109,6 +111,31 @@ describe('Given a titled message that received a -x footer, When asked for a tra
         expect(result).toBe(true);
       }),
       { numRuns: BLOCK_NUM_RUNS },
+    );
+  });
+});
+
+describe('Given lines with cut lines among them, When the text above the first one is taken', () => {
+  it('Then it is the lines before the first cut line', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom('#', ';', '//'),
+        fc.array(fc.constantFrom('text\n', '\n', '# note\n', 'CUT', ' >8 \n'), { maxLength: 8 }),
+        (comment, tokens) => {
+          // Arrange
+          const lines = tokens.map((token) => (token === 'CUT' ? cutLine(comment) : token));
+          const firstCut = tokens.indexOf('CUT');
+          const kept = firstCut === -1 ? lines : lines.slice(0, firstCut);
+          const sut = aboveCutLine;
+
+          // Act
+          const result = sut(lines.join(''), comment);
+
+          // Assert
+          expect(result).toBe(kept.join(''));
+        },
+      ),
+      { numRuns: NUM_RUNS },
     );
   });
 });

@@ -167,7 +167,8 @@ interface RebaseInstruction {
   /** A commit-ish in the `onto..HEAD` range (resolved via the existing ladder). */
   readonly oid: string;
   /** reword: the new message (required). squash: the combined message
-   *  (optional — defaults to git's stripped combination template). Ignored for
+   *  (optional — defaults to git's combination template), cleaned by
+   *  `commit.cleanup`, `strip` when it is unset. Ignored for
    *  pick/edit/fixup/drop. */
   readonly message?: string;
 }
@@ -235,8 +236,10 @@ the existing command.
   `<verb> <oid> # <subject>`; add a `RebaseTodoAction` type. Keep
   `serialize`/`parse` a round-trip pair (property test).
 - **`domain/rebase/squash-message.ts`** *(new)* — the combined-message template
-  builder (`# This is a combination of N commits.` …) and the comment-stripping
-  reduction to the default squash message. Pure; round-trip-adjacent.
+  builder (`# This is a combination of N commits.` …). Pure; round-trip-adjacent.
+  The caller cleans it as `git commit` cleans an edited message: by
+  `commit.cleanup`, `strip` when it is unset. Only `strip` drops the template
+  lines; `scissors` also ends the message at a cut line.
 - **`application/commands/internal/rebase-state.ts`** — extend `RebaseStop` /
   `RebaseState` / `writeRebaseStop` / `readRebaseState` with `amend`,
   `current-fixups`, `message-squash`, `rewritten-pending`. Add a `stopKind`

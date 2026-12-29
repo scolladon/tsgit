@@ -122,15 +122,18 @@ import {
   applyCommitMessageHooks,
   applyEditorMessageHook,
   applyPickMessageHook,
+  cleanEditorMessage,
   cleanSequencerMessage,
   configuredCleanup,
+  configuredEditorCleaning,
+  type EditorCleaning,
   hookRefusal,
   indexTreeAfterHook,
   type PrepareCommitMsgSource,
   runPreCommitHook,
   sequencerCleanup,
 } from './internal/commit-hooks.js';
-import { sanitizeMessage, stripComments } from './internal/commit-message.js';
+import { sanitizeMessage } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, resolveHeadCommit, treeOf } from './internal/history-rewrite.js';
 import {
@@ -1685,18 +1688,21 @@ const replayContextOf = (
   submoduleIgnores: submoduleIgnoreModes(ctx),
 });
 
+const STRIPPED: EditorCleaning = { cleanup: 'strip' };
+
 /** git's `--continue` commit runs `prepare-commit-msg` (source `message`) over the stop's message
- *  and returns the comment-stripped result; `--no-verify` semantics skip `commit-msg`. */
+ *  and returns the cleaned result; `--no-verify` semantics skip `commit-msg`. */
 const commitResolutionMessage = (
   ctx: Context,
   text: string,
   source: PrepareCommitMsgSource = 'message',
+  cleaning: EditorCleaning = STRIPPED,
 ): Promise<string> =>
   applyCommitMessageHooks(ctx, text, {
     source,
     noVerify: true,
     allowEmptyMessage: false,
-    cleanup: 'strip',
+    ...cleaning,
   });
 
 /** Commit the staged resolution as the stopped commit (its author, the current
@@ -2488,14 +2494,14 @@ const amendGroupCommit = async (
 };
 
 /** The meld's message through `prepare-commit-msg`: a last squash goes through git's editor commit —
- *  COMMIT_EDITMSG always written, the squash's own message as the editor's text, stripped — every other
- *  meld honours `commit.cleanup`. The group is left as it was on a refusal. */
+ *  COMMIT_EDITMSG always written, the squash's own message as the editor's text, `strip` when
+ *  `commit.cleanup` is unset, an empty result refused — every other meld through the sequencer's own
+ *  cleanup. The group is left as it was on a refusal. */
 const meldMessage = async (ctx: Context, group: MeldGroup, isLast: boolean): Promise<string> => {
   const input = meldHookInput(group, isLast);
   if (!isLast) return templateMessage(ctx, input);
   if (fixupOnlyGroup(group)) return pickMessage(ctx, input);
-  const edited = await applyEditorMessageHook(ctx, input, group.inline);
-  return sanitizeMessage(stripComments(edited), { allowEmpty: false });
+  return cleanEditorMessage(ctx, await applyEditorMessageHook(ctx, input, group.inline));
 };
 
 const fixupOnlyGroup = (group: MeldGroup): boolean =>
@@ -3145,7 +3151,7 @@ const uncommittedOnTopOfEdit = async (ctx: Context, head: ObjectId): Promise<Tsg
 };
 
 /** A squash/fixup meld conflicted: commit the resolution as the group commit
- *  (replacing the base — its parent), with the cleaned combined message. */
+ *  (replacing the base — its parent), with the combined message cleaned by `commit.cleanup`. */
 const commitFixupResolution = async (
   ctx: Context,
   state: RebaseState,
@@ -3153,10 +3159,16 @@ const commitFixupResolution = async (
   currentHead: ObjectId,
 ): Promise<ObjectId> => {
   await assertDiffConfigValid(ctx, 'status');
-  return commitGroup(ctx, { tree, head: currentHead, text: state.message, hookSource: 'message' });
+  return commitGroup(ctx, {
+    tree,
+    head: currentHead,
+    text: state.message,
+    hookSource: 'message',
+    cleaning: await configuredEditorCleaning(ctx),
+  });
 };
 
-/** Commit `tree` as the group commit replacing `head`: its hooked, comment-stripped `text`, its
+/** Commit `tree` as the group commit replacing `head`: its hooked, cleaned `text`, its
  *  author, its parent; then `post-commit` and the `amend` rewrite. */
 const commitGroup = async (
   ctx: Context,
@@ -3165,10 +3177,11 @@ const commitGroup = async (
     readonly head: ObjectId;
     readonly text: string;
     readonly hookSource: PrepareCommitMsgSource;
+    readonly cleaning: EditorCleaning;
   },
 ): Promise<ObjectId> => {
   const baseData = await readCommitData(ctx, group.head);
-  const message = await commitResolutionMessage(ctx, group.text, group.hookSource);
+  const message = await commitResolutionMessage(ctx, group.text, group.hookSource, group.cleaning);
   const created = await commitAndAdvance(ctx, {
     tree: group.tree,
     parent: baseData.parents[0],
@@ -3240,7 +3253,8 @@ const skipMeldMember = async (
 };
 
 /** A skipped member ended its group: git has dropped its line from `current-fixups`, then commits
- *  HEAD's own message back through the commit hooks, and the group's sources land on that commit. */
+ *  HEAD's own message back through the commit hooks, and the group's sources land on that commit.
+ *  With a `squash` left git opens its editor on the message; with only fixups it always strips it. */
 const recommitGroup = async (
   ctx: Context,
   state: RebaseState,
@@ -3249,11 +3263,13 @@ const recommitGroup = async (
 ): Promise<SkipResume> => {
   await writeCurrentFixups(ctx, remaining);
   const headData = await readCommitData(ctx, head);
+  const squashed = remaining.some((member) => member.action === 'squash');
   const created = await commitGroup(ctx, {
     tree: headData.tree,
     head,
     text: headData.message,
     hookSource: 'commit',
+    cleaning: squashed ? await configuredEditorCleaning(ctx) : STRIPPED,
   });
   await dropFixupGroup(ctx);
   const held = await heldSources(ctx, state);

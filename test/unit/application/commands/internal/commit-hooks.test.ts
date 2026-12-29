@@ -5,6 +5,7 @@ import {
   applyCommitMessageHooks,
   applyEditorMessageHook,
   applyPickMessageHook,
+  cleanEditorMessage,
   runPreCommitHook,
   sequencerCleanup,
 } from '../../../../../src/application/commands/internal/commit-hooks.js';
@@ -40,6 +41,8 @@ const hookedContext = (
   ctx = createMemoryContext({ hooks: runner });
   return ctx;
 };
+
+const CUT = '# ------------------------ >8 ------------------------\n';
 
 const opts = { noVerify: false, allowEmptyMessage: false, source: 'message' as const };
 
@@ -362,6 +365,48 @@ describe('commands/internal commit-hooks applyCommitMessageHooks', () => {
 
         // Assert
         expect(result).toBe('new subject');
+      });
+    });
+  });
+
+  describe('Given a cleanup mode of the editor', () => {
+    describe('When applyCommitMessageHooks', () => {
+      it.each([
+        ['whitespace', 'a\n# n\n'],
+        ['verbatim', `a  \n# n\n${CUT}gone\n`],
+        ['scissors', 'a\n# n\n'],
+      ] as const)(
+        'Then %s cleans the text with a runner and without one',
+        async (cleanup, kept) => {
+          // Arrange
+          const text = cleanup === 'whitespace' ? 'a  \n# n\n\n' : `a  \n# n\n${CUT}gone\n`;
+          const sut = applyCommitMessageHooks;
+
+          // Act
+          const hooked = await sut(hookedContext(), text, { ...opts, cleanup });
+          const bare = await sut(createMemoryContext(), text, { ...opts, cleanup });
+
+          // Assert
+          expect({ hooked, bare }).toEqual({ hooked: kept, bare: kept });
+        },
+      );
+    });
+
+    describe('When applyCommitMessageHooks cuts at the cut line of another comment string', () => {
+      it('Then the text below it goes', async () => {
+        // Arrange
+        const text = `a\n${CUT}b\n${CUT.replace('#', ';')}gone\n`;
+        const sut = applyCommitMessageHooks;
+
+        // Act
+        const result = await sut(createMemoryContext(), text, {
+          ...opts,
+          cleanup: 'scissors',
+          comment: ';',
+        });
+
+        // Assert
+        expect(result).toBe(`a\n${CUT}b\n`);
       });
     });
   });
@@ -898,6 +943,63 @@ describe('commands/internal commit-hooks sequencerCleanup', () => {
 
         // Assert
         expect(result).toBe('s\n\n; semi\n');
+      });
+    });
+  });
+});
+
+describe('commands/internal commit-hooks cleanEditorMessage', () => {
+  const configured = async (config: string): Promise<Context> => {
+    const ctx = createMemoryContext();
+    await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+    return ctx;
+  };
+  const cleanupConfig = (mode: string): string => `[commit]\n\tcleanup = ${mode}\n`;
+  const EDITED_TEXT = `one  \n\n\n# n\n; s\n${CUT}below\n`;
+
+  describe('Given a commit.cleanup mode', () => {
+    describe('When the text an editor left is cleaned', () => {
+      it.each([
+        ['no mode', '', 'one\n\n; s\nbelow\n'],
+        ['strip', cleanupConfig('strip'), 'one\n\n; s\nbelow\n'],
+        ['whitespace', cleanupConfig('whitespace'), `one\n\n# n\n; s\n${CUT}below\n`],
+        ['verbatim', cleanupConfig('verbatim'), EDITED_TEXT],
+        ['scissors', cleanupConfig('scissors'), 'one\n\n# n\n; s\n'],
+        [
+          'scissors under core.commentChar `;`',
+          `[core]\n\tcommentChar = ";"\n${cleanupConfig('scissors')}`,
+          `one\n\n# n\n; s\n${CUT}below\n`,
+        ],
+      ])('Then %s gives the message git commits', async (_title, config, expected) => {
+        // Arrange
+        const ctx = await configured(config);
+        const sut = cleanEditorMessage;
+
+        // Act
+        const result = await sut(ctx, EDITED_TEXT);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+
+    describe('When the cleaned text is empty', () => {
+      it.each([
+        ['no mode', '', '# only\n'],
+        ['strip', cleanupConfig('strip'), '# only\n'],
+        ['whitespace', cleanupConfig('whitespace'), ' \n\n'],
+        ['verbatim', cleanupConfig('verbatim'), ''],
+        ['scissors', cleanupConfig('scissors'), `${CUT}below\n`],
+      ])('Then %s refuses it', async (_title, config, text) => {
+        // Arrange
+        const ctx = await configured(config);
+        const sut = cleanEditorMessage;
+
+        // Act
+        const error = await sut(ctx, text).catch((err: TsgitError) => err.data);
+
+        // Assert
+        expect(error).toEqual({ code: 'EMPTY_COMMIT_MESSAGE' });
       });
     });
   });
