@@ -20,6 +20,8 @@ import {
 import { ObjectId } from '../../../domain/objects/index.js';
 import {
   parseTodo,
+  type SequencerCleanup,
+  sequencerCleanupMode,
   serializeTodo,
   type TodoCommand,
   type TodoEntry,
@@ -33,7 +35,6 @@ import {
 } from '../../primitives/config-read.js';
 import { readEscapedText, writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
 import { resolveOidPrefix } from '../../primitives/resolve-oid-prefix.js';
-import { type SequencerCleanup, sequencerCleanupMode } from './commit-hooks.js';
 
 export interface SequencerOpts {
   readonly recordOrigin: boolean;

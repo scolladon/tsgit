@@ -8073,7 +8073,27 @@ describe('Char-wise same-line, orphan, and key-grammar config parsing', () => {
     describe('When readConfig', () => {
       it.each([
         ['strip', '[commit]\n  cleanup = strip\n', 'strip'],
-        ['an unknown value kept raw', '[commit]\n  cleanup = Bogus\n', 'Bogus'],
+        ['verbatim', '[commit]\n  cleanup = verbatim\n', 'verbatim'],
+        ['scissors', '[commit]\n  cleanup = scissors\n', 'scissors'],
+        ['nothing for an unknown word', '[commit]\n  cleanup = Bogus\n', undefined],
+        ['nothing for another case', '[commit]\n  cleanup = Strip\n', undefined],
+        [
+          'the last mode git knows',
+          '[commit]\n  cleanup = strip\n  cleanup = whitespace\n',
+          'whitespace',
+        ],
+        [
+          'the mode above an unknown word',
+          '[commit]\n  cleanup = strip\n  cleanup = bogus\n',
+          'strip',
+        ],
+        ['the mode above an empty word', '[commit]\n  cleanup = strip\n  cleanup =\n', 'strip'],
+        ['the mode above default', '[commit]\n  cleanup = strip\n  cleanup = default\n', 'strip'],
+        [
+          'the mode of an earlier section',
+          '[commit]\n  cleanup = scissors\n[user]\n  name = a\n[commit]\n  cleanup = bogus\n',
+          'scissors',
+        ],
       ])('Then commit.cleanup reads %s', async (_label, config, expected) => {
         // Arrange
         const ctx = createMemoryContext();

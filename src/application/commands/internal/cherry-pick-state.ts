@@ -9,9 +9,9 @@ import { skipLeadingBlankLines } from '../../../domain/objects/commit-message.js
 import type { FilePath, ObjectId, RefName } from '../../../domain/objects/index.js';
 import { cutLine } from '../../../domain/pretty/trailers.js';
 import { CHERRY_PICK_HEAD } from '../../../domain/refs/state-files.js';
+import type { SequencerCleanup } from '../../../domain/sequencer/index.js';
 import type { Context } from '../../../ports/context.js';
 import { deleteRootRef, readRootRef, writeRootRef } from '../../primitives/internal/root-ref.js';
-import type { SequencerCleanup } from './commit-hooks.js';
 
 const CHERRY_PICK_HEAD_REF = CHERRY_PICK_HEAD as RefName;
 

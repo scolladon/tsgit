@@ -29,6 +29,7 @@ import { diffAlgorithmValue } from '../../domain/merge/strategy-options.js';
 import { parseDisambiguationHint } from '../../domain/objects/disambiguation-hint.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
 import type { ReflogExpiryConfigEntry } from '../../domain/reflog/expire-policy.js';
+import { type SequencerCleanup, sequencerCleanupMode } from '../../domain/sequencer/index.js';
 import { parseSubmoduleIgnore } from '../../domain/submodule/ignore-mode.js';
 import type { Context } from '../../ports/context.js';
 import { invalidateScopedConfigCache } from './config-scoped-read.js';
@@ -204,8 +205,8 @@ export interface ParsedConfig {
   /** `commit.gpgSign` — sign commits by default when true. */
   readonly commit?: {
     readonly gpgSign?: boolean;
-    /** `commit.cleanup`, raw: unknown values are kept, the reader maps them. */
-    readonly cleanup?: string;
+    /** `commit.cleanup`: the last entry that names a mode; git warns about any other word and skips it. */
+    readonly cleanup?: SequencerCleanup;
   };
   /** `tag.gpgSign` — sign annotated tags by default when true. */
   readonly tag?: { readonly gpgSign?: boolean };
@@ -1450,7 +1451,7 @@ interface MutableParsedConfig {
   diff?: Map<string, DiffDriverEntry>;
   filter?: Map<string, { clean?: string; smudge?: string; process?: string; required?: boolean }>;
   extensions?: { partialClone?: string };
-  commit?: { gpgSign?: boolean; cleanup?: string };
+  commit?: { gpgSign?: boolean; cleanup?: SequencerCleanup };
   tag?: { gpgSign?: boolean };
   pack?: MutablePack;
   gc?: MutableGc;
@@ -2175,7 +2176,7 @@ const mergeExtensions = (
 };
 
 const mergeCommit = (
-  acc: { commit?: { gpgSign?: boolean; cleanup?: string } },
+  acc: { commit?: { gpgSign?: boolean; cleanup?: SequencerCleanup } },
   sec: IniSection,
 ): void => {
   for (const { key, value } of sec.entries) {
@@ -2184,9 +2185,8 @@ const mergeCommit = (
       const parsed = parseGitBoolean(value);
       if (parsed.ok) acc.commit = { ...acc.commit, gpgSign: parsed.value };
     }
-    if (lowered === 'cleanup' && value !== null) {
-      acc.commit = { ...acc.commit, cleanup: value };
-    }
+    const mode = lowered === 'cleanup' ? sequencerCleanupMode(value) : undefined;
+    if (mode !== undefined) acc.commit = { ...acc.commit, cleanup: mode };
   }
 };
 

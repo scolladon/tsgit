@@ -1261,6 +1261,26 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
+    describe('Given commit.cleanup scissors, then a word git does not know', () => {
+      describe('When both tools stop a sequence on a conflict', () => {
+        it('Then the stored mode and the cut line are the same', async () => {
+          // Arrange
+          const twins = twinsOf('words');
+          appendConfig(twins, '[commit]\n\tcleanup = scissors\n\tcleanup = bogus\n');
+          const sut = stopBoth;
+
+          // Act
+          const { peer } = await sut(twins, ['cf', 'one'], false);
+
+          // Assert
+          const expected = noCommitState(twins.git);
+          expect(peer).toBe(1);
+          expect(expected.state['sequencer/opts']).toContain('default-msg-cleanup = scissors\n');
+          expect(noCommitState(twins.ours)).toEqual(expected);
+        });
+      });
+    });
+
     const storedByHand = async (label: string, entries: string) => {
       const twins = twinsOf(label);
       const { repo } = await stopBoth(twins, ['cf', 'kf'], false);

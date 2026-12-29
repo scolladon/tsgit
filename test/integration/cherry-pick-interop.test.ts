@@ -3346,6 +3346,14 @@ describe.skipIf(!GIT_AVAILABLE)(
         prepare: (dir: string): void => appendConfig(dir, '\tcleanup = strip\n'),
       },
       {
+        label: 'a valued entry before it',
+        prepare: (dir: string): void => {
+          const config = path.join(dir, '.git', 'config');
+          const valued = '[commit]\n\tcleanup = strip\n\tcleanup\n';
+          writeFileSync(config, readFileSync(config, 'utf8').replace(CLEANUP, valued));
+        },
+      },
+      {
         label: 'a bad merge.renames below it',
         prepare: (dir: string): void => appendConfig(dir, '[merge]\n\trenames = bogus\n'),
       },
@@ -3451,6 +3459,55 @@ describe.skipIf(!GIT_AVAILABLE)(
 
           // Assert
           expect(result.ours).toEqual(result.git);
+        });
+      });
+    });
+
+    const cleanupsOf = (words: ReadonlyArray<string>): string =>
+      `[commit]\n${words.map((word) => `\tcleanup = ${word}\n`).join('')}`;
+
+    describe.each([
+      { words: ['strip', 'bogus'] },
+      { words: ['strip', '""'] },
+      { words: ['strip', 'default'] },
+      { words: ['bogus', 'strip'] },
+      { words: ['strip', 'verbatim'] },
+    ])('Given commit.cleanup entries $words', ({ words }) => {
+      describe('When both tools pick', () => {
+        it('Then the last mode git knows cleans the message', async () => {
+          // Arrange
+          const twins = twinsWith(`words-${words.length}`, RAW_MESSAGE, unconfigured);
+          appendBoth(twins, cleanupsOf(words));
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, ['one']);
+          await withFixedClock(() => sut({ commits: ['one'] }));
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given commit.cleanup scissors, then a word git does not know', () => {
+      describe('When both tools stop a sequence on a conflict', () => {
+        it('Then the stored mode and the cut line are the same', async () => {
+          // Arrange
+          const twins = twinsWith('words-stop', RAW_MESSAGE, unconfigured);
+          appendBoth(twins, cleanupsOf(['scissors', 'bogus']));
+          const sut = stopBoth;
+
+          // Act
+          const { peer } = await sut(twins, false);
+
+          // Assert
+          const expected = noCommitState(twins.git);
+          expect(peer).toEqual([1]);
+          expect(expected.state['sequencer/opts']).toContain('default-msg-cleanup = scissors\n');
+          expect(noCommitState(twins.ours)).toEqual(expected);
         });
       });
     });

@@ -1,6 +1,7 @@
 import { TsgitError } from '../../../domain/error.js';
 import { carriedCacheTreeOf } from '../../../domain/git-index/cache-tree-update.js';
 import type { ObjectId } from '../../../domain/objects/index.js';
+import type { SequencerCleanup } from '../../../domain/sequencer/index.js';
 import type { Context } from '../../../ports/context.js';
 import { readConfig } from '../../primitives/config-read.js';
 import { readEscapedText, writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
@@ -132,26 +133,9 @@ export const applyEditorMessageHook = async (
   return edited;
 };
 
-const CLEANUP_VERBATIM = 'verbatim';
-const CLEANUP_STRIP = 'strip';
-const CLEANUP_WHITESPACE = 'whitespace';
-const CLEANUP_SCISSORS = 'scissors';
-const CLEANUP_MODES = [
-  CLEANUP_VERBATIM,
-  CLEANUP_WHITESPACE,
-  CLEANUP_STRIP,
-  CLEANUP_SCISSORS,
-] as const;
-
-export type SequencerCleanup = (typeof CLEANUP_MODES)[number];
-
-/** The mode a cleanup word names, case-sensitive; any other word names none. */
-export const sequencerCleanupMode = (raw: string | undefined): SequencerCleanup | undefined =>
-  CLEANUP_MODES.find((mode) => mode === raw);
-
 /** The mode `commit.cleanup` asks the sequencer for. */
 export const configuredCleanup = async (ctx: Context): Promise<SequencerCleanup | undefined> =>
-  sequencerCleanupMode((await readConfig(ctx)).commit?.cleanup);
+  (await readConfig(ctx)).commit?.cleanup;
 
 /** The sequence's stored mode, else `commit.cleanup`. */
 export const sequenceCleanup = async (
@@ -162,17 +146,17 @@ export const sequenceCleanup = async (
 /**
  * git's `commit.cleanup` as the sequencer applies it to a hook-edited message:
  * `strip` drops the lines that open with the comment string (`#` by default) then
- * strips whitespace, `whitespace` and `scissors` stripspace only, and every other value
- * (case-sensitive) leaves it verbatim.
+ * strips whitespace, `whitespace` and `scissors` stripspace only, and `verbatim` or no mode
+ * leaves it as it is.
  */
 export const sequencerCleanup = (
-  mode: string | undefined,
+  mode: SequencerCleanup | undefined,
   comment?: string,
 ): ((message: string) => string) => {
-  if (mode === CLEANUP_STRIP) {
+  if (mode === 'strip') {
     return (message) => sanitizeMessage(stripComments(message, comment), { allowEmpty: true });
   }
-  if (mode === CLEANUP_WHITESPACE || mode === CLEANUP_SCISSORS) {
+  if (mode === 'whitespace' || mode === 'scissors') {
     return (message) => sanitizeMessage(message, { allowEmpty: true });
   }
   return (message) => message;

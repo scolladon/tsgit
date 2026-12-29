@@ -13,6 +13,7 @@ import { type ConflictType, type MergeConflict, revertLabels } from '../../domai
 import { subjectLine } from '../../domain/objects/commit-message.js';
 import type { FilePath, ObjectId, RefName } from '../../domain/objects/index.js';
 import { commitReflog, revertReflog } from '../../domain/reflog/reflog-messages.js';
+import type { SequencerCleanup } from '../../domain/sequencer/index.js';
 import {
   REVERT,
   REVERT_ABORT,
@@ -29,11 +30,7 @@ import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { writeTree } from '../primitives/write-tree.js';
 import { conflictMergeMsg } from './internal/cherry-pick-state.js';
-import {
-  configuredCleanup,
-  type SequencerCleanup,
-  sequenceCleanup,
-} from './internal/commit-hooks.js';
+import { configuredCleanup, sequenceCleanup } from './internal/commit-hooks.js';
 import { sanitizeMessage } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { treeOf } from './internal/history-rewrite.js';

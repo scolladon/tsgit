@@ -13,6 +13,7 @@ import { skipLeadingBlankLines, subjectLine } from '../../domain/objects/commit-
 import type { FilePath, ObjectId, RefName } from '../../domain/objects/index.js';
 import { hasTrailerBlock, type TrailerConfig } from '../../domain/pretty/trailers.js';
 import { cherryPickReflog, commitCherryPickReflog } from '../../domain/reflog/reflog-messages.js';
+import type { SequencerCleanup } from '../../domain/sequencer/index.js';
 import {
   CHERRY_PICK,
   CHERRY_PICK_ABORT,
@@ -35,12 +36,7 @@ import {
   readCherryPickHead,
   writeCherryPickHead,
 } from './internal/cherry-pick-state.js';
-import {
-  configuredCleanup,
-  type SequencerCleanup,
-  sequenceCleanup,
-  sequencerCleanup,
-} from './internal/commit-hooks.js';
+import { configuredCleanup, sequenceCleanup, sequencerCleanup } from './internal/commit-hooks.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, treeOf } from './internal/history-rewrite.js';
 import { writeMergeMsg } from './internal/merge-state.js';

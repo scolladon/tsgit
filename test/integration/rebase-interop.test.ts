@@ -272,6 +272,91 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interop', () => {
     });
   });
 
+  describe('Given a topic whose messages hold comment lines', () => {
+    const open = trackedRepositories();
+    type GroupAction = 'pick' | 'squash' | 'fixup';
+
+    const COMMENTED = ['one\n\n# h\n; semi\n', 'two\n', 'three\n'];
+
+    /** One commit per message on `topic`, each adding its own file; the file `clash` is main's too. */
+    const buildMessages = (
+      dir: string,
+      messages: ReadonlyArray<string>,
+      files: ReadonlyArray<string>,
+    ): void => {
+      runGit(['init', '-q', '-b', 'main', dir]);
+      configGit(dir);
+      writeWork(dir, 'base', 'base\n');
+      git(dir, 'add', '.');
+      gitCommit(dir, 'base');
+      git(dir, 'checkout', '-q', '-b', 'topic');
+      messages.forEach((message, index) => {
+        writeWork(dir, files[index] as string, 'topic\n');
+        git(dir, 'add', '.');
+        const file = path.join(dir, '.git', 'raw-message');
+        writeFileSync(file, message);
+        runGit(['-C', dir, 'commit', '-q', '--cleanup=verbatim', '-F', file], {
+          env: { ...runGitEnv(), GIT_AUTHOR_DATE: FIXED_DATE, GIT_COMMITTER_DATE: FIXED_DATE },
+        });
+      });
+      git(dir, 'checkout', '-q', 'main');
+      writeWork(dir, 'clash', 'main\n');
+      git(dir, 'add', '.');
+      gitCommit(dir, 'advance');
+      git(dir, 'checkout', '-q', 'topic');
+    };
+
+    const rebaseBoth = async (
+      config: string,
+      messages: ReadonlyArray<string>,
+      actions: ReadonlyArray<GroupAction>,
+      files: ReadonlyArray<string> = ['a', 'b', 'c'],
+    ) => {
+      for (const dir of [pair.peer, pair.ours]) {
+        buildMessages(dir, messages, files);
+        appendFileSync(path.join(dir, '.git', 'config'), config);
+      }
+      const oids = actions.map((_, index) => oidAt(pair.ours, `topic~${2 - index}`) as ObjectId);
+      const lines = actions.map((action, index) => `${action} ${oids[index]}`);
+      const todo = path.join(pair.peer, '.git', 'raw-todo');
+      writeFileSync(todo, `${lines.join('\n')}\n`);
+      const peer = tryRunGitWithExit(['-C', pair.peer, 'rebase', '-i', 'main'], {
+        env: { ...runGitEnv(), GIT_SEQUENCE_EDITOR: `cp '${todo}'`, GIT_EDITOR: 'true' },
+      });
+      const repo = await open({ cwd: pair.ours });
+      const result = await repo.rebase.run({
+        upstream: 'main',
+        interactive: actions.map((action, index) => ({ action, oid: oids[index] as ObjectId })),
+      });
+      return { peerExit: peer.exitCode, kind: result.kind };
+    };
+
+    /** Every commit HEAD went through, with the line that logged it. */
+    const headLog = (dir: string): string =>
+      git(dir, 'log', '-g', '--format=%gs%x01%B%x02', 'HEAD');
+    describe.each([
+      { words: ['strip', 'bogus'] },
+      { words: ['strip', '""'] },
+      { words: ['bogus', 'strip'] },
+    ])('Given commit.cleanup entries $words', ({ words }) => {
+      describe('When both tools rebase it as picks', () => {
+        it('Then the last mode git knows cleans every message', async () => {
+          // Arrange
+          const config = `[commit]\n${words.map((word) => `\tcleanup = ${word}\n`).join('')}`;
+          const sut = rebaseBoth;
+
+          // Act
+          const result = await sut(config, COMMENTED, ['pick', 'pick', 'pick']);
+
+          // Assert
+          expect(result).toEqual({ peerExit: 0, kind: 'rebased' });
+          expect(headLog(pair.peer)).toContain('one\n\n; semi\n');
+          expect(headLog(pair.ours)).toBe(headLog(pair.peer));
+        });
+      });
+    });
+  });
+
   describe('Given a rebase aborted mid-conflict, When both tools abort', () => {
     it('Then tsgit and git write the same faithful abort reflog, branch untouched', async () => {
       // Arrange — identical conflict in both; run each to the stop.
