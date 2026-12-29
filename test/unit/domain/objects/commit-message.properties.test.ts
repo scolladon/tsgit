@@ -12,6 +12,21 @@ import { arbCommitMessage, arbNonBlankLine } from './arbitraries.js';
 
 const TRAILING_ASCII_WHITESPACE = /[ \t\v\f\r]$/;
 
+/** A clean linear in its size takes a few milliseconds here, a quadratic one tens of seconds. */
+const LINEAR_BOUND_MS = 5_000;
+const LONG_RUN = { min: 250_000, max: 300_000 } as const;
+
+const arbInnerBlankRun = (): fc.Arbitrary<string> =>
+  fc
+    .tuple(fc.constantFrom(' ', '\t', '\v', '\f', '\r', ' \t', '\r '), fc.integer(LONG_RUN))
+    .map(([unit, length]) => unit.repeat(Math.ceil(length / unit.length)));
+
+const millisecondsOf = (run: () => unknown): number => {
+  const start = performance.now();
+  run();
+  return performance.now() - start;
+};
+
 describe('stripspace properties', () => {
   describe('Given an arbitrary commit message', () => {
     describe('When stripspace runs twice', () => {
@@ -201,6 +216,28 @@ describe('skipLeadingBlankLines properties', () => {
             expect(/^[ \t\r]*$/.test(result)).toBe(/^[ \t\r\n]*$/.test(message));
           }),
           { numRuns: 200 },
+        );
+      });
+    });
+  });
+});
+
+describe('cleaning time', () => {
+  describe.each([
+    { name: 'stripspace', sut: stripspace },
+    { name: 'foldSubject', sut: foldSubject },
+  ])('Given a line that holds a long run of blanks before its last character', ({ name, sut }) => {
+    describe(`When ${name} runs`, () => {
+      it('Then it keeps the run and takes time linear in the size', () => {
+        // Arrange + Act + Assert
+        fc.assert(
+          fc.property(arbInnerBlankRun(), (blanks) => {
+            const line = `a${blanks}b`;
+            const elapsed = millisecondsOf(() => sut(line));
+            expect(elapsed).toBeLessThan(LINEAR_BOUND_MS);
+            expect(sut(`${line}${blanks}`).trimEnd() === line).toBe(true);
+          }),
+          { numRuns: 5, seed: 20, endOnFailure: true },
         );
       });
     });

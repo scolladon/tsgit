@@ -173,6 +173,28 @@ describe('stripspace', () => {
   });
 });
 
+describe('cleaning a line with a long inner run of blanks', () => {
+  describe.each([
+    { name: 'stripspace', sut: stripspace, ending: '\n' },
+    { name: 'foldSubject', sut: foldSubject, ending: '' },
+  ])('Given 300 000 spaces before the last character', ({ name, sut, ending }) => {
+    describe(`When ${name} runs`, () => {
+      it('Then it returns the line as it is within a few seconds', () => {
+        // Arrange
+        const line = `a${' '.repeat(300_000)}b`;
+        const start = performance.now();
+
+        // Act
+        const result = sut(line);
+
+        // Assert
+        expect(performance.now() - start).toBeLessThan(5_000);
+        expect(result === `${line}${ending}`).toBe(true);
+      });
+    });
+  });
+});
+
 describe('subjectLine', () => {
   describe('Given a message, When subjectLine runs', () => {
     it.each([
