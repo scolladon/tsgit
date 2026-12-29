@@ -4247,3 +4247,110 @@ describe('cherryPick — the cleanup mode of a sequence', () => {
     });
   });
 });
+
+describe('cherryPick — a commit.cleanup with no value', () => {
+  const dropCleanupValue = async (ctx: Context): Promise<Record<string, unknown>> => {
+    const config = `${ctx.layout.gitDir}/config`;
+    await ctx.fs.append(config, encode('\n[commit]\n\tcleanup\n'));
+    const line = (await ctx.fs.readUtf8(config)).split('\n').indexOf('\tcleanup') + 1;
+    return { code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup', source: config, line };
+  };
+
+  describe('Given a clean pick to run', () => {
+    describe('When it runs', () => {
+      it('Then it refuses the key and changes nothing', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = cherryPickRun;
+
+        // Act
+        const error = await dataOf(() => sut(ctx, { commits: [feature] }));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a resolved conflict', () => {
+    describe('When --continue runs', () => {
+      it('Then it refuses the key and keeps the stop', async () => {
+        // Arrange
+        const { ctx } = await seedConflictPick();
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'resolved\n');
+        await add(ctx, ['f.txt']);
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = cherryPickContinue;
+
+        // Act
+        const error = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a stopped pick to drop', () => {
+    describe('When --skip runs', () => {
+      it('Then it refuses the key and keeps the stop', async () => {
+        // Arrange
+        const { ctx } = await seedConflictPick();
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = cherryPickSkip;
+
+        // Act
+        const error = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a stopped pick to leave', () => {
+    describe('When --abort runs', () => {
+      it('Then it refuses the key and keeps the stop', async () => {
+        // Arrange
+        const { ctx } = await seedConflictPick();
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = cherryPickAbort;
+
+        // Act
+        const error = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a detached HEAD', () => {
+    describe('When a pick runs', () => {
+      it('Then it names commit.cleanup first', async () => {
+        // Arrange
+        const { ctx, feature } = await seedFeature();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/HEAD`, `${feature}\n`);
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = cherryPickRun;
+
+        // Act
+        const error = await dataOf(() => sut(ctx, { commits: [feature] }));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+});

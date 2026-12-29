@@ -3227,5 +3227,170 @@ describe.skipIf(!GIT_AVAILABLE)(
         });
       });
     });
+
+    const CLEANUP = '[commit]\n\tcleanup\n';
+    type Twins = { readonly git: string; readonly ours: string };
+
+    const appendBoth = (twins: Twins, block: string): void => {
+      appendConfig(twins.git, block);
+      appendConfig(twins.ours, block);
+    };
+
+    describe.each([
+      { verb: 'a run', args: ['one'], input: { commits: ['one'] } },
+      { verb: 'a no-commit run', args: ['-n', 'one'], input: { commits: ['one'], noCommit: true } },
+      { verb: 'a range', args: ['cf..two'], input: { commits: ['cf..two'] } },
+      { verb: 'a bad revision', args: ['nope'], input: { commits: ['nope'] } },
+    ])('Given a valueless commit.cleanup and $verb', ({ verb, args, input }) => {
+      describe('When both tools pick', () => {
+        it('Then both refuse the key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith(`cleanup ${verb}`, 's\n', unconfigured);
+          appendBoth(twins, CLEANUP);
+          const repo = await open({ cwd: twins.ours });
+          const peer = peerPick(twins.git, args);
+
+          // Act and Assert
+          await refusesBoth(twins, peer, () => repo.cherryPick.run(input), 'commit.cleanup');
+        });
+      });
+    });
+
+    describe.each([
+      {
+        label: 'a staged change',
+        prepare: (dir: string): void => {
+          writeWork(dir, 'staged', 'staged\n');
+          runGitSteps(dir, [['add', 'staged']]);
+        },
+      },
+      {
+        label: 'a detached HEAD',
+        prepare: (dir: string): void => {
+          runGitSteps(dir, [['checkout', '-q', '--detach']]);
+        },
+      },
+      {
+        label: 'a valued entry after it',
+        prepare: (dir: string): void => appendConfig(dir, '\tcleanup = strip\n'),
+      },
+      {
+        label: 'a bad merge.renames below it',
+        prepare: (dir: string): void => appendConfig(dir, '[merge]\n\trenames = bogus\n'),
+      },
+      {
+        label: 'a bad diff.renameLimit below it',
+        prepare: (dir: string): void => appendConfig(dir, '[diff]\n\trenameLimit = abc\n'),
+      },
+      {
+        label: 'a bad core.abbrev below it',
+        prepare: (dir: string): void => appendConfig(dir, '[core]\n\tabbrev = abc\n'),
+      },
+    ])('Given a valueless commit.cleanup and $label', ({ label, prepare }) => {
+      describe('When both tools pick', () => {
+        it('Then both refuse commit.cleanup and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith(`cleanup ${label}`, 's\n', (dir) => {
+            appendConfig(dir, CLEANUP);
+            prepare(dir);
+          });
+          const repo = await open({ cwd: twins.ours });
+          const peer = peerPick(twins.git, ['one']);
+
+          // Act and Assert
+          await refusesBoth(
+            twins,
+            peer,
+            () => repo.cherryPick.run({ commits: ['one'] }),
+            'commit.cleanup',
+          );
+        });
+      });
+    });
+
+    describe.each([
+      { key: 'diff.renamelimit', block: '[diff]\n\trenameLimit = abc\n' },
+      { key: 'core.abbrev', block: '[core]\n\tabbrev = abc\n' },
+    ])('Given a bad $key above a valueless commit.cleanup', ({ key, block }) => {
+      describe('When both tools pick', () => {
+        it('Then both refuse the upper key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith(`above ${key}`, 's\n', unconfigured);
+          const clean = readFileSync(path.join(twins.git, '.git', 'config'));
+          const cleanOurs = readFileSync(path.join(twins.ours, '.git', 'config'));
+          appendBoth(twins, `${block}${CLEANUP}`);
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, ['one']);
+          const caught = await sut({ commits: ['one'] }).catch((error: unknown) => error);
+          writeFileSync(path.join(twins.git, '.git', 'config'), clean);
+          writeFileSync(path.join(twins.ours, '.git', 'config'), cleanOurs);
+
+          // Assert
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain(`'${key}'`);
+          expect(peer.stderr).not.toContain('commit.cleanup');
+          expect((caught as TsgitError).data).toMatchObject({ key });
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    const RESUMES = [
+      {
+        verb: '--continue',
+        settle: resolveClash,
+        run: (repo: Repository) => repo.cherryPick.continue(),
+      },
+      {
+        verb: '--skip',
+        settle: (_dir: string): void => undefined,
+        run: (repo: Repository) => repo.cherryPick.skip(),
+      },
+      {
+        verb: '--abort',
+        settle: (_dir: string): void => undefined,
+        run: (repo: Repository) => repo.cherryPick.abort(),
+      },
+    ];
+
+    describe.each([
+      { stop: 'a stopped sequence', commits: ['cf', 'one'] },
+      { stop: 'a lone stop', commits: ['cf'] },
+    ])('Given $stop and a commit.cleanup that loses its value', ({ stop, commits }) => {
+      describe.each(RESUMES)('When both tools run $verb', ({ verb, settle, run }) => {
+        it('Then both refuse the key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith(`cleanup ${stop} ${verb}`, 's\n', unconfigured);
+          const repo = await open({ cwd: twins.ours });
+          peerPick(twins.git, commits);
+          await withFixedClock(() => repo.cherryPick.run({ commits }));
+          settle(twins.git);
+          settle(twins.ours);
+          appendBoth(twins, CLEANUP);
+          const peer = peerPick(twins.git, [verb]);
+
+          // Act and Assert
+          await refusesBoth(twins, peer, () => run(repo), 'commit.cleanup');
+        });
+      });
+    });
+
+    describe.each(RESUMES)('Given nothing in progress and a valueless key', ({ verb, run }) => {
+      describe(`When both tools run ${verb}`, () => {
+        it('Then both refuse the key and leave the same state', async () => {
+          // Arrange
+          const twins = twinsWith(`cleanup idle ${verb}`, 's\n', unconfigured);
+          appendBoth(twins, CLEANUP);
+          const repo = await open({ cwd: twins.ours });
+          const peer = peerPick(twins.git, [verb]);
+
+          // Act and Assert
+          await refusesBoth(twins, peer, () => run(repo), 'commit.cleanup');
+        });
+      });
+    });
   },
 );

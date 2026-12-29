@@ -19,6 +19,7 @@ const K4 = '[diff]\n\trenamelimit = abc\n';
 const SBE = '[diff]\n\tsuppressBlankEmpty = maybe\n';
 const SBE_ALIAS = '[diff]\n\tsuppress-blank-empty = maybe\n';
 const IH = '[diff]\n\tindentHeuristic = maybe\n';
+const CLEANUP = '[commit]\n\tcleanup\n';
 
 const seededCtx = async (config: string): Promise<Context> => {
   const ctx = createMemoryContext();
@@ -489,6 +490,127 @@ describe('assertOperationalRepositoryWithDiffConfig', () => {
 
         // Assert
         expect(caught.data).toMatchObject({ key: 'core.packedgitlimit' });
+      });
+    });
+  });
+
+  describe('Given the sequencer class', () => {
+    const refusal = (ctx: Context, line: number) => ({
+      code: 'CONFIG_MISSING_VALUE',
+      key: 'commit.cleanup',
+      source: `${ctx.layout.gitDir}/config`,
+      line,
+    });
+
+    describe('When commit.cleanup is valueless', () => {
+      it('Then it refuses with the key, source and line', async () => {
+        // Arrange
+        const ctx = await seededCtx(CLEANUP);
+        const sut = assertOperationalRepositoryWithDiffConfig;
+
+        // Act
+        const error = await catchTsgitError(() => sut(ctx, { diff: 'sequencer' }));
+
+        // Assert
+        expect(error.data).toEqual(refusal(ctx, 2));
+      });
+    });
+
+    describe('When commit.cleanup has a value', () => {
+      it('Then it resolves', async () => {
+        // Arrange
+        const ctx = await seededCtx('[commit]\n\tcleanup = strip\n');
+        const sut = assertOperationalRepositoryWithDiffConfig;
+
+        // Act
+        const result = sut(ctx, { diff: 'sequencer' });
+
+        // Assert
+        await expect(result).resolves.toBe(ctx.layout.workDir);
+      });
+    });
+
+    describe('When a valued commit.cleanup follows a valueless one', () => {
+      it('Then it refuses on the valueless line', async () => {
+        // Arrange
+        const ctx = await seededCtx(`${CLEANUP}\tcleanup = strip\n`);
+        const sut = assertOperationalRepositoryWithDiffConfig;
+
+        // Act
+        const error = await catchTsgitError(() => sut(ctx, { diff: 'sequencer' }));
+
+        // Assert
+        expect(error.data).toEqual(refusal(ctx, 2));
+      });
+    });
+
+    describe('When diff.renamelimit is not an integer', () => {
+      it('Then it carries the basic class', async () => {
+        // Arrange
+        const ctx = await seededCtx(K4);
+        const sut = assertOperationalRepositoryWithDiffConfig;
+
+        // Act
+        const error = await catchTsgitError(() => sut(ctx, { diff: 'sequencer' }));
+
+        // Assert
+        expect(error.data).toMatchObject({
+          code: 'CONFIG_BAD_NUMERIC_VALUE',
+          key: 'diff.renamelimit',
+          source: `${ctx.layout.gitDir}/config`,
+          value: 'abc',
+          reason: 'invalid unit',
+        });
+      });
+    });
+
+    describe('When a bad diff.renamelimit sits above the valueless commit.cleanup', () => {
+      it('Then diff.renamelimit is named', async () => {
+        // Arrange
+        const ctx = await seededCtx(`${K4}${CLEANUP}`);
+        const sut = assertOperationalRepositoryWithDiffConfig;
+
+        // Act
+        const error = await catchTsgitError(() => sut(ctx, { diff: 'sequencer' }));
+
+        // Assert
+        expect(error.data).toMatchObject({
+          code: 'CONFIG_BAD_NUMERIC_VALUE',
+          key: 'diff.renamelimit',
+          source: `${ctx.layout.gitDir}/config`,
+          value: 'abc',
+          reason: 'invalid unit',
+        });
+      });
+    });
+
+    describe('When a bad diff.renamelimit sits below the valueless commit.cleanup', () => {
+      it('Then commit.cleanup is named', async () => {
+        // Arrange
+        const ctx = await seededCtx(`${CLEANUP}${K4}`);
+        const sut = assertOperationalRepositoryWithDiffConfig;
+
+        // Act
+        const error = await catchTsgitError(() => sut(ctx, { diff: 'sequencer' }));
+
+        // Assert
+        expect(error.data).toEqual(refusal(ctx, 2));
+      });
+    });
+  });
+
+  describe('Given a valueless commit.cleanup', () => {
+    describe('When the basic class runs', () => {
+      it('Then it resolves', async () => {
+        // Arrange
+        const ctx = await seededCtx(CLEANUP);
+        const sut = assertOperationalRepositoryWithDiffConfig;
+
+        // Act
+        const result = sut(ctx, { diff: 'basic' });
+
+        // Assert
+        await expect(result).resolves.toBe(ctx.layout.workDir);
       });
     });
   });

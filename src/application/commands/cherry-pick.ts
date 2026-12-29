@@ -283,7 +283,10 @@ export const cherryPickRun = async (
   ctx: Context,
   input: CherryPickRunInput,
 ): Promise<CherryPickResult> => {
-  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: CHERRY_PICK });
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'sequencer',
+    workTree: CHERRY_PICK,
+  });
   const { ourId, revisions } = await openReplayRun(ctx, CHERRY_PICK_COMMAND, input.commits);
   const todo = pickOrder(revisions);
   const opts: SequencerOpts = {
@@ -371,7 +374,7 @@ export const cherryPickContinue = async (
   input: CherryPickContinueInput = {},
 ): Promise<CherryPickResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, {
-    diff: 'basic',
+    diff: 'sequencer',
     workTree: CHERRY_PICK_CONTINUE,
   });
   const resume = await openReplayResume(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_CONTINUE);
@@ -416,7 +419,7 @@ export const cherryPickSkip = async (
   input: CherryPickContinueInput = {},
 ): Promise<CherryPickResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, {
-    diff: 'basic',
+    diff: 'sequencer',
     workTree: CHERRY_PICK_SKIP,
   });
   const { resume, ourId } = await skipStoppedReplay(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_SKIP);
@@ -443,7 +446,7 @@ export const cherryPickSkip = async (
  */
 export const cherryPickAbort = async (ctx: Context): Promise<CherryPickAbortResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, {
-    diff: 'basic',
+    diff: 'sequencer',
     workTree: CHERRY_PICK_ABORT,
   });
   return abortReplay(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_ABORT);
