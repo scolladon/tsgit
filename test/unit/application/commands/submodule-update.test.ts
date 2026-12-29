@@ -921,7 +921,7 @@ const occupy = async (ctx: Context, file: string): Promise<void> => {
   else await ctx.fs.writeUtf8(inWork(ctx, file), 'local\n');
 };
 
-describe('Given a submodule that was never cloned', () => {
+describe('commands/submodule — first clone by update', () => {
   describe.each(OCCUPIED)('Given $given at its path', ({ file, ignored }) => {
     describe('When update runs with init', () => {
       it('Then it refuses with TARGET_DIRECTORY_NOT_EMPTY and nothing is requested', async () => {
