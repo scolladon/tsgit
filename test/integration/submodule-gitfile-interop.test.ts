@@ -8,18 +8,28 @@
  *   unique:         removing, registering, adding and cloning submodules leaves git's directories, index, config and module repositories
  *   interopSurface: submodule
  */
-import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  appendFileSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { fsck } from '../../src/application/commands/fsck.js';
 import { type RmOptions, rm } from '../../src/application/commands/rm.js';
 import {
   type SubmoduleInitResult,
+  type SubmoduleUpdateOptions,
   type SubmoduleUpdateResult,
   submoduleAdd,
   submoduleInit,
   submoduleUpdate,
 } from '../../src/application/commands/submodule.js';
+import { openRepository } from '../../src/index.node.js';
 import type { Context } from '../../src/ports/context.js';
 import { GIT_AVAILABLE, runGit } from './interop-helpers.js';
 import { POSIX } from './merge-twin-fixtures.js';
@@ -1561,6 +1571,611 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update selection interop', 
           expect(result.git.exitCodes).toEqual([UPDATE_REFUSED]);
           expect(result.ours.attempts).toEqual([refusal]);
           expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+const updateRunning =
+  (options: SubmoduleUpdateOptions = {}) =>
+  (ctx: Context): Promise<SubmoduleUpdateResult> =>
+    submoduleUpdate(ctx, options);
+
+const updateLine = ({ init: withInit, mode }: SubmoduleUpdateOptions): ReadonlyArray<string> => [
+  'submodule',
+  '-q',
+  'update',
+  ...(withInit === true ? ['--init'] : []),
+  ...(mode === undefined ? [] : [`--${mode}`]),
+];
+
+const inDir =
+  (...steps: ReadonlyArray<(dir: string) => void>) =>
+  (dir: string): void => {
+    for (const step of steps) step(dir);
+  };
+
+const checkedOutAt =
+  (...subs: ReadonlyArray<Sub>) =>
+  (dir: string): void =>
+    updated(dir, subs);
+
+const P: Sub = own('p');
+
+const deinit = (dir: string): void => {
+  theirs(dir, 'submodule', '-q', 'deinit', '--all');
+};
+
+const drop =
+  (at: string) =>
+  (dir: string): void =>
+    rmSync(path.join(dir, at), { recursive: true, force: true });
+
+const put =
+  (at: string, content: string) =>
+  (dir: string): void =>
+    writeBelow(dir, at, content);
+
+const setConfig =
+  (at: string, ...args: ReadonlyArray<string>) =>
+  (dir: string): void => {
+    theirs(path.join(dir, at), 'config', ...args);
+  };
+
+/** A commit of its own on a branch of the module checked out at `at`. */
+const ownBranch =
+  (at: string) =>
+  (dir: string): void => {
+    const module = path.join(dir, at);
+    theirs(module, 'config', 'user.name', 'A');
+    theirs(module, 'config', 'user.email', 'a@x');
+    theirs(module, 'checkout', '-q', '-b', 'own');
+    write(module, 'c', 'c\n');
+    theirs(module, 'add', 'c');
+    theirs(module, 'commit', '-q', '-m', 'own');
+  };
+
+const movePin =
+  (...paths: ReadonlyArray<string>) =>
+  (dir: string): void => {
+    for (const at of paths) {
+      theirs(dir, 'update-index', '--cacheinfo', `160000,${SECOND},${at}`);
+    }
+  };
+
+const neverClonedWith =
+  (extra: string) =>
+  (dir: string): void =>
+    registered(dir, [{ ...P, extra }]);
+
+const repositoryAtPath = (dir: string): void => {
+  registered(dir, [P]);
+  drop('p')(dir);
+  theirs(dir, 'clone', '-q', PEER_URL, 'p');
+};
+
+interface UpdateRow {
+  readonly given: string;
+  readonly seed: (dir: string) => void;
+  readonly options?: SubmoduleUpdateOptions;
+}
+
+const DEEP_P: Sub = own('x/y/p');
+const BELOW_P: Sub = { name: 'p', path: 'l/p' };
+
+const CHECKED_OUT_ROWS: ReadonlyArray<UpdateRow> = [
+  {
+    given: 'a deinitialised submodule',
+    seed: inDir(checkedOutAt(P), deinit),
+    options: { init: true },
+  },
+  {
+    given: 'a deinitialised submodule three directories deep',
+    seed: inDir(checkedOutAt(DEEP_P), deinit),
+    options: { init: true },
+  },
+  { given: 'the directory removed', seed: inDir(checkedOutAt(P), drop('p')) },
+  { given: 'the parent directory removed', seed: inDir(checkedOutAt(BELOW_P), drop('l')) },
+  { given: '.git alone removed', seed: inDir(checkedOutAt(P), drop('p/.git')) },
+  {
+    given: 'a deinitialised submodule with a file edited and one untracked',
+    seed: inDir(checkedOutAt(P), deinit, put('p/a', 'mine\n'), put('p/z', 'z\n')),
+    options: { init: true },
+  },
+  {
+    given: '.git removed with a file edited and one untracked',
+    seed: inDir(checkedOutAt(P), drop('p/.git'), put('p/a', 'mine\n'), put('p/z', 'z\n')),
+  },
+  ...(['merge', 'rebase'] as const).flatMap((mode) => [
+    {
+      given: `.git removed over a module on its own branch, with --${mode}`,
+      seed: inDir(checkedOutAt(P), ownBranch('p'), drop('p/.git')),
+      options: { mode },
+    },
+    {
+      given: `a submodule never cloned with update = ${mode}`,
+      seed: neverClonedWith(`\tupdate = ${mode}\n`),
+      options: { init: true as const },
+    },
+    {
+      given: `a submodule never cloned, with --${mode}`,
+      seed: neverClonedWith(''),
+      options: { init: true as const, mode },
+    },
+    {
+      given: `.git in place over a module on its own branch, with --${mode}`,
+      seed: inDir(checkedOutAt(P), ownBranch('p'), movePin('p')),
+      options: { mode },
+    },
+  ]),
+  {
+    given: 'update = none and a submodule never cloned',
+    seed: neverClonedWith('\tupdate = none\n'),
+    options: { init: true },
+  },
+  {
+    given: 'update = none after deinit',
+    seed: inDir(checkedOutAt({ ...P, extra: '\tupdate = none\n' }), deinit),
+    options: { init: true },
+  },
+  {
+    given: 'update = none without .git',
+    seed: inDir(checkedOutAt(P), drop('p/.git'), setConfig('.', 'submodule.p.update', 'none')),
+  },
+  {
+    given: 'update = none and a submodule never cloned, with --checkout',
+    seed: neverClonedWith('\tupdate = none\n'),
+    options: { init: true, mode: 'checkout' },
+  },
+  {
+    given: 'update = none without .git, with --checkout',
+    seed: inDir(checkedOutAt(P), drop('p/.git'), setConfig('.', 'submodule.p.update', 'none')),
+    options: { mode: 'checkout' },
+  },
+  {
+    given: 'core.worktree unset at the pin',
+    seed: inDir(checkedOutAt(P), setConfig('.git/modules/p', '--unset', 'core.worktree')),
+  },
+  { given: 'a file deleted at the pin', seed: inDir(checkedOutAt(P), drop('p/a')) },
+  {
+    given: 'a repository with a commit at the path of a submodule never cloned',
+    seed: repositoryAtPath,
+    options: { init: true },
+  },
+  ...['Icon\r', 'n\nl'].map((at) => ({
+    given: `a submodule of a plain name at ${JSON.stringify(at)}`,
+    seed: (dir: string) => registered(dir, [{ name: 'm', path: at }]),
+    options: { init: true as const },
+  })),
+  ...['Icon\r', 'q/f\r', 'a\r'].map((name) => ({
+    given: `update = none for ${JSON.stringify(name)}`,
+    seed: (dir: string) => registered(dir, [{ name, path: name, extra: '\tupdate = none\n' }]),
+    options: { init: true as const },
+  })),
+  { given: 'the name "Icon\\r" without init', seed: (dir) => registered(dir, [own('Icon\r')]) },
+];
+
+const succeeded = (attempted: Attempt | undefined): boolean =>
+  attempted !== undefined && 'result' in attempted;
+
+const refusedWith = (code: string, more: object = {}) => ({
+  error: expect.objectContaining({ code, ...more }),
+});
+
+interface RefusedRow extends UpdateRow {
+  readonly exitCode: number;
+  readonly refusal: object;
+}
+
+const THREE_AT_FIRST: ReadonlyArray<Sub> = [own('a'), own('b'), own('c')];
+
+/** `THREE_AT_FIRST` initialised and never cloned, then `change`. */
+const trio =
+  (change: (dir: string) => void) =>
+  (dir: string): void => {
+    registered(dir, THREE_AT_FIRST);
+    theirs(dir, 'submodule', '-q', 'init');
+    change(dir);
+  };
+
+const spoiled = (change: (dir: string) => void) => inDir(checkedOutAt(P), movePin('p'), change);
+
+const emptyDotGit = (dir: string): void => {
+  drop('p/.git')(dir);
+  makeDirectory(dir, 'p/.git');
+};
+
+const REFUSED_ROWS: ReadonlyArray<RefusedRow> = [
+  {
+    given: 'a .git that names a missing directory',
+    seed: spoiled(put('p/.git', 'gitdir: ../nowhere\n')),
+    exitCode: INIT_FATAL,
+    refusal: refusedWith('GITFILE_NOT_A_REPOSITORY', { path: 'p/.git' }),
+  },
+  {
+    given: 'a .git that is garbage',
+    seed: spoiled(put('p/.git', 'garbage\n')),
+    exitCode: INIT_FATAL,
+    refusal: refusedWith('NOT_A_REPOSITORY'),
+  },
+  {
+    given: 'an empty directory for .git',
+    seed: spoiled(emptyDotGit),
+    exitCode: INIT_FATAL,
+    refusal: refusedWith('NOT_A_REPOSITORY'),
+  },
+  {
+    given: 'a module on a branch without a commit',
+    seed: spoiled((dir) => theirs(path.join(dir, 'p'), 'checkout', '-q', '--orphan', 'x')),
+    exitCode: INIT_FATAL,
+    refusal: refusedWith('REF_NOT_FOUND'),
+  },
+  {
+    given: 'a repository without a commit at the path of a submodule never cloned',
+    seed: (dir: string) => {
+      neverClonedWith('')(dir);
+      makeDirectory(dir, 'p');
+      theirs(path.join(dir, 'p'), 'init', '-q');
+    },
+    options: { init: true },
+    exitCode: INIT_FATAL,
+    refusal: refusedWith('OBJECT_NOT_FOUND', { id: FIRST }),
+  },
+  {
+    given: 'the first of three with local changes',
+    seed: inDir(checkedOutAt(...THREE_AT_FIRST), movePin('a', 'b', 'c'), put('a/a', 'mine\n')),
+    exitCode: UPDATE_REFUSED,
+    refusal: refusedWith('CHECKOUT_OVERWRITE_DIRTY'),
+  },
+  {
+    given: 'the second of three with a url that answers nothing',
+    seed: trio((dir) => theirs(dir, 'config', 'submodule.b.url', 'http://127.0.0.1:1/nothing.git')),
+    exitCode: UPDATE_REFUSED,
+    refusal: { error: expect.anything() },
+  },
+  {
+    given: 'the first of three with an occupied path',
+    seed: trio(put('a/local', 'local\n')),
+    exitCode: UPDATE_REFUSED,
+    refusal: refusedWith('TARGET_DIRECTORY_NOT_EMPTY', { path: 'a' }),
+  },
+  {
+    given: 'the second of three behind a link',
+    seed: trio((dir) => {
+      drop('b')(dir);
+      linkAt(dir, 'b', 'nowhere');
+    }),
+    exitCode: UPDATE_REFUSED,
+    refusal: refusedWith('SUBMODULE_PATH_IS_SYMLINK', { path: 'b' }),
+  },
+  ...['Icon\r', 'q/f\r', 'a\r'].map((name) => ({
+    given: `the committed name ${JSON.stringify(name)}`,
+    seed: (dir: string) => registered(dir, [own(name)]),
+    options: { init: true as const },
+    exitCode: INIT_FATAL,
+    refusal: notARepositoryAt(name),
+  })),
+  {
+    given: 'a module that is there and a file at the path',
+    seed: inDir(checkedOutAt(P, own('z')), drop('p'), drop('z'), put('p', 'x\n')),
+    exitCode: UPDATE_REFUSED,
+    refusal: refusedWith('FILE_EXISTS'),
+  },
+  {
+    given: 'a module that is there and a file above the path',
+    seed: inDir(checkedOutAt(BELOW_P, own('z')), drop('l'), drop('z'), put('l', 'x\n')),
+    exitCode: UPDATE_REFUSED,
+    refusal: refusedWith('NOT_A_DIRECTORY'),
+  },
+];
+
+const moduleIndexes = (dir: string, names: ReadonlyArray<string>): ReadonlyArray<boolean> =>
+  names.map(
+    (name) =>
+      lstatSync(path.join(dir, '.git/modules', name, 'index'), { throwIfNoEntry: false }) !==
+      undefined,
+  );
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update two passes interop', () => {
+  describe.each(CHECKED_OUT_ROWS)('Given $given', ({ seed, options = {} }) => {
+    describe('When update runs', () => {
+      it(
+        'Then the state is the one git leaves',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, updateLine(options), updateRunning(options));
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(succeeded(result.ours.attempts[0])).toBe(true);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(REFUSED_ROWS)('Given $given', ({ seed, options = {}, exitCode, refusal }) => {
+    describe('When update runs', () => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, updateLine(options), updateRunning(options));
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([exitCode]);
+          expect(result.ours.attempts).toEqual([refusal]);
+          expect(result.ours.state).toEqual(result.git.state);
+          const modules = result.git.state.modules.filter((name) => !name.endsWith(' (empty)'));
+          expect(moduleIndexes(result.ours.dir, modules)).toEqual(
+            moduleIndexes(result.git.dir, modules),
+          );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(['Icon\r', 'q/f\r', 'a\r'])('Given the committed name %j', (name) => {
+    describe('When update --init runs twice', () => {
+      it(
+        'Then both tools refuse both times and leave the same state',
+        async () => {
+          // Arrange
+          const options = { init: true } as const;
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(
+            (dir) => registered(dir, [own(name)]),
+            updateLine(options),
+            updateRunning(options),
+            { times: 2 },
+          );
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([INIT_FATAL, INIT_FATAL]);
+          expect(result.ours.attempts).toEqual([notARepositoryAt(name), notARepositoryAt(name)]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    { given: 'a before a and a CR in .gitmodules', names: ['a', 'a\r'] },
+    { given: 'a and a CR before a in .gitmodules', names: ['a\r', 'a'] },
+  ])('Given $given', ({ names }) => {
+    const subs = names.map(
+      (name): Sub => (name === 'a' ? { name, path: 'a' } : { name, path: 'p', pin: SECOND }),
+    );
+    const seed = (dir: string): void => {
+      registered(dir, subs);
+      theirs(dir, 'submodule', '-q', 'init');
+    };
+
+    describe.each([
+      { when: 'update runs', times: 1, exitCodes: [0] },
+      { when: 'update runs twice', times: 2, exitCodes: [0, UPDATE_REFUSED] },
+    ])('When $when', ({ times, exitCodes }) => {
+      it(
+        'Then the state is the one git leaves',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, updateLine({}), updateRunning(), { times });
+
+          // Assert
+          expect(result.git.exitCodes).toEqual(exitCodes);
+          expect(result.ours.attempts.map(succeeded)).toEqual(exitCodes.map((code) => code === 0));
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+const outsideOf = (dir: string): string => path.join(path.dirname(dir), 'outside');
+
+/** `p` initialised and never cloned, beside a repository outside on `main` at the first commit. */
+const beside =
+  (lead: (dir: string, outside: string) => void, change: (dir: string) => void = () => {}) =>
+  (dir: string): void => {
+    registered(dir, [P]);
+    theirs(dir, 'submodule', '-q', 'init');
+    const outside = outsideOf(dir);
+    theirs(dir, 'clone', '-q', PEER_URL, outside);
+    theirs(outside, 'config', 'user.name', 'A');
+    theirs(outside, 'config', 'user.email', 'a@x');
+    theirs(outside, 'reset', '-q', '--hard', FIRST);
+    makeDirectory(dir, 'p');
+    lead(dir, outside);
+    change(dir);
+  };
+
+const byAbsoluteFile = (dir: string, outside: string): void =>
+  write(dir, 'p/.git', `gitdir: ${outside}/.git\n`);
+
+const byRelativeFile = (dir: string): void => write(dir, 'p/.git', 'gitdir: ../../outside/.git\n');
+
+const LEADS: ReadonlyArray<{
+  readonly by: string;
+  readonly lead: (dir: string, outside: string) => void;
+}> = [
+  { by: 'a file with an absolute path', lead: byAbsoluteFile },
+  { by: 'a file with a relative path', lead: byRelativeFile },
+  {
+    by: 'a file over a repository that sets core.worktree',
+    lead: (dir, outside) => {
+      byAbsoluteFile(dir, outside);
+      theirs(outside, 'config', 'core.worktree', outside);
+    },
+  },
+  {
+    by: 'a file over a linked worktree',
+    lead: (dir, outside) => {
+      const linked = `${outside}-linked`;
+      theirs(outside, 'worktree', 'add', '-q', '--detach', linked, FIRST);
+      writeFileSync(path.join(dir, 'p/.git'), readFileSync(path.join(linked, '.git')));
+    },
+  },
+  {
+    by: 'a link to the repository',
+    lead: (dir, outside) => symlinkSync(path.join(outside, '.git'), path.join(dir, 'p/.git')),
+  },
+  {
+    by: 'a link to a link to the repository',
+    lead: (dir, outside) => {
+      const hop = `${outside}-hop`;
+      symlinkSync(path.join(outside, '.git'), hop);
+      symlinkSync(hop, path.join(dir, 'p/.git'));
+    },
+  },
+  {
+    by: 'a link to a .git file',
+    lead: (dir, outside) => {
+      const file = `${outside}-file`;
+      writeFileSync(file, `gitdir: ${outside}/.git\n`);
+      symlinkSync(file, path.join(dir, 'p/.git'));
+    },
+  },
+];
+
+const updateThroughRepository =
+  (options: SubmoduleUpdateOptions = {}, below = '.') =>
+  async (ctx: Context): Promise<unknown> => {
+    const repo = await openRepository({ cwd: path.join(ctx.layout.workDir as string, below) });
+    try {
+      return await repo.submodule.update(options);
+    } finally {
+      await repo.dispose();
+    }
+  };
+
+const OPENINGS = [
+  { through: 'a context', call: updateRunning },
+  { through: 'openRepository', call: updateThroughRepository },
+] as const;
+
+const OUTSIDE_ROWS = [
+  { given: 'the pin where the repository is', change: () => {}, options: {}, exitCode: 0 },
+  { given: 'the pin moved', change: movePin('p'), options: {}, exitCode: 0 },
+  {
+    given: 'the pin moved, with --merge',
+    change: movePin('p'),
+    options: { mode: 'merge' },
+    exitCode: 0,
+  },
+  {
+    given: 'the pin moved and a file edited',
+    change: inDir(movePin('p'), put('p/a', 'mine\n')),
+    options: {},
+    exitCode: UPDATE_REFUSED,
+  },
+] as const;
+
+const workFilesOf = (dir: string): ReadonlyArray<string> =>
+  ['a', 'b'].map((name) => {
+    const file = path.join(dir, 'p', name);
+    return lstatSync(file, { throwIfNoEntry: false }) === undefined
+      ? ''
+      : readFileSync(file, 'utf8');
+  });
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update outside repository interop', () => {
+  describe.each(
+    LEADS.flatMap((lead) =>
+      OUTSIDE_ROWS.flatMap((row) => OPENINGS.map((opening) => ({ ...lead, ...row, ...opening }))),
+    ),
+  )('Given $by and $given, through $through', ({ lead, change, options, call, exitCode }) => {
+    describe('When update runs', () => {
+      it(
+        'Then the repository outside is left as git leaves it',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(beside(lead, change), updateLine(options), call(options));
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([exitCode]);
+          expect(result.ours.attempts.map(succeeded)).toEqual([exitCode === 0]);
+          expect(result.ours.state).toEqual(result.git.state);
+          expect(outsideState(outsideOf(result.ours.dir))).toEqual(
+            outsideState(outsideOf(result.git.dir)),
+          );
+          expect(workFilesOf(result.ours.dir)).toEqual(workFilesOf(result.git.dir));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+/** A linked worktree of a superproject whose submodule was checked out there, then deinitialised. */
+const linkedDeinitialised = (dir: string): void => {
+  registered(dir, [P]);
+  theirs(dir, 'worktree', 'add', '-q', '--detach', '../linked');
+  const linked = path.join(dir, '../linked');
+  theirs(linked, 'submodule', '-q', 'update', '--init');
+  theirs(linked, 'submodule', '-q', 'deinit', '--all');
+  symlinkSync('linked', path.join(dir, '../through'));
+};
+
+const linkedStateOf = (dir: string): ReadonlyArray<string> => {
+  const site = path.dirname(dir);
+  const module = path.join(dir, '.git/worktrees/linked/modules/p');
+  return [
+    path.join(site, 'linked/p/.git'),
+    path.join(site, 'linked/p/a'),
+    path.join(module, 'HEAD'),
+    path.join(module, 'config'),
+  ].map((file) =>
+    lstatSync(file, { throwIfNoEntry: false }) === undefined
+      ? ''
+      : readFileSync(file, 'utf8')
+          .replaceAll(site, '<site>')
+          .split('\n')
+          .filter((line) => !/^\t(logallrefupdates|ignorecase|precomposeunicode) = /.test(line))
+          .join('\n'),
+  );
+};
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update linked worktree interop', () => {
+  describe.each(['linked', 'through'])('Given a linked worktree opened at %s', (opened) => {
+    describe('When update --init runs after deinit', () => {
+      it(
+        'Then .git names the module of that worktree',
+        async () => {
+          // Arrange
+          const options = { init: true } as const;
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(
+            linkedDeinitialised,
+            ['-C', `../${opened}`, ...updateLine(options)],
+            updateThroughRepository(options, `../${opened}`),
+          );
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.attempts.map(succeeded)).toEqual([true]);
+          expect(linkedStateOf(result.ours.dir)).toEqual(linkedStateOf(result.git.dir));
         },
         ROW_TIMEOUT,
       );

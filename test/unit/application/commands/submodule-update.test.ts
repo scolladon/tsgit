@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { clone } from '../../../../src/application/commands/clone.js';
+import { add } from '../../../../src/application/commands/add.js';
+import { checkout } from '../../../../src/application/commands/checkout.js';
 import { submoduleUpdate } from '../../../../src/application/commands/submodule.js';
 import {
   __resetConfigCacheForTests,
@@ -7,13 +8,16 @@ import {
 } from '../../../../src/application/primitives/config-read.js';
 import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
 import { deriveSubmoduleCloneContext } from '../../../../src/application/primitives/internal/submodule-context.js';
-import { materializeWorktreeFromHead } from '../../../../src/application/primitives/materialize-worktree-from-head.js';
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import { updateConfigOperations } from '../../../../src/application/primitives/update-config.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
-import { TsgitError } from '../../../../src/domain/error.js';
+import {
+  operationAborted,
+  TsgitError,
+  unsupportedOperation,
+} from '../../../../src/domain/error.js';
 import { type IndexEntry, STAGE0_FLAGS } from '../../../../src/domain/git-index/index.js';
 import { encode } from '../../../../src/domain/objects/encoding.js';
 import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
@@ -376,16 +380,16 @@ const seedDivergent = async (update: string): Promise<{ ctx: Context; m2: Object
     { kind: 'set', section: 'submodule', subsection: 'lib', key: 'url', value: SUB_URL },
   ]);
   const ctx = withTransport(base, remote.transport);
-  // Pre-clone the module on branch `main` and give it a local `[user]` (a real
-  // user has a global identity; tsgit's readConfig is local-only). The reconcile
-  // update then sees the module already cloned and rebases/merges onto the pin.
+  // Check the module out, then put it on its branch `main` and give it a local `[user]` (a
+  // real user has a global identity; tsgit's readConfig is local-only). The reconcile update
+  // then finds `.git` and rebases/merges onto the pin.
+  await submoduleUpdate(ctx, { paths: ['lib'], mode: 'checkout' });
   const child = deriveSubmoduleCloneContext(ctx, 'lib', 'lib' as FilePath);
-  await clone(child, { url: SUB_URL });
   await child.fs.append(
     `${child.layout.gitDir}/config`,
     encode(`[user]\n\tname = ${IDENTITY.name}\n\temail = ${IDENTITY.email}\n`),
   );
-  await materializeWorktreeFromHead(child);
+  await checkout(child, { rev: 'main' });
   return { ctx, m2: remote.m2 };
 };
 
@@ -437,21 +441,16 @@ describe('Given a submodule whose branch diverges from the pinned commit', () =>
 });
 
 describe('Given a freshly cloned submodule already sitting at the pinned commit', () => {
-  describe('When update --merge finds nothing to reconcile', () => {
-    it('Then the merge moves nothing and reports changed false', async () => {
-      // Arrange — the clone lands HEAD on the pin, so merging the pin is a
-      // no-op and HEAD does not move.
+  describe('When update runs with update = merge', () => {
+    it('Then the pin is checked out, whatever mode is configured', async () => {
+      // Arrange
       const { ctx } = await seedSuper({ register: true, update: 'merge' });
 
       // Act
       const result = await submoduleUpdate(ctx, { paths: ['lib'] });
 
-      // Assert — the reconciliation observed no HEAD movement.
-      expect(result.entries[0]).toMatchObject({
-        mode: 'merge',
-        changed: false,
-        cloned: true,
-      });
+      // Assert
+      expect(result.entries[0]).toMatchObject({ mode: 'checkout', changed: true, cloned: true });
     });
   });
 });
@@ -1511,6 +1510,681 @@ describe('commands/submodule — a valueless url and init', () => {
         });
         expect(await configText(ctx)).toBe(VALUELESS_URL_CONFIG);
         expect(requests).toEqual([]);
+      });
+    });
+  });
+});
+
+const gitfileOf = (ctx: Context, path: string): string => inWork(ctx, `${path}/.git`);
+
+const moduleDirOf = (ctx: Context, name: string): string => `${ctx.layout.gitDir}/modules/${name}`;
+
+const moduleContext = (ctx: Context, name: string, path = name): Context =>
+  deriveSubmoduleCloneContext(ctx, name, path as FilePath);
+
+const readHead = (ctx: Context, name: string): Promise<string> =>
+  ctx.fs.readUtf8(`${moduleDirOf(ctx, name)}/HEAD`);
+
+/** `ctx` whose transport runs `before` ahead of every request it forwards. */
+const interrupted = (ctx: Context, before: (url: string) => Promise<void>): Context =>
+  withTransport(ctx, {
+    request: async (request) => {
+      await before(request.url);
+      return ctx.transport.request(request);
+    },
+  });
+
+/** `lib` registered and checked out by a first update. */
+const seedCheckedOut = async (path = 'lib'): Promise<Gitlinks> => {
+  const seeded = await seedSelection({
+    gitmodules: rowText('lib', path),
+    config: registration('lib'),
+    gitlinks: [path],
+  });
+  await submoduleUpdate(seeded.ctx);
+  return seeded;
+};
+
+const CHECKED_OUT = { mode: 'checkout', changed: true, cloned: false } as const;
+
+describe('commands/submodule — update checks out where .git is missing', () => {
+  describe.each([
+    {
+      given: '.git alone removed',
+      path: 'lib',
+      remove: (ctx: Context) => ctx.fs.rm(gitfileOf(ctx, 'lib')),
+    },
+    {
+      given: 'the directory removed',
+      path: 'lib',
+      remove: (ctx: Context) => ctx.fs.rmRecursive(inWork(ctx, 'lib')),
+    },
+    {
+      given: 'the parent of a path three directories deep removed',
+      path: 'x/y/lib',
+      remove: (ctx: Context) => ctx.fs.rmRecursive(inWork(ctx, 'x')),
+    },
+    {
+      given: '.git and the index of the module removed',
+      path: 'lib',
+      remove: async (ctx: Context) => {
+        await ctx.fs.rm(gitfileOf(ctx, 'lib'));
+        await ctx.fs.rm(`${moduleDirOf(ctx, 'lib')}/index`);
+      },
+    },
+  ])('Given $given', ({ path, remove }) => {
+    describe('When update runs again', () => {
+      it('Then it writes .git and core.worktree and checks the pin out', async () => {
+        // Arrange
+        const { ctx, pinned, requests } = await seedCheckedOut(path);
+        const gitfile = await ctx.fs.readUtf8(gitfileOf(ctx, path));
+        await remove(ctx);
+        const requested = requests.length;
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([{ name: 'lib', path, id: pinned, ...CHECKED_OUT }]);
+        expect(await ctx.fs.readUtf8(gitfileOf(ctx, path))).toBe(gitfile);
+        expect(await ctx.fs.readUtf8(inWork(ctx, `${path}/lib.txt`))).toBe('lib v1\n');
+        const config = await ctx.fs.readUtf8(`${moduleDirOf(ctx, 'lib')}/config`);
+        expect(config).toContain('worktree = ');
+        expect(requests.length).toBe(requested);
+      });
+    });
+  });
+
+  describe('Given .git removed, a file edited, one untracked and one staged', () => {
+    describe('When update runs', () => {
+      it('Then the edited file is rewritten and the two others are kept', async () => {
+        // Arrange
+        const { ctx } = await seedCheckedOut();
+        const child = moduleContext(ctx, 'lib');
+        await ctx.fs.writeUtf8(inWork(ctx, 'lib/staged'), 'staged\n');
+        await add(child, ['staged']);
+        await ctx.fs.writeUtf8(inWork(ctx, 'lib/z'), 'z\n');
+        await ctx.fs.writeUtf8(inWork(ctx, 'lib/lib.txt'), 'edited\n');
+        await ctx.fs.rm(gitfileOf(ctx, 'lib'));
+        const sut = submoduleUpdate;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(inWork(ctx, 'lib/lib.txt'))).toBe('lib v1\n');
+        expect(await ctx.fs.readUtf8(inWork(ctx, 'lib/z'))).toBe('z\n');
+        expect(await ctx.fs.readUtf8(inWork(ctx, 'lib/staged'))).toBe('staged\n');
+      });
+    });
+  });
+
+  describe('Given update = none and .git removed', () => {
+    const seedNone = async () => {
+      const seeded = await seedCheckedOut();
+      await seeded.ctx.fs.rm(gitfileOf(seeded.ctx, 'lib'));
+      await seeded.ctx.fs.writeUtf8(
+        `${seeded.ctx.layout.gitDir}/config`,
+        registration('lib', `\turl = ${SUB_URL}\n\tupdate = none\n`),
+      );
+      __resetConfigCacheForTests();
+      return seeded;
+    };
+
+    describe('When update runs', () => {
+      it('Then it answers an entry and writes no .git', async () => {
+        // Arrange
+        const { ctx } = await seedNone();
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries[0]).toMatchObject({ mode: 'none', changed: false, cloned: false });
+        expect(await ctx.fs.exists(gitfileOf(ctx, 'lib'))).toBe(false);
+      });
+    });
+
+    describe('When update runs with mode checkout', () => {
+      it('Then it checks the pin out', async () => {
+        // Arrange
+        const { ctx } = await seedNone();
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx, { mode: 'checkout' });
+
+        // Assert
+        expect(result.entries[0]).toMatchObject(CHECKED_OUT);
+        expect(await ctx.fs.exists(gitfileOf(ctx, 'lib'))).toBe(true);
+      });
+    });
+  });
+
+  describe.each(['merge', 'rebase'] as const)(
+    'Given a module on a branch of its own without .git and update = %s',
+    (mode) => {
+      describe('When update runs', () => {
+        it('Then HEAD is detached at the pin and the branch is kept', async () => {
+          // Arrange
+          const { ctx, m2 } = await seedDivergent(mode);
+          const child = moduleContext(ctx, 'lib');
+          const branch = await resolveRef(child, 'refs/heads/main' as RefName);
+          await ctx.fs.rm(gitfileOf(ctx, 'lib'));
+          const sut = submoduleUpdate;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result.entries[0]).toMatchObject(CHECKED_OUT);
+          expect(await readHead(ctx, 'lib')).toBe(`${m2}\n`);
+          expect(await resolveRef(child, 'refs/heads/main' as RefName)).toBe(branch);
+          expect(await ctx.fs.readUtf8(inWork(ctx, 'lib/a.txt'))).toBe('a only\n');
+        });
+      });
+    },
+  );
+
+  describe.each([
+    { given: 'update = merge configured', lines: '\tupdate = merge\n', mode: undefined },
+    { given: 'update = rebase configured', lines: '\tupdate = rebase\n', mode: undefined },
+    { given: 'the mode merge', lines: '', mode: 'merge' as const },
+    { given: 'the mode rebase', lines: '', mode: 'rebase' as const },
+  ])('Given a submodule never cloned and $given', ({ lines, mode }) => {
+    describe('When update runs', () => {
+      it('Then HEAD is detached at the pin', async () => {
+        // Arrange
+        const { ctx, pinned } = await seedSelection({
+          gitmodules: rowText('lib'),
+          config: registration('lib', `\turl = ${SUB_URL}\n${lines}`),
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx, mode === undefined ? {} : { mode });
+
+        // Assert
+        expect(result.entries[0]).toMatchObject({ mode: 'checkout', changed: true, cloned: true });
+        expect(await readHead(ctx, 'lib')).toBe(`${pinned}\n`);
+      });
+    });
+  });
+});
+
+/** The module of `lib` as a second repository at `dir`, its `HEAD` on a branch of its own. */
+const seedOwnRepository = async (ctx: Context, dir: string): Promise<void> => {
+  await ctx.fs.writeUtf8(`${dir}/HEAD`, 'ref: refs/heads/own\n');
+  await ctx.fs.mkdir(`${dir}/objects`);
+  await ctx.fs.mkdir(`${dir}/refs`);
+};
+
+describe('commands/submodule — update works in the repository .git leads to', () => {
+  describe.each([
+    {
+      given: 'a .git file that names a missing directory',
+      spoil: (ctx: Context) => ctx.fs.writeUtf8(gitfileOf(ctx, 'lib'), 'gitdir: ../nowhere\n'),
+      refusal: { code: 'GITFILE_NOT_A_REPOSITORY', path: 'lib/.git' },
+    },
+    {
+      given: 'a .git file that is garbage',
+      spoil: (ctx: Context) => ctx.fs.writeUtf8(gitfileOf(ctx, 'lib'), 'garbage\n'),
+      refusal: { code: 'NOT_A_REPOSITORY', path: 'lib/.git' },
+    },
+    {
+      given: 'an empty directory for .git',
+      spoil: async (ctx: Context) => {
+        await ctx.fs.rm(gitfileOf(ctx, 'lib'));
+        await ctx.fs.mkdir(gitfileOf(ctx, 'lib'));
+      },
+      refusal: { code: 'NOT_A_REPOSITORY', path: 'lib/.git' },
+    },
+    {
+      given: 'a .git file that leads outside what the file system reaches',
+      spoil: (ctx: Context) => ctx.fs.writeUtf8(gitfileOf(ctx, 'lib'), 'gitdir: /elsewhere\n'),
+      refusal: { code: 'GITFILE_NOT_A_REPOSITORY', path: 'lib/.git' },
+    },
+    {
+      given: 'a link for .git that leads outside what the file system reaches',
+      spoil: async (ctx: Context) => {
+        await ctx.fs.rm(gitfileOf(ctx, 'lib'));
+        await ctx.fs.symlink('/elsewhere', gitfileOf(ctx, 'lib'));
+      },
+      refusal: { code: 'NOT_A_REPOSITORY', path: 'lib/.git' },
+    },
+  ])('Given $given', ({ spoil, refusal }) => {
+    describe('When update runs', () => {
+      it('Then it refuses and moves nothing', async () => {
+        // Arrange
+        const { ctx, pinned } = await seedCheckedOut();
+        await spoil(ctx);
+        await ctx.fs.writeUtf8(inWork(ctx, 'lib/lib.txt'), 'edited\n');
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual(refusal);
+        expect(await readHead(ctx, 'lib')).toBe(`${pinned}\n`);
+        expect(await ctx.fs.readUtf8(inWork(ctx, 'lib/lib.txt'))).toBe('edited\n');
+      });
+    });
+  });
+
+  describe('Given a .git file that names the module of another submodule', () => {
+    describe('When update runs', () => {
+      it('Then it works in that module, whose work tree now names the path', async () => {
+        // Arrange
+        const { ctx } = await seedSelection({
+          gitmodules: rowText('a') + rowText('b'),
+          config: registration('a') + registration('b'),
+          gitlinks: ['a', 'b'],
+        });
+        await submoduleUpdate(ctx);
+        await ctx.fs.writeUtf8(`${moduleDirOf(ctx, 'b')}/HEAD`, 'ref: refs/heads/main\n');
+        await ctx.fs.writeUtf8(gitfileOf(ctx, 'a'), 'gitdir: ../.git/modules/b\n');
+        const sut = submoduleUpdate;
+
+        // Act
+        await sut(ctx, { paths: ['a'] });
+
+        // Assert
+        const config = await ctx.fs.readUtf8(`${moduleDirOf(ctx, 'b')}/config`);
+        expect(config).toContain('worktree = ../../../a\n');
+      });
+    });
+  });
+
+  describe.each(['checkout', 'merge', 'rebase'] as const)(
+    'Given a module on a branch at the pin and the mode %s',
+    (mode) => {
+      describe('When update runs', () => {
+        it('Then HEAD stays on the branch', async () => {
+          // Arrange
+          const { ctx } = await seedCheckedOut();
+          await ctx.fs.writeUtf8(`${moduleDirOf(ctx, 'lib')}/HEAD`, 'ref: refs/heads/main\n');
+          const sut = submoduleUpdate;
+
+          // Act
+          const result = await sut(ctx, { mode });
+
+          // Assert
+          expect(result.entries[0]).toMatchObject({ mode, changed: false });
+          expect(await readHead(ctx, 'lib')).toBe('ref: refs/heads/main\n');
+        });
+      });
+    },
+  );
+
+  describe.each([
+    { given: 'a core.worktree naming another directory', lines: '\tworktree = ../../../x\n' },
+    { given: 'no core.worktree', lines: '' },
+  ])('Given $given in a module checked out at the pin', ({ lines }) => {
+    describe('When update runs', () => {
+      it('Then a recorded work tree names the path and an unset one stays unset', async () => {
+        // Arrange
+        const { ctx } = await seedCheckedOut();
+        const config = `${moduleDirOf(ctx, 'lib')}/config`;
+        const before = await ctx.fs.readUtf8(config);
+        const recorded = before.replace(/\tworktree = .*\n/, lines);
+        await ctx.fs.writeUtf8(config, recorded);
+        __resetConfigCacheForTests();
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries[0]).toMatchObject({ changed: false });
+        expect(await ctx.fs.readUtf8(config)).toBe(lines === '' ? recorded : before);
+      });
+    });
+  });
+
+  describe('Given a repository without the pin at the path of a submodule never cloned', () => {
+    describe('When update runs', () => {
+      it('Then it refuses with OBJECT_NOT_FOUND and clones nothing', async () => {
+        // Arrange
+        const { ctx, pinned, requests } = await seedSelection({
+          gitmodules: rowText('lib'),
+          config: registration('lib'),
+        });
+        await seedOwnRepository(ctx, gitfileOf(ctx, 'lib'));
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({ code: 'OBJECT_NOT_FOUND', id: pinned });
+        expect(requests).toEqual([]);
+        expect(await hasModules(ctx)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a name that ends in a CR, its .git file read back without it', () => {
+    describe('When update runs, twice', () => {
+      it('Then it refuses both times and leaves .git and the module', async () => {
+        // Arrange
+        const { ctx } = await seedSelection({
+          gitmodules: rowText('a\r', 'p'),
+          config: registration('a\r'),
+          gitlinks: ['p'],
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = [await refusalOf(sut(ctx)), await refusalOf(sut(ctx))];
+
+        // Assert
+        const refusal = { code: 'GITFILE_NOT_A_REPOSITORY', path: 'p/.git' };
+        expect(result).toEqual([refusal, refusal]);
+        expect(await ctx.fs.readdir(inWork(ctx, 'p'))).toHaveLength(1);
+        expect(await ctx.fs.exists(`${moduleDirOf(ctx, 'a\r')}/HEAD`)).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a .git file read back as the module of a shorter name', () => {
+    describe('When update runs', () => {
+      it('Then it checks out forced in that module', async () => {
+        // Arrange
+        const { ctx } = await seedSelection({
+          gitmodules: rowText('a') + rowText('a\r', 'p'),
+          config: registration('a') + registration('a\r'),
+          gitlinks: ['a', 'p'],
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries[1]).toMatchObject({ cloned: true, changed: true });
+        expect(await ctx.fs.readUtf8(inWork(ctx, 'p/lib.txt'))).toBe('lib v1\n');
+        const config = await ctx.fs.readUtf8(`${moduleDirOf(ctx, 'a')}/config`);
+        expect(config).toContain('worktree = ../../../p\n');
+      });
+    });
+  });
+});
+
+const NOWHERE = 'https://nowhere.example/sub.git';
+
+/** `a`, `b` and `c`, registered; `urls` overrides the url one of them is registered under. */
+const seedTrio = (urls: Readonly<Record<string, string>> = {}): Promise<Gitlinks> =>
+  seedSelection({
+    gitmodules: rowText('a') + rowText('b') + rowText('c'),
+    config: ['a', 'b', 'c']
+      .map((name) => registration(name, `\turl = ${urls[name] ?? SUB_URL}\n`))
+      .join(''),
+    gitlinks: ['a', 'b', 'c'],
+  });
+
+const failingFor = (ctx: Context, failure: () => Error): Context =>
+  interrupted(ctx, async (url) => {
+    if (url.startsWith(NOWHERE)) throw failure();
+  });
+
+const isCheckedOutAt = async (ctx: Context, path: string): Promise<boolean> =>
+  ctx.fs.exists(inWork(ctx, `${path}/lib.txt`));
+
+const hasGitfile = (ctx: Context, path: string): Promise<boolean> =>
+  ctx.fs.exists(gitfileOf(ctx, path));
+
+/**
+ * `ctx` running `meddle` once, when `b` is first requested: `a` is laid down by then. Its url,
+ * `NOWHERE`, is served from the reachable remote.
+ */
+const meddlingBeforeB = (ctx: Context, meddle: () => Promise<void>): Context => {
+  let pending = true;
+  return withTransport(ctx, {
+    request: async (request) => {
+      if (pending && request.url.startsWith(NOWHERE)) {
+        pending = false;
+        await meddle();
+      }
+      return ctx.transport.request({ ...request, url: request.url.replace(NOWHERE, SUB_URL) });
+    },
+  });
+};
+
+describe('commands/submodule — update in two passes', () => {
+  describe('Given a second url that answers with an error', () => {
+    describe('When update runs', () => {
+      it('Then the others are cloned, none is checked out and the error is thrown', async () => {
+        // Arrange
+        const seeded = await seedTrio({ b: NOWHERE });
+        const ctx = failingFor(seeded.ctx, () => unsupportedOperation('clone', 'b'));
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({ code: 'UNSUPPORTED_OPERATION', operation: 'clone', reason: 'b' });
+        expect([await hasGitfile(ctx, 'a'), await hasGitfile(ctx, 'c')]).toEqual([true, true]);
+        expect([await isCheckedOutAt(ctx, 'a'), await isCheckedOutAt(ctx, 'c')]).toEqual([
+          false,
+          false,
+        ]);
+      });
+    });
+  });
+
+  describe.each([
+    { given: 'an abort', failure: operationAborted },
+    { given: 'an error that is not one of the library', failure: () => new Error('boom') },
+  ])('Given $given from the second url', ({ failure }) => {
+    describe('When update runs', () => {
+      it('Then it stops there', async () => {
+        // Arrange
+        const seeded = await seedTrio({ b: NOWHERE });
+        const thrown = failure();
+        const ctx = failingFor(seeded.ctx, () => thrown);
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx).catch((error: unknown) => error);
+
+        // Assert
+        expect(result).toBe(thrown);
+        expect(await hasGitfile(ctx, 'c')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given two submodules that cannot be laid down', () => {
+    describe('When update runs', () => {
+      it('Then the first refusal is thrown once the third is cloned', async () => {
+        // Arrange
+        const seeded = await seedTrio({ b: NOWHERE });
+        await seeded.ctx.fs.writeUtf8(inWork(seeded.ctx, 'a/local'), 'local\n');
+        const ctx = failingFor(seeded.ctx, () => unsupportedOperation('clone', 'b'));
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({ code: 'TARGET_DIRECTORY_NOT_EMPTY', path: 'a' });
+        expect(await hasGitfile(ctx, 'c')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a file that appears in the first path while the second is cloned', () => {
+    describe('When update runs', () => {
+      it('Then the file is kept, the second is checked out and the refusal is thrown', async () => {
+        // Arrange
+        const seeded = await seedTrio({ b: NOWHERE });
+        const ctx = meddlingBeforeB(seeded.ctx, () =>
+          seeded.ctx.fs.writeUtf8(inWork(seeded.ctx, 'a/lib.txt'), 'mine\n'),
+        );
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: [],
+          untracked: ['lib.txt'],
+        });
+        expect(await ctx.fs.readUtf8(inWork(ctx, 'a/lib.txt'))).toBe('mine\n');
+        expect([await isCheckedOutAt(ctx, 'b'), await isCheckedOutAt(ctx, 'c')]).toEqual([
+          true,
+          true,
+        ]);
+      });
+    });
+  });
+
+  describe.each([
+    {
+      given: 'a link that takes the place of the first path',
+      meddle: async (ctx: Context) => {
+        await ctx.fs.rmRecursive(inWork(ctx, 'a'));
+        await ctx.fs.mkdir(inWork(ctx, 'real'));
+        await ctx.fs.symlink(inWork(ctx, 'real'), inWork(ctx, 'a'));
+      },
+      refusal: { code: 'SUBMODULE_PATH_IS_SYMLINK', path: 'a' },
+    },
+    {
+      given: 'a .git that goes away from the first path',
+      meddle: (ctx: Context) => ctx.fs.rm(gitfileOf(ctx, 'a')),
+      refusal: { code: 'NOT_A_REPOSITORY', path: 'a/.git' },
+    },
+  ])('Given $given while the second is cloned', ({ meddle, refusal }) => {
+    describe('When update runs', () => {
+      it('Then the second pass refuses it and stops there', async () => {
+        // Arrange
+        const seeded = await seedTrio({ b: NOWHERE });
+        const ctx = meddlingBeforeB(seeded.ctx, () => meddle(seeded.ctx));
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual(refusal);
+        expect([await isCheckedOutAt(ctx, 'b'), await isCheckedOutAt(ctx, 'c')]).toEqual([
+          false,
+          false,
+        ]);
+      });
+    });
+  });
+
+  describe('Given a first pin that the module does not hold', () => {
+    describe('When update runs', () => {
+      it('Then the second pass stops at once', async () => {
+        // Arrange
+        const { ctx, pinned } = await seedSelection({
+          gitmodules: rowText('a') + rowText('b'),
+          config: registration('a') + registration('b'),
+          gitlinks: [],
+          beside: (tip) => [
+            entry('a', BOGUS_OID, FILE_MODE.GITLINK),
+            entry('b', tip, FILE_MODE.GITLINK),
+          ],
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({ code: 'OBJECT_NOT_FOUND', id: BOGUS_OID });
+        expect(pinned).not.toBe(BOGUS_OID);
+        expect(await hasGitfile(ctx, 'b')).toBe(true);
+        expect(await isCheckedOutAt(ctx, 'b')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a submodule with update = none between two others', () => {
+    describe('When update runs', () => {
+      it('Then its entry keeps its place in the order', async () => {
+        // Arrange
+        const { ctx } = await seedSelection({
+          gitmodules: rowText('a') + rowText('b') + rowText('c'),
+          config:
+            registration('a') +
+            registration('b', `\turl = ${SUB_URL}\n\tupdate = none\n`) +
+            registration('c'),
+          gitlinks: ['a', 'b', 'c'],
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries.map((e) => [e.path, e.mode, e.changed, e.cloned])).toEqual([
+          ['a', 'checkout', true, true],
+          ['b', 'none', false, false],
+          ['c', 'checkout', true, true],
+        ]);
+      });
+    });
+  });
+
+  describe.each([
+    {
+      given: 'a file at the path',
+      block: (ctx: Context) => ctx.fs.writeUtf8(inWork(ctx, 'x/lib'), 'file\n'),
+      indexKept: false,
+    },
+    {
+      given: 'a file above the path',
+      block: (ctx: Context) => ctx.fs.writeUtf8(inWork(ctx, 'x'), 'file\n'),
+      indexKept: true,
+    },
+  ])('Given a module that is there and $given', ({ block, indexKept }) => {
+    describe('When update runs', () => {
+      it('Then it refuses with NOT_A_DIRECTORY', async () => {
+        // Arrange
+        const { ctx } = await seedCheckedOut('x/lib');
+        await ctx.fs.rmRecursive(inWork(ctx, 'x'));
+        if (!indexKept) await ctx.fs.mkdir(inWork(ctx, 'x'));
+        await block(ctx);
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'NOT_A_DIRECTORY' });
+        expect(await ctx.fs.exists(`${moduleDirOf(ctx, 'lib')}/index`)).toBe(indexKept);
+      });
+    });
+  });
+
+  describe('Given a module that is there and a repository under the first part of its name', () => {
+    describe('When update runs', () => {
+      it('Then it refuses with SUBMODULE_GIT_DIR_NESTED and writes no .git', async () => {
+        // Arrange
+        const { ctx } = await seedSelection({
+          gitmodules: rowText('n/lib', 'lib'),
+          config: registration('n/lib'),
+        });
+        await submoduleUpdate(ctx);
+        await ctx.fs.rm(gitfileOf(ctx, 'lib'));
+        await seedOwnRepository(ctx, moduleDirOf(ctx, 'n'));
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({ code: 'SUBMODULE_GIT_DIR_NESTED', name: 'n/lib', inside: 'n' });
+        expect(await hasGitfile(ctx, 'lib')).toBe(false);
       });
     });
   });

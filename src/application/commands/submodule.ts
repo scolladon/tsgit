@@ -81,7 +81,6 @@ import {
 } from '../primitives/internal/submodule-context.js';
 import { createLeadingPathScanner } from '../primitives/internal/symlinked-leading-path.js';
 import { leadingDirectoriesOf } from '../primitives/materialize-tree.js';
-import { materializeWorktreeFromHead } from '../primitives/materialize-worktree-from-head.js';
 import { type GitmodulesRow, parseGitmodules } from '../primitives/parse-gitmodules.js';
 import { readIndex } from '../primitives/read-index.js';
 import { readObject } from '../primitives/read-object.js';
@@ -115,7 +114,11 @@ import {
   validateSubmodulePath,
 } from './internal/submodule-absorb.js';
 import { hasActivePathspecs, isSubmoduleActive } from './internal/submodule-active.js';
-import { checkedOutRepository, inRecordedWorkTree } from './internal/submodule-checkout.js';
+import {
+  checkedOutRepository,
+  inRecordedWorkTree,
+  recordWorkTree,
+} from './internal/submodule-checkout.js';
 import {
   type GitmodulesSource,
   headGitmodulesBlob,
@@ -914,11 +917,11 @@ const checkoutTrackingBranch = async (child: Context, branch: string): Promise<v
   await checkout(child, { rev: branch, force: true });
 };
 
-/** The repository `<path>/.git` leads to, which `add` has just written. */
+/** The repository `<path>/.git` leads to; a path without one is refused. */
 const reachedRepository = async (ctx: Context, path: FilePath): Promise<Context> => {
   const reached = await checkedOutRepository(ctx, path);
   if (reached === undefined) throw notARepository(`${path}/.git` as FilePath);
-  return inRecordedWorkTree(reached);
+  return reached;
 };
 
 /** What `add` records of the checkout it made. */
@@ -984,7 +987,8 @@ export const submoduleAdd = async (
   const url = await createSubmoduleUrlResolver(ctx, workDir)(opts.url);
   const child = deriveSubmoduleCloneContext(ctx, name, path);
   await cloneSubmoduleInto(ctx, workDir, child, url, name, path);
-  const added = await checkOutAdded(await reachedRepository(ctx, path), opts.branch);
+  const reached = await inRecordedWorkTree(await reachedRepository(ctx, path));
+  const added = await checkOutAdded(reached, opts.branch);
   await recordAdded(ctx, workDir, opts, { name, id: added.id, url });
   return { name, path, url, ...added };
 };
@@ -1041,8 +1045,8 @@ const resolveUpdateMode = (
 };
 
 /**
- * Reconcile a submodule to the pinned oid per `mode`. `checkout` detaches HEAD at
- * the pin (skipped when already detached there); `rebase`/`merge` delegate to the
+ * Reconcile a submodule to the pinned oid per `mode`, unless `HEAD` is there
+ * already. `checkout` detaches HEAD at the pin; `rebase`/`merge` delegate to the
  * faithful `rebaseRun`/`mergeRun` on the submodule's current branch. Returns
  * whether the submodule HEAD moved.
  */
@@ -1051,14 +1055,14 @@ const reconcileSubmodule = async (
   pinned: ObjectId,
   mode: SubmoduleUpdateMode,
 ): Promise<boolean> => {
+  const before = await resolveRef(child, HEAD_REF);
+  // git compares the commit `HEAD` resolves to: a branch already at the pin stays.
+  if (before === pinned) return false;
   if (mode === 'checkout') {
-    const head = await getRefStore(child).resolveDirect(HEAD_REF);
-    if (head.kind === 'direct' && head.id === pinned) return false;
     // Stryker disable next-line BooleanLiteral: equivalent — `pinned` is always a raw commit oid (never a branch name), and checking out a raw oid detaches HEAD unconditionally, so `detach: false` yields the identical detached-at-pin HEAD as `detach: true`.
     await checkout(child, { rev: pinned, detach: true });
     return true;
   }
-  const before = await resolveRef(child, HEAD_REF);
   if (mode === 'rebase') await rebaseRun(child, { upstream: pinned });
   else await mergeRun(child, { rev: pinned });
   return (await resolveRef(child, HEAD_REF)) !== before;
@@ -1081,35 +1085,67 @@ type SelectedSubmodule = Omit<SubmoduleUpdateEntry, 'cloned' | 'changed'>;
 const updateUrl = async (run: UpdateRun, row: PathedRow): Promise<string> =>
   run.config.submodule?.get(row.name)?.url ?? resolveRowUrl(run, row);
 
-/** Clone the module when it is missing, then reconcile it to the pin. */
-const bringToPin = async (
+/** A submodule after the first pass: `connected` when this call wrote its `.git`. */
+interface Prepared extends Omit<SubmoduleUpdateEntry, 'changed'> {
+  readonly connected: boolean;
+}
+
+/** Git's `connect_work_tree_and_git_dir` over a module that is there: its index goes first. */
+const reconnectModule = async (
+  { ctx, workDir }: UpdateRun,
+  { name, path }: SelectedSubmodule,
+  moduleDir: string,
+): Promise<void> => {
+  await refuseNestedModuleDir(ctx, name);
+  // git makes the leading directories before it drops the index: a file there keeps it.
+  await assertNoFileAbove(ctx, workDir, path);
+  const index = `${moduleDir}/index`;
+  if (await ctx.fs.exists(index)) await ctx.fs.rm(index);
+  await connectWorkTreeAndGitDir(ctx, path, moduleDir);
+};
+
+/** Write `.git` over the module, cloned first when it is not there; true when it was cloned. */
+const layDown = async (
+  run: UpdateRun,
+  selected: SelectedSubmodule,
+  child: Context,
+  url: string,
+): Promise<boolean> => {
+  const { name, path } = selected;
+  // Verdict: discovery-tier — a presence probe, not a content read.
+  if (await run.ctx.fs.exists(`${child.layout.gitDir}/HEAD`)) {
+    await reconnectModule(run, selected, child.layout.gitDir);
+    return false;
+  }
+  await cloneSubmoduleInto(run.ctx, run.workDir, child, url, name, path);
+  return true;
+};
+
+/** The first pass of one submodule: `.git`, not the module directory, says what is laid down. */
+const prepareOne = async (
   run: UpdateRun,
   selected: SelectedSubmodule,
   url: string,
-): Promise<SubmoduleUpdateEntry> => {
-  const { name, path, id, mode } = selected;
-  // A scanner per submodule: the checkout of an earlier one can change the tree.
-  await validateSubmodulePath(run.ctx, createLeadingPathScanner(run.ctx), path);
+): Promise<Prepared> => {
+  const { name, path } = selected;
+  // A name the file system cannot hold is refused, whether or not anything is laid down.
   const child = deriveSubmoduleCloneContext(run.ctx, name, path);
-  // Verdict: discovery-tier — a presence probe (already-cloned guard), not
-  // a content read; unaffected by what HEAD's content becomes on any backend.
-  const cloned = !(await run.ctx.fs.exists(`${child.layout.gitDir}/HEAD`));
-  if (cloned) {
-    await cloneSubmoduleInto(run.ctx, run.workDir, child, url, name, path);
-    // Materialise the clone's checked-out branch so a rebase/merge reconcile
-    // sees a clean working tree (clone fetches objects only) — git's clone
-    // checkout. `checkout` mode re-materialises at the pin below.
-    await materializeWorktreeFromHead(child);
-  }
-  await readObject(child, id);
-  return { ...selected, cloned, changed: await reconcileSubmodule(child, id, mode) };
+  // A scanner per submodule: the clone of an earlier one can change the tree.
+  await validateSubmodulePath(run.ctx, createLeadingPathScanner(run.ctx), path);
+  const dotGit = joinPath(run.workDir, `${path}/.git`);
+  const connected = (await lstatIfReachable(run.ctx.fs, dotGit)) === undefined;
+  const cloned = connected && (await layDown(run, selected, child, url));
+  return { ...selected, connected, cloned };
 };
 
-/** One gitlink's update; `undefined` for one git leaves out. */
+/**
+ * What the first pass does for one gitlink; `undefined` for one git leaves out. The refusals
+ * here stop the run at once, those of the returned step let the next submodules have theirs.
+ */
 const selectedUpdate = async (
   run: UpdateRun,
   entry: IndexEntry,
-): Promise<SubmoduleUpdateEntry | undefined> => {
+): Promise<(() => Promise<Prepared>) | undefined> => {
   const row = isStageZero(entry) ? rowAt(run.rows, entry.path) : undefined;
   if (row === undefined) return undefined;
   // git reads `submodule.<n>.update` before `url` and refuses a valueless one
@@ -1119,31 +1155,103 @@ const selectedUpdate = async (
   if (!(await isSubmoduleActive(run.ctx, row.name, entry.path))) return undefined;
   const mode = resolveUpdateMode(run.opts, run.config, run.updateModes.get(row.name), row.name);
   const selected = { name: row.name, path: entry.path, id: entry.id, mode };
-  if (mode === 'none') return { ...selected, cloned: false, changed: false };
-  return bringToPin(run, selected, await updateUrl(run, row));
-};
-
-const updateEach = async (
-  run: UpdateRun,
-  gitlinks: ReadonlyArray<IndexEntry>,
-): Promise<ReadonlyArray<SubmoduleUpdateEntry>> => {
-  const entries: SubmoduleUpdateEntry[] = [];
-  for (const gitlink of gitlinks) {
-    const entry = await selectedUpdate(run, gitlink);
-    if (entry !== undefined) entries.push(entry);
+  if (mode === 'none') {
+    return () => Promise.resolve({ ...selected, connected: false, cloned: false });
   }
-  return entries;
+  const url = await updateUrl(run, row);
+  return () => prepareOne(run, selected, url);
 };
 
 /**
- * Clone-if-missing + reconcile each active, selected submodule to its pinned
- * commit (`git submodule update`), in the order of the gitlinks of the index; an
- * unmerged one and one without a `.gitmodules` row are left out. With `init`, the
- * whole of `init` runs first. The module is cloned into `.git/modules/<name>` when
- * absent, then brought to the pin per its `update` mode
- * (`checkout`/`rebase`/`merge`/`none`; `opts.mode` overrides). Refuses
- * `OBJECT_NOT_FOUND` when the pin is absent after cloning (the remote-advanced
- * case — tsgit has no incremental fetch).
+ * Run the step planned for each item. A tolerated refusal lets the following items run; the
+ * first one is thrown when all have.
+ */
+const runTolerating = async <Item, Done>(
+  items: ReadonlyArray<Item>,
+  tolerated: (refusal: TsgitError) => boolean,
+  plan: (item: Item) => Promise<(() => Promise<Done>) | undefined>,
+): Promise<ReadonlyArray<Done>> => {
+  const done: Done[] = [];
+  const refusals: TsgitError[] = [];
+  for (const item of items) {
+    const step = await plan(item);
+    if (step === undefined) continue;
+    try {
+      done.push(await step());
+    } catch (error) {
+      if (!(error instanceof TsgitError) || !tolerated(error)) throw error;
+      refusals.push(error);
+    }
+  }
+  const [first] = refusals;
+  if (first !== undefined) throw first;
+  return done;
+};
+
+const prepareUpdates = (
+  run: UpdateRun,
+  gitlinks: ReadonlyArray<IndexEntry>,
+): Promise<ReadonlyArray<Prepared>> =>
+  runTolerating(
+    gitlinks,
+    ({ data }) => data.code !== 'OPERATION_ABORTED',
+    (gitlink) => selectedUpdate(run, gitlink),
+  );
+
+/**
+ * git's `checkout -f` where `.git` was missing. A repository this call has just cloned is
+ * checked out unforced: whatever stands at the path by then is not of its making.
+ */
+const checkOutConnected = async (
+  ctx: Context,
+  child: Context,
+  { name, path, id, cloned }: Prepared,
+): Promise<void> => {
+  const own = deriveSubmoduleCloneContext(ctx, name, path).layout.gitDir;
+  const force = !(cloned && child.layout.gitDir === own);
+  await checkout(child, { rev: id, detach: true, force });
+};
+
+/** The second pass of one submodule, in the repository its `.git` leads to. */
+const updateOne = async (ctx: Context, prepared: Prepared): Promise<SubmoduleUpdateEntry> => {
+  const { connected, ...entry } = prepared;
+  if (entry.mode === 'none') return { ...entry, changed: false };
+  await validateSubmodulePath(ctx, createLeadingPathScanner(ctx), entry.path);
+  const child = await reachedRepository(ctx, entry.path);
+  await recordWorkTree(child);
+  await readObject(child, entry.id);
+  if (!connected) {
+    return { ...entry, changed: await reconcileSubmodule(child, entry.id, entry.mode) };
+  }
+  await checkOutConnected(ctx, child, prepared);
+  return { ...entry, mode: 'checkout', changed: true };
+};
+
+const checkOutPrepared = (
+  ctx: Context,
+  prepared: ReadonlyArray<Prepared>,
+): Promise<ReadonlyArray<SubmoduleUpdateEntry>> =>
+  runTolerating(
+    prepared,
+    ({ data }) => data.code === 'CHECKOUT_OVERWRITE_DIRTY',
+    async (one) => () => updateOne(ctx, one),
+  );
+
+/**
+ * Bring each active, selected submodule to its pinned commit (`git submodule
+ * update`), in the order of the gitlinks of the index; an unmerged one and one
+ * without a `.gitmodules` row are left out. With `init`, the whole of `init` runs
+ * first. `<path>/.git` decides, not the module directory, and the work is done in
+ * two passes. The first writes a missing `.git`, cloning into
+ * `.git/modules/<name>` when the module is not there. The second works in the
+ * repository `.git` leads to: a `.git` just written is checked out detached at
+ * the pin, the others follow their `update` mode
+ * (`checkout`/`rebase`/`merge`/`none`; `opts.mode` overrides). A submodule that
+ * cannot be laid down, or whose local changes are in the way, lets the others
+ * run; the first refusal is thrown at the end of its pass, and nothing is checked
+ * out after a refusal of the first. Refuses `OBJECT_NOT_FOUND` when the
+ * repository does not hold the pin (the remote-advanced case — tsgit has no
+ * incremental fetch).
  */
 export const submoduleUpdate = async (
   ctx: Context,
@@ -1164,5 +1272,6 @@ export const submoduleUpdate = async (
   if (opts.init === true) await initSubmodules(ctx, opts, resolveUrl);
   const config = await readConfig(ctx);
   const run = { ctx, workDir, opts, rows, updateModes, config, resolveUrl };
-  return { entries: await updateEach(run, gitlinks) };
+  const prepared = await prepareUpdates(run, gitlinks);
+  return { entries: await checkOutPrepared(ctx, prepared) };
 };
