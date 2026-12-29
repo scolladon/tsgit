@@ -121277,13 +121277,30 @@
 													},
 													{
 														"kind": "text",
-														"text": ", raw: unknown values are kept, the reader maps them."
+														"text": ": the last entry that names a mode; git warns about any other word and skips it."
 													}
 												]
 											},
 											"type": {
-												"type": "intrinsic",
-												"name": "string"
+												"type": "union",
+												"types": [
+													{
+														"type": "literal",
+														"value": "verbatim"
+													},
+													{
+														"type": "literal",
+														"value": "whitespace"
+													},
+													{
+														"type": "literal",
+														"value": "strip"
+													},
+													{
+														"type": "literal",
+														"value": "scissors"
+													}
+												]
 											}
 										},
 										{
