@@ -5,7 +5,8 @@ the inverse of `cherry-pick`, faithful to `git revert`. Each revert is a new
 **single-parent** commit whose **author and committer are the current identity**
 (not the reverted commit's author), with the default message
 `Revert "<subject>"` / `This reverts commit <oid>.` (`Reapply "<subject>"` when
-the reverted commit is itself a revert). The patch is the **reverse**
+the reverted commit is itself a revert: reverting `Revert "x"` gives
+`Reapply "x"`). The patch is the **reverse**
 3-way merge (`base = C`, `ours = HEAD`, `theirs = parent(C)`). Conflicts stop
 under a dedicated `REVERT_HEAD` state machine; a range / multi-arg run uses a
 git-byte-faithful, bidirectionally cross-tool-resumable `.git/sequencer/`
@@ -44,7 +45,10 @@ type RevertResult =
   exclusion each named commit is taken once, in argument order. A named object
   that peels to no commit refuses `CANNOT_PICK_NON_COMMIT`; arguments that
   resolve to no commit at all refuse `EMPTY_COMMIT_SET`.
-- **Commit text.** The `<subject>` quoted in the message is converted through the reverted commit's `encoding` header, as git does (see [`log`'s commit text](log.md#commit-text)). The new commit carries no `encoding` header, and a byte that stays unconverted is [repaired](../primitives/create-commit.md#behaviour).
+- **Commit text.** The `<subject>` goes into the title as it is, with nothing escaped. It is converted through the reverted commit's `encoding` header, as git does (see [`log`'s commit text](log.md#commit-text)). The new commit carries no `encoding` header, and a byte that stays unconverted is [repaired](../primitives/create-commit.md#behaviour).
+- **Cleanup.** `commit.cleanup` cleans the message as for
+  [`cherryPick`](cherry-pick.md#behaviour); unset, the default message is
+  committed as built.
 - **Name resolution.** Each argument is read as git's `get_oid_basic` reads it:
   the first candidate namespace whose ref resolves wins (`refs/tags/<name>` before
   `refs/heads/<name>`, so a tag `x` shadows a branch `x`), whatever object it
@@ -59,7 +63,8 @@ type RevertResult =
   logs it once.
 - **Conflict.** Returns `{ kind: 'conflict', ... }`, writing `REVERT_HEAD`, a
   `MERGE_MSG` draft (the `Revert "…"` message plus a `# Conflicts:` block),
-  stage-1/2/3 index entries, and `<<<<<<<` markers. Resolve with
+  stage-1/2/3 index entries, and `<<<<<<<` markers. Under `commit.cleanup` =
+  `scissors` the block opens with git's cut line. Resolve with
   `repo.add(paths)` then `repo.revert.continue()` (or `repo.commit()` — both keep
   a single parent and write a plain `commit:` reflog).
 - **Ids in conflict markers.** The abbreviated id in a label has [git's length](../primitives/abbreviate-object-id.md#length-rules): `core.abbrev`, or grown from the packed-object count when unset (never below 7 by default). `run` takes the ids of the whole todo before the first replay; `continue` and `skip` take those of the remaining todo before they replay.
@@ -78,7 +83,9 @@ type RevertResult =
   `continue` drop the empty and proceed; to keep it, resolve with
   `repo.commit({ allowEmpty: true })`.
 - **Range resume.** A mid-range stop persists `.git/sequencer/{head,todo,
-  abort-safety}`. `continue` finishes the rest; `skip` drops the current revert
+  abort-safety,opts}`. `opts` holds the cleanup mode the sequence started with
+  as `default-msg-cleanup`; on resume it wins over `commit.cleanup`.
+  `continue` finishes the rest; `skip` drops the current revert
   and resumes; `abort` resets the working tree, index, and branch to the
   pre-sequence `HEAD` (with git's `reset: moving to <oid>` reflog), unless `HEAD` has moved (below). The sequencer
   is byte-faithful to git, so a tsgit-started range can be finished with
@@ -134,6 +141,8 @@ type RevertResult =
 - `NO_OPERATION_IN_PROGRESS` — `continue`/`skip`/`abort` with nothing in progress; `skip` with no `REVERT_HEAD` and no `revert` line heading `sequencer/todo`.
 - `NOTHING_TO_SKIP { operation }` — `skip` when the stopped step is already committed (see [Behaviour](#behaviour)).
 - `CONFIG_BAD_NUMERIC_VALUE` / `CONFIG_MISSING_VALUE` — an unusable or valueless `core.abbrev`, refused before any write (**breaking**).
+- `CONFIG_MISSING_VALUE` — a valueless `commit.cleanup`, on `run`, `continue`, `skip` and `abort`, before anything is touched (**breaking**).
+- `CONFIG_INVALID_ENUM_VALUE` / `CONFIG_MISSING_VALUE` — on `continue` or `skip`, a `default-msg-cleanup` in `sequencer/opts` that git does not know, or that has no value (**breaking**). `default` reads as `strip`. `continue` changes nothing; `skip` has already reset.
 - `INVALID_OPTION` — an unsupported revision form (`A...B`).
 - `BAD_OBJECT` — a plain argument or a `^X` exclusion names an object that does not read.
 - `INVALID_REVISION_RANGE` — a side of an `A..B` range names an object that does not read; `expression` is the whole range.
