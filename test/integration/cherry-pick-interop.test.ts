@@ -2988,6 +2988,16 @@ describe.skipIf(!GIT_AVAILABLE)(
         set: configured('core.commentChar', ';'),
       },
       {
+        label: 'a comment under a comment string that is not ASCII',
+        message: 's\n\nFoo: a\n§ note\n',
+        set: configured('core.commentString', '§'),
+      },
+      {
+        label: 'the character of the first byte of a separator',
+        message: 's\n\nFoo\u00c2 a\n',
+        set: configured('trailer.separators', '§'),
+      },
+      {
         label: 'a `;` cut line under a `;` comment string',
         message: `s\n\nFoo: a\n; ${CUT_BELOW}`,
         set: configured('core.commentChar', ';'),

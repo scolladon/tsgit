@@ -316,26 +316,26 @@ const joinRendered = (rendered: ReadonlyArray<string>, separator: string | undef
     ? rendered.map((piece) => `${piece}${LINE_FEED}`).join('')
     : rendered.join(separator);
 
-/** The message is matched one code unit per byte, so a config text is too. */
-const toConfigBytes = (text: string): string => toByteString(encodeEscaped(text));
+/** A message is matched one code unit per byte, so every decoded text it meets is too. */
+const toTextBytes = (text: string): string => toByteString(encodeEscaped(text));
 
 const toTokenBytes = (keys: ConfiguredTokens): ConfiguredTokens =>
   new Map(
     [...keys].map(([name, key]) => [
-      toConfigBytes(name),
-      key === undefined ? undefined : toConfigBytes(key),
+      toTextBytes(name),
+      key === undefined ? undefined : toTextBytes(key),
     ]),
   );
 
 const grammarOf = (config: TrailerConfig): Grammar => ({
-  separators: toConfigBytes(config.separators ?? DEFAULT_SEPARATORS),
+  separators: toTextBytes(config.separators ?? DEFAULT_SEPARATORS),
   keys: toTokenBytes(config.keys ?? new Map()),
-  comment: toConfigBytes(config.comment ?? DEFAULT_COMMENT),
+  comment: toTextBytes(config.comment ?? DEFAULT_COMMENT),
 });
 
 /** Whether git would find a trailer block at the end of `message`: what `-x` appends to. */
 export const hasTrailerBlock = (message: string, config: TrailerConfig = {}): boolean => {
-  const { start, end } = locateBlock(message, grammarOf(config));
+  const { start, end } = locateBlock(toTextBytes(message), grammarOf(config));
   return start < end;
 };
 

@@ -85,6 +85,36 @@ describe('hasTrailerBlock', () => {
     });
   });
 
+  describe('Given a comment string that is not ASCII', () => {
+    describe('When a line it opens ends the message', () => {
+      it('Then the block above that line is found', () => {
+        // Arrange
+        const sut = hasTrailerBlock;
+
+        // Act
+        const result = sut('s\n\nFoo: a\n§ note\n', { comment: '§' });
+
+        // Assert
+        expect(result).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a separator that is not ASCII', () => {
+    describe('When a line holds the character of its first byte', () => {
+      it('Then that line is no trailer', () => {
+        // Arrange
+        const sut = hasTrailerBlock;
+
+        // Act
+        const result = sut('s\n\nFoo\u00c2 a\n', { separators: '§' });
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+
   describe('Given a message git finds no trailer block in', () => {
     describe('When asked for a block', () => {
       it.each(WITHOUT_BLOCK)('Then %s has none', (_label, message) => {
