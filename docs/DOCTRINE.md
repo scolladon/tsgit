@@ -22,7 +22,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Trigger:** an in-scope refusal mismatch (git refuses, tsgit returns a default) sits in a function the change already edits, and the faithful fix turns a returning public method into a throwing one.
 - **Rule:** fold it in the same change with a ruling and mark the commit breaking (`!`); never park a pinned refusal mismatch in the divergence ledger because its fix breaks the API.
 - **Evidence:** R-1190
-- **Counter-cases:** none
+- **Counter-cases:** R-1597 — the call did nothing for a name git itself cannot check out, so no working caller breaks.
 
 ## D-4 — Faithfulness binds git's data-destroying arms on skip and error paths
 
