@@ -657,10 +657,12 @@ export const stopSequence = async (
   opts: SequencerOpts,
 ): Promise<void> => {
   if (!stop.seq.multiPick) return;
-  if (stop.seq.sequenceHead !== undefined) await writeSequencerHead(ctx, stop.seq.sequenceHead);
+  // `head` and `opts` are written once, when the sequence starts: a resume leaves their bytes.
+  const starting = stop.seq.sequenceHead;
+  if (starting !== undefined) await writeSequencerHead(ctx, starting);
   await writeSequencerTodo(ctx, await remainingEntries(ctx, command, stop), stop.seq.known);
   if (stop.currentHead !== undefined) await writeAbortSafety(ctx, stop.currentHead);
-  await writeSequencerOpts(ctx, opts);
+  if (starting !== undefined) await writeSequencerOpts(ctx, opts);
 };
 
 /**

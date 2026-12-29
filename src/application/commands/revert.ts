@@ -29,6 +29,7 @@ import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { writeTree } from '../primitives/write-tree.js';
 import { conflictMergeMsg } from './internal/cherry-pick-state.js';
+import { configuredCleanup } from './internal/commit-hooks.js';
 import { sanitizeMessage } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { treeOf } from './internal/history-rewrite.js';
@@ -178,8 +179,7 @@ const persistStop = async (
   await writeMergeMsg(ctx, withConflictBlock(draft, conflicts));
 };
 
-// revert exposes no record-origin/allow-empty/no-commit resume flags, so the
-// opts file is always absent (the writer skips it when all options default).
+// revert exposes no record-origin or allow-empty flag: a run adds only no-commit and the cleanup mode.
 const REVERT_SEQUENCER_OPTS: SequencerOpts = {
   recordOrigin: false,
   allowEmpty: false,
@@ -191,11 +191,12 @@ const stopRun = async (
   ctx: Context,
   outcome: StopOutcome,
   stop: StopContext,
+  opts: SequencerOpts,
 ): Promise<RevertResult> => {
   if (outcome.kind === 'conflict')
     await persistStop(ctx, stop.source, stop.draft, outcome.conflicts);
   else await writeMergeMsg(ctx, stop.draft);
-  await finishReplayStop(ctx, REVERT_COMMAND, outcome, stop, REVERT_SEQUENCER_OPTS);
+  await finishReplayStop(ctx, REVERT_COMMAND, outcome, stop, opts);
   const remaining = commitsAfterStop(stop);
   return outcome.kind === 'conflict'
     ? {
@@ -216,42 +217,38 @@ const runSequence = async (
   ctx: Context,
   todo: ReadonlyArray<ObjectId>,
   startOurId: ObjectId,
+  opts: SequencerOpts,
   seq: SequenceState,
 ): Promise<RevertResult> => {
   const run = await replaySequence(ctx, REVERT_COMMAND, {
     todo,
     startOurId,
     seq,
-    opts: REVERT_SEQUENCER_OPTS,
+    opts,
     applyOne: (replayed, ourId) => applyOneRevert(ctx, replayed, ourId),
   });
   return run.kind === 'completed'
     ? { kind: 'reverted', commits: run.applied }
-    : stopRun(ctx, run.outcome, run.stop);
+    : stopRun(ctx, run.outcome, run.stop, opts);
 };
 
 export const revertRun = async (ctx: Context, input: RevertRunInput): Promise<RevertResult> => {
-  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT });
+  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'sequencer', workTree: REVERT });
   const { ourId, revisions } = await openReplayRun(ctx, REVERT_COMMAND, input.commits);
   const todo = revisions.commits;
-  const noCommit = input.noCommit === true;
+  const opts: SequencerOpts = {
+    ...REVERT_SEQUENCER_OPTS,
+    noCommit: input.noCommit === true,
+    cleanup: await configuredCleanup(ctx),
+  };
   const seq = await openSequence(ctx, todo, {
     multiPick: isSequence(input.commits, revisions),
     sequenceHead: ourId,
   });
-  await assertIndexAcceptsRun(
-    ctx,
-    REVERT_COMMAND,
-    { ourId, todo, seq },
-    { ...REVERT_SEQUENCER_OPTS, noCommit },
-  );
-  if (noCommit)
-    return runNoCommitReplay(ctx, REVERT_COMMAND, todo, {
-      seq,
-      opts: { ...REVERT_SEQUENCER_OPTS, noCommit },
-      currentHead: ourId,
-    });
-  return runSequence(ctx, todo, ourId, seq);
+  await assertIndexAcceptsRun(ctx, REVERT_COMMAND, { ourId, todo, seq }, opts);
+  if (opts.noCommit)
+    return runNoCommitReplay(ctx, REVERT_COMMAND, todo, { seq, opts, currentHead: ourId });
+  return runSequence(ctx, todo, ourId, opts, seq);
 };
 
 /**
@@ -280,13 +277,14 @@ const finaliseInProgressRevert = (ctx: Context, ourId: ObjectId): Promise<Finali
  */
 export const revertContinue = async (ctx: Context): Promise<RevertResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, {
-    diff: 'basic',
+    diff: 'sequencer',
     workTree: REVERT_CONTINUE,
   });
   const resume = await openReplayResume(ctx, REVERT_COMMAND, REVERT_CONTINUE);
   // git runs its commit child only for a stop still pending; a resolution committed by hand commits nothing here.
   if (resume.source !== undefined) await assertDiffConfigValid(ctx, 'status');
   const branch = await requireContinuableHead(ctx, REVERT_CONTINUE);
+  const opts = await resolveResumeOpts(ctx, resume);
   const start = await finaliseStoppedReplay(
     ctx,
     resume,
@@ -297,22 +295,29 @@ export const revertContinue = async (ctx: Context): Promise<RevertResult> => {
   const { applied, ourId, rest } = start;
   // An empty `rest` flows through `runSequence` unchanged (it clears the sequencer
   // and returns `reverted []`), so no separate early-return is needed.
-  const result = await resumeReverts(ctx, rest, ourId, resume);
+  const result = await resumeReverts(ctx, rest, ourId, opts, resume);
   return result.kind === 'reverted'
     ? { kind: 'reverted', commits: [...applied, ...result.commits] }
     : result;
 };
+
+/** A sequence's persisted options; a lone stop has none. */
+const resolveResumeOpts = async (
+  ctx: Context,
+  { todoOnDisk }: ResumeState,
+): Promise<SequencerOpts> =>
+  todoOnDisk === undefined ? REVERT_SEQUENCER_OPTS : readSequencerOpts(ctx);
 
 /** The reverts a resume has left: committed one by one, or applied unstaged when the sequence is `--no-commit`. */
 const resumeReverts = async (
   ctx: Context,
   rest: ReadonlyArray<ObjectId>,
   ourId: ObjectId,
+  opts: SequencerOpts,
   resume: ResumeState,
 ): Promise<RevertResult> => {
   const seq = resumeSequence(resume);
-  const opts = await readSequencerOpts(ctx);
-  if (!opts.noCommit || rest.length === 0) return runSequence(ctx, rest, ourId, seq);
+  if (!opts.noCommit || rest.length === 0) return runSequence(ctx, rest, ourId, opts, seq);
   return resumeNoCommitReplay(ctx, REVERT_COMMAND, rest, { seq, opts, currentHead: ourId });
 };
 
@@ -328,11 +333,15 @@ export interface RevertAbortResult {
  * state), then resume the remaining sequencer reverts (if any).
  */
 export const revertSkip = async (ctx: Context): Promise<RevertResult> => {
-  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT_SKIP });
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'sequencer',
+    workTree: REVERT_SKIP,
+  });
   const { resume, ourId } = await skipStoppedReplay(ctx, REVERT_COMMAND, REVERT_SKIP);
+  const opts = await resolveResumeOpts(ctx, resume);
   // An empty `rest` flows through `runSequence` (clears the sequencer, returns
   // `reverted []`); no separate early-return is needed.
-  return resumeReverts(ctx, todoOidsOf(resume).slice(1), ourId, resume);
+  return resumeReverts(ctx, todoOidsOf(resume).slice(1), ourId, opts, resume);
 };
 
 /**
@@ -343,6 +352,9 @@ export const revertSkip = async (ctx: Context): Promise<RevertResult> => {
  * whose HEAD moved since it stopped is dropped, not rewound (`rewound: false`).
  */
 export const revertAbort = async (ctx: Context): Promise<RevertAbortResult> => {
-  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: REVERT_ABORT });
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'sequencer',
+    workTree: REVERT_ABORT,
+  });
   return abortReplay(ctx, REVERT_COMMAND, REVERT_ABORT);
 };

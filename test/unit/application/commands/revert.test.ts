@@ -2326,3 +2326,212 @@ describe('revert resume — a refused --no-commit sequence', () => {
     });
   });
 });
+
+describe('revert — a commit.cleanup with no value', () => {
+  const dropCleanupValue = async (ctx: Context): Promise<Record<string, unknown>> => {
+    const config = `${gitDir(ctx)}/config`;
+    await ctx.fs.append(config, encode('\n[commit]\n\tcleanup\n'));
+    const line = (await ctx.fs.readUtf8(config)).split('\n').indexOf('\tcleanup') + 1;
+    return { code: 'CONFIG_MISSING_VALUE', key: 'commit.cleanup', source: config, line };
+  };
+
+  describe('Given a clean revert to run', () => {
+    describe('When it runs', () => {
+      it('Then it refuses the key and changes nothing', async () => {
+        // Arrange
+        const { ctx, c2 } = await seedLinear();
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = revertRun;
+
+        // Act
+        const error = await dataOf(() => sut(ctx, { commits: [c2] }));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a resolved conflict', () => {
+    describe('When --continue runs', () => {
+      it('Then it refuses the key and keeps the stop', async () => {
+        // Arrange
+        const { ctx } = await seedConflictStop();
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'resolved\n');
+        await add(ctx, ['f.txt']);
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = revertContinue;
+
+        // Act
+        const error = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a stopped revert to drop', () => {
+    describe('When --skip runs', () => {
+      it('Then it refuses the key and keeps the stop', async () => {
+        // Arrange
+        const { ctx } = await seedConflictStop();
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = revertSkip;
+
+        // Act
+        const error = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a stopped revert to leave', () => {
+    describe('When --abort runs', () => {
+      it('Then it refuses the key and keeps the stop', async () => {
+        // Arrange
+        const { ctx } = await seedConflictStop();
+        const refusal = await dropCleanupValue(ctx);
+        const before = await snapshotFiles(ctx);
+        const sut = revertAbort;
+
+        // Act
+        const error = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(error).toEqual(refusal);
+        expect(await snapshotFiles(ctx)).toEqual(before);
+      });
+    });
+  });
+});
+
+describe('revert — the cleanup mode of a sequence', () => {
+  describe('Given commit.cleanup strip and a range that conflicts', () => {
+    describe.each([
+      { noCommit: false, lines: '' },
+      { noCommit: true, lines: '\tno-commit = true\n' },
+    ])('When it runs with noCommit $noCommit', ({ noCommit, lines }) => {
+      it('Then sequencer/opts keeps the mode', async () => {
+        // Arrange
+        const { ctx, c2, c3 } = await seedRangeConflictStop();
+        await revertAbort(ctx);
+        await ctx.fs.append(`${gitDir(ctx)}/config`, encode('\n[commit]\n\tcleanup = strip\n'));
+        const sut = revertRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [c3, c2], noCommit });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/opts`)).toBe(
+          `[options]\n${lines}\tdefault-msg-cleanup = strip\n`,
+        );
+      });
+    });
+  });
+
+  const stoppedUnderBogus = async () => {
+    const seed = await seedRangeConflictStop();
+    await seed.ctx.fs.writeUtf8(
+      `${gitDir(seed.ctx)}/sequencer/opts`,
+      '[options]\n\tdefault-msg-cleanup = bogus\n',
+    );
+    return seed;
+  };
+
+  describe('Given opts holding an unknown mode and a resolved conflict', () => {
+    describe('When --continue runs', () => {
+      it('Then it refuses before committing the resolution', async () => {
+        // Arrange
+        const { ctx } = await stoppedUnderBogus();
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'resolved\n');
+        await add(ctx, ['f.txt']);
+        const head = await resolveRef(ctx, 'refs/heads/main' as RefName);
+        const sut = revertContinue;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({
+          code: 'CONFIG_INVALID_ENUM_VALUE',
+          key: 'options.default-msg-cleanup',
+          source: `${gitDir(ctx)}/sequencer/opts`,
+          value: 'bogus',
+          line: 2,
+        });
+        expect(await resolveRef(ctx, 'refs/heads/main' as RefName)).toBe(head);
+        expect(await exists(ctx, 'REVERT_HEAD')).toBe(true);
+        expect(await exists(ctx, 'MERGE_MSG')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given opts holding an unknown mode and a stopped revert to drop', () => {
+    describe('When --skip runs', () => {
+      it('Then it refuses after dropping the stop', async () => {
+        // Arrange
+        const { ctx } = await stoppedUnderBogus();
+        const sut = revertSkip;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_INVALID_ENUM_VALUE', value: 'bogus' });
+        expect(await exists(ctx, 'REVERT_HEAD')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given opts holding an unknown mode and a stopped revert to leave', () => {
+    describe('When --abort runs', () => {
+      it('Then it returns to the head of before the sequence', async () => {
+        // Arrange
+        const { ctx, preSeqHead } = await stoppedUnderBogus();
+        const sut = revertAbort;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.head).toBe(preSeqHead);
+        expect(await exists(ctx, 'sequencer')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given opts holding default by hand and a second conflict ahead', () => {
+    describe('When --skip stops again', () => {
+      it('Then sequencer/opts is byte for byte the same', async () => {
+        // Arrange
+        const { ctx, c2, c3 } = await seedRangeConflictStop();
+        await revertAbort(ctx);
+        await ctx.fs.writeUtf8(work(ctx, 'g.txt'), 'g5\n');
+        await add(ctx, ['g.txt']);
+        await commit(ctx, { message: 'c5 re-edit g', author: MAIN_AUTHOR });
+        const stop = await revertRun(ctx, { commits: [c3, c2] });
+        if (stop.kind !== 'conflict') throw new Error('seed: expected a conflict');
+        const byHand = '[options]\n\tdefault-msg-cleanup = default\n';
+        await ctx.fs.writeUtf8(`${gitDir(ctx)}/sequencer/opts`, byHand);
+        const sut = revertSkip;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toMatchObject({ kind: 'conflict', commit: c2 });
+        expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/opts`)).toBe(byHand);
+      });
+    });
+  });
+});
