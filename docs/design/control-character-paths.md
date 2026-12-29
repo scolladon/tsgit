@@ -116,14 +116,15 @@ restores or conflicts, or meets an occupied path. A side that turns a directory 
 
 tsgit has no `clean`.
 
-**B, a backslash on a POSIX host.** Main throws `PATHSPEC_OUTSIDE_REPO` for every row. New equals git on the index, the status and the disk.
+**B, a backslash on a POSIX host.** Main throws `PATHSPEC_OUTSIDE_REPO` for every row. New equals git on the index, the status and the disk, but for B4b.
 
 | Row | Call | git | new |
 |---|---|---|---|
 | B1 | `mv 'a\b' z`; `mv k 'a\b'`; `mv 'a\b' 'c\d'` | moved | as git |
 | B2 | `mv k 'd\e'` and `mv k 'd\e/'`, `d\e` a directory | moved into it | as git |
 | B3 | `mv 'd\e' z` with an untracked file inside; `mv d 'd\e'` | the directory moves whole | as git |
-| B4 | `mv k '..\x'`; `mv k 'd\'`; `mv k` to `a\b\r` | moved: an ordinary name each time | as git |
+| B4 | `mv k 'd\'`; `mv k` to `a\b\r` | moved: an ordinary name each time | as git |
+| B4b | `mv k '..\x'` | moved | `PATHSPEC_OUTSIDE_REPO`, as on main: the file-system guard of `openRepository` reads `\` as a separator on every host, for every command that writes (`checkout` and `rm` too). It is not part of this change |
 | B5 | `mv` from a missing `a\b`; the same with `-k`; from an untracked one; onto an existing one | exit 128, bad source; exit 0; exit 128, not under version control; exit 128, destination exists | `MV_BAD_SOURCE`; nothing moved; `MV_SOURCE_NOT_TRACKED`; `MV_DESTINATION_EXISTS` |
 | B6 | `blame` of `a\b`, unchanged and edited; of `d\e/x` | 2 lines | 2 lines |
 | B7 | `blame` of a missing `a\b`; of an untracked one | exit 128 for both, no such path in HEAD | `WORKTREE_FILE_ABSENT`; `PATH_NOT_IN_TREE`, as for a plain name |
