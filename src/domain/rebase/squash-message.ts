@@ -32,7 +32,12 @@ export interface CombinedMessageEntry {
   readonly skip?: boolean;
 }
 
-const normalise = (message: string): string => message.replace(/\n+$/, '');
+/** Walks back from the end: `/\n+$/` takes quadratic time on a long run that is not at the end. */
+const normalise = (message: string): string => {
+  let end = message.length;
+  while (message[end - 1] === '\n') end -= 1;
+  return message.slice(0, end);
+};
 
 /** Comment every line git-style: `# <line>`, or a bare `#` for a blank line. */
 const commentOut = (message: string): string =>

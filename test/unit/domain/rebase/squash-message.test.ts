@@ -115,6 +115,22 @@ describe('rebase squash combined-message builder', () => {
       });
     });
 
+    describe('When a message holds 200 000 line feeds before its last line', () => {
+      it('Then it keeps them all within a few seconds', () => {
+        // Arrange
+        const sut = buildCombinedMessage;
+        const message = `one${'\n'.repeat(200_000)}end`;
+        const start = performance.now();
+
+        // Act
+        const result = sut([{ message }]);
+
+        // Assert
+        expect(performance.now() - start).toBeLessThan(5_000);
+        expect(result.endsWith(`${message}\n`)).toBe(true);
+      });
+    });
+
     describe('When a message carries a trailing newline', () => {
       it('Then normalises it to exactly one separating newline', () => {
         // Arrange + Act
