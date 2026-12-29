@@ -565,6 +565,23 @@ describe('commands/submodule — init selects from the index', () => {
     });
   });
 
+  describe('Given a path unmerged between a file and a gitlink', () => {
+    describe('When init runs', () => {
+      it('Then its gitlink is registered', async () => {
+        // Arrange
+        const ctx = await seed({ gitmodules: rowFor('a'), config: ORIGIN });
+        await unmergeEntry(ctx, 'a', { 1: FILE_MODE.REGULAR });
+        const sut = submoduleInit;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(pathsOf(result)).toEqual(['a']);
+      });
+    });
+  });
+
   describe('Given a gitlink without a row after a registrable one', () => {
     describe('When init runs', () => {
       it('Then it registers the first and refuses the second', async () => {

@@ -179,13 +179,11 @@ const selectGitlinks = (
 ): ReadonlyArray<IndexEntry> => {
   const missing = paths?.find((path) => !entries.some((entry) => entry.path === path));
   if (missing !== undefined) throw pathspecNoMatch(missing);
-  // the stages of an unmerged path sit side by side in index order
-  return entries.filter(
-    (entry, at) =>
-      entry.mode === FILE_MODE.GITLINK &&
-      entry.path !== entries[at - 1]?.path &&
-      (paths === undefined || paths.includes(entry.path)),
-  );
+  // the gitlink stages of an unmerged path sit side by side in index order
+  return entries
+    .filter((entry) => entry.mode === FILE_MODE.GITLINK)
+    .filter((entry, at, gitlinks) => entry.path !== gitlinks[at - 1]?.path)
+    .filter((entry) => paths === undefined || paths.includes(entry.path));
 };
 
 /** The last actionable `.gitmodules` row with that path. */

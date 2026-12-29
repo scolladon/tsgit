@@ -6,7 +6,12 @@ import {
   invalidateIndexCache,
   readIndex,
 } from '../../../../src/application/primitives/read-index.js';
-import type { AuthorIdentity, FilePath, ObjectId } from '../../../../src/domain/objects/index.js';
+import type {
+  AuthorIdentity,
+  FileMode,
+  FilePath,
+  ObjectId,
+} from '../../../../src/domain/objects/index.js';
 import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { serializeIndexFixtureAsync } from '../primitives/fixtures.js';
@@ -119,12 +124,17 @@ export const withNestedSubmodule = async (
 };
 
 /** Turn the stage-0 entry at `path` into stages 1, 2 and 3 of the same blob, as a conflicted merge leaves it. */
-export const unmergeEntry = async (ctx: Context, path: string): Promise<void> => {
+export const unmergeEntry = async (
+  ctx: Context,
+  path: string,
+  modeOfStage: Partial<Record<1 | 2 | 3, FileMode>> = {},
+): Promise<void> => {
   const index = await readIndex(ctx);
   const staged = index.entries.find((entry) => entry.path === path);
   if (staged === undefined) throw new Error(`no stage-0 entry at ${path}`);
   const stages = ([1, 2, 3] as const).map((stage) => ({
     ...staged,
+    mode: modeOfStage[stage] ?? staged.mode,
     flags: { ...staged.flags, stage },
   }));
   const entries = [...index.entries.filter((entry) => entry.path !== path), ...stages];
