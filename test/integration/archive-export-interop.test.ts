@@ -904,6 +904,78 @@ describe.skipIf(!GIT_AVAILABLE)('archive export-subst interop', () => {
     });
   });
 
+  describe.each([
+    {
+      context: 'a last paragraph made of one URL',
+      slug: 'url',
+      message: 's\n\nhttps://x.y/z\n',
+      expected: { full: '[]', only: '[]', unfold: '[]', valueonly: '[]' },
+    },
+    {
+      context: 'a URL above a trailer line',
+      slug: 'url-trailer',
+      message: 's\n\nhttps://x.y/z\nZed: 1\n',
+      expected: { full: '[]', only: '[]', unfold: '[]', valueonly: '[]' },
+    },
+    {
+      context: 'whitespace between a token and ://',
+      slug: 'spaced-url',
+      message: 's\n\nFoo ://x\n',
+      expected: {
+        full: '[Foo ://x\n]',
+        only: '[Foo: //x\n]',
+        unfold: '[Foo: //x\n]',
+        valueonly: '[//x\n]',
+      },
+    },
+    {
+      context: 'a form feed line above a trailer line',
+      slug: 'feed-line',
+      message: 's\n\n\f\nFoo: a\n',
+      expected: { full: '[]', only: '[]', unfold: '[]', valueonly: '[]' },
+    },
+    {
+      context: 'a form feed line between a body and a trailer line',
+      slug: 'feed-after-body',
+      message: 's\n\nb\n\f\nFoo: a\n',
+      expected: { full: '[]', only: '[]', unfold: '[]', valueonly: '[]' },
+    },
+    {
+      context: 'a line opening with a form feed under a trailer line',
+      slug: 'feed-under-trailer',
+      message: 's\n\nFoo: a\n\fbar\n',
+      expected: { full: '[]', only: '[]', unfold: '[]', valueonly: '[]' },
+    },
+    {
+      context: 'a line opening with a form feed under a sign-off',
+      slug: 'feed-under-signoff',
+      message: 's\n\nSigned-off-by: a\n\fbar\n',
+      expected: {
+        full: '[Signed-off-by: a\n\fbar\n]',
+        only: '[Signed-off-by: a\n]',
+        unfold: '[Signed-off-by: a\n\fbar\n]',
+        valueonly: '[a\n\fbar\n]',
+      },
+    },
+  ])('Given a commit message holding $context', ({ slug, message, expected }) => {
+    describe('When the trailers placeholders are expanded', () => {
+      it('Then each form expands to the bytes git writes', async () => {
+        // Arrange
+        const dir = await makeSubstRepo(slug, {});
+        writeLayout(dir, {
+          full: '[$Format:%(trailers)$]',
+          only: '[$Format:%(trailers:only)$]',
+          unfold: '[$Format:%(trailers:unfold)$]',
+          valueonly: '[$Format:%(trailers:valueonly)$]',
+        });
+        commitAll(dir, message);
+
+        // Act / Assert
+        await expectSameExpansion(dir, 'HEAD', expected);
+      });
+    });
+  });
+
   describe('Given $Format: occurrences with unusual terminators', () => {
     describe('When the commit is archived', () => {
       it('Then the first later $ terminates, a missing one keeps the tail, a NUL ends the format', async () => {

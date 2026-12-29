@@ -11,6 +11,8 @@
  * which is Unicode-aware and would diverge from canonical git.
  */
 
+import { isGitSpace } from '../pretty/ascii.js';
+
 // Trailing ASCII whitespace per git's `isspace`. `\n` is the line separator
 // (split out before this runs), so only space / tab / vertical-tab / form-feed
 // / carriage-return can appear trailing — the last covers CRLF endings.
@@ -26,9 +28,6 @@ export const subjectLine = (message: string): string => {
   return newline === -1 ? message : message.slice(0, newline);
 };
 
-/** git's `isspace`: a vertical tab and a form feed are text. */
-const GIT_WHITESPACE = ' \t\r\n';
-
 /**
  * The message from its first line that holds more than whitespace: git's
  * `skip_blank_lines`. A scan, since a regex over millions of blank lines
@@ -38,7 +37,7 @@ export const skipLeadingBlankLines = (message: string): string => {
   let lineStart = 0;
   for (let at = 0; at < message.length; at++) {
     const char = message.charAt(at);
-    if (!GIT_WHITESPACE.includes(char)) return message.slice(lineStart);
+    if (!isGitSpace(char.charCodeAt(0))) return message.slice(lineStart);
     if (char === '\n') lineStart = at + 1;
   }
   return '';

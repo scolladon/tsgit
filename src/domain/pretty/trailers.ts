@@ -1,4 +1,4 @@
-import { isAsciiSpace } from './ascii.js';
+import { isGitSpace } from './ascii.js';
 
 export interface TrailerConfig {
   readonly separators?: string;
@@ -50,7 +50,7 @@ const fromByteString = (text: string): Uint8Array =>
   Uint8Array.from(text, (char) => char.charCodeAt(0));
 
 /** False past either end of `text` (`charCodeAt` is NaN there), which bounds every whitespace walk. */
-const isSpaceAt = (text: string, at: number): boolean => isAsciiSpace(text.charCodeAt(at));
+const isSpaceAt = (text: string, at: number): boolean => isGitSpace(text.charCodeAt(at));
 
 const nextLine = (text: string, from: number): number => {
   const feed = text.indexOf(LINE_FEED, from);
@@ -77,12 +77,16 @@ const isAlphanumeric = (char: string): boolean => /^[A-Za-z0-9]$/.test(char);
 
 const isTokenChar = (char: string): boolean => char === '-' || isAlphanumeric(char);
 
+/** The colon of `scheme://`: git takes it for a separator only after whitespace. */
+const isUrlColon = (line: string, at: number, whitespaceFound: boolean): boolean =>
+  !whitespaceFound && line.startsWith('://', at);
+
 /** `find_separator`: position of the separator after an optional token and whitespace, else -1. */
 const findSeparator = (line: string, separators: string): number => {
   let whitespaceFound = false;
   for (let at = 0; at < line.length; at++) {
     const char = line.charAt(at);
-    if (separators.includes(char)) return at;
+    if (separators.includes(char)) return isUrlColon(line, at, whitespaceFound) ? -1 : at;
     if (!whitespaceFound && isTokenChar(char)) continue;
     if (at > 0 && (char === ' ' || char === '\t')) {
       whitespaceFound = true;
@@ -223,7 +227,7 @@ const trim = (text: string): string => {
   return text.slice(start, end);
 };
 
-const unfoldValue = (value: string): string => trim(value.replace(/\n[ \t\n\v\f\r]*/g, ' '));
+const unfoldValue = (value: string): string => trim(value.replace(/\n[ \t\n\r]*/g, ' '));
 
 const tokenLength = (token: string): number => {
   let length = token.length;

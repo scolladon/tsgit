@@ -368,6 +368,69 @@ describe('Given a configured key ending in a separator, When printing the traile
   });
 });
 
+describe.each([
+  { name: 'form feed', char: '\f' },
+  { name: 'vertical tab', char: '\v' },
+])('Given a $name in the last paragraph, When formatting', ({ char }) => {
+  it.each([
+    ['a line of it keeps the paragraph plain', `s\n\n${char}\nFoo: a\n`, ''],
+    ['a line of it does not separate paragraphs', `s\n\nb\n${char}\nFoo: a\n`, ''],
+    ['a line opening with it is no continuation', `s\n\nFoo: a\n${char}bar\n`, ''],
+    [
+      'a line opening with it stays in a block that holds a sign-off',
+      `s\n\nSigned-off-by: a\n${char}bar\n`,
+      `Signed-off-by: a\n${char}bar\n`,
+    ],
+  ])('Then %s', (_label, message, expected) => {
+    // Arrange
+    const text = message;
+
+    // Act
+    const result = block(text);
+
+    // Assert
+    expect(result).toBe(expected);
+  });
+});
+
+describe('Given a continuation line holding a form feed after its space, When unfolding', () => {
+  it('Then the form feed stays in the value', () => {
+    // Arrange
+    const message = 's\n\nFoo: a\n \fb\n';
+
+    // Act
+    const result = render({ unfold: true }, {}, message);
+
+    // Assert
+    expect(result).toBe('Foo: a \fb\n');
+  });
+});
+
+describe('Given a last paragraph holding a colon before two slashes, When formatting', () => {
+  it.each<[string, string, string, TrailerConfig]>([
+    ['a URL alone is no block', 's\n\nhttps://x.y/z\n', '', {}],
+    ['a URL above a trailer line is no block', 's\n\nhttps://x.y/z\nZed: 1\n', '', {}],
+    ['whitespace before the colon keeps the trailer', 's\n\nFoo ://x\n', 'Foo ://x\n', {}],
+    ['a single slash keeps the trailer', 's\n\nFoo:/x\n', 'Foo:/x\n', {}],
+    ['a space before the slashes keeps the trailer', 's\n\nFoo: //x\n', 'Foo: //x\n', {}],
+    [
+      'another separator before two slashes keeps the trailer',
+      's\n\nhttps=//x\n',
+      'https=//x\n',
+      { separators: '=' },
+    ],
+  ])('Then %s', (_label, message, expected, config) => {
+    // Arrange
+    const text = message;
+
+    // Act
+    const result = block(text, config);
+
+    // Assert
+    expect(result).toBe(expected);
+  });
+});
+
 const MIXED =
   'subject\n\nbody\n\nSigned-off-by: A <a@b>\nnot trailer\nAcked-by: B\nFixes: one\n  two\n';
 

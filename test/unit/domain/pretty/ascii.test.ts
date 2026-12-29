@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { asciiLower, isAsciiDigit, isAsciiSpace } from '../../../../src/domain/pretty/ascii.js';
+import {
+  asciiLower,
+  isAsciiDigit,
+  isAsciiSpace,
+  isGitSpace,
+} from '../../../../src/domain/pretty/ascii.js';
 
 describe('isAsciiSpace', () => {
   describe('Given a byte around the C-locale whitespace ranges, When classified', () => {
@@ -20,6 +25,33 @@ describe('isAsciiSpace', () => {
 
       // Act
       const result = sut(Number.parseInt(hex, 16));
+
+      // Assert
+      expect(result).toBe(expected);
+    });
+  });
+});
+
+describe('isGitSpace', () => {
+  describe("Given a code around git's whitespace, When classified", () => {
+    it.each([
+      { code: 0x08, expected: false },
+      { code: 0x09, expected: true },
+      { code: 0x0a, expected: true },
+      { code: 0x0b, expected: false },
+      { code: 0x0c, expected: false },
+      { code: 0x0d, expected: true },
+      { code: 0x0e, expected: false },
+      { code: 0x1f, expected: false },
+      { code: 0x20, expected: true },
+      { code: 0x21, expected: false },
+      { code: Number.NaN, expected: false },
+    ])('Then $code is whitespace=$expected', ({ code, expected }) => {
+      // Arrange
+      const sut = isGitSpace;
+
+      // Act
+      const result = sut(code);
 
       // Assert
       expect(result).toBe(expected);
