@@ -45,7 +45,8 @@ const compileRules = (
 
 /**
  * An empty pattern matches only the root or a path with a final slash, and no
- * sparse matcher is asked about either: it is not compiled.
+ * caller here asks a sparse matcher about either: it is not compiled. Git does
+ * ask with a final slash, about an untracked embedded repository it adds.
  */
 const nonConeSpecOf = (text: string): SparseSpec => ({
   mode: 'no-cone',
