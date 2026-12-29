@@ -122,6 +122,7 @@ import {
   applyCommitMessageHooks,
   applyEditorMessageHook,
   applyPickMessageHook,
+  configuredCleanup,
   hookRefusal,
   indexTreeAfterHook,
   type PrepareCommitMsgSource,
@@ -933,7 +934,7 @@ const stopOnConflict = async (
   // git's merge stop keeps the original message; a pick's lists its conflicts.
   const message = isMerge
     ? cData.message
-    : conflictMergeMsg(cData.message, sortedRecordedPaths(conflicts));
+    : conflictMergeMsg(cData.message, sortedRecordedPaths(conflicts), await configuredCleanup(ctx));
   const stopped = { source: line.oid, cData, message };
   await persistStop(ctx, rc, at.index, stopped, recorded);
   return {
@@ -2813,7 +2814,11 @@ const stopOnStepConflict = async (
   replay: InteractiveReplay,
   conflicts: ReadonlyArray<MergeConflict>,
 ): Promise<RebaseResult> => {
-  const message = conflictMergeMsg(line.cData.message, sortedRecordedPaths(conflicts));
+  const message = conflictMergeMsg(
+    line.cData.message,
+    sortedRecordedPaths(conflicts),
+    await configuredCleanup(ctx),
+  );
   await persistInteractiveStop(ctx, line.ic, line.index, {
     ...stoppedLineFields(line, message),
     rewritten: replay.rewritten,

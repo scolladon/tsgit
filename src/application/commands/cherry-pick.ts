@@ -38,6 +38,7 @@ import {
 import {
   configuredCleanup,
   type SequencerCleanup,
+  sequenceCleanup,
   sequencerCleanup,
 } from './internal/commit-hooks.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
@@ -137,12 +138,6 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
   writeNoCommitMarkers: async (ctx, { draft }, conflicts, opts) =>
     writeMergeMsg(ctx, withConflictBlock(draft, conflicts, await sequenceCleanup(ctx, opts))),
 };
-
-/** The sequence's stored mode, else `commit.cleanup`. */
-const sequenceCleanup = async (
-  ctx: Context,
-  opts: SequencerOpts,
-): Promise<SequencerCleanup | undefined> => opts.cleanup ?? (await configuredCleanup(ctx));
 
 /**
  * The draft as it is, with git's `# Conflicts:` block when the replay stopped on some: a blank line

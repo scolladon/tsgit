@@ -29,7 +29,11 @@ import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { writeTree } from '../primitives/write-tree.js';
 import { conflictMergeMsg } from './internal/cherry-pick-state.js';
-import { configuredCleanup } from './internal/commit-hooks.js';
+import {
+  configuredCleanup,
+  type SequencerCleanup,
+  sequenceCleanup,
+} from './internal/commit-hooks.js';
 import { sanitizeMessage } from './internal/commit-message.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { treeOf } from './internal/history-rewrite.js';
@@ -122,9 +126,10 @@ const REVERT_COMMAND: ReplayCommand = {
   },
   labels: revertLabels,
   draft: (_ctx, source, cData) => Promise.resolve(revertMessage(cData, source)),
-  writeNoCommitMarkers: async (ctx, { source, draft }, conflicts) => {
+  writeNoCommitMarkers: async (ctx, { source, draft }, conflicts, opts) => {
     await writeRevertHead(ctx, source);
-    await writeMergeMsg(ctx, withConflictBlock(draft, conflicts));
+    const cleanup = await sequenceCleanup(ctx, opts);
+    await writeMergeMsg(ctx, withConflictBlock(draft, conflicts, cleanup));
   },
 };
 
@@ -132,8 +137,11 @@ const REVERT_COMMAND: ReplayCommand = {
 const withConflictBlock = (
   draft: string,
   conflicts: ReadonlyArray<MergeConflict> | undefined,
+  cleanup: SequencerCleanup | undefined,
 ): string =>
-  conflicts !== undefined ? conflictMergeMsg(draft, sortedRecordedPaths(conflicts)) : draft;
+  conflicts !== undefined
+    ? conflictMergeMsg(draft, sortedRecordedPaths(conflicts), cleanup)
+    : draft;
 
 /** Build the new single-parent revert commit; returns its id and message subject (reflog). */
 const buildRevertCommit = async (
@@ -171,12 +179,12 @@ const applyOneRevert = (ctx: Context, replayed: Replayed, ourId: ObjectId): Prom
 /** Persist single-revert conflict state (`REVERT_HEAD` + the `Revert "…"` MERGE_MSG). */
 const persistStop = async (
   ctx: Context,
-  source: ObjectId,
-  draft: string,
+  { source, draft }: StopContext,
   conflicts: ReadonlyArray<MergeConflict>,
+  cleanup: SequencerCleanup | undefined,
 ): Promise<void> => {
   await writeRevertHead(ctx, source);
-  await writeMergeMsg(ctx, withConflictBlock(draft, conflicts));
+  await writeMergeMsg(ctx, withConflictBlock(draft, conflicts, cleanup));
 };
 
 // revert exposes no record-origin or allow-empty flag: a run adds only no-commit and the cleanup mode.
@@ -194,7 +202,7 @@ const stopRun = async (
   opts: SequencerOpts,
 ): Promise<RevertResult> => {
   if (outcome.kind === 'conflict')
-    await persistStop(ctx, stop.source, stop.draft, outcome.conflicts);
+    await persistStop(ctx, stop, outcome.conflicts, await sequenceCleanup(ctx, opts));
   else await writeMergeMsg(ctx, stop.draft);
   await finishReplayStop(ctx, REVERT_COMMAND, outcome, stop, opts);
   const remaining = commitsAfterStop(stop);

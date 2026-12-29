@@ -37,6 +37,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TsgitError } from '../../src/domain/error.js';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
+import type { ObjectId } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import {
   findObjectWithPrefix,
@@ -80,6 +81,7 @@ import {
   setHookFlag,
   truncateHookLog,
 } from './rebase-hook-log.js';
+import { trackedRepositories } from './repository-lifecycle.js';
 
 const FIXED_DATE = '1700000000 +0000';
 
@@ -221,6 +223,52 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interop', () => {
       expect(subjects(pair.ours)).toBe(subjects(pair.peer));
       expect(writeTreeOf(pair.ours)).toBe(writeTreeOf(pair.peer));
       expect(git(pair.ours, 'symbolic-ref', 'HEAD').trim()).toBe('refs/heads/topic');
+    });
+  });
+
+  describe('Given commit.cleanup scissors and a rebase that conflicts', () => {
+    const open = trackedRepositories();
+    const CUT_LINE = '# ------------------------ >8 ------------------------\n';
+
+    const buildBoth = (): void => {
+      for (const dir of [pair.peer, pair.ours]) {
+        buildConflict(dir);
+        git(dir, 'config', 'commit.cleanup', 'scissors');
+      }
+    };
+    const stopTexts = (dir: string) => ({
+      mergeMsg: readFileSync(path.join(dir, '.git', 'MERGE_MSG'), 'utf8'),
+      message: readFileSync(path.join(dir, '.git', 'rebase-merge', 'message'), 'utf8'),
+    });
+
+    describe.each([
+      { label: 'a plain rebase', flags: [], picked: [] },
+      { label: 'an interactive rebase', flags: ['-i'], picked: ['topic~1', 'topic'] },
+    ])('When both tools stop $label', ({ flags, picked }) => {
+      it('Then MERGE_MSG and rebase-merge/message are the same', async () => {
+        // Arrange
+        buildBoth();
+        const interactive = picked.map((rev) => ({
+          action: 'pick' as const,
+          oid: oidAt(pair.ours, rev) as ObjectId,
+        }));
+        const repo = await open({ cwd: pair.ours });
+        const sut = repo.rebase.run;
+
+        // Act
+        tryRunGit(['-C', pair.peer, 'rebase', ...flags, 'main'], {
+          env: { ...runGitEnv(), GIT_SEQUENCE_EDITOR: 'true' },
+        });
+        await sut(
+          interactive.length > 0 ? { upstream: 'main', interactive } : { upstream: 'main' },
+        );
+
+        // Assert
+        const expected = stopTexts(pair.peer);
+        expect(expected.mergeMsg).toContain(CUT_LINE);
+        expect(expected.message).toContain(CUT_LINE);
+        expect(stopTexts(pair.ours)).toEqual(expected);
+      });
     });
   });
 

@@ -9647,3 +9647,82 @@ describe('rebaseRun — a pick abbreviated before an earlier pick wrote its riva
     },
   );
 });
+
+describe('rebase conflict stop under commit.cleanup scissors', () => {
+  const BLOCK = [
+    't2',
+    '',
+    '# ------------------------ >8 ------------------------',
+    '# Do not modify or remove the line above.',
+    '# Everything below it will be ignored.',
+    '#',
+    '# Conflicts:',
+    '#\tf.txt',
+    '',
+  ].join('\n');
+
+  /** The history of `seedConflict`, back on `topic`, with `scissors` configured. */
+  const seedScissors = async (): Promise<{ ctx: Context; t2: ObjectId }> => {
+    const ctx = await seedConflict();
+    await rebaseAbort(ctx);
+    await appendConfig(ctx, '\n[commit]\n\tcleanup = scissors\n');
+    invalidateConfigCache(ctx);
+    return { ctx, t2: await resolveRef(ctx, 'refs/heads/topic' as RefName) };
+  };
+
+  const stopTexts = async (ctx: Context) => ({
+    mergeMsg: await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`),
+    message: await readMerge(ctx, 'message'),
+  });
+
+  describe('Given a rebase that conflicts', () => {
+    describe('When run', () => {
+      it('Then both messages open the conflict block with the cut line', async () => {
+        // Arrange
+        const { ctx } = await seedScissors();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        const result = await stopTexts(ctx);
+        expect(result).toEqual({ mergeMsg: BLOCK, message: BLOCK });
+      });
+    });
+
+    describe('When run interactively', () => {
+      it('Then both messages open the conflict block with the cut line', async () => {
+        // Arrange
+        const { ctx, t2 } = await seedScissors();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main', interactive: [{ action: 'pick', oid: t2 }] });
+
+        // Assert
+        const result = await stopTexts(ctx);
+        expect(result).toEqual({ mergeMsg: BLOCK, message: BLOCK });
+      });
+    });
+
+    describe('When the stop is resolved and continued', () => {
+      it('Then the commit holds the message alone', async () => {
+        // Arrange
+        const { ctx } = await seedScissors();
+        await rebaseRun(ctx, { upstream: 'main' });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nRESOLVED\n');
+        await add(ctx, ['f.txt']);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const tip = await resolveRef(ctx, 'refs/heads/topic' as RefName);
+        const result = await readCommit(ctx, tip);
+        expect(result.message).toBe('t2\n');
+      });
+    });
+  });
+});

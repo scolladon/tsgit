@@ -1206,6 +1206,31 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
+    describe('Given commit.cleanup scissors and a revert that conflicts', () => {
+      describe.each([false, true])('When both tools run it with no-commit %s', (noCommit) => {
+        it('Then every state file is the same', async () => {
+          // Arrange
+          const twins = twinsOf(`scissors ${noCommit}`);
+          for (const dir of [twins.git, twins.ours]) {
+            runGitSteps(dir, [['config', 'commit.cleanup', 'scissors']]);
+          }
+          const sut = stopBoth;
+
+          // Act
+          const { peer, result } = await sut(twins, ['cf'], noCommit);
+
+          // Assert
+          const expected = noCommitState(twins.git);
+          expect(peer).toBe(1);
+          expect(result.kind).toBe('conflict');
+          expect(expected.state.MERGE_MSG).toContain(
+            '# ------------------------ >8 ------------------------\n',
+          );
+          expect(noCommitState(twins.ours)).toEqual(expected);
+        });
+      });
+    });
+
     describe('Given commit.cleanup strip and a sequence that conflicts', () => {
       describe.each([
         { noCommit: false, lines: '' },

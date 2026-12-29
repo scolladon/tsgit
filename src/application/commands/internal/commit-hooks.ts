@@ -153,6 +153,12 @@ export const sequencerCleanupMode = (raw: string | undefined): SequencerCleanup 
 export const configuredCleanup = async (ctx: Context): Promise<SequencerCleanup | undefined> =>
   sequencerCleanupMode((await readConfig(ctx)).commit?.cleanup);
 
+/** The sequence's stored mode, else `commit.cleanup`. */
+export const sequenceCleanup = async (
+  ctx: Context,
+  stored: { readonly cleanup?: SequencerCleanup | undefined },
+): Promise<SequencerCleanup | undefined> => stored.cleanup ?? (await configuredCleanup(ctx));
+
 /**
  * git's `commit.cleanup` as the sequencer applies it to a hook-edited message:
  * `strip` drops the lines that open with the comment string (`#` by default) then

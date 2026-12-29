@@ -26,6 +26,7 @@ import {
   revertSkip,
 } from '../../../../src/application/commands/revert.js';
 import { rm } from '../../../../src/application/commands/rm.js';
+import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
@@ -2531,6 +2532,76 @@ describe('revert — the cleanup mode of a sequence', () => {
         // Assert
         expect(result).toMatchObject({ kind: 'conflict', commit: c2 });
         expect(await ctx.fs.readUtf8(`${gitDir(ctx)}/sequencer/opts`)).toBe(byHand);
+      });
+    });
+  });
+});
+
+describe('revert stop under commit.cleanup scissors', () => {
+  const CUT_BLOCK = [
+    '# ------------------------ >8 ------------------------',
+    '# Do not modify or remove the line above.',
+    '# Everything below it will be ignored.',
+    '#',
+    '',
+  ].join('\n');
+
+  const writeConfig = async (ctx: Context, text: string): Promise<void> => {
+    await ctx.fs.writeUtf8(`${gitDir(ctx)}/config`, text);
+    invalidateConfigCache(ctx);
+  };
+
+  /** `c3` clashes with a revert of `c2`, `c5` with a revert of `c4`. */
+  const seedTwoClashes = async () => {
+    const { ctx, c2 } = await seedLinear();
+    const edit = async (name: string, content: string, message: string): Promise<ObjectId> => {
+      await ctx.fs.writeUtf8(work(ctx, name), content);
+      await add(ctx, [name]);
+      return (await commit(ctx, { message, author: MAIN_AUTHOR })).id;
+    };
+    await edit('f.txt', 'a\nB3\nc\n', 'c3 top');
+    const c4 = await edit('g.txt', 'g4\n', 'c4 add g');
+    await edit('g.txt', 'g5\n', 'c5 edit g');
+    const config = await ctx.fs.readUtf8(`${gitDir(ctx)}/config`);
+    await writeConfig(ctx, `${config}\n[commit]\n\tcleanup = scissors\n`);
+    return { ctx, c2, c4, config };
+  };
+
+  const blockOf = (subject: string, source: ObjectId, path: string): string =>
+    `Revert "${subject}"\n\nThis reverts commit ${source}.\n\n${CUT_BLOCK}# Conflicts:\n#\t${path}\n`;
+
+  describe('Given a revert that conflicts', () => {
+    describe.each([false, true])('When run with no-commit %s', (noCommit) => {
+      it('Then MERGE_MSG opens the conflict block with the cut line', async () => {
+        // Arrange
+        const { ctx, c2 } = await seedTwoClashes();
+        const sut = revertRun;
+
+        // Act
+        await sut(ctx, { commits: [c2], noCommit });
+
+        // Assert
+        const result = await ctx.fs.readUtf8(`${gitDir(ctx)}/MERGE_MSG`);
+        expect(result).toBe(blockOf('c2 mid', c2, 'f.txt'));
+      });
+    });
+  });
+
+  describe('Given a sequence stopped under scissors, then commit.cleanup unset', () => {
+    describe('When skipped to another conflict', () => {
+      it('Then MERGE_MSG still opens the block with the cut line', async () => {
+        // Arrange
+        const { ctx, c2, c4, config } = await seedTwoClashes();
+        await revertRun(ctx, { commits: [c2, c4] });
+        await writeConfig(ctx, config);
+        const sut = revertSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const result = await ctx.fs.readUtf8(`${gitDir(ctx)}/MERGE_MSG`);
+        expect(result).toBe(blockOf('c4 add g', c4, 'g.txt'));
       });
     });
   });
