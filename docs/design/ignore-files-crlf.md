@@ -178,7 +178,7 @@ const compileRules = (
   and no longer joins and parses again (S5).
 - The two caps keep their values and their error, and now judge the kept patterns (S6, S7). The sparse matcher is never asked
   about the root or a path with a final slash, so an empty pattern decides nothing there: it is not compiled, and a line of spaces stays out of the 2048 as on main.
-  git does ask with a final slash, for an untracked embedded repository that `add` meets; `add` here asks without it, on main too.
+  git does ask with a final slash, as for an untracked embedded repository that `add` meets; `add` here asks without it, on main too.
   `patternLines` still returns it, for `list`.
 - `cone.ts`: `parseCone` passes each line of `patternLines` to `readConeLine` as it is.
 
