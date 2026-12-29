@@ -1196,6 +1196,29 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit            FILE_NOT_FOUND .git/index; link; one unreferenced blob
   ```
 
+- **(add, sparse checkout, embedded repository)** Under sparse checkout, `add` asks the patterns about an untracked embedded repository without its final slash, so it stages one git refuses, or reports in `sparse` one git stages — pre-existing, pinned against git 2.56.1. At the filing bar (data integrity), over the net-zero cap (R-1170) of the ignore-files-crlf run. In cone mode it takes a repository at the root of the work tree. In non-cone mode it takes a pattern that ends in a slash or in `/*`. The index gains or misses one gitlink; no content is lost. `add` with `all` and `add` of the name agree with each other. An empty pattern (a line of spaces, or one CR before the line end) needs a second change: git matches it against the final slash. Locus: `placementOf` and `sparseExclusionOf` in `src/application/commands/add.ts`. A fix asks the patterns about `nest/` for a directory entry. Not folded: out of scope.
+  ```
+  tracked foo; nest is an untracked repository with one commit; add nest, then git ls-files -s
+  pattern file             git                        tsgit
+  /foo  /nest/             160000 nest                not staged, sparse: ["nest"]
+  /foo  /nest/*            160000 nest                not staged, sparse: ["nest"]
+  /*  !/nest/              exit 1, not staged         160000 nest
+  /*  !/nest/*             exit 1, not staged         160000 nest
+  /foo\r\n\r\n             160000 nest                not staged, sparse: ["nest"]
+  cone d (tracked d/f)     exit 1, not staged         160000 nest
+  controls, the same in both tools: /foo /nest; /* !/nest; /foo; cone d with d/nest, and with e/nest
+  ```
+
+- **(add, sparse checkout, pathspec)** Under sparse checkout, `add` of one directory or of a glob reports in `sparse` an untracked embedded repository the pathspec does not reach — pre-existing, pinned against git 2.56.1, in cone and non-cone mode. At the filing bar, over the net-zero cap (R-1170) of the ignore-files-crlf run. The index is right in every case. git exits 0 when the pathspec itself is inside the patterns; a caller that reads a non-empty `sparse` as a failure reports one. An untracked file outside the pathspec is not reported. The walk passes every directory so that it can enter it, and only the kept repositories are then tested against the pathspec. Locus: the caller of `splitWalkBySparse` for a pathspec in `src/application/commands/add.ts`. A fix filters `outside` by the pathspec, as `reachedWalk` does for the kept repositories; make it with the row above. Not folded: out of scope.
+  ```
+  tracked foo, dir/f; untracked dir/new, other, and nest, a repository
+  pattern file       call           git                             tsgit sparse
+  /foo               add dir/       exit 1, names dir/new           ["dir/new","nest"]
+  /foo  /dir/        add dir/       exit 0, dir/new staged          ["nest"], dir/new staged
+  cone d             add d/         exit 0, d/new staged            ["e/nest"], d/new staged   (repository at e/nest)
+  control, core.sparseCheckout=false: sparse is empty
+  ```
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
