@@ -3203,6 +3203,7 @@ describe.skipIf(!GIT_AVAILABLE)(
         .indexOf(entry) + 1;
 
     const SEPARATORS = '[trailer]\n\tseparators\n';
+    const PLACEMENT = '\twhere\n\tifexists\n\tifmissing\n';
 
     /** git refuses every command under this entry, the reads of the comparison included. */
     const UNREADABLE = '[core]\n\tabbrev = abc\n';
@@ -3344,8 +3345,8 @@ describe.skipIf(!GIT_AVAILABLE)(
         recordOrigin: false,
       },
       {
-        label: 'a valueless where, ifexists and ifmissing',
-        block: '[trailer "Acked"]\n\twhere\n\tifexists\n\tifmissing\n',
+        label: 'a valueless where, ifexists and ifmissing, bare and under a token',
+        block: `[trailer]\n${PLACEMENT}[trailer "Acked"]\n${PLACEMENT}`,
         args: ['-x', 'one'],
         recordOrigin: true,
       },

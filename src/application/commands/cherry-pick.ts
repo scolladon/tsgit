@@ -310,7 +310,8 @@ const commitResolvedPick = async (
   );
 };
 
-/** The stored options, read whenever their file is there; at a lone stop `allow-empty` is the caller's, as in git. */
+/** The stored options, read whenever their file is there; at a lone stop `allow-empty` is the
+ *  caller's, where git still stops on an empty result. */
 const resolveResumeOpts = async (
   ctx: Context,
   input: CherryPickContinueInput,

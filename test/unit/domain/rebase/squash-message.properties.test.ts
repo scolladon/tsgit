@@ -62,10 +62,10 @@ describe('rebase squash combined-message properties', () => {
           arbSubjectLines,
           arbSubject(),
           (word, lines, body) => {
-            const subject = [`${word} one`, ...lines].join('\n');
+            const title = [`${word} one`, ...lines].join('\n');
             const titled = buildCombinedMessage([
               { message: 'base' },
-              { message: `${subject}\n\n${body}\n` },
+              { message: `${title}\n\n${body}\n` },
             ]);
             const untitled = buildCombinedMessage([{ message: 'base' }, { message: body }]);
             expect(cleaned(titled)).toBe(cleaned(untitled));

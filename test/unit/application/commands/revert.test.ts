@@ -2511,6 +2511,33 @@ describe('revert — the cleanup mode of a sequence', () => {
     });
   });
 
+  describe('Given a sequence stopped under strip and core.commentString T, then no mode', () => {
+    describe('When --skip runs', () => {
+      it('Then the next revert is cleaned by the stored mode', async () => {
+        // Arrange
+        const { ctx, c2, c3 } = await seedRangeConflictStop();
+        await revertAbort(ctx);
+        const configPath = `${gitDir(ctx)}/config`;
+        await ctx.fs.append(configPath, encode('\n[core]\n\tcommentString = "T"\n'));
+        const withoutMode = await ctx.fs.readUtf8(configPath);
+        await ctx.fs.append(configPath, encode('[commit]\n\tcleanup = strip\n'));
+        const stop = await revertRun(ctx, { commits: [c3, c2] });
+        if (stop.kind !== 'conflict') throw new Error('seed: expected a conflict');
+        await ctx.fs.writeUtf8(configPath, withoutMode);
+        invalidateConfigCache(ctx);
+        const sut = revertSkip;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('reverted');
+        const head = await readCommit(ctx, await resolveRef(ctx, 'HEAD' as RefName));
+        expect(head.message).toBe('Revert "c2 edit g"\n');
+      });
+    });
+  });
+
   describe('Given opts holding default by hand and a second conflict ahead', () => {
     describe('When --skip stops again', () => {
       it('Then sequencer/opts is byte for byte the same', async () => {

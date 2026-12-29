@@ -4153,12 +4153,14 @@ describe('cherryPickRun — the trailer config the -x line reads', () => {
     });
   });
 
-  describe('Given a token whose where, ifexists and ifmissing have no value', () => {
+  describe('Given a where, ifexists and ifmissing with no value, bare and under a token', () => {
+    const PLACEMENT = '\twhere\n\tifexists\n\tifmissing\n';
+
     describe('When picked with recordOrigin', () => {
       it('Then the commit is made', async () => {
         // Arrange
         const { ctx, feature } = await seedFeature();
-        await addConfig(ctx, '[trailer "Acked"]\n\twhere\n\tifexists\n\tifmissing\n');
+        await addConfig(ctx, `[trailer]\n${PLACEMENT}[trailer "Acked"]\n${PLACEMENT}`);
         const sut = cherryPickRun;
 
         // Act

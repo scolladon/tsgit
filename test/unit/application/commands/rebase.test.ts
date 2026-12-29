@@ -9115,6 +9115,28 @@ describe('rebaseRun (meld commit hooks)', () => {
         expect(await headMessage(ctx)).toBe('t1\n\nadded\n');
       });
     });
+
+    describe('When a fixup-only group melds under core.commentChar `;`', () => {
+      it('Then the last meld drops the `;` lines of the hook and keeps its `#` lines', async () => {
+        // Arrange
+        const appending: HookScript = {
+          effect: async (ctx) =>
+            ctx.fs.append(`${ctx.layout.gitDir}/COMMIT_EDITMSG`, encode('\n# h\n; semi\n')),
+        };
+        const seed = await seedMeldOntoBase(
+          { 'prepare-commit-msg': appending },
+          '\n[core]\n\tcommentChar = ";"\n[commit]\n\tcleanup = strip\n',
+        );
+        const { ctx, base } = seed;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: base, interactive: meldTodo(seed, 'fixup') });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe('t1\n\n# h\n');
+      });
+    });
   });
 
   describe('Given a hook that empties the message', () => {

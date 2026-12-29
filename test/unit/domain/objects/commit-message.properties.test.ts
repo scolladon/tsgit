@@ -224,22 +224,25 @@ describe('skipLeadingBlankLines properties', () => {
 
 describe('cleaning time', () => {
   describe.each([
-    { name: 'stripspace', sut: stripspace },
-    { name: 'foldSubject', sut: foldSubject },
-  ])('Given a line that holds a long run of blanks before its last character', ({ name, sut }) => {
-    describe(`When ${name} runs`, () => {
-      it('Then it keeps the run and takes time linear in the size', () => {
-        // Arrange + Act + Assert
-        fc.assert(
-          fc.property(arbInnerBlankRun(), (blanks) => {
-            const line = `a${blanks}b`;
-            const elapsed = millisecondsOf(() => sut(line));
-            expect(elapsed).toBeLessThan(LINEAR_BOUND_MS);
-            expect(sut(`${line}${blanks}`).trimEnd() === line).toBe(true);
-          }),
-          { numRuns: 5, seed: 20, endOnFailure: true },
-        );
+    { name: 'stripspace', sut: stripspace, ending: '\n' },
+    { name: 'foldSubject', sut: foldSubject, ending: '' },
+  ])(
+    'Given a line that holds a long run of blanks before its last character',
+    ({ name, sut, ending }) => {
+      describe(`When ${name} runs`, () => {
+        it('Then it keeps the run, drops the same run at the end and takes time linear in the size', () => {
+          // Arrange + Act + Assert
+          fc.assert(
+            fc.property(arbInnerBlankRun(), (blanks) => {
+              const line = `a${blanks}b`;
+              const elapsed = millisecondsOf(() => sut(line));
+              expect(elapsed).toBeLessThan(LINEAR_BOUND_MS);
+              expect(sut(`${line}${blanks}`) === `${line}${ending}`).toBe(true);
+            }),
+            { numRuns: 5, seed: 20, endOnFailure: true },
+          );
+        });
       });
-    });
-  });
+    },
+  );
 });
