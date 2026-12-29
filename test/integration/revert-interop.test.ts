@@ -1134,24 +1134,24 @@ describe.skipIf(!GIT_AVAILABLE)(
 
     const CLEANUP = '[commit]\n\tcleanup\n';
 
-    const refusesBoth = async (
+    /** What each tool refused with and left behind; git's refusal reads as the data ours should carry. */
+    const refusalsOf = async (
       twins: Twins,
       peer: number | undefined,
       act: () => Promise<unknown>,
-    ): Promise<void> => {
-      // Act
+    ) => {
       const caught = await withFixedClock(act).catch((error: unknown) => error);
-
-      // Assert
       const config = path.join(twins.ours, '.git', 'config');
-      expect(peer).toBe(128);
-      expect((caught as TsgitError).data).toEqual({
+      const missingValue = {
         code: 'CONFIG_MISSING_VALUE',
         key: 'commit.cleanup',
         source: config,
         line: readFileSync(config, 'utf8').split('\n').indexOf('\tcleanup') + 1,
-      });
-      expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+      };
+      return {
+        ours: { refusal: (caught as TsgitError).data, state: noCommitState(twins.ours) },
+        git: { refusal: peer === 128 ? missingValue : peer, state: noCommitState(twins.git) },
+      };
     };
 
     describe.each([
@@ -1167,8 +1167,11 @@ describe.skipIf(!GIT_AVAILABLE)(
           const repo = await open({ cwd: twins.ours });
           const peer = peerRevert(twins.git, args);
 
-          // Act and Assert
-          await refusesBoth(twins, peer, () => repo.revert.run(input));
+          // Act
+          const result = await refusalsOf(twins, peer, () => repo.revert.run(input));
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
         });
       });
     });
@@ -1200,8 +1203,11 @@ describe.skipIf(!GIT_AVAILABLE)(
           appendConfig(twins, CLEANUP);
           const peer = peerRevert(twins.git, [row.verb]);
 
-          // Act and Assert
-          await refusesBoth(twins, peer, () => row.run(repo));
+          // Act
+          const result = await refusalsOf(twins, peer, () => row.run(repo));
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
         });
       });
     });
