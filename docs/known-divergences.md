@@ -537,7 +537,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit status(): hangs (8 s watchdog), returns only once `echo > new` releases the open   (main: same)
   ```
 
-- **32.96** `cherryPick({ allowEmpty: true })` commits a redundant pick where `git cherry-pick --allow-empty` stops — git's `--allow-empty` keeps only commits empty by origin; a pick made empty because the target already has the change stops (exit 1, "The previous cherry-pick is now empty"), and keeping it needs `--keep-redundant-commits`. tsgit reports `picked` and advances HEAD to a new empty commit. At the filing bar (data integrity) but over the net-zero cap of the run that found it; ranks below 32.93. Pre-existing on main. Locus: `src/application/commands/cherry-pick.ts`.
+- **32.96** `cherryPick({ allowEmpty: true })` commits a redundant pick where `git cherry-pick --allow-empty` stops — git's `--allow-empty` keeps only commits empty by origin; a pick made empty because the target already has the change stops (exit 1, "The previous cherry-pick is now empty"), and keeping it needs `--keep-redundant-commits`. tsgit reports `picked` and advances HEAD to a new empty commit. `continue({ allowEmpty: true })` does the same with a resolution that leaves nothing to commit, where `git cherry-pick --continue --allow-empty` stops again. At the filing bar (data integrity) but over the net-zero cap of the run that found it; ranks below 32.93. Pre-existing on main. Locus: `src/application/commands/cherry-pick.ts`.
   Not folded: out of scope.
   ```
   other has o; withO adds the same o as "o2"; on other:
