@@ -3103,25 +3103,25 @@ describe.skipIf(!GIT_AVAILABLE)(
 
     const SEPARATORS = '[trailer]\n\tseparators\n';
 
-    const refusesBoth = async (
+    /** What each tool refused with and left behind; git's refusal reads as the data ours should carry. */
+    const refusalsOf = async (
       twins: { readonly git: string; readonly ours: string },
       peer: { readonly exitCode: number; readonly stderr: string },
       act: () => Promise<unknown>,
       key: string,
-    ): Promise<void> => {
-      // Act
+    ) => {
       const caught = await withFixedClock(act).catch((error: unknown) => error);
-
-      // Assert
-      expect(peer.exitCode).toBe(128);
-      expect(peer.stderr).toContain(`missing value for '${key}'`);
-      expect((caught as TsgitError).data).toEqual({
+      const isRefused = peer.exitCode === 128 && peer.stderr.includes(`missing value for '${key}'`);
+      const missingValue = {
         code: 'CONFIG_MISSING_VALUE',
         key,
         source: path.join(twins.ours, '.git', 'config'),
         line: lineOf(twins.ours, `\t${key.slice(key.lastIndexOf('.') + 1)}`),
-      });
-      expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+      };
+      return {
+        ours: { refusal: (caught as TsgitError).data, state: noCommitState(twins.ours) },
+        git: { refusal: isRefused ? missingValue : peer, state: noCommitState(twins.git) },
+      };
     };
 
     describe.each([
@@ -3138,13 +3138,16 @@ describe.skipIf(!GIT_AVAILABLE)(
           const repo = await open({ cwd: twins.ours });
           const peer = peerPick(twins.git, ['-x', 'one']);
 
-          // Act and Assert
-          await refusesBoth(
+          // Act
+          const result = await refusalsOf(
             twins,
             peer,
             () => repo.cherryPick.run({ commits: ['one'], recordOrigin: true }),
             key,
           );
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
         });
       });
     });
@@ -3179,8 +3182,16 @@ describe.skipIf(!GIT_AVAILABLE)(
           const repo = await open({ cwd: twins.ours });
           const peer = peerPick(twins.git, args);
 
-          // Act and Assert
-          await refusesBoth(twins, peer, () => repo.cherryPick.run(input), 'trailer.separators');
+          // Act
+          const result = await refusalsOf(
+            twins,
+            peer,
+            () => repo.cherryPick.run(input),
+            'trailer.separators',
+          );
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
         });
       });
     });
@@ -3212,8 +3223,11 @@ describe.skipIf(!GIT_AVAILABLE)(
           }
           const peer = peerPick(twins.git, [verb]);
 
-          // Act and Assert
-          await refusesBoth(twins, peer, () => run(repo), 'trailer.separators');
+          // Act
+          const result = await refusalsOf(twins, peer, () => run(repo), 'trailer.separators');
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
         });
       });
     });
@@ -3299,8 +3313,16 @@ describe.skipIf(!GIT_AVAILABLE)(
           const repo = await open({ cwd: twins.ours });
           const peer = peerPick(twins.git, args);
 
-          // Act and Assert
-          await refusesBoth(twins, peer, () => repo.cherryPick.run(input), 'commit.cleanup');
+          // Act
+          const result = await refusalsOf(
+            twins,
+            peer,
+            () => repo.cherryPick.run(input),
+            'commit.cleanup',
+          );
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
         });
       });
     });
@@ -3346,13 +3368,16 @@ describe.skipIf(!GIT_AVAILABLE)(
           const repo = await open({ cwd: twins.ours });
           const peer = peerPick(twins.git, ['one']);
 
-          // Act and Assert
-          await refusesBoth(
+          // Act
+          const result = await refusalsOf(
             twins,
             peer,
             () => repo.cherryPick.run({ commits: ['one'] }),
             'commit.cleanup',
           );
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
         });
       });
     });
@@ -3421,8 +3446,11 @@ describe.skipIf(!GIT_AVAILABLE)(
           appendBoth(twins, CLEANUP);
           const peer = peerPick(twins.git, [verb]);
 
-          // Act and Assert
-          await refusesBoth(twins, peer, () => run(repo), 'commit.cleanup');
+          // Act
+          const result = await refusalsOf(twins, peer, () => run(repo), 'commit.cleanup');
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
         });
       });
     });
@@ -3436,8 +3464,11 @@ describe.skipIf(!GIT_AVAILABLE)(
           const repo = await open({ cwd: twins.ours });
           const peer = peerPick(twins.git, [verb]);
 
-          // Act and Assert
-          await refusesBoth(twins, peer, () => run(repo), 'commit.cleanup');
+          // Act
+          const result = await refusalsOf(twins, peer, () => run(repo), 'commit.cleanup');
+
+          // Assert
+          expect(result.ours).toEqual(result.git);
         });
       });
     });
