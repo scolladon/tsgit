@@ -126,6 +126,23 @@ The combined-message template git writes to `message` (and `message-squash`):
 <msg2>
 ```
 
+git comments out the subject of a `squash` member that opens with `squash!`,
+`fixup!` or `amend!`, so the cleaned message never carries it. Pinned on git
+2.56.1:
+
+```
+squash! c0        ->  # squash! c0       the lines up to the first blank one
+two                   # two
+\tthree               #\tthree           no space before a tab
+                                         the blank line and the body stay
+more                  more
+```
+
+- The word is matched at the first byte after the leading blank lines, which every
+  block drops. A space after the word is not needed; the case counts.
+- The first message of the group keeps its subject. A `fixup` member is commented
+  out whole, whatever its subject.
+
 `done` records the verbs of completed instructions (`pick`/`edit`/`squash`/…).
 `interactive` stays the empty marker it already is (the merge backend writes it
 empty for both interactive and non-interactive rebases).
