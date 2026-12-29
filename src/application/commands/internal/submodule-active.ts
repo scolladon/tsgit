@@ -22,6 +22,10 @@ const activePathspecs = async (ctx: Context): Promise<ReadonlyArray<string> | un
   return patterns;
 };
 
+/** Whether `submodule.active` has a value at all, a valueless one included. */
+export const hasActivePathspecs = async (ctx: Context): Promise<boolean> =>
+  (await getAllConfigValues({ ctx, key: ACTIVE_PATHSPECS_KEY })).values.length > 0;
+
 const SEPARATOR = '/';
 
 /** A pattern as git's `prefix_path` places it below the work tree, `undefined` outside it. */

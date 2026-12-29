@@ -275,26 +275,30 @@ describe('Given a superproject pinning a registered submodule', () => {
   });
 
   describe('When --init reaches a pinned row whose .gitmodules has no url', () => {
-    it('Then the empty-string url fallback yields an empty clone url that advertises no refs', async () => {
-      // Arrange — pin present in the index, but .gitmodules declares no url, so
-      // both config and row url are undefined and the `?? ''` fallback is used.
+    it('Then it refuses with INVALID_OPTION naming submodule.lib.url and clones nothing', async () => {
+      // Arrange
       const { ctx } = await seedSuper({ register: false });
       await ctx.fs.writeUtf8(
         `${ctx.layout.workDir}/.gitmodules`,
         '[submodule "lib"]\n\tpath = lib\n',
       );
+      const sut = submoduleUpdate;
 
-      // Act — the empty url is passed to clone, whose discovery finds no refs
+      // Act
       let caught: unknown;
       try {
-        await submoduleUpdate(ctx, { paths: ['lib'], init: true });
+        await sut(ctx, { paths: ['lib'], init: true });
       } catch (err) {
         caught = err;
       }
 
-      // Assert — the empty fallback (not a stray non-empty literal) reached clone
-      expect(caught).toBeInstanceOf(TsgitError);
-      expect((caught as TsgitError).data.code).toBe('REMOTE_ADVERTISES_NO_REFS');
+      // Assert
+      expect((caught as TsgitError).data).toEqual({
+        code: 'INVALID_OPTION',
+        option: 'submodule.lib.url',
+        reason: 'no url in .gitmodules',
+      });
+      expect(await ctx.fs.exists(`${ctx.layout.gitDir}/modules`)).toBe(false);
     });
   });
 });

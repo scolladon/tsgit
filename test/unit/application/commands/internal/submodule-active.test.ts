@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
-import { isSubmoduleActive } from '../../../../../src/application/commands/internal/submodule-active.js';
+import {
+  hasActivePathspecs,
+  isSubmoduleActive,
+} from '../../../../../src/application/commands/internal/submodule-active.js';
 import { deriveContext } from '../../../../../src/application/primitives/derive-context.js';
 import type { TsgitError } from '../../../../../src/domain/error.js';
 import type { FilePath } from '../../../../../src/domain/objects/index.js';
@@ -294,6 +297,29 @@ describe('isSubmoduleActive in a work tree reached through a symlink', () => {
 
         // Assert
         expect(result).toEqual(OUTSIDE('/repo/m'));
+      });
+    });
+  });
+});
+
+describe('hasActivePathspecs', () => {
+  describe.each([
+    { title: 'no submodule.active', config: URL, expected: false },
+    { title: 'a submodule.active value', config: activePathspecs('zz'), expected: true },
+    { title: 'a valueless submodule.active', config: VALUELESS_PATHSPEC, expected: true },
+  ])('Given $title', ({ config, expected }) => {
+    describe('When the key is looked for', () => {
+      it('Then it answers whether the key has a value', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+        const sut = hasActivePathspecs;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result).toBe(expected);
       });
     });
   });

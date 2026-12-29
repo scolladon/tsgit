@@ -15,6 +15,7 @@ import {
   workingTreeFileTooLarge,
 } from '../../domain/commands/error.js';
 import { TsgitError, unsupportedOperation } from '../../domain/error.js';
+import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
 import {
   type IndexPathKey,
   indexPathKey,
@@ -42,6 +43,7 @@ import { shortBranchName } from '../../domain/refs/short-branch-name.js';
 import { DEFAULT_REMOTE } from '../../domain/remote.js';
 import {
   submoduleHasModifications,
+  submoduleNameNotFound,
   submoduleObjectFormatMismatch,
   submodulePathExists,
 } from '../../domain/submodule/error.js';
@@ -94,7 +96,8 @@ import {
   currentBranchRef,
   requireWorkTree,
 } from './internal/repo-state.js';
-import { isSubmoduleActive } from './internal/submodule-active.js';
+import { hasActivePathspecs, isSubmoduleActive } from './internal/submodule-active.js';
+import { readGitmodulesRows } from './internal/submodule-state.js';
 import { mergeRun } from './merge.js';
 import { rebaseRun } from './rebase.js';
 import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
@@ -113,7 +116,7 @@ interface PathedRow extends GitmodulesRow {
  * A row the write verbs may act on: it has a `path` that is safe to join onto
  * the worktree root. The `path` is rejected by the same containment rules as
  * the subsection name (no `..`/empty segment, absolute, drive-prefixed,
- * backslash, control chars), so `deinit`'s working-tree removal and the status
+ * backslash, a NUL), so `deinit`'s working-tree removal and the status
  * child Context can never escape the superproject — git's path hardening.
  */
 const isActionableRow = (row: GitmodulesRow): row is PathedRow =>
@@ -169,6 +172,29 @@ const selectRows = (
   return matched;
 };
 
+/** git's `module_list_compute`: the gitlinks of the index in its order, one per path. */
+const selectGitlinks = (
+  { entries }: GitIndex,
+  paths: ReadonlyArray<string> | undefined,
+): ReadonlyArray<IndexEntry> => {
+  const missing = paths?.find((path) => !entries.some((entry) => entry.path === path));
+  if (missing !== undefined) throw pathspecNoMatch(missing);
+  // the stages of an unmerged path sit side by side in index order
+  return entries.filter(
+    (entry, at) =>
+      entry.mode === FILE_MODE.GITLINK &&
+      entry.path !== entries[at - 1]?.path &&
+      (paths === undefined || paths.includes(entry.path)),
+  );
+};
+
+/** The last actionable `.gitmodules` row with that path. */
+const rowAt = (rows: ReadonlyArray<GitmodulesRow>, path: FilePath): PathedRow | undefined =>
+  rows
+    .filter(isActionableRow)
+    .filter((row) => row.path === path)
+    .at(-1);
+
 /**
  * The base URL relative `.gitmodules` URLs resolve against: the current
  * branch's upstream remote (`branch.<HEAD>.remote`, default `origin`) URL,
@@ -208,29 +234,8 @@ const createSubmoduleUrlResolver = (ctx: Context, workDir: string): SubmoduleUrl
   };
 };
 
-/**
- * Build the `set` ops for registering a submodule in git's order: `active`,
- * `url`, `update`. End-of-section insertion preserves this forward order.
- */
-const registerOps = (
-  name: string,
-  url: string,
-  update: SubmoduleUpdateMode | undefined,
-): ReadonlyArray<ConfigOperation> => {
-  const set = (key: string, value: string): ConfigOperation => ({
-    kind: 'set',
-    section: 'submodule',
-    subsection: name,
-    key,
-    value,
-  });
-  const ordered: ConfigOperation[] = [set('active', 'true'), set('url', url)];
-  if (update !== undefined) ordered.push(set('update', update));
-  return ordered;
-};
-
 export interface SubmoduleInitOptions {
-  /** Submodule paths to register. Default: every submodule in `.gitmodules`. */
+  /** Gitlink paths to register. Default: every gitlink of the index, narrowed by `submodule.active`. */
   readonly paths?: ReadonlyArray<string>;
 }
 
@@ -249,56 +254,128 @@ export interface SubmoduleInitResult {
 }
 
 /**
- * Register submodules into `.git/config` (`git submodule init`). For each
- * un-registered submodule (no `submodule.<name>.url` in config) writes
- * `active = true`, the resolved `url`, and (when declared) a validated
- * `update` mode, in git's key order. An already-registered submodule keeps its
- * url untouched (`registered: false`). Relative `.gitmodules` URLs resolve
- * against the superproject's default-remote URL.
+ * Register submodules into `.git/config` (`git submodule init`). Walks the
+ * gitlinks of the index, each written before the next is read: an inactive one
+ * gets `active = true`, then the resolved `url` and the validated `update` mode
+ * are written where the config has none. A registered url is kept
+ * (`registered: false`). Without `paths`, a set `submodule.active` narrows the
+ * walk to the active submodules. Relative `.gitmodules` URLs resolve against
+ * the superproject's default-remote URL.
  */
 export const submoduleInit = (
   ctx: Context,
   opts: SubmoduleInitOptions = {},
 ): Promise<SubmoduleInitResult> => initSubmodules(ctx, opts);
 
-/** One `.gitmodules` row's init outcome: its existing registration, or a fresh one. */
-const initEntry = async (
-  row: PathedRow & { readonly url: string },
-  existing: string | undefined,
-  update: SubmoduleUpdateMode | undefined,
-  resolveUrl: SubmoduleUrlResolver,
-): Promise<SubmoduleInitEntry> => ({
-  name: row.name,
-  path: row.path as FilePath,
-  url: existing ?? (await resolveUrl(row.url)),
-  registered: existing === undefined,
-  ...(update !== undefined ? { update } : {}),
+/** Which of the selected gitlinks `init` registers. */
+type InitScope = 'every-selected' | 'active-only';
+
+const initScope = async (
+  ctx: Context,
+  paths: ReadonlyArray<string> | undefined,
+): Promise<InitScope> =>
+  paths === undefined && (await hasActivePathspecs(ctx)) ? 'active-only' : 'every-selected';
+
+/** What every path of one `init` run reads. */
+interface InitRun {
+  readonly ctx: Context;
+  readonly rows: ReadonlyArray<GitmodulesRow>;
+  readonly updateModes: ReadonlyMap<string, SubmoduleUpdateMode>;
+  readonly resolveUrl: SubmoduleUrlResolver;
+  readonly scope: InitScope;
+}
+
+const SUBMODULE_SECTION = 'submodule';
+
+/** A `set` op on the submodule subsection of `.gitmodules` / `.git/config`. */
+const setSubmoduleOp = (subsection: string, key: string, value: string): ConfigOperation => ({
+  kind: 'set',
+  section: SUBMODULE_SECTION,
+  subsection,
+  key,
+  value,
 });
 
-/** Each url-bearing selected row's init outcome, resolved one row at a time in order. */
-const initSelectedEntries = async (
-  selected: ReadonlyArray<PathedRow>,
-  config: ParsedConfig,
-  updateModes: ReadonlyMap<string, SubmoduleUpdateMode>,
-  resolveUrl: SubmoduleUrlResolver,
+/** What `.git/config` already holds for one submodule name. */
+type RegisteredSubmodule = ReturnType<NonNullable<ParsedConfig['submodule']>['get']>;
+
+/** The url, then the update mode, each only where the config has none. */
+const registrationOps = (
+  known: RegisteredSubmodule,
+  row: PathedRow,
+  update: SubmoduleUpdateMode | undefined,
+  url: string,
+): ReadonlyArray<ConfigOperation> => [
+  ...(known?.url === undefined ? [setSubmoduleOp(row.name, 'url', url)] : []),
+  ...(known?.update === undefined && update !== undefined
+    ? [setSubmoduleOp(row.name, 'update', update)]
+    : []),
+];
+
+const resolveRowUrl = (run: InitRun, { name, url }: PathedRow): Promise<string> => {
+  if (url === undefined) throw invalidOption(`submodule.${name}.url`, 'no url in .gitmodules');
+  return run.resolveUrl(url);
+};
+
+const writeRegistration = async (
+  run: InitRun,
+  row: PathedRow,
+  path: FilePath,
+): Promise<SubmoduleInitEntry> => {
+  const known = (await readConfig(run.ctx)).submodule?.get(row.name);
+  const url = known?.url ?? (await resolveRowUrl(run, row));
+  const update = run.updateModes.get(row.name);
+  const ops = registrationOps(known, row, update, url);
+  if (ops.length > 0) await updateConfigOperations(run.ctx, ops);
+  return {
+    name: row.name,
+    path,
+    url,
+    registered: known?.url === undefined,
+    ...(update !== undefined ? { update } : {}),
+  };
+};
+
+/** One gitlink's registration; `undefined` for one the scope leaves out. */
+const registerSubmodule = async (
+  run: InitRun,
+  path: FilePath,
+): Promise<SubmoduleInitEntry | undefined> => {
+  const row = rowAt(run.rows, path);
+  const active = row !== undefined && (await isSubmoduleActive(run.ctx, row.name, path));
+  if (run.scope === 'active-only' && !active) return undefined;
+  if (row === undefined) throw submoduleNameNotFound(path);
+  if (!active) {
+    await updateConfigOperations(run.ctx, [setSubmoduleOp(row.name, 'active', 'true')]);
+  }
+  return writeRegistration(run, row, path);
+};
+
+const createInitRun = async (
+  ctx: Context,
+  workDir: string,
+  { entries }: GitIndex,
+  { paths }: SubmoduleInitOptions,
+  shared: SubmoduleUrlResolver | undefined,
+): Promise<InitRun> => {
+  const rows = await readGitmodulesRows(ctx, { workDir, entries });
+  const updateModes = validateUpdateModes(rows);
+  const resolveUrl = shared ?? createSubmoduleUrlResolver(ctx, workDir);
+  return { ctx, rows, updateModes, resolveUrl, scope: await initScope(ctx, paths) };
+};
+
+/** Each gitlink's registration in turn: the writes of one precede the refusal of the next. */
+const registerEach = async (
+  run: InitRun,
+  gitlinks: ReadonlyArray<IndexEntry>,
 ): Promise<ReadonlyArray<SubmoduleInitEntry>> => {
   const entries: SubmoduleInitEntry[] = [];
-  for (const row of selected) {
-    if (row.url === undefined) continue;
-    const existing = config.submodule?.get(row.name)?.url;
-    const update = updateModes.get(row.name);
-    entries.push(await initEntry({ ...row, url: row.url }, existing, update, resolveUrl));
+  for (const { path } of gitlinks) {
+    const entry = await registerSubmodule(run, path);
+    if (entry !== undefined) entries.push(entry);
   }
   return entries;
 };
-
-/** The config writes registering every entry this init freshly registered. */
-const registrationOps = (
-  entries: ReadonlyArray<SubmoduleInitEntry>,
-): ReadonlyArray<ConfigOperation> =>
-  entries
-    .filter((entry) => entry.registered)
-    .flatMap((entry) => registerOps(entry.name, entry.url, entry.update));
 
 /** {@link submoduleInit}, resolving relative urls through `shared` when a caller
  *  inits row by row within one command. */
@@ -310,15 +387,9 @@ const initSubmodules = async (
   await assertOperationalRepository(ctx);
   await assertRepoSettingsValid(ctx);
   const workDir = requireWorkTree(ctx, 'submodule init');
-  const rows = await readWorktreeGitmodules(ctx, workDir);
-  const updateModes = validateUpdateModes(rows);
-  const selected = selectRows(rows, opts.paths);
-  const config = await readConfig(ctx);
-  const resolveUrl = shared ?? createSubmoduleUrlResolver(ctx, workDir);
-  const entries = await initSelectedEntries(selected, config, updateModes, resolveUrl);
-  const ops = registrationOps(entries);
-  if (ops.length > 0) await updateConfigOperations(ctx, ops);
-  return { entries };
+  const index = await readIndex(ctx);
+  const run = await createInitRun(ctx, workDir, index, opts, shared);
+  return { entries: await registerEach(run, selectGitlinks(index, opts.paths)) };
 };
 
 export interface SubmoduleSyncOptions {
@@ -591,8 +662,6 @@ export const submoduleList = async (
   return { entries: await collectCheckingDiffConfig(ctx, walk) };
 };
 
-const SUBMODULE_SECTION = 'submodule';
-
 export interface SubmoduleAddOptions {
   /** Submodule URL — stored verbatim in `.gitmodules`, resolved for `.git/config`. */
   readonly url: string;
@@ -635,15 +704,6 @@ const assertPathFree = async (ctx: Context, path: string): Promise<void> => {
   const index = await readIndex(ctx);
   if (index.entries.some((entry) => entry.path === path)) throw submodulePathExists(path);
 };
-
-/** A `set` op on the submodule subsection of `.gitmodules` / `.git/config`. */
-const setSubmoduleOp = (subsection: string, key: string, value: string): ConfigOperation => ({
-  kind: 'set',
-  section: SUBMODULE_SECTION,
-  subsection,
-  key,
-  value,
-});
 
 /**
  * Write the `.gitmodules` `[submodule "<name>"]` block (`path`, `url`, optional

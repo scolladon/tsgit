@@ -1,19 +1,25 @@
 import { describe, expect, it } from 'vitest';
 
+import { commit } from '../../../../src/application/commands/commit.js';
 import {
+  type SubmoduleInitResult,
   submoduleDeinit,
   submoduleInit,
   submoduleSync,
 } from '../../../../src/application/commands/submodule.js';
 import { __resetConfigCacheForTests } from '../../../../src/application/primitives/config-read.js';
+import { parseGitmodules } from '../../../../src/application/primitives/parse-gitmodules.js';
 import { MAX_GITMODULES_BYTES } from '../../../../src/application/primitives/types.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import { TsgitError } from '../../../../src/domain/error.js';
-import type { ObjectId } from '../../../../src/domain/objects/index.js';
+import { FILE_MODE, type ObjectId } from '../../../../src/domain/objects/index.js';
+import { isUnsafeSubmoduleName } from '../../../../src/domain/submodule/name.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { buildSeededContext } from '../primitives/fixtures.js';
+import { type IndexRow, seedIndex } from './add-index-fixtures.js';
 import { asBareContext } from './fixtures.js';
+import { unmergeEntry } from './submodule-fixtures.js';
 
 interface SeedParts {
   readonly gitmodules?: string;
@@ -21,10 +27,32 @@ interface SeedParts {
   readonly head?: string;
 }
 
+const SEED_AUTHOR = { name: 'A', email: 'a@x', timestamp: 0, timezoneOffset: '+0000' };
+
+const safePathsOf = (gitmodules: string): ReadonlyArray<string> => [
+  ...new Set(
+    parseGitmodules(gitmodules).flatMap(({ path }) =>
+      path === undefined || isUnsafeSubmoduleName(path) ? [] : [path],
+    ),
+  ),
+];
+
+/** A commit on `main` that records a gitlink at each path. */
+const commitGitlinks = async (ctx: Context, paths: ReadonlyArray<string>): Promise<void> => {
+  if (paths.length === 0) return;
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/HEAD`, 'ref: refs/heads/main\n');
+  await seedIndex(
+    ctx,
+    paths.map((path) => ({ path, text: path, mode: FILE_MODE.GITLINK })),
+  );
+  await commit(ctx, { message: 'gitlinks', author: SEED_AUTHOR });
+};
+
 const seed = async (parts: SeedParts = {}) => {
   __resetConfigCacheForTests();
   const ctx = await buildSeededContext();
   const { workDir, gitDir } = ctx.layout;
+  await commitGitlinks(ctx, safePathsOf(parts.gitmodules ?? ''));
   await ctx.fs.writeUtf8(`${gitDir}/HEAD`, parts.head ?? 'ref: refs/heads/main\n');
   if (parts.gitmodules !== undefined) {
     await ctx.fs.writeUtf8(`${workDir}/.gitmodules`, parts.gitmodules);
@@ -32,6 +60,7 @@ const seed = async (parts: SeedParts = {}) => {
   if (parts.config !== undefined) {
     await ctx.fs.writeUtf8(`${gitDir}/config`, parts.config);
   }
+  __resetConfigCacheForTests();
   return ctx;
 };
 
@@ -231,20 +260,12 @@ describe('commands/submodule — init', () => {
     describe('When init runs', () => {
       it.each([
         {
-          label: 'an unsafe-named submodule section is dropped',
-          gitmodules: `[submodule "../evil"]\n\tpath = e\n\turl = ../x\n${GITMODULES_ONE}`,
-        },
-        {
           label: 'a submodule whose path escapes the worktree is dropped',
           gitmodules: `[submodule "evil"]\n\tpath = ../escape\n\turl = ../x\n${GITMODULES_ONE}`,
         },
         {
           label: 'a submodule section without a path is skipped',
           gitmodules: `[submodule "nopath"]\n\turl = ../x\n${GITMODULES_ONE}`,
-        },
-        {
-          label: 'a submodule section without a url is skipped',
-          gitmodules: `[submodule "nourl"]\n\tpath = nourl\n${GITMODULES_ONE}`,
         },
         {
           // pad a valid block to exactly MAX_GITMODULES_BYTES bytes — the row
@@ -399,16 +420,411 @@ describe('commands/submodule — init', () => {
 
   describe('Given only a url-less submodule row and no config file', () => {
     describe('When init runs', () => {
-      it('Then no config file is written (the op batch is empty)', async () => {
-        // Arrange — actionable row (safe path) but no url ⇒ nothing to register
+      it('Then it writes active and refuses for the missing url', async () => {
+        // Arrange
         const ctx = await seed({ gitmodules: '[submodule "x"]\n\tpath = x\n' });
+        const sut = submoduleInit;
 
         // Act
-        const result = await submoduleInit(ctx);
+        const result = await refusalOf(sut(ctx));
 
-        // Assert — the guard suppressed the spurious empty-config write
-        expect(result.entries).toEqual([]);
-        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/config`)).toBe(false);
+        // Assert
+        expect(result).toEqual(noUrlRefusal('x'));
+        expect(await readConfigText(ctx)).toBe('[submodule "x"]\n\tactive = true\n');
+      });
+    });
+  });
+});
+
+const rowFor = (name: string, path = name): string =>
+  `[submodule "${name}"]\n\tpath = ${path}\n\turl = ../${name}\n`;
+
+const URL_A = 'https://h.x/g/a';
+const REGISTERED_A = `[submodule "a"]\n\tactive = true\n\turl = ${URL_A}\n`;
+
+const gitlinkAt = (path: string): IndexRow => ({ path, text: path, mode: FILE_MODE.GITLINK });
+
+const refusalOf = async (run: Promise<unknown>): Promise<TsgitError['data']> => {
+  try {
+    await run;
+  } catch (error) {
+    if (error instanceof TsgitError) return error.data;
+    throw error;
+  }
+  throw new Error('the command resolved');
+};
+
+const noUrlRefusal = (name: string) => ({
+  code: 'INVALID_OPTION',
+  option: `submodule.${name}.url`,
+  reason: 'no url in .gitmodules',
+});
+
+const noMatchRefusal = (path: string) => ({
+  code: 'PATHSPEC_NO_MATCH',
+  pattern: path,
+  patterns: [path],
+});
+
+const noNameRefusal = (path: string) => ({ code: 'SUBMODULE_NAME_NOT_FOUND', path });
+
+const pathsOf = ({ entries }: SubmoduleInitResult): ReadonlyArray<string> =>
+  entries.map((entry) => entry.path);
+
+describe('commands/submodule — init selects from the index', () => {
+  describe('Given a .gitmodules row without a gitlink', () => {
+    const seeded = async () => {
+      const ctx = await seed({ gitmodules: `${rowFor('a')}${rowFor('b')}`, config: ORIGIN });
+      await seedIndex(ctx, [gitlinkAt('a')]);
+      return ctx;
+    };
+
+    describe('When init runs without paths', () => {
+      it('Then the row is left out', async () => {
+        // Arrange
+        const ctx = await seeded();
+        const sut = submoduleInit;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(pathsOf(result)).toEqual(['a']);
+        expect(await readConfigText(ctx)).toBe(`${ORIGIN}${REGISTERED_A}`);
+      });
+    });
+
+    describe.each([
+      { paths: ['b'], missing: 'b' },
+      { paths: ['a', 'b'], missing: 'b' },
+      { paths: ['a', 'nope'], missing: 'nope' },
+    ])('When init runs with $paths', ({ paths, missing }) => {
+      it('Then it refuses and registers nothing', async () => {
+        // Arrange
+        const ctx = await seeded();
+        const sut = submoduleInit;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { paths }));
+
+        // Assert
+        expect(result).toEqual(noMatchRefusal(missing));
+        expect(await readConfigText(ctx)).toBe(ORIGIN);
+      });
+    });
+  });
+
+  describe('Given three submodules listed backwards and a tracked file', () => {
+    const seeded = async () => {
+      const ctx = await seed({
+        gitmodules: `${rowFor('c')}${rowFor('b')}${rowFor('a')}`,
+        config: ORIGIN,
+      });
+      await seedIndex(ctx, [
+        gitlinkAt('a'),
+        gitlinkAt('b'),
+        gitlinkAt('c'),
+        { path: 'k', text: 'k' },
+      ]);
+      return ctx;
+    };
+
+    describe.each([
+      { paths: ['k'], selected: [] },
+      { paths: ['a', 'k'], selected: ['a'] },
+      { paths: ['c', 'b', 'a'], selected: ['a', 'b', 'c'] },
+    ])('When init runs with $paths', ({ paths, selected }) => {
+      it('Then it registers the named gitlinks in index order', async () => {
+        // Arrange
+        const ctx = await seeded();
+        const sut = submoduleInit;
+
+        // Act
+        const result = await sut(ctx, { paths });
+
+        // Assert
+        expect(pathsOf(result)).toEqual(selected);
+      });
+    });
+  });
+
+  describe('Given an unmerged gitlink', () => {
+    describe('When init runs', () => {
+      it('Then its path is registered once', async () => {
+        // Arrange
+        const ctx = await seed({ gitmodules: rowFor('a'), config: ORIGIN });
+        await unmergeEntry(ctx, 'a');
+        const sut = submoduleInit;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(pathsOf(result)).toEqual(['a']);
+      });
+    });
+  });
+
+  describe('Given a gitlink without a row after a registrable one', () => {
+    describe('When init runs', () => {
+      it('Then it registers the first and refuses the second', async () => {
+        // Arrange
+        const ctx = await seed({ gitmodules: rowFor('a'), config: ORIGIN });
+        await seedIndex(ctx, [gitlinkAt('a'), gitlinkAt('b')]);
+        const sut = submoduleInit;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual(noNameRefusal('b'));
+        expect(await readConfigText(ctx)).toBe(`${ORIGIN}${REGISTERED_A}`);
+      });
+    });
+  });
+
+  describe('Given a row without a url after a registrable one', () => {
+    describe('When init runs', () => {
+      it('Then it activates the second and refuses for its url', async () => {
+        // Arrange
+        const ctx = await seed({
+          gitmodules: `${rowFor('a')}[submodule "b"]\n\tpath = b\n`,
+          config: ORIGIN,
+        });
+        const sut = submoduleInit;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual(noUrlRefusal('b'));
+        expect(await readConfigText(ctx)).toBe(
+          `${ORIGIN}${REGISTERED_A}[submodule "b"]\n\tactive = true\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given a .gitmodules that is only staged', () => {
+    describe('When init runs', () => {
+      it('Then the staged rows are read', async () => {
+        // Arrange
+        const ctx = await seed({ config: ORIGIN });
+        await seedIndex(ctx, [{ path: '.gitmodules', text: rowFor('a') }, gitlinkAt('a')]);
+        const sut = submoduleInit;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(pathsOf(result)).toEqual(['a']);
+      });
+    });
+  });
+
+  describe('Given an unmerged .gitmodules', () => {
+    describe('When init runs', () => {
+      it('Then no row is read and the first gitlink refuses', async () => {
+        // Arrange
+        const ctx = await seed({ gitmodules: rowFor('a'), config: ORIGIN });
+        await seedIndex(ctx, [{ path: '.gitmodules', text: rowFor('a') }, gitlinkAt('a')]);
+        await unmergeEntry(ctx, '.gitmodules');
+        const sut = submoduleInit;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual(noNameRefusal('a'));
+        expect(await readConfigText(ctx)).toBe(ORIGIN);
+      });
+    });
+  });
+
+  describe('Given two rows for one path', () => {
+    describe('When init runs', () => {
+      it('Then the last row counts', async () => {
+        // Arrange
+        const ctx = await seed({
+          gitmodules: `${rowFor('a')}${rowFor('z', 'a')}`,
+          config: ORIGIN,
+        });
+        const sut = submoduleInit;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([
+          { name: 'z', path: 'a', url: 'https://h.x/g/z', registered: true },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a registered url and a declared update mode', () => {
+    describe('When init runs', () => {
+      it('Then update is written and the url is kept', async () => {
+        // Arrange
+        const ctx = await seed({
+          gitmodules: `${rowFor('a')}\tupdate = merge\n`,
+          config: `${ORIGIN}[submodule "a"]\n\turl = custom://keep\n`,
+        });
+        const sut = submoduleInit;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([
+          { name: 'a', path: 'a', url: 'custom://keep', registered: false, update: 'merge' },
+        ]);
+        expect(await readConfigText(ctx)).toBe(
+          `${ORIGIN}[submodule "a"]\n\turl = custom://keep\n\tupdate = merge\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given a deactivated submodule with a registered url', () => {
+    describe('When init runs', () => {
+      it('Then it is activated and the url is kept', async () => {
+        // Arrange
+        const ctx = await seed({
+          gitmodules: rowFor('a'),
+          config: `${ORIGIN}[submodule "a"]\n\tactive = false\n\turl = custom://keep\n`,
+        });
+        const sut = submoduleInit;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await readConfigText(ctx)).toBe(
+          `${ORIGIN}[submodule "a"]\n\tactive = true\n\turl = custom://keep\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given submodule.active naming one of two submodules', () => {
+    const config = `${ORIGIN}[submodule]\n\tactive = a\n`;
+    const seeded = () => seed({ gitmodules: `${rowFor('a')}${rowFor('b')}`, config });
+
+    describe('When init runs without paths', () => {
+      it('Then only the named one is registered and no active key is written', async () => {
+        // Arrange
+        const ctx = await seeded();
+        const sut = submoduleInit;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(pathsOf(result)).toEqual(['a']);
+        expect(await readConfigText(ctx)).toBe(`${config}[submodule "a"]\n\turl = ${URL_A}\n`);
+      });
+    });
+
+    describe('When init names the other one', () => {
+      it('Then it is activated and registered', async () => {
+        // Arrange
+        const ctx = await seeded();
+        const sut = submoduleInit;
+
+        // Act
+        await sut(ctx, { paths: ['b'] });
+
+        // Assert
+        expect(await readConfigText(ctx)).toBe(
+          `${config}[submodule "b"]\n\tactive = true\n\turl = https://h.x/g/b\n`,
+        );
+      });
+    });
+
+    describe('When a gitlink has no row', () => {
+      it('Then it is skipped', async () => {
+        // Arrange
+        const ctx = await seeded();
+        await seedIndex(ctx, [gitlinkAt('a'), gitlinkAt('z')]);
+        const sut = submoduleInit;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(pathsOf(result)).toEqual(['a']);
+      });
+    });
+  });
+
+  describe.each(['t\tb', 'Icon\r'])('Given a submodule named %j', (name) => {
+    describe('When init runs', () => {
+      it('Then it is registered', async () => {
+        // Arrange
+        const ctx = await seed({
+          gitmodules: `[submodule "${name}"]\n\tpath = m\n\turl = ../a\n`,
+          config: ORIGIN,
+        });
+        await seedIndex(ctx, [gitlinkAt('m')]);
+        const sut = submoduleInit;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([{ name, path: 'm', url: URL_A, registered: true }]);
+      });
+    });
+  });
+
+  describe.each([
+    '../evil',
+    '../x\r',
+    'a\r/../x',
+    'a\r/./x',
+    'a\r//x',
+    '/\r',
+    'C:\r',
+    'a\r\\x',
+    'a\r/',
+    '-\x01',
+  ])('Given a row whose name %j is refused', (name) => {
+    describe('When init runs', () => {
+      it('Then the row is dropped and its gitlink has no name', async () => {
+        // Arrange
+        const escaped = name.replaceAll('\\', '\\\\');
+        const ctx = await seed({
+          gitmodules: `[submodule "${escaped}"]\n\tpath = e\n\turl = ../x\n`,
+          config: ORIGIN,
+        });
+        await seedIndex(ctx, [gitlinkAt('e')]);
+        const sut = submoduleInit;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual(noNameRefusal('e'));
+        expect(await readConfigText(ctx)).toBe(ORIGIN);
+      });
+    });
+  });
+
+  describe('Given a name holding a raw line feed', () => {
+    describe('When init runs', () => {
+      it('Then it refuses the .gitmodules text and writes nothing', async () => {
+        // Arrange
+        const ctx = await seed({ config: ORIGIN });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitmodules`, rowFor('a\nb', 'm'));
+        const sut = submoduleInit;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result.code).toBe('CONFIG_PARSE_ERROR');
+        expect(await readConfigText(ctx)).toBe(ORIGIN);
       });
     });
   });

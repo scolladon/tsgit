@@ -3,21 +3,26 @@
  * control characters.
  *
  * @proves
- *   surface:        rm, fsck
+ *   surface:        rm, fsck, submodule init
  *   bucket:         cross-tool-interop
- *   unique:         removing a submodule leaves git's directories, index, config and module repository
+ *   unique:         removing and registering submodules leaves git's directories, index, config and module repositories
  *   interopSurface: submodule
  */
-import { symlinkSync } from 'node:fs';
+import { readFileSync, rmSync, symlinkSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { fsck } from '../../src/application/commands/fsck.js';
 import { type RmOptions, rm } from '../../src/application/commands/rm.js';
+import {
+  type SubmoduleInitResult,
+  submoduleInit,
+} from '../../src/application/commands/submodule.js';
 import type { Context } from '../../src/ports/context.js';
-import { GIT_AVAILABLE } from './interop-helpers.js';
+import { GIT_AVAILABLE, runGit } from './interop-helpers.js';
 import { POSIX } from './merge-twin-fixtures.js';
 import { write } from './rebase-patch-fixtures.js';
 import {
+  type Attempt,
   embedded,
   FIRST,
   NAMES,
@@ -25,6 +30,7 @@ import {
   PEER_URL,
   registered,
   removeSites,
+  row,
   runBoth,
   SAFE_NAMES,
   SECOND,
@@ -59,9 +65,9 @@ const DEEP = ['q/f', 'x/y/s', 'd\x01r/f', 'q\r/f'];
 const SHALLOW = [...SAFE_NAMES, 'Icon\r', 'q/f\r'].filter((name) => !DEEP.includes(name));
 const REGISTRABLE = NAMES.filter((name) => name !== 'n\nl');
 
-describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule .git interop', () => {
-  afterAll(removeSites);
+afterAll(removeSites);
 
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule .git interop', () => {
   describe.each([...DEEP, ...SHALLOW])('Given the submodule %j', (name) => {
     describe('When rm names it', () => {
       it(
@@ -356,6 +362,251 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule .git interop', () => {
           expect(outsideOf(result.ours.dir)).toEqual(
             gitLeft.filter((entry) => !pointer.includes(entry)),
           );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+const init =
+  (paths?: ReadonlyArray<string>) =>
+  (ctx: Context): Promise<SubmoduleInitResult> =>
+    submoduleInit(ctx, paths === undefined ? {} : { paths });
+
+/** Listed out of index order, so the order of the walk shows. */
+const THREE: ReadonlyArray<Sub> = [own('b'), own('a'), { ...own('c'), pin: SECOND }];
+
+const three =
+  (change: (dir: string) => void = () => {}) =>
+  (dir: string): void => {
+    registered(dir, THREE);
+    change(dir);
+  };
+
+const gitmodulesOf = (subs: ReadonlyArray<Sub>): string =>
+  subs.map((sub) => row(sub.name, sub.path)).join('');
+
+const rewriteGitmodules =
+  (text: (current: string) => string) =>
+  (dir: string): void =>
+    write(dir, '.gitmodules', text(readFileSync(path.join(dir, '.gitmodules'), 'utf8')));
+
+/** The stage-0 entry at `entry` replaced by stages 1, 2 and 3 of the same object. */
+const unmerge =
+  (entry: string) =>
+  (dir: string): void => {
+    const [mode, id] = theirs(dir, 'ls-files', '-s', '--', entry).split(/\s+/);
+    theirs(dir, 'update-index', '--force-remove', entry);
+    const stages = [1, 2, 3].map((stage) => `${mode} ${id} ${stage}\t${entry}\n`).join('');
+    runGit(['-C', dir, 'update-index', '--index-info'], { input: stages });
+  };
+
+const withoutGitlinkB = three((dir) => theirs(dir, 'update-index', '--force-remove', 'b'));
+
+const INIT_OK = 0;
+const INIT_NO_MATCH = 1;
+const INIT_FATAL = 128;
+
+const noMatch = (missing: string) => ({
+  error: { code: 'PATHSPEC_NO_MATCH', pattern: missing, patterns: [missing] },
+});
+const noName = (at: string) => ({ error: { code: 'SUBMODULE_NAME_NOT_FOUND', path: at } });
+const noUrl = (name: string) => ({
+  error: {
+    code: 'INVALID_OPTION',
+    option: `submodule.${name}.url`,
+    reason: 'no url in .gitmodules',
+  },
+});
+
+const registeredPaths = (attempted: Attempt | undefined): ReadonlyArray<string> | undefined =>
+  attempted !== undefined && 'result' in attempted
+    ? (attempted.result as SubmoduleInitResult).entries.map((entry) => entry.path)
+    : undefined;
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule init interop', () => {
+  describe.each([
+    {
+      given: 'a row without a gitlink, no path named',
+      seed: withoutGitlinkB,
+      paths: undefined,
+      selected: ['a', 'c'],
+    },
+    { given: 'a tracked file named alone', seed: three(), paths: ['k'], selected: [] },
+    { given: 'a submodule and a tracked file', seed: three(), paths: ['a', 'k'], selected: ['a'] },
+    {
+      given: 'three submodules named backwards',
+      seed: three(),
+      paths: ['c', 'b', 'a'],
+      selected: ['a', 'b', 'c'],
+    },
+    {
+      given: '.gitmodules removed from the work tree',
+      seed: three((dir) => rmSync(path.join(dir, '.gitmodules'))),
+      paths: undefined,
+      selected: ['a', 'b', 'c'],
+    },
+    {
+      given: 'a second row for one path',
+      seed: three(rewriteGitmodules((current) => `${current}${row('b2', 'b')}`)),
+      paths: undefined,
+      selected: ['a', 'b', 'c'],
+    },
+    {
+      given: 'a url already set and an update mode declared',
+      seed: three((dir) => {
+        theirs(dir, 'config', 'submodule.a.url', 'custom://keep');
+        rewriteGitmodules(() =>
+          THREE.map((sub) => row(sub.name, sub.path, '\tupdate = merge\n')).join(''),
+        )(dir);
+      }),
+      paths: undefined,
+      selected: ['a', 'b', 'c'],
+    },
+    {
+      given: 'submodule.active naming one submodule',
+      seed: three((dir) => theirs(dir, 'config', 'submodule.active', 'a')),
+      paths: undefined,
+      selected: ['a'],
+    },
+    {
+      given: 'a deactivated submodule with a url',
+      seed: three((dir) => {
+        theirs(dir, 'config', 'submodule.a.active', 'false');
+        theirs(dir, 'config', 'submodule.a.url', 'custom://keep');
+      }),
+      paths: undefined,
+      selected: ['a', 'b', 'c'],
+    },
+    {
+      given: 'an unmerged gitlink',
+      seed: three(unmerge('b')),
+      paths: undefined,
+      selected: ['a', 'b', 'c'],
+    },
+  ])('Given $given', ({ seed, paths, selected }) => {
+    describe('When init runs', () => {
+      it(
+        'Then the state is the one git leaves',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(
+            seed,
+            ['submodule', '-q', 'init', '--', ...(paths ?? [])],
+            init(paths),
+          );
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([INIT_OK]);
+          expect(registeredPaths(result.ours.attempts[0])).toEqual(selected);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    {
+      given: 'a named row without a gitlink',
+      seed: withoutGitlinkB,
+      paths: ['b'],
+      exitCode: INIT_NO_MATCH,
+      refusal: noMatch('b'),
+    },
+    {
+      given: 'a row without a gitlink named after a good one',
+      seed: withoutGitlinkB,
+      paths: ['a', 'b'],
+      exitCode: INIT_NO_MATCH,
+      refusal: noMatch('b'),
+    },
+    {
+      given: 'an unknown path named after a good one',
+      seed: withoutGitlinkB,
+      paths: ['a', 'nope'],
+      exitCode: INIT_NO_MATCH,
+      refusal: noMatch('nope'),
+    },
+    {
+      given: 'a gitlink without a row after a good one',
+      seed: three(rewriteGitmodules(() => gitmodulesOf([own('a'), own('c')]))),
+      paths: undefined,
+      exitCode: INIT_FATAL,
+      refusal: noName('b'),
+    },
+    {
+      given: 'a row without a url after a good one',
+      seed: three(
+        rewriteGitmodules(
+          () => `${gitmodulesOf([own('a'), own('c')])}[submodule "b"]\n\tpath = b\n`,
+        ),
+      ),
+      paths: undefined,
+      exitCode: INIT_FATAL,
+      refusal: noUrl('b'),
+    },
+    {
+      given: 'an unmerged .gitmodules',
+      seed: three(unmerge('.gitmodules')),
+      paths: undefined,
+      exitCode: INIT_FATAL,
+      refusal: noName('a'),
+    },
+  ])('Given $given', ({ seed, paths, exitCode, refusal }) => {
+    describe('When init runs', () => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(
+            seed,
+            ['submodule', '-q', 'init', '--', ...(paths ?? [])],
+            init(paths),
+          );
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([exitCode]);
+          expect(result.ours.attempts).toEqual([refusal]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    ...[...SAFE_NAMES, 'Icon\r', 'q/f\r'].map((name) => own(name)),
+    ...['a\r', '..\r/x', '..\x7f/..\x01', '\r-u', 'a\x1b]0;t\x07'].map((name) => ({
+      name,
+      path: 'p',
+    })),
+  ])('Given the submodule $name at the path $path', (sub) => {
+    describe('When init runs', () => {
+      it(
+        'Then it is registered as git registers it',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(
+            (dir) => registered(dir, [sub]),
+            ['submodule', '-q', 'init'],
+            init(),
+          );
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([INIT_OK]);
+          expect(registeredPaths(result.ours.attempts[0])).toEqual([sub.path]);
+          expect(result.ours.state).toEqual(result.git.state);
         },
         ROW_TIMEOUT,
       );
