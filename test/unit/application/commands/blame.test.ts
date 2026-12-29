@@ -2167,3 +2167,51 @@ describe('Given a block added above its twin in the working tree alone', () => {
     });
   });
 });
+
+describe('Given a tracked file whose name holds a backslash', () => {
+  describe('When its work tree content is blamed on a POSIX host', () => {
+    it.each([{ path: 'a\\b' }, { path: 'd\\e/x' }])(
+      'Then the lines of $path are reported',
+      async ({ path }) => {
+        // Arrange
+        const ctx = await seed();
+        await commitFile(ctx, 'c1', path, 'a\nb\n');
+        await write(ctx, path, 'a\nB\n');
+        const sut = blame;
+
+        // Act
+        const result = await sut(ctx, path, { worktree: true });
+
+        // Assert
+        expect(result.lines.map((l) => [l.committed, text(l.content)])).toEqual([
+          [true, 'a\n'],
+          [false, 'B\n'],
+        ]);
+      },
+    );
+  });
+
+  describe('When its work tree content is blamed on a Windows path-syntax host', () => {
+    it('Then refuses it as outside the repository', async () => {
+      // Arrange
+      const seeded = await seed();
+      await commitFile(seeded, 'c1', 'a\\b', 'a\nb\n');
+      const ctx = { ...seeded, windowsPathSyntax: true };
+      const sut = blame;
+
+      // Act
+      let caught: unknown;
+      try {
+        await sut(ctx, 'a\\b', { worktree: true });
+      } catch (err) {
+        caught = err;
+      }
+
+      // Assert
+      expect((caught as TsgitError).data).toEqual({
+        code: 'PATHSPEC_OUTSIDE_REPO',
+        path: 'a\\b',
+      });
+    });
+  });
+});

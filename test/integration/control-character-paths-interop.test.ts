@@ -1,13 +1,13 @@
 /**
  * Cross-tool interop — files whose names hold control characters are listed,
  * staged, removed, moved, stashed, restored and searched as git does it, as are
- * moved names that hold a backslash.
+ * moved and blamed names that hold a backslash.
  *
  * @proves
- *   surface:        status, add, rm, stash, checkout, grep, mv, worktree.remove
+ *   surface:        status, add, rm, stash, checkout, grep, mv, blame, worktree.remove
  *   bucket:         cross-tool-interop
  *   unique:         a control character other than NUL is an ordinary file-name byte to every command, as it is to git
- *   interopSurface: status, add, rm, stash, checkout, mv
+ *   interopSurface: status, add, rm, stash, checkout, mv, blame
  */
 import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
@@ -556,6 +556,54 @@ const REFUSED_MOVES: ReadonlyArray<RefusedMoveRow> = [
   },
 ];
 
+const UNCOMMITTED_ID = '0'.repeat(40);
+const PORCELAIN_HEADER = /^([0-9a-f]{40}) \d+ (\d+)/;
+
+/** One `id line content` row per blamed line, read from `git blame --porcelain`. */
+const gitBlameRows = (dir: string, name: string): ReadonlyArray<string> => {
+  const rows: string[] = [];
+  let header = '';
+  for (const line of git(dir, 'blame', '--porcelain', '--', name).split('\n')) {
+    const match = PORCELAIN_HEADER.exec(line);
+    if (match !== null) header = `${match[1]} ${match[2]}`;
+    if (line.startsWith('\t')) rows.push(`${header} ${line.slice(1)}`);
+  }
+  return rows;
+};
+
+const blameRows = async (repo: Repository, name: string): Promise<ReadonlyArray<string>> => {
+  const { lines } = await repo.blame(name, { worktree: true });
+  return lines.map((line) => {
+    const id = line.committed ? line.commit : UNCOMMITTED_ID;
+    return `${id} ${line.finalLine} ${new TextDecoder().decode(line.content).replace(/\n$/, '')}`;
+  });
+};
+
+const blamed =
+  (name: string, lines: number, edit: boolean) =>
+  async (dir: string): Promise<void> => {
+    const body = Array.from({ length: lines }, (_, index) => `line ${index}\n`);
+    await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+    await writeFile(path.join(dir, name), body.join(''));
+    commitAll(dir, 'base');
+    if (edit) await writeFile(path.join(dir, name), [...body.slice(0, -1), 'edited\n'].join(''));
+  };
+
+const BACKSLASH_BLAMES = [
+  { label: 'an unchanged `a\\b`', name: 'a\\b', edit: false },
+  { label: 'an edited `a\\b`', name: 'a\\b', edit: true },
+  { label: 'an unchanged `d\\e/x`', name: 'd\\e/x', edit: false },
+];
+
+const REFUSED_BLAMES = [
+  { label: 'a missing', loose: [], data: { code: 'WORKTREE_FILE_ABSENT', path: 'a\\b' } },
+  {
+    label: 'an untracked',
+    loose: ['a\\b'],
+    data: { code: 'PATH_NOT_IN_TREE', rev: 'HEAD', path: 'a\\b' },
+  },
+];
+
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () => {
   let pair: PeerPair;
 
@@ -777,6 +825,67 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('control character paths interop', () 
       });
     });
   });
+
+  describe.each(BACKSLASH_BLAMES)('Given $label', ({ name, edit }) => {
+    describe('When its work tree content is blamed', () => {
+      it('Then it reports the lines git reports', async () => {
+        // Arrange
+        await seedBoth(blamed(name, 2, edit));
+        const sut = await openOurs();
+        const peer = gitBlameRows(pair.peer, name);
+
+        // Act
+        const result = await blameRows(sut, name);
+
+        // Assert
+        expect(peer).toHaveLength(2);
+        expect(result).toEqual(peer);
+      });
+    });
+  });
+
+  describe.each(REFUSED_BLAMES)('Given $label file named with a backslash', ({ loose, data }) => {
+    describe('When its work tree content is blamed', () => {
+      it('Then it is refused, as by git', async () => {
+        // Arrange
+        await seedBoth(async (dir) => {
+          await writeAll(dir, ['keep']);
+          commitAll(dir, 'base');
+          await writeAll(dir, loose);
+        });
+        const sut = await openOurs();
+        const peer = tryRunGitWithExit(['-C', pair.peer, 'blame', '--porcelain', '--', 'a\\b']);
+
+        // Act
+        const result = await errorData(() => sut.blame('a\\b', { worktree: true }));
+
+        // Assert
+        expect(peer.exitCode).toBe(GIT_REFUSED_EXIT);
+        expect(result).toEqual(data);
+      });
+    });
+  });
+
+  describe.each(NAMES.map((name) => ({ name, shown: JSON.stringify(name) })))(
+    'Given an edited file named $shown',
+    ({ name }) => {
+      describe('When its work tree content is blamed', () => {
+        it('Then it reports the lines git reports', async () => {
+          // Arrange
+          await seedBoth(blamed(name, 3, true));
+          const sut = await openOurs();
+          const peer = gitBlameRows(pair.peer, name);
+
+          // Act
+          const result = await blameRows(sut, name);
+
+          // Assert
+          expect(peer).toHaveLength(3);
+          expect(result).toEqual(peer);
+        });
+      });
+    },
+  );
 
   describe('Given a linked worktree with untracked files under control character names', () => {
     describe('When it is removed', () => {

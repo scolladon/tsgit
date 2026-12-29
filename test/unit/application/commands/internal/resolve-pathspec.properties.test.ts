@@ -12,9 +12,8 @@ import { isDotGitAlias } from '../../../../../src/domain/path/verify-path.js';
 import { matchesPathspec } from '../../../../../src/domain/pathspec/match-pathspec.js';
 
 const NUM_RUNS = 100;
-const FIRST_PRINTABLE = 0x20;
+const FIRST_NON_NUL = 0x01;
 const LAST_BMP_SCALAR = 0xd7ff;
-const DELETE = 0x7f;
 const WILDCARDS = ['*', '?'];
 const SEPARATORS = new Set(['/', '\\']);
 const GLOB_SPECIAL = new Set(['*', '?', '[']);
@@ -23,8 +22,7 @@ const MAX_COMPONENTS = 40;
 const DRIVE_PREFIX = /^[A-Za-z]?:/;
 
 const codeUnit = fc
-  .integer({ min: FIRST_PRINTABLE, max: LAST_BMP_SCALAR })
-  .filter((code) => code !== DELETE)
+  .integer({ min: FIRST_NON_NUL, max: LAST_BMP_SCALAR })
   .map((code) => String.fromCharCode(code))
   .filter((c) => !SEPARATORS.has(c));
 
