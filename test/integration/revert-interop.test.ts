@@ -74,6 +74,7 @@ import {
   copyTwins,
   makeScratchRoot,
   noCommitState,
+  runGitStep,
   runGitSteps,
   withFixedClock,
 } from './no-commit-state-fixtures.js';
@@ -1123,8 +1124,8 @@ describe.skipIf(!GIT_AVAILABLE)(
       runGitSteps(dir, [['add', 'f']]);
     };
 
-    const peerRevert = (dir: string, args: ReadonlyArray<string>): number | undefined =>
-      runGitSteps(dir, [['revert', ...args]])[0];
+    const peerRevert = (dir: string, args: ReadonlyArray<string>) =>
+      runGitStep(dir, ['revert', ...args]);
 
     const stopBoth = async (twins: Twins, commits: ReadonlyArray<string>, noCommit: boolean) => {
       const repo = await open({ cwd: twins.ours });
@@ -1138,11 +1139,14 @@ describe.skipIf(!GIT_AVAILABLE)(
     /** What each tool refused with and left behind; git's refusal reads as the data ours should carry. */
     const refusalsOf = async (
       twins: Twins,
-      peer: number | undefined,
+      args: ReadonlyArray<string>,
       act: () => Promise<unknown>,
     ) => {
+      const peer = peerRevert(twins.git, args);
       const caught = await withFixedClock(act).catch((error: unknown) => error);
       const config = path.join(twins.ours, '.git', 'config');
+      const isRefused =
+        peer.exitCode === 128 && peer.stderr.includes("missing value for 'commit.cleanup'");
       const missingValue = {
         code: 'CONFIG_MISSING_VALUE',
         key: 'commit.cleanup',
@@ -1151,7 +1155,7 @@ describe.skipIf(!GIT_AVAILABLE)(
       };
       return {
         ours: { refusal: (caught as TsgitError).data, state: noCommitState(twins.ours) },
-        git: { refusal: peer === 128 ? missingValue : peer, state: noCommitState(twins.git) },
+        git: { refusal: isRefused ? missingValue : peer, state: noCommitState(twins.git) },
       };
     };
 
@@ -1166,10 +1170,10 @@ describe.skipIf(!GIT_AVAILABLE)(
           const twins = twinsOf(`valueless ${verb}`);
           appendConfig(twins, CLEANUP);
           const repo = await open({ cwd: twins.ours });
-          const peer = peerRevert(twins.git, args);
+          const sut = repo.revert.run;
 
           // Act
-          const result = await refusalsOf(twins, peer, () => repo.revert.run(input));
+          const result = await refusalsOf(twins, args, () => sut(input));
 
           // Assert
           expect(result.ours).toEqual(result.git);
@@ -1202,10 +1206,10 @@ describe.skipIf(!GIT_AVAILABLE)(
           row.settle(twins.git);
           row.settle(twins.ours);
           appendConfig(twins, CLEANUP);
-          const peer = peerRevert(twins.git, [row.verb]);
+          const sut = row.run;
 
           // Act
-          const result = await refusalsOf(twins, peer, () => row.run(repo));
+          const result = await refusalsOf(twins, [row.verb], () => sut(repo));
 
           // Assert
           expect(result.ours).toEqual(result.git);
@@ -1228,7 +1232,7 @@ describe.skipIf(!GIT_AVAILABLE)(
 
           // Assert
           const expected = noCommitState(twins.git);
-          expect(peer).toBe(1);
+          expect(peer.exitCode).toBe(1);
           expect(result.kind).toBe('conflict');
           expect(expected.state.MERGE_MSG).toContain(
             '# ------------------------ >8 ------------------------\n',
@@ -1254,7 +1258,7 @@ describe.skipIf(!GIT_AVAILABLE)(
 
           // Assert
           const expected = `[options]\n${lines}\tdefault-msg-cleanup = strip\n`;
-          expect(peer).toBe(1);
+          expect(peer.exitCode).toBe(1);
           expect(result.kind).toBe('conflict');
           expect(noCommitState(twins.ours).state['sequencer/opts']).toBe(expected);
           expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
@@ -1284,7 +1288,7 @@ describe.skipIf(!GIT_AVAILABLE)(
           await withFixedClock(() => sut({ commits: ['one'] }));
 
           // Assert
-          expect(peer).toBe(0);
+          expect(peer.exitCode).toBe(0);
           expect(headLog(twins.git)).toContain(logged);
           expect(headLog(twins.ours)).toBe(headLog(twins.git));
           expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
@@ -1311,7 +1315,7 @@ describe.skipIf(!GIT_AVAILABLE)(
 
           // Assert
           const expected = noCommitState(twins.git);
-          expect(peer).toBe(0);
+          expect(peer.exitCode).toBe(0);
           expect(expected.commit.endsWith('\n\nRevert "one"\n')).toBe(true);
           expect(noCommitState(twins.ours)).toEqual(expected);
         });
@@ -1331,7 +1335,7 @@ describe.skipIf(!GIT_AVAILABLE)(
 
           // Assert
           const expected = noCommitState(twins.git);
-          expect(peer).toBe(1);
+          expect(peer.exitCode).toBe(1);
           expect(expected.state['sequencer/opts']).toContain('default-msg-cleanup = scissors\n');
           expect(noCommitState(twins.ours)).toEqual(expected);
         });
@@ -1374,7 +1378,8 @@ describe.skipIf(!GIT_AVAILABLE)(
           const caught = await sut().catch((error: unknown) => error);
 
           // Assert
-          expect(peer).toBe(128);
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain('Invalid cleanup mode bogus\n');
           expect((caught as TsgitError).data.code).toBe('CONFIG_INVALID_ENUM_VALUE');
           expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
         });
@@ -1391,7 +1396,8 @@ describe.skipIf(!GIT_AVAILABLE)(
           const caught = await sut().catch((error: unknown) => error);
 
           // Assert
-          expect(peer).toBe(128);
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain('Invalid cleanup mode bogus\n');
           expect((caught as TsgitError).data.code).toBe('CONFIG_INVALID_ENUM_VALUE');
           expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
         });
@@ -1411,7 +1417,7 @@ describe.skipIf(!GIT_AVAILABLE)(
           const result = await withFixedClock(() => sut());
 
           // Assert
-          expect(peer).toBe(1);
+          expect(peer.exitCode).toBe(1);
           expect(result.kind).toBe('conflict');
           expect(noCommitState(twins.ours).state['sequencer/opts']).toBe(`[options]\n${entries}`);
           expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
@@ -1431,7 +1437,8 @@ describe.skipIf(!GIT_AVAILABLE)(
           const caught = await sut().catch((error: unknown) => error);
 
           // Assert
-          expect(peer).toBe(128);
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain('Invalid cleanup mode bogus\n');
           expect((caught as TsgitError).data.code).toBe('CONFIG_INVALID_ENUM_VALUE');
           expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
         });
@@ -1450,7 +1457,8 @@ describe.skipIf(!GIT_AVAILABLE)(
           const caught = await sut().catch((error: unknown) => error);
 
           // Assert
-          expect(peer).toBe(128);
+          expect(peer.exitCode).toBe(128);
+          expect(peer.stderr).toContain('Invalid cleanup mode bogus\n');
           expect((caught as TsgitError).data.code).toBe('CONFIG_INVALID_ENUM_VALUE');
           expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
         });
@@ -1467,7 +1475,7 @@ describe.skipIf(!GIT_AVAILABLE)(
           await withFixedClock(() => sut());
 
           // Assert
-          expect(peer).toBe(0);
+          expect(peer.exitCode).toBe(0);
           expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
         });
       });

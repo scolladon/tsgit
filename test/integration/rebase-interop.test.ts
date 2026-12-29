@@ -272,7 +272,7 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interop', () => {
     });
   });
 
-  describe('Given a topic whose messages hold comment lines', () => {
+  describe('a topic whose messages hold comment lines', () => {
     const open = trackedRepositories();
     type GroupAction = 'pick' | 'squash' | 'fixup';
 

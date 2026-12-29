@@ -47,17 +47,23 @@ const STATE_FILES = [
   'sequencer/abort-safety',
 ] as const;
 
-/** Runs each argv in `dir` and returns the exit codes; a refusal is data here, not a throw. */
+/** Runs one argv in `dir`; a refusal is data here, not a throw. */
+export const runGitStep = (dir: string, args: ReadonlyArray<string>) =>
+  tryRunGitWithExit(['-C', dir, ...QUIET_CONFIG, ...args], { env: FIXED_ENV });
+
+/** Runs each argv in `dir` and returns the exit codes. */
 export const runGitSteps = (
   dir: string,
   steps: ReadonlyArray<ReadonlyArray<string>>,
-): ReadonlyArray<number> =>
-  steps.map(
-    (args) => tryRunGitWithExit(['-C', dir, ...QUIET_CONFIG, ...args], { env: FIXED_ENV }).exitCode,
-  );
+): ReadonlyArray<number> => steps.map((args) => runGitStep(dir, args).exitCode);
 
-const out = (dir: string, args: ReadonlyArray<string>): string =>
-  tryRunGitWithExit(['-C', dir, ...QUIET_CONFIG, ...args], { env: FIXED_ENV }).stdout;
+/** What git prints; a read git refuses throws, so that no row compares two empty texts. */
+const out = (dir: string, args: ReadonlyArray<string>): string => {
+  const read = runGitStep(dir, args);
+  if (read.exitCode !== 0)
+    throw new Error(`git ${args.join(' ')} exited ${read.exitCode}: ${read.stderr}`);
+  return read.stdout;
+};
 
 const put = (dir: string, file: string, text: string): void => {
   writeFileSync(path.join(dir, file), text);

@@ -4075,15 +4075,15 @@ describe('cherryPickRun — the trailer config the -x line reads', () => {
     describe('When the range is picked without recordOrigin', () => {
       it('Then the pick stops on its conflict', async () => {
         // Arrange
-        const { ctx, c1 } = await seedRange();
+        const { ctx, c1, feature } = await seedRange();
         await addConfig(ctx, SEPARATORS);
         const sut = cherryPickRun;
 
         // Act
-        const result = await sut(ctx, { commits: [c1] });
+        const result = await sut(ctx, { commits: [c1, feature] });
 
         // Assert
-        expect(result.kind).toBe('conflict');
+        expect(result).toMatchObject({ kind: 'conflict', commit: c1, remaining: 1 });
       });
     });
   });
@@ -4153,12 +4153,12 @@ describe('cherryPickRun — the trailer config the -x line reads', () => {
     });
   });
 
-  describe('Given valueless trailer.where, ifexists and ifmissing', () => {
+  describe('Given a token whose where, ifexists and ifmissing have no value', () => {
     describe('When picked with recordOrigin', () => {
       it('Then the commit is made', async () => {
         // Arrange
         const { ctx, feature } = await seedFeature();
-        await addConfig(ctx, '[trailer]\n\twhere\n\tifexists\n\tifmissing\n');
+        await addConfig(ctx, '[trailer "Acked"]\n\twhere\n\tifexists\n\tifmissing\n');
         const sut = cherryPickRun;
 
         // Act
