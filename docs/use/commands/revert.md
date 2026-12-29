@@ -4,7 +4,8 @@ Record new commits that **undo** the changes introduced by existing commits —
 the inverse of `cherry-pick`, faithful to `git revert`. Each revert is a new
 **single-parent** commit whose **author and committer are the current identity**
 (not the reverted commit's author), with the default message
-`Revert "<subject>"` / `This reverts commit <oid>.`. The patch is the **reverse**
+`Revert "<subject>"` / `This reverts commit <oid>.` (`Reapply "<subject>"` when
+the reverted commit is itself a revert). The patch is the **reverse**
 3-way merge (`base = C`, `ours = HEAD`, `theirs = parent(C)`). Conflicts stop
 under a dedicated `REVERT_HEAD` state machine; a range / multi-arg run uses a
 git-byte-faithful, bidirectionally cross-tool-resumable `.git/sequencer/`

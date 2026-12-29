@@ -1296,6 +1296,88 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
+    /** The commit under `rev` again, under another message; the twins share its id. */
+    const retitled = (twins: Twins, rev: string, title: string): string => {
+      const args = ['commit-tree', `${rev}^{tree}`, '-p', `${rev}^`, '-m', title];
+      const [id] = [twins.git, twins.ours].map((dir) => runGitStep(dir, args).stdout.trim());
+      return id as string;
+    };
+
+    describe.each([
+      { title: 'say "hi"', reverted: 'Revert "say "hi""' },
+      { title: 'a\\b', reverted: 'Revert "a\\b"' },
+      { title: 'Revert "x"', reverted: 'Reapply "x"' },
+      { title: 'Revert "x', reverted: 'Reapply "x' },
+      { title: 'Revert "x" and more', reverted: 'Reapply "x" and more' },
+      { title: 'Revert "Revert "x""', reverted: 'Revert "Revert "Revert "x"""' },
+      { title: 'Reapply "x"', reverted: 'Revert "Reapply "x""' },
+      { title: 'revert "x"', reverted: 'Revert "revert "x""' },
+    ])('Given a commit titled $title', ({ title, reverted }) => {
+      describe('When both tools revert it', () => {
+        it('Then the commit and the reflog carry the title git writes', async () => {
+          // Arrange
+          const twins = twinsOf('title');
+          const source = retitled(twins, 'one', title);
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.revert.run;
+
+          // Act
+          const peer = peerRevert(twins.git, [source]);
+          await withFixedClock(() => sut({ commits: [source] }));
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(headLog(twins.git).endsWith(`\nrevert: ${reverted}\n`)).toBe(true);
+          expect(headLog(twins.ours)).toBe(headLog(twins.git));
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
+    describe('Given a commit titled Revert "x" whose revert conflicts', () => {
+      const TITLE = 'Revert "x"';
+
+      describe('When both tools revert it', () => {
+        it('Then MERGE_MSG carries the title git writes', async () => {
+          // Arrange
+          const twins = twinsOf('title-stop');
+          const source = retitled(twins, 'cf', TITLE);
+          const sut = stopBoth;
+
+          // Act
+          const { peer, result } = await sut(twins, [source], false);
+
+          // Assert
+          const expected = noCommitState(twins.git);
+          expect(peer.exitCode).toBe(1);
+          expect(result.kind).toBe('conflict');
+          expect(expected.state.MERGE_MSG?.startsWith('Reapply "x"\n\n')).toBe(true);
+          expect(noCommitState(twins.ours)).toEqual(expected);
+        });
+      });
+
+      describe('When both tools continue the resolved conflict', () => {
+        it('Then the commit and the reflog carry the title git writes', async () => {
+          // Arrange
+          const twins = twinsOf('title-continue');
+          const { repo } = await stopBoth(twins, [retitled(twins, 'cf', TITLE)], false);
+          resolveClash(twins.git);
+          resolveClash(twins.ours);
+          const sut = repo.revert.continue;
+
+          // Act
+          const peer = peerRevert(twins.git, ['--continue']);
+          await withFixedClock(() => sut());
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(headLog(twins.git).endsWith('\ncommit: Reapply "x"\n')).toBe(true);
+          expect(headLog(twins.ours)).toBe(headLog(twins.git));
+          expect(noCommitState(twins.ours)).toEqual(noCommitState(twins.git));
+        });
+      });
+    });
+
     describe('Given a sequence stopped under strip and core.commentString T, then no mode', () => {
       describe('When both tools skip', () => {
         it('Then the next revert is cleaned by the stored mode', async () => {
