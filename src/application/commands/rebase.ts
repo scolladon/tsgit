@@ -516,7 +516,8 @@ const fastForwardReplayed = async (
 /** The message a sequencer commit lands with: the hook's edit, then `commit.cleanup`. */
 const pickMessage = async (ctx: Context, message: string): Promise<string> => {
   const edited = await applyPickMessageHook(ctx, message);
-  return sequencerCleanup((await readConfig(ctx)).commit?.cleanup)(edited);
+  const config = await readConfig(ctx);
+  return sequencerCleanup(config.commit?.cleanup, config.core?.commentString)(edited);
 };
 
 /** Commit a clean pick's tree onto `ourId` and advance HEAD with `rebase (pick)`. */

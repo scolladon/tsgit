@@ -137,12 +137,16 @@ const CLEANUP_SCISSORS = 'scissors';
 
 /**
  * git's `commit.cleanup` as the sequencer applies it to a hook-edited message:
- * `strip` drops `#` comment lines then strips whitespace, `whitespace` and `scissors`
- * stripspace only, and every other value (case-sensitive) leaves it verbatim.
+ * `strip` drops the lines that open with the comment string (`#` by default) then
+ * strips whitespace, `whitespace` and `scissors` stripspace only, and every other value
+ * (case-sensitive) leaves it verbatim.
  */
-export const sequencerCleanup = (mode: string | undefined): ((message: string) => string) => {
+export const sequencerCleanup = (
+  mode: string | undefined,
+  comment?: string,
+): ((message: string) => string) => {
   if (mode === CLEANUP_STRIP) {
-    return (message) => sanitizeMessage(stripComments(message), { allowEmpty: true });
+    return (message) => sanitizeMessage(stripComments(message, comment), { allowEmpty: true });
   }
   if (mode === CLEANUP_WHITESPACE || mode === CLEANUP_SCISSORS) {
     return (message) => sanitizeMessage(message, { allowEmpty: true });

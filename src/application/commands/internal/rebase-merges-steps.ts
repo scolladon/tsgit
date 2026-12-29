@@ -488,7 +488,11 @@ const commitTwoHead = async (
     await persistMergeStop(ctx, theirs, step.original.message);
     return { kind: 'hook-refused', error: edited.error };
   }
-  const message = sequencerCleanup((await readConfig(ctx)).commit?.cleanup)(edited.value);
+  const config = await readConfig(ctx);
+  const message = sequencerCleanup(
+    config.commit?.cleanup,
+    config.core?.commentString,
+  )(edited.value);
   const reflog = rebaseMergeReflog(subjectLine(message), step.reflogAction);
   const id = await commitMerge(ctx, step, tree, [theirs], reflog, message);
   await runInformationalHook(ctx, 'post-commit');

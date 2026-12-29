@@ -861,4 +861,47 @@ describe('commands/internal commit-hooks sequencerCleanup', () => {
       });
     });
   });
+
+  describe('Given commit.cleanup strip and a comment string', () => {
+    describe('When the comment string is a semicolon', () => {
+      it('Then drops the semicolon lines and keeps the hash lines', () => {
+        // Arrange
+        const sut = sequencerCleanup;
+
+        // Act
+        const result = sut('strip', ';')('s\n\n# h\n; semi\nb  \n');
+
+        // Assert
+        expect(result).toBe('s\n\n# h\nb\n');
+      });
+    });
+
+    describe('When the comment string holds two slashes', () => {
+      it('Then drops only the lines that open with both', () => {
+        // Arrange
+        const sut = sequencerCleanup;
+
+        // Act
+        const result = sut('strip', '//')('s\n\n// x\n/ y\n');
+
+        // Assert
+        expect(result).toBe('s\n\n/ y\n');
+      });
+    });
+  });
+
+  describe('Given commit.cleanup whitespace and a comment string', () => {
+    describe('When the sequencer cleans a message holding a comment line', () => {
+      it('Then keeps the comment line', () => {
+        // Arrange
+        const sut = sequencerCleanup;
+
+        // Act
+        const result = sut('whitespace', ';')('s\n\n; semi\n');
+
+        // Assert
+        expect(result).toBe('s\n\n; semi\n');
+      });
+    });
+  });
 });
