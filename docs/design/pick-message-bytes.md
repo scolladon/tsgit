@@ -310,8 +310,8 @@ The finders read the repository's own config file, as every eager check does, so
 `conflictsHint(paths, cleanup?)` and `conflictMergeMsg(draft, paths, cleanup?)`
 (`src/application/commands/internal/cherry-pick-state.ts`) put the four lines of H before `# Conflicts:` when the mode is
 `scissors`. The cut line text is the one `trailers.ts` holds, exported. `cherry-pick` and `revert` pass the mode of § 4, and
-the two pick stops of `rebase.ts` (`:935`, `:2815`) pass the config's. `merge.ts` and the octopus stop of `rebase-merges-steps.ts`
-belong to `git merge`, which reads the key by its own rules, and do not change.
+the two pick stops of `rebase.ts` (`:935`, `:2815`) and the octopus stop of `rebase-merges-steps.ts` pass the config's. `merge.ts`
+belongs to `git merge`, which reads the key by its own rules, and does not change.
 
 ### Parts
 
