@@ -35,6 +35,193 @@ const expectWalkedEntryReject = (input: string, host: PathSyntaxHost = POSIX_HOS
   return caught as TsgitError;
 };
 
+interface ValidatorUnderTest {
+  readonly label: string;
+  readonly validate: (input: string) => string;
+}
+
+const STRICT_VALIDATORS: ReadonlyArray<ValidatorUnderTest> = [
+  { label: 'validateWorkingTreePath', validate: validateWorkingTreePath },
+  {
+    label: 'validateWorkingTreePathOn a POSIX host',
+    validate: (input) => validateWorkingTreePathOn(input, POSIX_HOST),
+  },
+  {
+    label: 'validateWorkingTreePathOn a Windows host',
+    validate: (input) => validateWorkingTreePathOn(input, WINDOWS_HOST),
+  },
+];
+
+const WALKED_VALIDATORS: ReadonlyArray<ValidatorUnderTest> = [
+  {
+    label: 'validateWalkedEntryPath on a POSIX host',
+    validate: (input) => validateWalkedEntryPath(input, POSIX_HOST),
+  },
+  {
+    label: 'validateWalkedEntryPath on a Windows host',
+    validate: (input) => validateWalkedEntryPath(input, WINDOWS_HOST),
+  },
+];
+
+const ALL_VALIDATORS = [...STRICT_VALIDATORS, ...WALKED_VALIDATORS];
+
+const WINDOWS_VALIDATORS: ReadonlyArray<ValidatorUnderTest> = [
+  {
+    label: 'validateWorkingTreePath',
+    validate: validateWorkingTreePath,
+  },
+  {
+    label: 'validateWorkingTreePathOn a Windows host',
+    validate: (input) => validateWorkingTreePathOn(input, WINDOWS_HOST),
+  },
+  {
+    label: 'validateWalkedEntryPath on a Windows host',
+    validate: (input) => validateWalkedEntryPath(input, WINDOWS_HOST),
+  },
+];
+
+const refusalData = (act: () => unknown): unknown => {
+  try {
+    act();
+  } catch (err) {
+    return (err as TsgitError).data;
+  }
+  return undefined;
+};
+
+const CONTROL_NAMES: ReadonlyArray<string> = [
+  'Icon\r',
+  'a\tb',
+  'a\nb',
+  'a\x01b',
+  'a\x1bb',
+  'a\x1fb',
+  'a\x7fb',
+];
+
+const asFileAndDirectory = (name: string): ReadonlyArray<string> => [name, `${name}/f`];
+
+describe.each(ALL_VALIDATORS)('$label and control characters', ({ validate }) => {
+  describe.each(CONTROL_NAMES.flatMap(asFileAndDirectory))(
+    'Given a component holding a control character, %j',
+    (input) => {
+      describe('When validated', () => {
+        it('Then the path is returned unchanged', () => {
+          // Arrange
+          const sut = validate;
+
+          // Act
+          const result = sut(input);
+
+          // Assert
+          expect(result).toBe(input);
+        });
+      });
+    },
+  );
+
+  describe.each(['..\r', '.\n', '.git\r'].flatMap(asFileAndDirectory))(
+    'Given a component that only looks like a traversal, %j',
+    (input) => {
+      describe('When validated', () => {
+        it('Then the path is returned unchanged', () => {
+          // Arrange
+          const sut = validate;
+
+          // Act
+          const result = sut(input);
+
+          // Assert
+          expect(result).toBe(input);
+        });
+      });
+    },
+  );
+
+  describe.each([
+    { label: 'a `..` component after one holding a control character', input: 'a\r/../x' },
+    { label: 'a `..` component before one holding a control character', input: '../\r' },
+    { label: 'a `..` component behind one that only looks like it', input: '..\r/../x' },
+    { label: 'a `..` component climbing past the root', input: 'a\r/../../x' },
+    { label: 'a trailing `..` component', input: 'a\x01/..' },
+    { label: 'a `.` component', input: 'a\n/./x' },
+    { label: 'an empty component', input: 'a\r//b' },
+    { label: 'a leading `/`', input: '/\r' },
+    { label: 'a NUL byte after a control character', input: 'a\r\0' },
+  ])('Given $label', ({ input }) => {
+    describe('When validated', () => {
+      it('Then refuses with PATHSPEC_OUTSIDE_REPO carrying the path', () => {
+        // Arrange
+        const sut = validate;
+
+        // Act
+        const result = refusalData(() => sut(input));
+
+        // Assert
+        expect(result).toEqual({ code: 'PATHSPEC_OUTSIDE_REPO', path: input });
+      });
+    });
+  });
+});
+
+const STRICT_ONLY_REFUSALS = [
+  { label: 'a `.git` component after one holding a control character', input: 'a\r/.git/x' },
+  { label: 'a `.git` component before one holding a control character', input: '.git/\r' },
+  { label: 'a leading colon', input: ':\r' },
+  { label: 'a leading drive letter', input: 'C:\r' },
+];
+
+describe.each(STRICT_VALIDATORS)('$label and a control character', ({ validate }) => {
+  describe.each(STRICT_ONLY_REFUSALS)('Given $label', ({ input }) => {
+    describe('When validated', () => {
+      it('Then refuses with PATHSPEC_OUTSIDE_REPO carrying the path', () => {
+        // Arrange
+        const sut = validate;
+
+        // Act
+        const result = refusalData(() => sut(input));
+
+        // Assert
+        expect(result).toEqual({ code: 'PATHSPEC_OUTSIDE_REPO', path: input });
+      });
+    });
+  });
+});
+
+describe.each(WALKED_VALIDATORS)('$label and a control character', ({ validate }) => {
+  describe.each(STRICT_ONLY_REFUSALS)('Given $label', ({ input }) => {
+    describe('When validated', () => {
+      it('Then the path is returned unchanged', () => {
+        // Arrange
+        const sut = validate;
+
+        // Act
+        const result = sut(input);
+
+        // Assert
+        expect(result).toBe(input);
+      });
+    });
+  });
+});
+
+describe.each(WINDOWS_VALIDATORS)('$label and a backslash', ({ validate }) => {
+  describe('Given a backslash beside a control character', () => {
+    describe('When validated', () => {
+      it('Then refuses with PATHSPEC_OUTSIDE_REPO carrying the path', () => {
+        // Arrange
+        const sut = validate;
+
+        // Act
+        const result = refusalData(() => sut('a\r\\b'));
+
+        // Assert
+        expect(result).toEqual({ code: 'PATHSPEC_OUTSIDE_REPO', path: 'a\r\\b' });
+      });
+    });
+  });
+});
+
 describe('validateWorkingTreePath', () => {
   describe('Given a plain relative path', () => {
     describe('When validated', () => {
@@ -283,7 +470,7 @@ describe('validateWorkingTreePath', () => {
 
   describe('Given a component containing control byte 0x%s', () => {
     describe('When validated', () => {
-      it.each([0x00, 0x01, 0x1f, 0x7f])('Then rejects', (code) => {
+      it.each([0x00])('Then rejects', (code) => {
         // Arrange
         const input = `a/x${String.fromCharCode(code)}y/c`;
 
@@ -293,22 +480,11 @@ describe('validateWorkingTreePath', () => {
     });
   });
 
-  describe('Given a component with the highest non-control byte 0x20 (space)', () => {
+  describe('Given a component holding a space', () => {
     describe('When validated', () => {
       it('Then accepts', () => {
         // Arrange & Act + Assert
-        // Kills the `<= 0x1f` → `<= 0x20` mutant. Space (0x20) is allowed.
         expect(validateWorkingTreePath('a/b c/d')).toBe('a/b c/d');
-      });
-    });
-  });
-
-  describe('Given a component with the boundary control byte 0x1f (unit separator)', () => {
-    describe('When validated', () => {
-      it('Then rejects', () => {
-        // Arrange & Act + Assert
-        // Kills the `<= 0x1f` → `< 0x1f` mutant.
-        expectReject(`a/b${String.fromCharCode(0x1f)}/c`);
       });
     });
   });
@@ -635,7 +811,7 @@ describe('validateWalkedEntryPath', () => {
 
   describe('Given a component containing control byte 0x%s', () => {
     describe('When validated', () => {
-      it.each([0x00, 0x01, 0x1f, 0x7f])('Then rejects', (code) => {
+      it.each([0x00])('Then rejects', (code) => {
         // Arrange
         const input = `a/x${String.fromCharCode(code)}y/c`;
 

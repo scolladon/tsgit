@@ -4,6 +4,7 @@ import { isDotGitAlias } from './path/verify-path.js';
 
 const POSIX_HOST: PathSyntaxHost = {};
 const BACKSLASH = '\\';
+const NUL = '\0';
 
 /** What path validation reads of the host: a `Context` satisfies it. */
 export interface PathSyntaxHost {
@@ -18,8 +19,7 @@ export interface PathSyntaxHost {
  * - Non-empty.
  * - No leading `/` (absolute paths are forbidden).
  * - No `\` (use POSIX separators).
- * - No NUL bytes.
- * - Components allowed-char set: no control characters (0x00-0x1F, 0x7F).
+ * - No NUL bytes. Every other control character is a legal file-name byte.
  * - No `.` or `..` components, no empty components.
  * - No `.git` component, or one of its NTFS (`git~1`, `.git:`-stream) /
  *   HFS+ (ignorable-codepoint) aliases — see `isDotGitAlias`.
@@ -52,8 +52,8 @@ export const validateWorkingTreePathOn = (input: string, host: PathSyntaxHost): 
  * Narrow defence-in-depth for a walker consuming raw `readdir` entries
  * (`walk-working-tree.ts`): the same traversal/injection protections as
  * {@link validateWorkingTreePath} — absolute path, NUL,
- * dot/dotdot/empty component, control characters, and a
- * backslash on a Windows path-syntax host — MINUS the
+ * dot/dotdot/empty component, and a backslash on a Windows
+ * path-syntax host — MINUS the
  * `.git`-alias and `:` rejections. A directory a real filesystem legitimately
  * returns named `git~1`, `.git:stream`, or carrying an HFS ignorable
  * codepoint is not a traversal hazard; the walk boundary must surface it
@@ -85,11 +85,7 @@ const rejectBackslash = (input: string): void => {
 const rejectTraversalShape = (component: string, original: string): void => {
   if (component === '') reject(original); // empty component → trailing slash or // sequence.
   if (component === '.' || component === '..') reject(original);
-  // Stryker disable next-line EqualityOperator: equivalent — `i <= component.length` reads one past the end where `charCodeAt` returns NaN; `NaN <= 0x1f` and `NaN === 0x7f` are both false, so the extra iteration never rejects.
-  for (let i = 0; i < component.length; i += 1) {
-    const code = component.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) reject(original);
-  }
+  if (component.includes(NUL)) reject(original);
 };
 
 const rejectComponent = (component: string, original: string): void => {

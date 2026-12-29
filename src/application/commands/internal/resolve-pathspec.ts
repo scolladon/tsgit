@@ -70,13 +70,13 @@ const isElided = (component: string): boolean =>
  * empty before the collapse, or absolute, is refused by the validator.
  */
 const BACKSLASH = '\\';
-/** An ordinary byte the validator accepts anywhere and that cannot form a separator, `.` or a control byte. */
+/** An ordinary byte the validator accepts anywhere and that cannot form a separator, `.` or NUL. */
 const BACKSLASH_STAND_IN = 'x';
 
 /**
  * Validates a pathspec body with each backslash read as an ordinary byte —
  * wildmatch's escape is a matching concern, not a path separator here — so
- * every other rule (traversal, control bytes, `.git` aliases, leading `/`)
+ * every other rule (traversal, NUL, `.git` aliases, leading `/`)
  * still applies. A refusal names the body as typed.
  */
 const validatePathspecBody = (body: string): void => {

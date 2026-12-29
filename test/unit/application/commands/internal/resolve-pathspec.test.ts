@@ -210,11 +210,27 @@ describe('resolvePathspec', () => {
         { pattern: 'a\\b/../x', label: 'an inner `..` component' },
         { pattern: '/a\\b', label: 'a leading `/`' },
         { pattern: 'a\\b\0', label: 'a NUL byte' },
-        { pattern: 'a\\b\u0001', label: 'a control byte' },
         { pattern: 'a\\b/.git/x', label: 'a `.git` component' },
       ])('Then $label is still refused', ({ pattern }) => {
         // Arrange + Assert
         expectError(() => resolvePathspec([pattern]), 'PATHSPEC_OUTSIDE_REPO');
+      });
+    });
+  });
+
+  describe('Given a backslash body with a control byte', () => {
+    describe('When resolved', () => {
+      it('Then it is one entry and not a must-match literal', () => {
+        // Arrange
+        const sut = resolvePathspec;
+        const pattern = 'a\\b\u0001';
+
+        // Act
+        const result = sut([pattern]);
+
+        // Assert
+        expect(result.matcher.map((e) => e.body)).toEqual([pattern]);
+        expect(result.literalMustMatch).toEqual([]);
       });
     });
   });

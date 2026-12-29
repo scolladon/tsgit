@@ -100,15 +100,10 @@ describe('internal/working-tree', () => {
           },
           { path: 'foo/.git /file', label: "'foo/.git ' (trailing space, NTFS-safe)" },
           { path: 'foo/.git./file', label: "'foo/.git.' (trailing dot, NTFS-safe)" },
-          { path: 'foo/bar\x01baz', label: 'a control character (\\x01) in a component' },
           { path: '', label: 'an empty string' },
           {
             path: 'a\\b',
             label: 'a path with backslash separator (Windows-style, use POSIX separators)',
-          },
-          {
-            path: `foo/bar${String.fromCharCode(0x1f)}baz`,
-            label: 'a control character at exactly 0x1F (boundary kill for `code <= 0x1f`)',
           },
           {
             path: 'foo/.git:$DATA/x',
@@ -129,6 +124,24 @@ describe('internal/working-tree', () => {
         ])('Then $label throws PATHSPEC_OUTSIDE_REPO', async ({ path }) => {
           // Arrange + Assert
           await expectError(() => validatePath(path), 'PATHSPEC_OUTSIDE_REPO');
+        });
+      });
+    });
+
+    describe('Given a path holding a control character', () => {
+      describe('When validatePath', () => {
+        it.each([
+          { path: 'foo/bar\x01baz', label: 'a 0x01 byte' },
+          { path: 'foo/bar\x1fbaz', label: 'a 0x1F byte' },
+        ])('Then $label is returned as a FilePath', ({ path }) => {
+          // Arrange
+          const sut = validatePath;
+
+          // Act
+          const result = sut(path);
+
+          // Assert
+          expect(result).toBe(path);
         });
       });
     });
