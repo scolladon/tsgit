@@ -10,8 +10,6 @@ const path = (p: string): FilePath => FilePath.from(p);
 const rule = (line: string): SparseRule => compileSparseRule(tokenizeIgnorePattern(line), line);
 
 describe('compileSparseRule with caseFold', () => {
-  const tokenized = tokenizeIgnorePattern;
-
   describe('Given "/b/"', () => {
     describe('When tested against "B"', () => {
       it('Then it matches', () => {
@@ -19,7 +17,9 @@ describe('compileSparseRule with caseFold', () => {
         const sut = compileSparseRule;
 
         // Act
-        const result = sut(tokenized('/b/'), '/b/', { caseFold: true }).matcher.test('B');
+        const result = sut(tokenizeIgnorePattern('/b/'), '/b/', { caseFold: true }).matcher.test(
+          'B',
+        );
 
         // Assert
         expect(result).toBe(true);
@@ -34,7 +34,7 @@ describe('compileSparseRule with caseFold', () => {
         const sut = compileSparseRule;
 
         // Act
-        const result = sut(tokenized('/b/'), '/b/').matcher.test('B');
+        const result = sut(tokenizeIgnorePattern('/b/'), '/b/').matcher.test('B');
 
         // Assert
         expect(result).toBe(false);
@@ -49,7 +49,7 @@ describe('compileSparseRule with caseFold', () => {
         const sut = compileSparseRule;
 
         // Act
-        const result = sut(tokenized('!/B/x'), '!/B/x', { caseFold: true });
+        const result = sut(tokenizeIgnorePattern('!/B/x'), '!/B/x', { caseFold: true });
 
         // Assert
         expect(result.matcher.test('b/x')).toBe(true);

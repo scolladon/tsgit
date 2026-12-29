@@ -32,13 +32,16 @@ import { POSIX } from './merge-twin-fixtures.js';
 
 const GITIGNORE = '.gitignore';
 const DIRECTORY = 'dir';
+const DIRECTORY_WITH_SLASH = `${DIRECTORY}/`;
 const ROOT = '.';
+/** The exit code of `git check-ignore` that answered and found no path ignored; above it, git failed. */
+const NO_PATH_IGNORED = 1;
 const LAST_CONTROL_CHARACTER = '\x1f';
 const BYTE_ORDER_MARK = String.fromCodePoint(0xfeff);
 const NO_BREAK_SPACE = String.fromCodePoint(0xa0);
 const LINE_SEPARATOR = String.fromCodePoint(0x2028);
 
-/** The rule that ignores a path; `undefined` when no rule does. */
+/** The last rule that matches a path, as git names it: a pattern in `!` leaves the path not ignored. */
 interface Rule {
   readonly line: number;
   readonly pattern: string;
@@ -79,7 +82,7 @@ const LINE_ROWS: ReadonlyArray<LineRow> = [
   row('a CR ends no line, second name', 'foo\rbar\r', 'foo'),
   row('a CR ends no line, whole text', 'foo\rbar\r', 'foo\rbar', [1, 'foo\rbar']),
   row('a directory pattern keeps its slash last', 'dir/\r\n', DIRECTORY, [1, 'dir/']),
-  row('a negation is read in CRLF', '*\r\n!foo\r\n', 'foo'),
+  row('a negation is read in CRLF', '*\r\n!foo\r\n', 'foo', [2, '!foo']),
   row('a wildcard before a negation is read in CRLF', '*\r\n!foo\r\n', 'bar', [1, '*']),
   row('an anchored pattern matches at the root', '/foo\r\n', 'foo', [1, '/foo']),
   row('an anchored pattern matches nowhere else', '/foo\r\n', 'dir/foo'),
@@ -110,8 +113,14 @@ const ROOT_ROWS: ReadonlyArray<LineRow> = [
   row('a line that starts with a NUL matches the root', '\0#\n', ROOT, [1, '']),
   row('the last empty pattern wins at the root', '*\r\n\r\n', ROOT, [2, '']),
   row('an empty pattern matches no name', '*\r\n\r\n', 'foo', [1, '*']),
-  row('an empty negation wins at the root', '*\r\n!\r\n', ROOT),
+  row('an empty negation wins at the root', '*\r\n!\r\n', ROOT, [2, '!']),
   row('an empty negation matches no name', '*\r\n!\r\n', 'foo', [1, '*']),
+  row('an empty pattern matches a final slash', '\r\n', DIRECTORY_WITH_SLASH, [1, '']),
+  row('an empty pattern matches no directory name', '\r\n', DIRECTORY),
+  row('a leading directory decides before an empty negation', '*\r\n!\r\n', DIRECTORY_WITH_SLASH, [
+    1,
+    '*',
+  ]),
 ];
 
 interface Source {
@@ -157,20 +166,38 @@ const isNameHere = (name: string): boolean =>
   POSIX ||
   !(name.endsWith(' ') || [...name].some((c) => c <= LAST_CONTROL_CHARACTER || c === '\\'));
 
-/** `-v -n -z` prints the source, the line, the pattern and the path, each ended by a NUL. */
+/** `-v -n -z` prints the source, the line, the pattern and the path, each ended by a NUL, for every path asked. */
 const gitRule = (repo: string, asked: string): Rule | undefined => {
-  const { stdout } = tryRunGitWithExit(['-C', repo, 'check-ignore', '-v', '-n', '-z', '--stdin'], {
-    input: `${asked}\0`,
-  });
-  const [file = '', line = '', pattern = ''] = stdout.split('\0');
-  return file === '' || pattern.startsWith('!') ? undefined : { line: Number(line), pattern };
+  const { stdout, stderr, exitCode } = tryRunGitWithExit(
+    ['-C', repo, 'check-ignore', '-v', '-n', '-z', '--stdin'],
+    { input: `${asked}\0` },
+  );
+  const [file, line, pattern = '', answered] = stdout.split('\0');
+  if (exitCode > NO_PATH_IGNORED || answered !== asked) {
+    throw new Error(`git check-ignore gave no answer, exit ${exitCode}: ${stderr}`);
+  }
+  return file === '' ? undefined : { line: Number(line), pattern };
 };
 
-const tsgitRule = async (repo: Repository, asked: string): Promise<Rule | undefined> => {
-  const isDirectory = asked === ROOT || asked === DIRECTORY;
+interface Verdict {
+  readonly ignored: boolean;
+  /** The rule that ignores the path; a negation is not reported. */
+  readonly rule: Rule | undefined;
+}
+
+const verdictOf = (rule: Rule | undefined): Verdict =>
+  rule === undefined || rule.pattern.startsWith('!')
+    ? { ignored: false, rule: undefined }
+    : { ignored: true, rule };
+
+const DIRECTORIES: ReadonlyArray<string> = [ROOT, DIRECTORY, DIRECTORY_WITH_SLASH];
+
+const tsgitVerdict = async (repo: Repository, asked: string): Promise<Verdict> => {
+  const isDirectory = DIRECTORIES.includes(asked);
   const [match] = await repo.primitives.isIgnored([{ path: asked as FilePath, isDirectory }]);
-  const source = match?.source;
-  return source === undefined ? undefined : { line: source.line, pattern: source.pattern };
+  if (match === undefined) throw new Error('isIgnored gave no answer');
+  const { ignored, source } = match;
+  return { ignored, rule: source && { line: source.line, pattern: source.pattern } };
 };
 
 const withRepository = async <T>(
@@ -232,14 +259,14 @@ describe.skipIf(!GIT_AVAILABLE)('the lines of an ignore file, interop', () => {
         async ({ text, path: asked, rule }) => {
           // Arrange
           write(repo, text);
-          const sut = tsgitRule;
+          const sut = tsgitVerdict;
 
           // Act
           const result = await withRepository(repo, (opened) => sut(opened, asked));
 
           // Assert
           expect(gitRule(repo, asked)).toEqual(rule);
-          expect(result).toEqual(rule);
+          expect(result).toEqual(verdictOf(rule));
         },
       );
     });
