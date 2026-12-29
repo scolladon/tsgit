@@ -984,6 +984,16 @@ function* entriesIn(
   }
 }
 
+/** Every entry of `key` under the subsectionless `[<section>]` of a config text already read, in file order. */
+export const findEntriesIn = (
+  raw: string,
+  source: string,
+  section: string,
+  key: string,
+): ReadonlyArray<LocatedConfigEntry> => [
+  ...entriesIn(tokenizeConfig(raw, source), source, section, key),
+];
+
 /**
  * git's multi-valued read (`repo_config_get_value_multi`): every entry of
  * `key` (case-insensitive) under the subsectionless `[<section>]`, in

@@ -4037,3 +4037,213 @@ describe('cherryPickRun — the trailer config the -x line reads', () => {
     });
   });
 });
+
+const configPathOf = (ctx: Context): string => `${ctx.layout.gitDir}/config`;
+
+const STRIP_BLOCK = '\n[commit]\n\tcleanup = strip\n';
+
+const dropCleanup = async (ctx: Context): Promise<void> => {
+  const config = await ctx.fs.readUtf8(configPathOf(ctx));
+  await ctx.fs.writeUtf8(configPathOf(ctx), config.replace(STRIP_BLOCK, ''));
+};
+
+const optsOf = async (ctx: Context): Promise<string | undefined> => {
+  const path = `${ctx.layout.gitDir}/sequencer/opts`;
+  return (await ctx.fs.exists(path)) ? ctx.fs.readUtf8(path) : undefined;
+};
+
+/** `seedRange` plus a clean third commit whose message holds a comment line. */
+const seedCommentedPick = async () => {
+  const seed = await seedRange();
+  const commented = await createCommit(seed.ctx, {
+    ...(await readCommit(seed.ctx, seed.feature)),
+    message: UNCLEANED,
+  });
+  return { ...seed, commented };
+};
+
+describe('cherryPick — the cleanup mode of a sequence', () => {
+  describe('Given commit.cleanup strip', () => {
+    describe.each([
+      { label: 'committing', noCommit: false, lines: '' },
+      { label: 'not committing', noCommit: true, lines: '\tno-commit = true\n' },
+    ])('When a sequence stops while $label', ({ noCommit, lines }) => {
+      it('Then sequencer/opts ends with the mode', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await seedRange();
+        await setCleanup(ctx, 'strip');
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await sut(ctx, { commits: [c1, feature], noCommit });
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await optsOf(ctx)).toBe(`[options]\n${lines}\tdefault-msg-cleanup = strip\n`);
+      });
+    });
+
+    describe('When the index refuses the first pick of a sequence', () => {
+      it('Then sequencer/opts holds the mode', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await seedRange();
+        await setCleanup(ctx, 'strip');
+        await ctx.fs.writeUtf8(work(ctx, 'staged.txt'), 'staged\n');
+        await add(ctx, ['staged.txt']);
+        const sut = cherryPickRun;
+
+        // Act
+        const result = await dataOf(() => sut(ctx, { commits: [c1, feature] }));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'WORKING_TREE_DIRTY' });
+        expect(await optsOf(ctx)).toBe('[options]\n\tdefault-msg-cleanup = strip\n');
+      });
+    });
+  });
+
+  describe('Given commit.cleanup holding an unknown word', () => {
+    describe('When a sequence stops', () => {
+      it('Then no sequencer/opts is written', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await seedRange();
+        await setCleanup(ctx, 'bogus');
+        const sut = cherryPickRun;
+
+        // Act
+        await sut(ctx, { commits: [c1, feature] });
+
+        // Assert
+        expect(await optsOf(ctx)).toBeUndefined();
+      });
+    });
+  });
+
+  describe.each([undefined, 'whitespace', 'verbatim'])(
+    'Given a sequence stopped under strip, then commit.cleanup %s',
+    (changed) => {
+      describe('When --skip resumes', () => {
+        it('Then the next pick is still stripped', async () => {
+          // Arrange
+          const { ctx, c1, commented } = await seedCommentedPick();
+          await setCleanup(ctx, 'strip');
+          await cherryPickRun(ctx, { commits: [c1, commented] });
+          if (changed === undefined) await dropCleanup(ctx);
+          else await setCleanup(ctx, changed);
+          const sut = cherryPickSkip;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          if (result.kind !== 'picked') throw new Error(`unexpected ${result.kind}`);
+          const created = result.commits[0]?.created as ObjectId;
+          expect((await readCommit(ctx, created)).message).toBe('s\n\nbody\n');
+        });
+      });
+    },
+  );
+
+  describe('Given a sequence stopped with no mode stored, then commit.cleanup strip', () => {
+    describe('When --skip resumes onto a clean pick', () => {
+      it('Then the config cleans it', async () => {
+        // Arrange
+        const { ctx, c1, commented } = await seedCommentedPick();
+        await cherryPickRun(ctx, { commits: [c1, commented] });
+        await setCleanup(ctx, 'strip');
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        if (result.kind !== 'picked') throw new Error(`unexpected ${result.kind}`);
+        const created = result.commits[0]?.created as ObjectId;
+        expect((await readCommit(ctx, created)).message).toBe('s\n\nbody\n');
+      });
+    });
+
+    describe('When --skip resumes onto another conflict', () => {
+      it('Then no sequencer/opts appears', async () => {
+        // Arrange
+        const { ctx, c1, feature } = await seedDoubleConflict();
+        await cherryPickRun(ctx, { commits: [c1, feature] });
+        await setCleanup(ctx, 'strip');
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('conflict');
+        expect(await optsOf(ctx)).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a stopped sequence whose stored mode git does not know', () => {
+    const stoppedUnderBogus = async () => {
+      const seed = await seedRange();
+      const head = await resolveRef(seed.ctx, 'HEAD' as RefName);
+      await cherryPickRun(seed.ctx, { commits: [seed.c1, seed.feature] });
+      await seed.ctx.fs.writeUtf8(
+        `${seed.ctx.layout.gitDir}/sequencer/opts`,
+        '[options]\n\tdefault-msg-cleanup = bogus\n',
+      );
+      return { ...seed, head };
+    };
+
+    describe('When --continue runs on a resolved index', () => {
+      it('Then it refuses before touching HEAD, the index or the stop state', async () => {
+        // Arrange
+        const { ctx, c1, head } = await stoppedUnderBogus();
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'resolved\n');
+        await add(ctx, ['f.txt']);
+        const index = await readIndex(ctx);
+        const draft = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`);
+        const sut = cherryPickContinue;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_INVALID_ENUM_VALUE', value: 'bogus' });
+        expect(await resolveRef(ctx, 'HEAD' as RefName)).toBe(head);
+        expect((await readIndex(ctx)).entries).toEqual(index.entries);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(draft);
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(`${c1}\n`);
+      });
+    });
+
+    describe('When --skip runs', () => {
+      it('Then it refuses after dropping the stopped pick', async () => {
+        // Arrange
+        const { ctx } = await stoppedUnderBogus();
+        const sut = cherryPickSkip;
+
+        // Act
+        const result = await dataOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_INVALID_ENUM_VALUE', value: 'bogus' });
+        expect(await ctx.fs.readUtf8(work(ctx, 'f.txt'))).toBe('l1\nMAIN\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/CHERRY_PICK_HEAD`)).toBe(false);
+      });
+    });
+
+    describe('When --abort runs', () => {
+      it('Then it returns to the head of before the sequence', async () => {
+        // Arrange
+        const { ctx, head } = await stoppedUnderBogus();
+        const sut = cherryPickAbort;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.head).toBe(head);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+});
