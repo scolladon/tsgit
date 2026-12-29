@@ -1500,6 +1500,32 @@ describe('cherryPickRun', () => {
     });
   });
 
+  describe('Given a sequence started with allowEmpty that stops before a redundant pick', () => {
+    describe('When continued without allowEmpty', () => {
+      it('Then the stored option still commits the redundant pick', async () => {
+        // Arrange
+        const { ctx, base } = await seedRange();
+        await ctx.fs.writeUtf8(work(ctx, 'g.txt'), 'g\n');
+        await add(ctx, ['g.txt']);
+        await commit(ctx, { message: 'main has g', author: MAIN_AUTHOR });
+        await cherryPickRun(ctx, { commits: [`${base}..feature`], allowEmpty: true });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nBOTH\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickContinue;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.kind).toBe('picked');
+        const tip = await readCommit(ctx, await resolveRef(ctx, 'refs/heads/main' as RefName));
+        const parent = await readCommit(ctx, tip.parents[0] as ObjectId);
+        expect(tip.message).toBe('c2 add g\n');
+        expect(tip.tree).toBe(parent.tree);
+      });
+    });
+  });
+
   describe('Given a redundant pick with --allow-empty', () => {
     describe('When run', () => {
       it('Then creates an empty commit instead of stopping', async () => {

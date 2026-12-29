@@ -10014,6 +10014,27 @@ describe('rebase (the message of a squash group under commit.cleanup)', () => {
       );
     });
 
+    describe('When a squash and a fixup stay in the group', () => {
+      it('Then whitespace keeps the comment lines of the template', async () => {
+        // Arrange
+        const ctx = await startGroup('whitespace', [
+          ['pick', 'one', 'a.txt'],
+          ['squash', 'two', 'b.txt'],
+          ['fixup', 'three', 'c.txt'],
+          ['squash', 'four', CLASH],
+        ]);
+        const sut = rebaseSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await headMessage(ctx)).toBe(
+          `${HEADING.replace('2 commits', '3 commits')}one\n\n# This is the commit message #2:\n\ntwo\n\n# The commit message #3 will be skipped:\n\n# three\n`,
+        );
+      });
+    });
+
     describe('When only fixups stay in the group', () => {
       it.each(['whitespace', 'verbatim', 'scissors'])(
         'Then the comment lines go under %s too',

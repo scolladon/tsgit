@@ -276,6 +276,17 @@ describe.skipIf(!GIT_AVAILABLE)('the message of a squash group under commit.clea
       resume: 'skip',
     },
     {
+      label: 'a skipped squash after a squash and a fixup',
+      lines: [
+        BASE,
+        line('squash', CUT_SQUASH, 'b'),
+        line('fixup', 'three\n', 'c'),
+        line('squash', 'four\n', CLASH),
+        NEXT,
+      ],
+      resume: 'skip',
+    },
+    {
       label: 'a skipped squash after a fixup',
       lines: [BASE, line('fixup', 'two\n', 'b'), line('squash', 'three\n', CLASH), NEXT],
       resume: 'skip',

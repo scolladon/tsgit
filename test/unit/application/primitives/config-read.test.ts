@@ -8094,6 +8094,7 @@ describe('Char-wise same-line, orphan, and key-grammar config parsing', () => {
           '[commit]\n  cleanup = scissors\n[user]\n  name = a\n[commit]\n  cleanup = bogus\n',
           'scissors',
         ],
+        ['nothing for a mode under another key', '[commit]\n  template = verbatim\n', undefined],
       ])('Then commit.cleanup reads %s', async (_label, config, expected) => {
         // Arrange
         const ctx = createMemoryContext();
