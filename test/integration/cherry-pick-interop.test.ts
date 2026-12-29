@@ -3512,6 +3512,99 @@ describe.skipIf(!GIT_AVAILABLE)(
       });
     });
 
+    const HIDDEN_SUBJECT = '# a\ns  \n\n# c\nbody\n';
+
+    const headLog = (dir: string): string =>
+      readFileSync(path.join(dir, '.git', 'logs', 'HEAD'), 'utf8').replace(/^.*\t/gm, '');
+    const picksLogged = (dir: string): ReadonlyArray<string> =>
+      headLog(dir)
+        .split('\n')
+        .filter((line) => line.startsWith('cherry-pick:'));
+
+    describe.each([
+      {
+        label: 'a single pick',
+        args: ['one'],
+        input: { commits: ['one'] },
+        logged: 'cherry-pick: s\n',
+      },
+      {
+        label: 'a sequence',
+        args: ['one', 'two'],
+        input: { commits: ['one', 'two'] },
+        logged: 'cherry-pick: s\ncherry-pick: s\n',
+      },
+      {
+        label: 'a pick that records its origin',
+        args: ['-x', 'one'],
+        input: { commits: ['one'], recordOrigin: true },
+        logged: 'cherry-pick: s\n',
+      },
+    ])('Given commit.cleanup strip, a comment above the subject and $label', (row) => {
+      describe('When both tools pick', () => {
+        it('Then the reflog names the subject committed', async () => {
+          // Arrange
+          const twins = twinsWith('subject', HIDDEN_SUBJECT, cleanupSetTo('strip'));
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, row.args);
+          await withFixedClock(() => sut(row.input));
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(headLog(twins.git).endsWith(row.logged)).toBe(true);
+          expect(headLog(twins.ours)).toBe(headLog(twins.git));
+        });
+      });
+    });
+
+    describe('Given an empty message and a pick that records its origin', () => {
+      describe('When both tools pick', () => {
+        it('Then the reflog names the -x line', async () => {
+          // Arrange
+          const twins = twinsWith('subject-empty', '', unconfigured);
+          const repo = await open({ cwd: twins.ours });
+          const sut = repo.cherryPick.run;
+
+          // Act
+          const peer = peerPick(twins.git, ['-x', 'one']);
+          await withFixedClock(() => sut({ commits: ['one'], recordOrigin: true }));
+
+          // Assert
+          expect(peer.exitCode).toBe(0);
+          expect(headLog(twins.git)).toContain('cherry-pick: (cherry picked from commit ');
+          expect(headLog(twins.ours)).toBe(headLog(twins.git));
+        });
+      });
+    });
+
+    describe('Given a sequence stopped under strip and a comment above the next subject', () => {
+      describe.each(RESUMES.filter(({ verb }) => verb !== '--abort'))(
+        'When both tools run $verb',
+        ({ verb, settle, run }) => {
+          it('Then the reflog names the subject committed', async () => {
+            // Arrange
+            const twins = twinsWith(`subject${verb}`, HIDDEN_SUBJECT, cleanupSetTo('strip'));
+            const { repo } = await stopBoth(twins, false);
+            settle(twins.git);
+            settle(twins.ours);
+            const sut = run;
+
+            // Act
+            const peer = peerPick(twins.git, [verb]);
+            await withFixedClock((): Promise<unknown> => sut(repo));
+
+            // Assert
+            expect(peer.exitCode).toBe(0);
+            expect(picksLogged(twins.git)).toEqual(['cherry-pick: s']);
+            expect(picksLogged(twins.ours)).toEqual(picksLogged(twins.git));
+          });
+        },
+      );
+    });
+
     describe.each(RESUMES)('Given nothing in progress and a valueless key', ({ verb, run }) => {
       describe(`When both tools run ${verb}`, () => {
         it('Then both refuse the key and leave the same state', async () => {

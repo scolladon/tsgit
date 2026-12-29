@@ -224,23 +224,25 @@ const cleanedDraft = async (ctx: Context, draft: string, opts: SequencerOpts): P
   return sequencerCleanup(await draftCleanupMode(ctx, opts), comment)(draft);
 };
 
-/** Build the new commit: preserved author + message, current committer, single parent. */
+/** Build the new commit (preserved author, current committer, single parent); returns its id and message subject (reflog). */
 const createPickCommit = async (
   ctx: Context,
   { cData, draft }: Replayed,
   parentId: ObjectId,
   tree: ObjectId,
   opts: SequencerOpts,
-): Promise<ObjectId> => {
+): Promise<{ readonly id: ObjectId; readonly subject: string }> => {
   const committer = await resolveCurrentIdentity(ctx);
-  return createCommit(ctx, {
+  const message = await cleanedDraft(ctx, draft, opts);
+  const id = await createCommit(ctx, {
     tree,
     parents: [parentId],
     author: cData.author,
     committer,
-    message: await cleanedDraft(ctx, draft, opts),
+    message,
     extraHeaders: [],
   });
+  return { id, subject: subjectLine(message) };
 };
 
 /** Apply one commit's change onto `ourId`, committing it when the merge is clean. */
@@ -253,13 +255,12 @@ const applyOnePick = async (
   replayOntoHead(ctx, CHERRY_PICK_COMMAND, replayed, ourId, async (res, oursTree, lock) => {
     if (res.indexTree === oursTree && !opts.allowEmpty) return { kind: 'empty' };
     await lock.commit(res.result.newIndexEntries, 'replace');
-    const { cData } = replayed;
-    const id = await createPickCommit(ctx, replayed, ourId, res.indexTree, opts);
+    const { id, subject } = await createPickCommit(ctx, replayed, ourId, res.indexTree, opts);
     // Written through the literal `HEAD` — cherry-pick refuses on a
     // detached HEAD, so `HEAD` always names the branch being advanced here.
     await updateRef(ctx, HEAD, id, {
       expected: ourId,
-      reflogMessage: cherryPickReflog(subjectLine(cData.message)),
+      reflogMessage: cherryPickReflog(subject),
     });
     return { kind: 'committed', id };
   });

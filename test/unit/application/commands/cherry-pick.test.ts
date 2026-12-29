@@ -2643,6 +2643,83 @@ describe('cherryPickRun — commit.cleanup over a picked message', () => {
   });
 });
 
+const lastLogged = async (ctx: Context): Promise<string | undefined> =>
+  (await readReflog(ctx, 'HEAD' as RefName)).at(-1)?.message;
+
+describe('cherryPick — the subject a pick logs', () => {
+  describe('Given commit.cleanup strip and a comment line above the subject', () => {
+    describe('When run', () => {
+      it('Then the reflog names the subject of the commit made', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        await setCleanup(ctx, 'strip');
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, '# a\ns\n');
+
+        // Assert
+        expect(result.message).toBe('s\n');
+        expect(await lastLogged(ctx)).toBe('cherry-pick: s');
+      });
+    });
+
+    describe('When skipped past a conflict', () => {
+      it('Then the remaining pick logs the subject of its commit', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        const source = await makeCleanRootPick(ctx, 'x.txt', '# a\ns\n');
+        await setCleanup(ctx, 'strip');
+        await cherryPickRun(ctx, { commits: [feature, source] });
+        const sut = cherryPickSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await lastLogged(ctx)).toBe('cherry-pick: s');
+      });
+    });
+
+    describe('When continued past a resolved conflict', () => {
+      it('Then the remaining pick logs the subject of its commit', async () => {
+        // Arrange
+        const { ctx, feature } = await seedUnpickedConflict();
+        const source = await makeCleanRootPick(ctx, 'x.txt', '# a\ns\n');
+        await setCleanup(ctx, 'strip');
+        await cherryPickRun(ctx, { commits: [feature, source] });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'resolved\n');
+        await add(ctx, ['f.txt']);
+        const sut = cherryPickContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await lastLogged(ctx)).toBe('cherry-pick: s');
+      });
+    });
+  });
+
+  describe('Given an empty source message', () => {
+    describe('When run with recordOrigin', () => {
+      it('Then the reflog names the -x line', async () => {
+        // Arrange
+        const { ctx } = await seedFeature();
+        const sut = pickedMessage;
+
+        // Act
+        const result = await sut(ctx, '', { recordOrigin: true });
+
+        // Assert
+        expect(await lastLogged(ctx)).toBe(
+          `cherry-pick: (cherry picked from commit ${result.source})`,
+        );
+      });
+    });
+  });
+});
+
 const SCISSORS_BLOCK =
   '\n# ------------------------ >8 ------------------------\n' +
   '# Do not modify or remove the line above.\n' +
