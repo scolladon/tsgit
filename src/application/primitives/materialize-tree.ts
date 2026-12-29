@@ -201,7 +201,7 @@ const writtenEntriesByPath = (
 
 const PATH_SEPARATOR = '/';
 
-const leadingDirectoriesOf = (path: string): string[] => {
+export const leadingDirectoriesOf = (path: string): string[] => {
   const dirs: string[] = [];
   for (let i = path.indexOf(PATH_SEPARATOR); i !== -1; i = path.indexOf(PATH_SEPARATOR, i + 1)) {
     dirs.push(path.slice(0, i));

@@ -19,15 +19,12 @@ import {
   dirname,
   fileExists,
   fileNotFound,
+  notADirectory,
   TsgitError,
   unsupportedOperation,
 } from '../../domain/error.js';
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
-import {
-  type IndexPathKey,
-  indexPathKey,
-  keyOfPath,
-} from '../../domain/git-index/index-path-key.js';
+import { type IndexPathKey, indexPathKey } from '../../domain/git-index/index-path-key.js';
 import {
   isStageZero,
   rewriteStageZero,
@@ -36,6 +33,7 @@ import {
 import { encodeEscaped, hasEscapedBytes } from '../../domain/objects/encoding.js';
 import {
   FILE_MODE,
+  type FileMode,
   type FilePath,
   type HashConfig,
   isOid,
@@ -48,13 +46,13 @@ import { validateRefName } from '../../domain/refs/index.js';
 import { HEADS_PREFIX } from '../../domain/refs/ref-prefixes.js';
 import { shortBranchName } from '../../domain/refs/short-branch-name.js';
 import { DEFAULT_REMOTE } from '../../domain/remote.js';
+import { notARepository } from '../../domain/repository/error.js';
 import {
   submoduleHasModifications,
   submoduleNameNotFound,
   submoduleObjectFormatMismatch,
   submodulePathExists,
 } from '../../domain/submodule/error.js';
-import { submoduleCoreWorktree, submoduleGitfile } from '../../domain/submodule/gitlink-path.js';
 import { isUnsafeSubmoduleName } from '../../domain/submodule/name.js';
 import {
   isRelativeSubmoduleUrl,
@@ -78,6 +76,7 @@ import {
 } from '../primitives/internal/submodule-context.js';
 import { createLeadingPathScanner } from '../primitives/internal/symlinked-leading-path.js';
 import { assertNoValuelessConfig } from '../primitives/internal/valueless-config-guard.js';
+import { leadingDirectoriesOf } from '../primitives/materialize-tree.js';
 import { materializeWorktreeFromHead } from '../primitives/materialize-worktree-from-head.js';
 import { type GitmodulesRow, parseGitmodules } from '../primitives/parse-gitmodules.js';
 import { readIndex } from '../primitives/read-index.js';
@@ -106,11 +105,13 @@ import {
   requireWorkTree,
 } from './internal/repo-state.js';
 import {
+  connectWorkTreeAndGitDir,
   isPopulated,
   refuseNestedModuleDir,
   validateSubmodulePath,
 } from './internal/submodule-absorb.js';
 import { hasActivePathspecs, isSubmoduleActive } from './internal/submodule-active.js';
+import { checkedOutRepository, inRecordedWorkTree } from './internal/submodule-checkout.js';
 import {
   type GitmodulesSource,
   headGitmodulesBlob,
@@ -792,52 +793,31 @@ const writeGitmodulesEntry = async (
   return encodeEscaped(text);
 };
 
-/**
- * Stage the gitlink (`160000 <subHead> <path>`) and the `.gitmodules` blob into
- * the superproject index under a single lock — git stages both on `add`.
- */
-const stageSubmodule = async (
-  ctx: Context,
-  workDir: string,
-  path: string,
-  subHead: ObjectId,
-  gitmodulesBytes: Uint8Array,
-): Promise<void> => {
-  const gitmodulesBlob = (await writeObject(ctx, {
-    type: 'blob',
-    id: '' as ObjectId,
-    content: gitmodulesBytes,
-  })) as ObjectId;
+/** One `git add` of an entry: the index locked, read, rewritten and replaced. */
+const stageEntry = async (ctx: Context, entry: StageZeroEntry): Promise<void> => {
   const lock = await acquireIndexLock(ctx);
   try {
     const index = await readIndex(ctx);
     const entries = new Map<IndexPathKey, StageZeroEntry>(
       index.entries.filter(isStageZero).map((e) => [indexPathKey(e), e]),
     );
-    const gitlinkStat = await ctx.fs.lstat(joinPath(workDir, path));
-    entries.set(
-      keyOfPath(path as FilePath),
-      indexEntryFromStat(gitlinkStat, FILE_MODE.GITLINK, subHead, path as FilePath),
-    );
-    const gitmodulesStat = await ctx.fs.lstat(joinPath(workDir, GITMODULES_FILE));
-    entries.set(
-      keyOfPath(GITMODULES_FILE as FilePath),
-      indexEntryFromStat(
-        gitmodulesStat,
-        FILE_MODE.REGULAR,
-        gitmodulesBlob,
-        GITMODULES_FILE as FilePath,
-      ),
-    );
+    entries.set(indexPathKey(entry), entry);
     await lock.commit(
       rewriteStageZero(index.entries, () => [...entries.values()]),
       'update',
     );
-    // Stryker disable next-line BlockStatement: equivalent — after `commit` sets `committed = true`, `release()` is a documented no-op, and stageSubmodule's try never throws in any reachable path (all fs ops succeed once the submodule is cloned+materialised), so the finally body is behaviorally inert.
   } finally {
     await lock.release();
   }
 };
+
+/** The stage-0 entry of what stands in the work tree at `path`, naming the object `id`. */
+const worktreeEntry = async (
+  ctx: Context,
+  workDir: string,
+  { path, mode, id }: { readonly path: FilePath; readonly mode: FileMode; readonly id: ObjectId },
+): Promise<StageZeroEntry> =>
+  indexEntryFromStat(await ctx.fs.lstat(joinPath(workDir, path)), mode, id, path);
 
 /**
  * git refuses a submodule whose object format differs from the
@@ -863,11 +843,18 @@ const assertSameObjectFormat = (ctx: Context, cloned: CloneResult): void => {
   throw submoduleObjectFormatMismatch(ctx.hashConfig.algorithm, remote);
 };
 
+/** git cannot make the leading directories of a clone beneath a file: refused before the clone. */
+const assertNoFileAbove = async (ctx: Context, workDir: string, path: string): Promise<void> => {
+  for (const above of leadingDirectoriesOf(path)) {
+    const found = await lstatIfReachable(ctx.fs, joinPath(workDir, above));
+    if (found?.isFile === true) throw notADirectory(path);
+  }
+};
+
 /**
- * Clone a submodule into its absorbed gitdir (`child`) and lay down the absorbed
- * layout: the module's `core.worktree`, then the `.git` gitfile in the worktree.
- * Shared by `add` and `update`'s clone-if-missing step; the caller then
- * materialises / checks out the worktree.
+ * Clone a submodule into its absorbed gitdir (`child`) and connect the worktree to it:
+ * the `.git` gitfile, then the module's `core.worktree`. Shared by `add` and `update`'s
+ * clone-if-missing step; the caller then materialises / checks out the worktree.
  */
 const cloneSubmoduleInto = async (
   ctx: Context,
@@ -883,21 +870,17 @@ const cloneSubmoduleInto = async (
   if (await isPopulated(ctx, joinPath(workDir, path))) {
     throw targetDirectoryNotEmpty(path as FilePath);
   }
+  await assertNoFileAbove(ctx, workDir, path);
   const cloned = await clone(child, { url: resolvedUrl });
   assertSameObjectFormat(ctx, cloned);
-  await updateConfigOperations(child, [
-    { kind: 'set', section: 'core', key: 'worktree', value: submoduleCoreWorktree(name, path) },
-  ]);
-  const gitfile = joinPath(workDir, `${path}/.git`);
-  await writeEscapedText(ctx, gitfile, `${submoduleGitfile(name, path)}\n`);
+  await connectWorkTreeAndGitDir(ctx, path as FilePath, child.layout.gitDir);
 };
 
 /** The short branch name HEAD points at, or `''` when detached. */
 const headBranchName = (head: { kind: string; target?: string }): string =>
   head.kind === 'symbolic' && head.target?.startsWith(HEADS_PREFIX) === true
     ? head.target.slice(HEADS_PREFIX.length)
-    : // Stryker disable next-line StringLiteral: equivalent — this ':' branch is unreachable via submoduleAdd (headBranchName's only caller), whose cloned/checked-out submodule HEAD is always symbolic, so the detached-fallback '' is never produced.
-      '';
+    : '';
 
 /**
  * Create the local tracking branch `refs/heads/<branch>` at `origin/<branch>`
@@ -928,14 +911,58 @@ const checkoutTrackingBranch = async (child: Context, branch: string): Promise<v
   await checkout(child, { rev: branch, force: true });
 };
 
+/** The repository `<path>/.git` leads to, which `add` has just written. */
+const reachedRepository = async (ctx: Context, path: FilePath): Promise<Context> => {
+  const reached = await checkedOutRepository(ctx, path);
+  if (reached === undefined) throw notARepository(`${path}/.git` as FilePath);
+  return inRecordedWorkTree(reached);
+};
+
+/** What `add` records of the checkout it made. */
+interface AddedCheckout {
+  readonly id: ObjectId;
+  readonly branch: string;
+}
+
+/** git's `checkout -f` in the repository reached: onto `branch` when one is asked for. */
+const checkOutAdded = async (
+  reached: Context,
+  branch: string | undefined,
+): Promise<AddedCheckout> => {
+  if (branch !== undefined) await checkoutTrackingBranch(reached, branch);
+  else await checkout(reached, { rev: 'HEAD', force: true });
+  const head = await getRefStore(reached).resolveDirect(HEAD_REF);
+  return { id: await resolveRef(reached, HEAD_REF), branch: headBranchName(head) };
+};
+
+/** The gitlink staged, `.gitmodules` written and staged, then the registration: git's order. */
+const recordAdded = async (
+  ctx: Context,
+  workDir: string,
+  opts: SubmoduleAddOptions,
+  { name, id, url }: { readonly name: string; readonly id: ObjectId; readonly url: string },
+): Promise<void> => {
+  const path = opts.path as FilePath;
+  const gitlink = { path, mode: FILE_MODE.GITLINK, id };
+  await stageEntry(ctx, await worktreeEntry(ctx, workDir, gitlink));
+  const content = await writeGitmodulesEntry(ctx, workDir, name, path, opts.url, opts.branch);
+  const blob = await writeObject(ctx, { type: 'blob', id: '' as ObjectId, content });
+  const gitmodules = { path: GITMODULES_FILE as FilePath, mode: FILE_MODE.REGULAR, id: blob };
+  await stageEntry(ctx, await worktreeEntry(ctx, workDir, gitmodules));
+  await updateConfigOperations(ctx, [
+    setSubmoduleOp(name, 'url', url),
+    setSubmoduleOp(name, 'active', 'true'),
+  ]);
+};
+
 /**
  * Clone a new submodule into the worktree + `.git/modules/<name>` and register
- * it (`git submodule add`). Clones the remote into the absorbed gitdir, writes
- * `core.worktree` + the `.git` gitfile, materialises the working tree on the
- * remote default branch, writes `.gitmodules`, stages the gitlink +
- * `.gitmodules` blob, and records `submodule.<name>.{url,active}` in
- * `.git/config`. Refuses, before anything is requested, an unsafe or empty
- * name/path/url, a target git would not write to and a name already used.
+ * it (`git submodule add`). Clones the remote into the absorbed gitdir, connects
+ * the worktree to it, checks out in the repository the `.git` file leads to and
+ * in the work tree that repository records, stages the gitlink, writes and stages
+ * `.gitmodules`, and records `submodule.<name>.{url,active}` in `.git/config`.
+ * Refuses, before anything is requested, an unsafe or empty name/path/url, a
+ * target git would not write to and a name already used.
  */
 export const submoduleAdd = async (
   ctx: Context,
@@ -949,29 +976,14 @@ export const submoduleAdd = async (
   // and written as a file, so an unchecked `../`-laden value could traverse out
   // of the module gitdir.
   if (opts.branch !== undefined) validateRefName(`${HEADS_PREFIX}${opts.branch}`);
-  await assertAddTarget(ctx, workDir, name, opts.path as FilePath);
-  const resolved = await createSubmoduleUrlResolver(ctx, workDir)(opts.url);
-  const child = deriveSubmoduleCloneContext(ctx, name, opts.path as FilePath);
-  await cloneSubmoduleInto(ctx, workDir, child, resolved, name, opts.path);
-  if (opts.branch !== undefined) await checkoutTrackingBranch(child, opts.branch);
-  else await materializeWorktreeFromHead(child);
-  const head = await getRefStore(child).resolveDirect(HEAD_REF);
-  const branch = headBranchName(head);
-  const subHead = await resolveRef(child, HEAD_REF);
-  const gitmodulesBytes = await writeGitmodulesEntry(
-    ctx,
-    workDir,
-    name,
-    opts.path,
-    opts.url,
-    opts.branch,
-  );
-  await stageSubmodule(ctx, workDir, opts.path, subHead, gitmodulesBytes);
-  await updateConfigOperations(ctx, [
-    setSubmoduleOp(name, 'url', resolved),
-    setSubmoduleOp(name, 'active', 'true'),
-  ]);
-  return { name, path: opts.path as FilePath, url: resolved, id: subHead, branch };
+  const path = opts.path as FilePath;
+  await assertAddTarget(ctx, workDir, name, path);
+  const url = await createSubmoduleUrlResolver(ctx, workDir)(opts.url);
+  const child = deriveSubmoduleCloneContext(ctx, name, path);
+  await cloneSubmoduleInto(ctx, workDir, child, url, name, path);
+  const added = await checkOutAdded(await reachedRepository(ctx, path), opts.branch);
+  await recordAdded(ctx, workDir, opts, { name, id: added.id, url });
+  return { name, path, url, ...added };
 };
 
 export interface SubmoduleUpdateOptions {

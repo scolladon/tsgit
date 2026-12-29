@@ -27,27 +27,6 @@ const putAfterStart = (text: string, char: string, seed: number): string => {
   return `${text.slice(0, at)}${char}${text.slice(at)}`;
 };
 
-const arbNameSegment = (): fc.Arbitrary<string> =>
-  fc.oneof(
-    arbSegment(),
-    fc
-      .tuple(
-        arbSegment(),
-        arbControlChar().filter((char) => char !== '\n'),
-        fc.nat(),
-      )
-      .map(([segment, char, seed]) => putAfterStart(segment, char, seed)),
-  );
-
-/**
- * A `/`-joined submodule name or path that passes `isUnsafeSubmoduleName`: 1–4
- * non-empty, non-`.`/`..` segments with no leading/trailing slash, some holding a
- * control character other than NUL and LF. Drives the gitlink-path algebra over
- * its declared safe subset.
- */
-export const arbSafeSubmoduleName = (max = 4): fc.Arbitrary<string> =>
-  joinSegments(arbNameSegment(), max);
-
 /** A safe name of letter segments with one control character, not NUL, in or after a segment. */
 export const arbNameWithControlChar = (): fc.Arbitrary<string> =>
   fc

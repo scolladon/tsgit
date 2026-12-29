@@ -28,6 +28,7 @@ import {
   based,
   embedded,
   FIRST,
+  type ModuleState,
   NAMES,
   outsideState,
   PEER_URL,
@@ -912,6 +913,268 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update target interop', () 
           // Assert
           expect(result.git.exitCodes).toEqual([0]);
           expect(result.ours.attempts).toEqual([{ result: expect.anything() }]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+/** `add` as git spells it, `options` before the url. */
+const addWith = (
+  at: string,
+  name: string,
+  options: { readonly branch?: string } = {},
+): ReadonlyArray<string> => [
+  'submodule',
+  '-q',
+  'add',
+  ...(options.branch === undefined ? [] : ['-b', options.branch]),
+  '--name',
+  name,
+  '--',
+  PEER_URL,
+  at,
+];
+
+const addOnBranch =
+  (at: string, name: string, options: { readonly branch?: string }) =>
+  (ctx: Context): Promise<unknown> =>
+    submoduleAdd(ctx, { url: PEER_URL, path: at, name, ...options });
+
+const notARepositoryAt = (at: string) => ({
+  error: { code: 'GITFILE_NOT_A_REPOSITORY', path: `${at}/.git` },
+});
+
+const lineFeedSection = {
+  error: {
+    code: 'INVALID_OPTION',
+    option: 'config',
+    reason: 'subsection must not contain a newline or NUL',
+  },
+};
+
+const added = (name: string, at: string) => ({
+  result: expect.objectContaining({ name, path: at }),
+});
+
+/**
+ * git logs the reset of a branch that is there already, which a `HEAD` on that branch records
+ * too; tsgit logs no line in `HEAD` for it.
+ */
+const withoutBranchReset = (state: ModuleState): ModuleState => ({
+  ...state,
+  repositories: state.repositories.map((repository) => ({
+    ...repository,
+    reflog: repository.reflog.filter((line) => !line.includes(' branch: Reset to origin/')),
+  })),
+});
+
+/** git's `add` of the submodule `a` at `a`, then `change`. */
+const withShorterName = (change: (dir: string) => void) =>
+  plain((dir) => {
+    theirs(dir, 'submodule', '-q', 'add', '--', PEER_URL, 'a');
+    change(dir);
+  });
+
+const recording = (worktree: string) =>
+  withShorterName((dir) => {
+    makeDirectory(dir, 'elsewhere');
+    theirs(dir, 'config', '-f', '.git/modules/a/config', 'core.worktree', worktree);
+  });
+
+const recordingNoValue = withShorterName((dir) => {
+  const config = path.join(dir, '.git/modules/a/config');
+  const text = readFileSync(config, 'utf8').replace(/worktree = .*/, 'worktree');
+  write(dir, '.git/modules/a/config', text);
+});
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule add through the .git file interop', () => {
+  describe.each([
+    { name: 'Icon\r', at: 'Icon\r' },
+    { name: 'q/f\r', at: 'q/f\r' },
+    { name: 'a\r', at: 'a\r' },
+    { name: 'Icon\r', at: 'p' },
+    { name: 'q/f\r', at: 'p' },
+    { name: 'a\r', at: 'p' },
+    { name: 'n\n', at: 'p' },
+  ])('Given the name $name at the path $at, ending in a line end', ({ name, at }) => {
+    describe('When add runs twice', () => {
+      it(
+        'Then both tools refuse both times and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(
+            plain(() => {}),
+            addArgs(at, name),
+            add(at, name),
+            {
+              times: 2,
+            },
+          );
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([ADD_FATAL, ADD_FATAL]);
+          expect(result.ours.attempts).toEqual([
+            notARepositoryAt(at),
+            { error: { code: 'FILE_EXISTS', path: at } },
+          ]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(['p', 'n\nl'])('Given a name holding a line feed at the path %j', (at) => {
+    describe('When add runs', () => {
+      it(
+        'Then both tools stage the gitlink and stop at the section header',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(
+            plain(() => {}),
+            addArgs(at, 'n\nl'),
+            add(at, 'n\nl'),
+          );
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([ADD_FATAL]);
+          expect(result.ours.attempts).toEqual([lineFeedSection]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    { given: 'its HEAD on a branch', seed: withShorterName(() => {}) },
+    {
+      given: 'a file of it edited',
+      seed: withShorterName((dir) => write(dir, 'a/a', 'edited\n')),
+    },
+    {
+      given: 'its HEAD detached',
+      seed: withShorterName((dir) => theirs(path.join(dir, 'a'), 'checkout', '-q', '--detach')),
+    },
+    { given: 'it recording another directory', seed: recording('../../../elsewhere') },
+  ])('Given a submodule a, $given', ({ seed }) => {
+    describe.each([
+      { options: {}, spelled: 'no branch' },
+      { options: { branch: 'main' }, spelled: 'a branch' },
+    ])('When add takes a and a CR at another path with $spelled', ({ options }) => {
+      it(
+        'Then the state is the one git leaves',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(
+            seed,
+            addWith('p', 'a\r', options),
+            addOnBranch('p', 'a\r', options),
+          );
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.attempts).toEqual([added('a\r', 'p')]);
+          expect(result.ours.state).toEqual(withoutBranchReset(result.git.state));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    {
+      given: 'a missing directory',
+      seed: recording('../../../missing'),
+      code: 'FILE_NOT_FOUND',
+    },
+    { given: 'an empty value', seed: recording(''), code: 'FILE_NOT_FOUND' },
+    { given: 'a file', seed: recording('../../../k'), code: 'NOT_A_DIRECTORY' },
+    { given: 'a key without a value', seed: recordingNoValue, code: 'CONFIG_MISSING_VALUE' },
+  ])('Given a submodule a recording $given as its work tree', ({ seed, code }) => {
+    describe('When add takes a and a CR at another path', () => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, addArgs('p', 'a\r'), add('p', 'a\r'));
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([ADD_FATAL]);
+          expect(result.ours.attempts).toEqual([{ error: expect.objectContaining({ code }) }]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    ...SAFE_NAMES.map((name) => own(name)),
+    ...['Icon\r', 'n\nl'].map((at) => ({ name: 'plain', path: at })),
+    ...['..\r/x', '..\x7f/..\x01', '\r-u', 'a\x1b]0;t\x07'].map((name) => ({ name, path: 'p' })),
+    ...['q/f\r', 'a\r', 'x\n[core]\n\tfsmonitor=y'].map((at) => ({ name: 'plain', path: at })),
+  ])('Given the submodule $name to add at the path $path', ({ name, path: at }) => {
+    describe('When add runs', () => {
+      it(
+        'Then the state is the one git leaves',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(
+            plain(() => {}),
+            addArgs(at, name),
+            add(at, name),
+          );
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.attempts).toEqual([added(name, at)]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    { above: 'libs', at: AT },
+    { above: 'libs/x', at: 'libs/x/sub' },
+  ])('Given a regular file at $above, above the path', ({ above, at }) => {
+    describe('When add names it', () => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(
+            plain((dir) => writeBelow(dir, above, 'file\n')),
+            addArgs(at),
+            add(at),
+          );
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([ADD_FATAL]);
+          expect(result.ours.attempts).toEqual([{ error: { code: 'NOT_A_DIRECTORY', path: at } }]);
           expect(result.ours.state).toEqual(result.git.state);
         },
         ROW_TIMEOUT,
