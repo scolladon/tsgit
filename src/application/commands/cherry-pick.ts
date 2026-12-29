@@ -9,7 +9,6 @@
 import { cherryPickMergeNoMainline } from '../../domain/commands/error.js';
 import { sortedRecordedPaths } from '../../domain/diff/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
-import type { CommitData } from '../../domain/objects/commit.js';
 import { skipLeadingBlankLines, subjectLine } from '../../domain/objects/commit-message.js';
 import type { FilePath, ObjectId, RefName } from '../../domain/objects/index.js';
 import { cherryPickReflog, commitCherryPickReflog } from '../../domain/reflog/reflog-messages.js';
@@ -134,11 +133,12 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
     return { baseTree, theirsTree: cData.tree };
   },
   labels: replayLabels,
-  writeNoCommitMarkers: (ctx, { source, cData }, conflicts, opts) =>
-    writeMergeMsg(
-      ctx,
-      withConflictBlock(messageDraft(cData.message, source, opts.recordOrigin), conflicts),
-    ),
+  draft: (_ctx, source, cData, opts) => {
+    const text = skipLeadingBlankLines(cData.message);
+    return Promise.resolve(opts.recordOrigin ? appendCherryPickOrigin(text, source) : text);
+  },
+  writeNoCommitMarkers: (ctx, { draft }, conflicts) =>
+    writeMergeMsg(ctx, withConflictBlock(draft, conflicts)),
 };
 
 /** The draft, with git's `# Conflicts:` block when the replay stopped on some. */
@@ -194,7 +194,7 @@ const stopRun = async (
   opts: PickOptions,
 ): Promise<CherryPickResult> => {
   const conflicts = outcome.kind === 'conflict' ? outcome.conflicts : undefined;
-  await persistStop(ctx, stop.source, stop.cData, conflicts, opts);
+  await persistStop(ctx, stop.source, stop.draft, conflicts);
   await finishReplayStop(ctx, CHERRY_PICK_COMMAND, outcome, stop, sequencerOptsOf(opts));
   const remaining = commitsAfterStop(stop);
   return outcome.kind === 'conflict'
@@ -210,12 +210,6 @@ const stopRun = async (
 /** git's `-x` footer: a blank line then the line `(cherry picked from commit <full-oid>)`. */
 const appendCherryPickOrigin = (message: string, source: ObjectId): string =>
   `${message.replace(/\s+$/, '')}\n\n(cherry picked from commit ${source})\n`;
-
-/** The message a pick drafts: the source message, optionally `-x`-stamped. */
-const messageDraft = (message: string, source: ObjectId, recordOrigin: boolean): string => {
-  const text = skipLeadingBlankLines(message);
-  return recordOrigin ? appendCherryPickOrigin(text, source) : text;
-};
 
 /** `commit.cleanup`; a draft carrying the `-x` footer gets `whitespace` when it names no mode. */
 const draftCleanupMode = async (
@@ -233,8 +227,7 @@ const cleanedDraft = async (ctx: Context, draft: string, opts: PickOptions): Pro
 /** Build the new commit: preserved author + message, current committer, single parent. */
 const createPickCommit = async (
   ctx: Context,
-  source: ObjectId,
-  cData: CommitData,
+  { cData, draft }: Replayed,
   parentId: ObjectId,
   tree: ObjectId,
   opts: PickOptions,
@@ -245,7 +238,7 @@ const createPickCommit = async (
     parents: [parentId],
     author: cData.author,
     committer,
-    message: await cleanedDraft(ctx, messageDraft(cData.message, source, opts.recordOrigin), opts),
+    message: await cleanedDraft(ctx, draft, opts),
     extraHeaders: [],
   });
 };
@@ -260,8 +253,8 @@ const applyOnePick = async (
   replayOntoHead(ctx, CHERRY_PICK_COMMAND, replayed, ourId, async (res, oursTree, lock) => {
     if (res.indexTree === oursTree && !opts.allowEmpty) return { kind: 'empty' };
     await lock.commit(res.result.newIndexEntries, 'replace');
-    const { source, cData } = replayed;
-    const id = await createPickCommit(ctx, source, cData, ourId, res.indexTree, opts);
+    const { cData } = replayed;
+    const id = await createPickCommit(ctx, replayed, ourId, res.indexTree, opts);
     // Written through the literal `HEAD` — cherry-pick refuses on a
     // detached HEAD, so `HEAD` always names the branch being advanced here.
     await updateRef(ctx, HEAD, id, {
@@ -275,12 +268,10 @@ const applyOnePick = async (
 const persistStop = async (
   ctx: Context,
   source: ObjectId,
-  cData: CommitData,
+  draft: string,
   conflicts: ReadonlyArray<MergeConflict> | undefined,
-  opts: PickOptions,
 ): Promise<void> => {
   await writeCherryPickHead(ctx, source);
-  const draft = messageDraft(cData.message, source, opts.recordOrigin);
   // An unclean pick with nothing unmerged (a directory rename split) still gets git's empty block.
   await writeMergeMsg(ctx, withConflictBlock(draft, conflicts));
 };

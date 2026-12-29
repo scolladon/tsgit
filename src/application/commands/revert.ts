@@ -10,7 +10,6 @@
 import { revertMergeNoMainline } from '../../domain/commands/error.js';
 import { sortedRecordedPaths } from '../../domain/diff/index.js';
 import { type ConflictType, type MergeConflict, revertLabels } from '../../domain/merge/index.js';
-import type { CommitData } from '../../domain/objects/commit.js';
 import { subjectLine } from '../../domain/objects/commit-message.js';
 import type { FilePath, ObjectId, RefName } from '../../domain/objects/index.js';
 import { commitReflog, revertReflog } from '../../domain/reflog/reflog-messages.js';
@@ -121,33 +120,30 @@ const REVERT_COMMAND: ReplayCommand = {
     return { baseTree: cData.tree, theirsTree };
   },
   labels: revertLabels,
-  writeNoCommitMarkers: async (ctx, { source, cData }, conflicts) => {
+  draft: (_ctx, source, cData) => Promise.resolve(revertMessage(cData, source)),
+  writeNoCommitMarkers: async (ctx, { source, draft }, conflicts) => {
     await writeRevertHead(ctx, source);
-    await writeMergeMsg(ctx, revertDraft(cData, source, conflicts));
+    await writeMergeMsg(ctx, withConflictBlock(draft, conflicts));
   },
 };
 
-/** The `Revert "…"` draft, with git's `# Conflicts:` block when the revert stopped on some. */
-const revertDraft = (
-  cData: CommitData,
-  source: ObjectId,
+/** The draft, with git's `# Conflicts:` block when the revert stopped on some. */
+const withConflictBlock = (
+  draft: string,
   conflicts: ReadonlyArray<MergeConflict> | undefined,
 ): string =>
-  conflicts !== undefined
-    ? conflictMergeMsg(revertMessage(cData, source), sortedRecordedPaths(conflicts))
-    : revertMessage(cData, source);
+  conflicts !== undefined ? conflictMergeMsg(draft, sortedRecordedPaths(conflicts)) : draft;
 
 /** Build the new single-parent revert commit; returns its id and message subject (reflog). */
 const buildRevertCommit = async (
   ctx: Context,
-  source: ObjectId,
-  cData: CommitData,
+  draft: string,
   parentId: ObjectId,
   tree: ObjectId,
 ): Promise<{ readonly id: ObjectId; readonly subject: string }> => {
   const identity = await resolveCurrentIdentity(ctx);
-  // Stryker disable next-line BooleanLiteral: equivalent — revertMessage always yields a non-empty `Revert "<subject>"\n\nThis reverts commit <oid>.\n` body, so the empty-message guard never fires; allowEmpty false vs true is indistinguishable.
-  const message = sanitizeMessage(revertMessage(cData, source), { allowEmpty: false });
+  // Stryker disable next-line BooleanLiteral: equivalent — the draft always holds a non-empty `Revert "<subject>"\n\nThis reverts commit <oid>.\n` body, so the empty-message guard never fires; allowEmpty false vs true is indistinguishable.
+  const message = sanitizeMessage(draft, { allowEmpty: false });
   const id = await createCommit(ctx, {
     tree,
     parents: [parentId],
@@ -164,8 +160,7 @@ const applyOneRevert = (ctx: Context, replayed: Replayed, ourId: ObjectId): Prom
   replayOntoHead(ctx, REVERT_COMMAND, replayed, ourId, async (res, oursTree, lock) => {
     if (res.indexTree === oursTree) return { kind: 'empty' };
     await lock.commit(res.result.newIndexEntries, 'replace');
-    const { source, cData } = replayed;
-    const { id, subject } = await buildRevertCommit(ctx, source, cData, ourId, res.indexTree);
+    const { id, subject } = await buildRevertCommit(ctx, replayed.draft, ourId, res.indexTree);
     // Written through the literal `HEAD` — revert refuses on a detached
     // HEAD, so `HEAD` always names the branch being advanced here.
     await updateRef(ctx, HEAD, id, { expected: ourId, reflogMessage: revertReflog(subject) });
@@ -176,11 +171,11 @@ const applyOneRevert = (ctx: Context, replayed: Replayed, ourId: ObjectId): Prom
 const persistStop = async (
   ctx: Context,
   source: ObjectId,
-  cData: CommitData,
+  draft: string,
   conflicts: ReadonlyArray<MergeConflict>,
 ): Promise<void> => {
   await writeRevertHead(ctx, source);
-  await writeMergeMsg(ctx, revertDraft(cData, source, conflicts));
+  await writeMergeMsg(ctx, withConflictBlock(draft, conflicts));
 };
 
 // revert exposes no record-origin/allow-empty/no-commit resume flags, so the
@@ -198,8 +193,8 @@ const stopRun = async (
   stop: StopContext,
 ): Promise<RevertResult> => {
   if (outcome.kind === 'conflict')
-    await persistStop(ctx, stop.source, stop.cData, outcome.conflicts);
-  else await writeMergeMsg(ctx, revertDraft(stop.cData, stop.source, undefined));
+    await persistStop(ctx, stop.source, stop.draft, outcome.conflicts);
+  else await writeMergeMsg(ctx, stop.draft);
   await finishReplayStop(ctx, REVERT_COMMAND, outcome, stop, REVERT_SEQUENCER_OPTS);
   const remaining = commitsAfterStop(stop);
   return outcome.kind === 'conflict'

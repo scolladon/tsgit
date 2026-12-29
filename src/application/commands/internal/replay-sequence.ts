@@ -107,16 +107,21 @@ export interface ReplayCommand {
   readonly refuseMerge: (source: ObjectId) => TsgitError;
   readonly mergeSides: (ctx: Context, cData: CommitData) => Promise<MergeSides>;
   readonly labels: (abbrev: string, subject: string) => MergeLabels;
+  /** The message git builds before it merges; it can refuse on the config. */
+  readonly draft: (
+    ctx: Context,
+    source: ObjectId,
+    cData: CommitData,
+    opts: SequencerOpts,
+  ) => Promise<string>;
   /**
    * What a `--no-commit` replay leaves for the next command: the draft message (with
-   * the conflicted paths when it stopped) and, for a revert, the stop marker. The opts
-   * carry `-x` into the draft.
+   * the conflicted paths when it stopped) and, for a revert, the stop marker.
    */
   readonly writeNoCommitMarkers: (
     ctx: Context,
     replayed: Replayed,
     conflicts: ReadonlyArray<MergeConflict> | undefined,
-    opts: SequencerOpts,
   ) => Promise<void>;
 }
 
@@ -248,6 +253,8 @@ export interface Replayed {
   readonly cData: CommitData;
   /** The text a conflict label names `source` by. */
   readonly abbrev: string;
+  /** The message built before the merge. */
+  readonly draft: string;
 }
 
 type CleanMerge = Extract<ApplyMergeResult, { readonly kind: 'clean' }>;
@@ -320,15 +327,23 @@ const replayOntoIndex = async (
   return replayMerge(ctx, lock, command, replayed, { ...sides, oursTree, currentIndex });
 };
 
+/** What a no-commit replay reads its commit with. */
+interface ReplaySource {
+  readonly oid: ObjectId;
+  readonly known: KnownAbbreviations;
+  readonly opts: SequencerOpts;
+}
+
 const readReplayed = async (
   ctx: Context,
   command: ReplayCommand,
-  source: ObjectId,
-  known: KnownAbbreviations,
+  { oid, known, opts }: ReplaySource,
 ): Promise<Replayed> => {
-  const read = await readReplayCommit(ctx, source);
-  if (read.kind === 'merge') throw command.refuseMerge(source);
-  return { source, cData: read.cData, abbrev: await abbreviationOf(ctx, known, source) };
+  const read = await readReplayCommit(ctx, oid);
+  if (read.kind === 'merge') throw command.refuseMerge(oid);
+  const { cData } = read;
+  const draft = await command.draft(ctx, oid, cData, opts);
+  return { source: oid, cData, abbrev: await abbreviationOf(ctx, known, oid), draft };
 };
 
 /**
@@ -344,14 +359,14 @@ const applyNoCommit = async (
 ): Promise<NoCommitResult> => {
   const lock = await acquireIndexLock(ctx);
   try {
-    const replayed = await accumulateReplays(ctx, lock, command, todo, resume.seq.known);
+    const replayed = await accumulateReplays(ctx, lock, command, todo, resume);
     if (replayed.kind === 'conflict')
       return await stopNoCommit(ctx, command, todo, resume, replayed);
     if (replayed.kind === 'refused')
       return await refuseNoCommit(ctx, lock, command, { todo, resume, refused: replayed });
     await lock.commit(replayed.index.entries, 'replace');
     if (replayed.last !== undefined)
-      await command.writeNoCommitMarkers(ctx, replayed.last, undefined, resume.opts);
+      await command.writeNoCommitMarkers(ctx, replayed.last, undefined);
     await advanceAbortSafety(ctx, resume.seq, resume.currentHead);
     return { kind: 'no-commit', sources: todo };
   } finally {
@@ -366,7 +381,7 @@ const stopNoCommit = async (
   resume: NoCommitResume,
   stopped: Extract<AccumulatedReplays, { readonly kind: 'conflict' }>,
 ): Promise<NoCommitResult> => {
-  await command.writeNoCommitMarkers(ctx, stopped.replayed, stopped.conflicts, resume.opts);
+  await command.writeNoCommitMarkers(ctx, stopped.replayed, stopped.conflicts);
   await stopSequence(ctx, command, { ...resume, remaining: todo.slice(stopped.at) }, resume.opts);
   await advanceAbortSafety(ctx, resume.seq, resume.currentHead);
   return noCommitConflict(stopped, todo.length);
@@ -388,7 +403,7 @@ const keepRefusedNoCommit = async (
   const { at, last, index, isMoving } = refused;
   if (last !== undefined) {
     await lock.commit(index.entries, 'replace');
-    await command.writeNoCommitMarkers(ctx, last, undefined, resume.opts);
+    await command.writeNoCommitMarkers(ctx, last, undefined);
   }
   const { seq, currentHead } = resume;
   const safeHead = isMoving ? currentHead : headBeforeRefusal(seq, at, currentHead);
@@ -502,10 +517,10 @@ const replayStep = (
   ctx: Context,
   lock: IndexLock,
   command: ReplayCommand,
-  source: { readonly oid: ObjectId; readonly known: KnownAbbreviations },
+  source: ReplaySource,
   currentIndex: GitIndex,
 ): Promise<ReplayStep> =>
-  readReplayed(ctx, command, source.oid, source.known).then(
+  readReplayed(ctx, command, source).then(
     (replayed) =>
       replayOntoIndex(ctx, lock, command, replayed, currentIndex).then(
         (merge): ReplayStep => ({ kind: 'merged', replayed, merge }),
@@ -538,12 +553,12 @@ const accumulateReplays = async (
   lock: IndexLock,
   command: ReplayCommand,
   todo: ReadonlyArray<ObjectId>,
-  known: KnownAbbreviations,
+  { seq, opts }: NoCommitResume,
 ): Promise<AccumulatedReplays> => {
   let currentIndex = await readIndex(ctx);
   let last: Replayed | undefined;
   for (let at = 0; at < todo.length; at += 1) {
-    const source = { oid: todo[at] as ObjectId, known };
+    const source = { oid: todo[at] as ObjectId, known: seq.known, opts };
     const step = await replayStep(ctx, lock, command, source, currentIndex);
     if (step.kind === 'refused') return { ...step, at, index: currentIndex, last };
     const { replayed, merge } = step;
@@ -604,6 +619,7 @@ export interface StopContext {
   readonly seq: SequenceState;
   readonly source: ObjectId;
   readonly cData: CommitData;
+  readonly draft: string;
   readonly remaining: ReadonlyArray<ObjectId>;
   readonly currentHead: ObjectId;
 }
@@ -780,14 +796,20 @@ const applyStep = async (
   ctx: Context,
   command: ReplayCommand,
   { todo, opts, applyOne }: ReplayRun,
-  stop: StopContext,
-): Promise<StepOutcome> => {
+  stop: Omit<StopContext, 'draft'>,
+): Promise<{ readonly outcome: StepOutcome; readonly draft: string }> => {
   const { seq, source, cData, currentHead } = stop;
-  const replayed = { source, cData, abbrev: await abbreviationOf(ctx, seq.known, source) };
+  const abbrev = await abbreviationOf(ctx, seq.known, source);
   const at = todo.length - stop.remaining.length;
-  return applyOne(replayed, currentHead).catch((failure: unknown) =>
-    refusePickThenRethrow(ctx, command, failure, { ...stop, at }, opts),
-  );
+  return command
+    .draft(ctx, source, cData, opts)
+    .then(async (draft) => ({
+      draft,
+      outcome: await applyOne({ source, cData, abbrev, draft }, currentHead),
+    }))
+    .catch((failure: unknown) =>
+      refusePickThenRethrow(ctx, command, failure, { ...stop, at }, opts),
+    );
 };
 
 const commitStep = async (
@@ -802,8 +824,8 @@ const commitStep = async (
   if (read.kind === 'merge')
     return refuseMergeAt(ctx, command, { seq, todo, at, currentHead }, opts);
   const stop = { seq, source, cData: read.cData, remaining: todo.slice(at), currentHead };
-  const outcome = await applyStep(ctx, command, run, stop);
-  if (outcome.kind !== 'committed') return { kind: 'stopped', outcome, stop };
+  const { outcome, draft } = await applyStep(ctx, command, run, stop);
+  if (outcome.kind !== 'committed') return { kind: 'stopped', outcome, stop: { ...stop, draft } };
   await clearPickStopState(ctx);
   await advanceAbortSafety(ctx, seq, outcome.id);
   return { kind: 'committed', commit: { source, created: outcome.id } };
