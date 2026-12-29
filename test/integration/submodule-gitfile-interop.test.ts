@@ -3,9 +3,9 @@
  * control characters.
  *
  * @proves
- *   surface:        rm, fsck, submodule init, submodule add, submodule update
+ *   surface:        rm, fsck, submodule init, submodule add, submodule update, submodule sync, submodule list
  *   bucket:         cross-tool-interop
- *   unique:         removing, registering, adding and cloning submodules leaves git's directories, index, config and module repositories
+ *   unique:         removing, registering, adding, cloning, syncing and listing submodules leaves git's directories, index, config and module repositories
  *   interopSurface: submodule
  */
 import {
@@ -23,10 +23,15 @@ import { fsck } from '../../src/application/commands/fsck.js';
 import { type RmOptions, rm } from '../../src/application/commands/rm.js';
 import {
   type SubmoduleInitResult,
+  type SubmoduleListResult,
+  type SubmoduleSyncOptions,
+  type SubmoduleSyncResult,
   type SubmoduleUpdateOptions,
   type SubmoduleUpdateResult,
   submoduleAdd,
   submoduleInit,
+  submoduleList,
+  submoduleSync,
   submoduleUpdate,
 } from '../../src/application/commands/submodule.js';
 import { openRepository } from '../../src/index.node.js';
@@ -2176,6 +2181,627 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update linked worktree inte
           expect(result.git.exitCodes).toEqual([0]);
           expect(result.ours.attempts.map(succeeded)).toEqual([true]);
           expect(linkedStateOf(result.ours.dir)).toEqual(linkedStateOf(result.git.dir));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+const MOVED_URL = 'http://peer.example/moved/.git';
+const SYNC_REFUSED = 128;
+
+const sync =
+  (options: SubmoduleSyncOptions = {}) =>
+  (ctx: Context): Promise<SubmoduleSyncResult> =>
+    submoduleSync(ctx, options);
+
+const syncArgs = (options: SubmoduleSyncOptions = {}): ReadonlyArray<string> => [
+  'submodule',
+  '-q',
+  'sync',
+  ...(options.recursive === true ? ['--recursive'] : []),
+  '--',
+  ...(options.paths ?? []),
+];
+
+const list = (ctx: Context): Promise<SubmoduleListResult> => submoduleList(ctx);
+
+/** Every url of `.gitmodules` moved, so that what `sync` writes shows. */
+const moved = rewriteGitmodules((current) => current.replaceAll(PEER_URL, MOVED_URL));
+
+/** The superproject `updated` made, its urls moved, then `spoil`ed. */
+const movedCheckout =
+  (spoil: (dir: string) => void = () => {}) =>
+  (dir: string): void => {
+    updated(dir, [{ name: 'm', path: 'p' }]);
+    moved(dir);
+    spoil(dir);
+  };
+
+/** The files of a repository a submodule carries in its own `.git` directory or beside the site. */
+const fileAt = (dir: string, file: string): string => readFileSync(path.join(dir, file), 'latin1');
+
+const remoteOfFile = (dir: string, file: string): ReadonlyArray<string> =>
+  fileAt(dir, file)
+    .split('\n')
+    .filter((line) => line.startsWith('[remote ') || line.startsWith('\turl = '));
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule sync interop', () => {
+  describe.each(REGISTRABLE)('Given the submodule %j with a moved url', (name) => {
+    describe('When sync runs', () => {
+      it(
+        'Then the state is the one git leaves',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(inDir(seeded(own(name)), moved), syncArgs(), sync());
+
+          // Assert
+          expect(result.ours.state).toEqual(result.git.state);
+          expect(result.ours.attempts.map(succeeded)).toEqual([result.git.exitCodes[0] === 0]);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    {
+      given: 'a .git file that leads nowhere',
+      spoil: put('p/.git', 'gitdir: ../nowhere\n'),
+      refusal: { code: 'GITFILE_NOT_A_REPOSITORY', path: 'p/.git' },
+    },
+    {
+      given: 'a .git file that is garbage',
+      spoil: put('p/.git', 'garbage\n'),
+      refusal: { code: 'NOT_A_REPOSITORY', path: 'p/.git' },
+    },
+    {
+      given: 'a link at the path',
+      spoil: inDir(drop('p'), (dir) => symlinkSync('k', path.join(dir, 'p'))),
+      refusal: { code: 'SUBMODULE_PATH_IS_SYMLINK', path: 'p' },
+    },
+  ])('Given $given', ({ spoil, refusal }) => {
+    describe('When sync runs', () => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(movedCheckout(spoil), syncArgs(), sync());
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([SYNC_REFUSED]);
+          expect(result.ours.attempts).toEqual([{ error: refusal }]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    { given: 'no .git', spoil: drop('p/.git') },
+    {
+      given: 'an empty directory for p',
+      spoil: inDir(drop('p'), (dir) => mkdirSync(path.join(dir, 'p'))),
+    },
+    {
+      given: 'an empty directory for .git',
+      spoil: inDir(drop('p/.git'), (dir) => mkdirSync(path.join(dir, 'p/.git'))),
+    },
+  ])('Given $given', ({ spoil }) => {
+    describe('When sync runs', () => {
+      it(
+        'Then the module keeps its url',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(movedCheckout(spoil), syncArgs(), sync());
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.attempts).toEqual([
+            {
+              result: { entries: [{ name: 'm', path: 'p', url: MOVED_URL, syncedRemote: false }] },
+            },
+          ]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a .git file that names the module of another name', () => {
+    describe('When sync runs', () => {
+      it(
+        'Then that module gets the url',
+        async () => {
+          // Arrange
+          const seed = (dir: string): void => {
+            updated(dir, [{ name: 'm', path: 'p' }, own('q')]);
+            moved(dir);
+            writeFileSync(path.join(dir, 'p/.git'), 'gitdir: ../.git/modules/q\n');
+          };
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, syncArgs({ paths: ['p'] }), sync({ paths: ['p'] }));
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a submodule carrying its own repository', () => {
+    describe('When sync runs', () => {
+      it(
+        'Then that repository gets the url',
+        async () => {
+          // Arrange
+          const seed = (dir: string): void => {
+            embedded(dir, [P]);
+            theirs(dir, 'submodule', '-q', 'init');
+            moved(dir);
+          };
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, syncArgs(), sync());
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.state).toEqual(result.git.state);
+          expect(remoteOfFile(result.ours.dir, 'p/.git/config')).toEqual(
+            remoteOfFile(result.git.dir, 'p/.git/config'),
+          );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  const movedThree = (change: (dir: string) => void): ((dir: string) => void) =>
+    initialised(inDir(moved, change));
+
+  describe.each([
+    { given: 'a row without a gitlink', seed: movedThree(dropGitlinkB), paths: undefined },
+    {
+      given: 'a gitlink without a row',
+      seed: movedThree(
+        rewriteGitmodules((current) => current.split('[submodule "b"]')[0] as string),
+      ),
+      paths: undefined,
+    },
+    { given: 'a tracked file named', seed: movedThree(() => {}), paths: ['a', 'k'] },
+    { given: 'an unmerged gitlink', seed: movedThree(unmerge('b')), paths: undefined },
+    {
+      given: '.gitmodules removed from the work tree',
+      seed: movedThree(removeGitmodules),
+      paths: undefined,
+    },
+    {
+      given: 'an unmerged .gitmodules',
+      seed: movedThree(unmerge('.gitmodules')),
+      paths: undefined,
+    },
+    { given: 'two rows for one path', seed: movedThree(rowB2), paths: undefined },
+    {
+      given: 'a row without a url',
+      seed: movedThree(
+        rewriteGitmodules((current) => current.replace(`\turl = ${MOVED_URL}\n`, '')),
+      ),
+      paths: undefined,
+    },
+    {
+      given: 'a deactivated submodule with a url',
+      seed: movedThree((dir) => theirs(dir, 'config', 'submodule.a.active', 'false')),
+      paths: undefined,
+    },
+    {
+      given: 'an active submodule without a url',
+      seed: three(inDir(moved, (dir) => theirs(dir, 'config', 'submodule.a.active', 'true'))),
+      paths: undefined,
+    },
+    {
+      given: 'an active submodule with a url without a value',
+      seed: three(
+        inDir(moved, (dir) =>
+          appendFileSync(
+            path.join(dir, '.git/config'),
+            '[submodule "a"]\n\tactive = true\n\turl\n',
+          ),
+        ),
+      ),
+      paths: undefined,
+    },
+  ])('Given $given', ({ seed, paths }) => {
+    describe('When sync runs', () => {
+      it(
+        'Then the state is the one git leaves',
+        async () => {
+          // Arrange
+          const options = paths === undefined ? {} : { paths };
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, syncArgs(options), sync(options));
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.attempts.map(succeeded)).toEqual([true]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given an unknown path named after a good one', () => {
+    describe('When sync runs', () => {
+      it(
+        'Then both tools refuse and write nothing',
+        async () => {
+          // Arrange
+          const options = { paths: ['a', 'nope'] };
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(
+            movedThree(() => {}),
+            syncArgs(options),
+            sync(options),
+          );
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([1]);
+          expect(result.ours.attempts).toEqual([noMatch('nope')]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a url without a value that nothing else activates', () => {
+    describe('When sync runs', () => {
+      it(
+        'Then both tools refuse and write nothing',
+        async () => {
+          // Arrange
+          const seed = three(
+            inDir(moved, (dir) =>
+              appendFileSync(path.join(dir, '.git/config'), '[submodule "a"]\n\turl\n'),
+            ),
+          );
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, syncArgs(), sync());
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([SYNC_REFUSED]);
+          expect(result.ours.attempts).toMatchObject([
+            { error: { code: 'CONFIG_MISSING_VALUE', key: 'submodule.a.url' } },
+          ]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  const remotes =
+    (arrange: (checkout: string) => void) =>
+    (dir: string): void =>
+      movedCheckout(() => arrange(path.join(dir, 'p')))(dir);
+
+  describe.each([
+    {
+      given: 'one remote that is not origin',
+      arrange: (checkout: string): void => {
+        theirs(checkout, 'remote', 'rename', 'origin', 'upstream');
+      },
+    },
+    {
+      given: 'a branch that follows another remote',
+      arrange: (checkout: string): void => {
+        theirs(checkout, 'remote', 'add', 'other', 'http://peer.example/other/.git');
+        theirs(checkout, 'checkout', '-q', '-b', 'topic');
+        theirs(checkout, 'config', 'branch.topic.remote', 'other');
+      },
+    },
+    {
+      given: 'a remote that already has the new url',
+      arrange: (checkout: string): void => {
+        theirs(checkout, 'remote', 'add', 'other', MOVED_URL);
+      },
+    },
+  ])('Given a checkout with $given', ({ arrange }) => {
+    describe('When sync runs', () => {
+      it(
+        'Then the remote git picks gets the url',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(remotes(arrange), syncArgs(), sync());
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  /** `a` at its own path and `a` with a final CR at `p`, both initialised and updated by git. */
+  const twins = (dir: string): void => {
+    updated(dir, [own('a'), { name: 'a\r', path: 'p', pin: SECOND }]);
+    for (const name of ['a', 'a\r']) {
+      theirs(
+        dir,
+        'config',
+        '-f',
+        '.gitmodules',
+        `submodule.${name}.url`,
+        `${MOVED_URL}/${name.length}`,
+      );
+    }
+  };
+
+  describe('Given submodules a and a with a final CR', () => {
+    describe('When sync runs', () => {
+      it(
+        'Then both urls are registered and the remote of a alone is written',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(twins, syncArgs(), sync());
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a submodule with a final CR alone, its update refused', () => {
+    describe('When sync runs', () => {
+      it(
+        'Then both tools refuse after registering the url',
+        async () => {
+          // Arrange
+          const seed = (dir: string): void => {
+            registered(dir, [{ name: 'a\r', path: 'p' }]);
+            spawnGit(dir, ['submodule', '-q', 'update', '--init']);
+            moved(dir);
+          };
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, syncArgs(), sync());
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([SYNC_REFUSED]);
+          expect(result.ours.attempts).toEqual([
+            { error: { code: 'GITFILE_NOT_A_REPOSITORY', path: 'p/.git' } },
+          ]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  const outsideWorktree = (dir: string): void => {
+    const site = path.dirname(dir);
+    registered(dir, [{ name: 'm', path: 'p' }]);
+    theirs(dir, 'submodule', '-q', 'init');
+    theirs(site, 'clone', '-q', PEER_URL, 'outside');
+    theirs(path.join(site, 'outside'), 'worktree', 'add', '-q', '--detach', '../wt', FIRST);
+    mkdirSync(path.join(dir, 'p'), { recursive: true });
+    writeFileSync(path.join(dir, 'p/.git'), 'gitdir: ../../outside/.git/worktrees/wt\n');
+    moved(dir);
+  };
+
+  const outsideClone = (dir: string): void => {
+    const site = path.dirname(dir);
+    registered(dir, [{ name: 'm', path: 'p' }]);
+    theirs(dir, 'submodule', '-q', 'init');
+    theirs(site, 'clone', '-q', PEER_URL, 'outside');
+    mkdirSync(path.join(dir, 'p'), { recursive: true });
+    writeFileSync(path.join(dir, 'p/.git'), 'gitdir: ../../outside/.git\n');
+    moved(dir);
+  };
+
+  describe.each([
+    { given: 'a repository outside', seed: outsideClone, options: {} },
+    {
+      given: 'a repository outside, recursively',
+      seed: outsideClone,
+      options: { recursive: true },
+    },
+    { given: 'a linked worktree outside', seed: outsideWorktree, options: {} },
+  ])('Given a .git file that leads to $given', ({ seed, options }) => {
+    describe('When sync runs', () => {
+      it(
+        'Then the config outside is the one git leaves',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, syncArgs(options), sync(options));
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.attempts.map(succeeded)).toEqual([true]);
+          expect(result.ours.state).toEqual(result.git.state);
+          expect(outsideState(path.join(path.dirname(result.ours.dir), 'outside'))).toEqual(
+            outsideState(path.join(path.dirname(result.git.dir), 'outside')),
+          );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  /** `lib`, itself holding the submodule `in`, then `zed`, all checked out and moved. */
+  const nested =
+    (spoil: (dir: string) => void = () => {}) =>
+    (dir: string): void => {
+      const lib = path.join(path.dirname(dir), 'lib');
+      based(lib);
+      theirs(lib, 'submodule', '-q', 'add', PEER_URL, 'in');
+      theirs(lib, 'commit', '-q', '-m', 'in');
+      based(dir);
+      theirs(dir, 'submodule', '-q', 'add', '../lib', 'lib');
+      theirs(dir, 'submodule', '-q', 'add', PEER_URL, 'zed');
+      theirs(dir, 'commit', '-q', '-m', 'super');
+      theirs(dir, 'submodule', '-q', 'update', '--init', '--recursive');
+      theirs(dir, 'config', '-f', '.gitmodules', 'submodule.zed.url', MOVED_URL);
+      theirs(path.join(dir, 'lib'), 'config', '-f', '.gitmodules', 'submodule.in.url', MOVED_URL);
+      spoil(dir);
+    };
+
+  const innerModuleRemote = (dir: string): ReadonlyArray<string> =>
+    remoteOfFile(dir, '.git/modules/lib/modules/in/config');
+
+  describe.each([
+    { given: 'a path filter', spoil: () => {}, options: { paths: ['lib'] }, exitCode: 0 },
+    {
+      given: 'a later submodule whose .git is garbage',
+      spoil: put('zed/.git', 'garbage\n'),
+      options: {},
+      exitCode: SYNC_REFUSED,
+    },
+  ])('Given nested submodules and $given', ({ spoil, options, exitCode }) => {
+    describe('When sync runs recursively', () => {
+      it(
+        'Then the nested level is synced as git syncs it',
+        async () => {
+          // Arrange
+          const recursive = { ...options, recursive: true };
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(nested(spoil), syncArgs(recursive), sync(recursive));
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([exitCode]);
+          expect(result.ours.attempts.map(succeeded)).toEqual([exitCode === 0]);
+          expect(result.ours.state).toEqual(result.git.state);
+          expect(innerModuleRemote(result.ours.dir)).toEqual(innerModuleRemote(result.git.dir));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+const listedPaths = (attempted: Attempt | undefined): ReadonlyArray<string> | undefined =>
+  attempted !== undefined && 'result' in attempted
+    ? (attempted.result as SubmoduleListResult).entries.map((entry) => entry.path)
+    : undefined;
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule list interop', () => {
+  describe.each([
+    {
+      given: 'a .git file that leads nowhere',
+      spoil: put('p/.git', 'gitdir: ../nowhere\n'),
+      refusal: { code: 'GITFILE_NOT_A_REPOSITORY', path: 'p/.git' },
+    },
+    {
+      given: 'a .git file that is garbage',
+      spoil: put('p/.git', 'garbage\n'),
+      refusal: { code: 'NOT_A_REPOSITORY', path: 'p/.git' },
+    },
+    {
+      given: 'a .git that leads nowhere in a deactivated submodule',
+      spoil: inDir(put('p/.git', 'garbage\n'), (dir) =>
+        theirs(dir, 'config', 'submodule.m.active', 'false'),
+      ),
+      refusal: { code: 'NOT_A_REPOSITORY', path: 'p/.git' },
+    },
+    {
+      given: 'a link at the path',
+      spoil: inDir(drop('p'), (dir) => symlinkSync('k', path.join(dir, 'p'))),
+      refusal: { code: 'SUBMODULE_PATH_IS_SYMLINK', path: 'p' },
+    },
+  ])('Given $given', ({ spoil, refusal }) => {
+    describe('When list runs', () => {
+      it(
+        'Then both tools refuse',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(movedCheckout(spoil), ['submodule', 'status'], list);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([128]);
+          expect(result.ours.attempts).toEqual([{ error: refusal }]);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    ...REGISTRABLE.map((name) => ({
+      given: JSON.stringify(name),
+      seed: seeded(own(name)),
+      paths: [name],
+    })),
+    {
+      given: 'a and a with a final CR',
+      seed: (dir: string): void =>
+        updated(dir, [own('a'), { name: 'a\r', path: 'p', pin: SECOND }]),
+      paths: ['a', 'p'],
+    },
+    {
+      given: 'a .git file that names a repository outside',
+      seed: (dir: string): void => {
+        updated(dir, [P]);
+        theirs(path.dirname(dir), 'clone', '-q', PEER_URL, 'outside');
+        writeFileSync(path.join(dir, 'p/.git'), 'gitdir: ../../outside/.git\n');
+      },
+      paths: ['p'],
+    },
+  ])('Given $given', ({ seed, paths }) => {
+    describe('When list runs', () => {
+      it(
+        'Then both tools answer',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, ['submodule', 'status'], list);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(listedPaths(result.ours.attempts[0])).toEqual(paths);
         },
         ROW_TIMEOUT,
       );

@@ -66,6 +66,7 @@ import {
   type ParsedConfig,
   readConfig,
 } from '../primitives/config-read.js';
+import { deriveContext } from '../primitives/derive-context.js';
 import { assertValidBooleanConfigInSection } from '../primitives/internal/boolean-config-guard.js';
 import { assertDiffConfigValid } from '../primitives/internal/diff-config-gate.js';
 import { readEscapedText, writeEscapedText } from '../primitives/internal/escaped-text-file.js';
@@ -78,8 +79,12 @@ import { assertRepoSettingsValid } from '../primitives/internal/repo-settings-ga
 import {
   deriveSubmoduleCloneContext,
   deriveSubmoduleContext,
+  reachesModule,
 } from '../primitives/internal/submodule-context.js';
-import { createLeadingPathScanner } from '../primitives/internal/symlinked-leading-path.js';
+import {
+  createLeadingPathScanner,
+  type LeadingPathScanner,
+} from '../primitives/internal/symlinked-leading-path.js';
 import { leadingDirectoriesOf } from '../primitives/materialize-tree.js';
 import { type GitmodulesRow, parseGitmodules } from '../primitives/parse-gitmodules.js';
 import { readIndex } from '../primitives/read-index.js';
@@ -101,6 +106,7 @@ import { type OwnedSubmoduleEntry, walkOwnedSubmodules } from '../primitives/wal
 import { writeObject } from '../primitives/write-object.js';
 import { checkout } from './checkout.js';
 import { type CloneResult, clone } from './clone.js';
+import { defaultRemoteName } from './internal/default-remote.js';
 import { buildRemoteTable } from './internal/remote-config.js';
 import {
   assertOperationalRepository,
@@ -110,6 +116,7 @@ import {
 import {
   connectWorkTreeAndGitDir,
   isPopulated,
+  readableCheckout,
   refuseNestedModuleDir,
   validateSubmodulePath,
 } from './internal/submodule-absorb.js';
@@ -219,6 +226,12 @@ const rowAt = (rows: ReadonlyArray<GitmodulesRow>, path: FilePath): PathedRow | 
     .filter((row) => row.path === path)
     .at(-1);
 
+/** The short name of the branch HEAD is on; `undefined` when detached. */
+const currentBranchName = async (ctx: Context): Promise<string | undefined> => {
+  const ref = await currentBranchRef(ctx);
+  return ref?.startsWith(HEADS_PREFIX) ? shortBranchName(ref) : undefined;
+};
+
 /**
  * The base URL relative `.gitmodules` URLs resolve against: the current
  * branch's upstream remote (`branch.<HEAD>.remote`, default `origin`) URL,
@@ -230,8 +243,7 @@ const resolveBaseUrl = async (
   workDir: string,
   config: ParsedConfig,
 ): Promise<string> => {
-  const ref = await currentBranchRef(ctx);
-  const branch = ref?.startsWith(HEADS_PREFIX) ? shortBranchName(ref) : undefined;
+  const branch = await currentBranchName(ctx);
   const remoteName =
     (branch !== undefined ? config.branch?.get(branch)?.remote : undefined) ?? DEFAULT_REMOTE;
   return config.remote?.get(remoteName)?.url ?? workDir;
@@ -416,9 +428,9 @@ const initSubmodules = async (
 };
 
 export interface SubmoduleSyncOptions {
-  /** Submodule paths to sync. Default: every initialised submodule. */
+  /** Submodule paths to sync. Default: every active submodule of the index. */
   readonly paths?: ReadonlyArray<string>;
-  /** `--recursive`: descend into checked-out submodules and sync their nested ones. */
+  /** `--recursive`: descend into checked-out submodules and sync all their nested ones. */
   readonly recursive?: boolean;
 }
 
@@ -427,7 +439,7 @@ export interface SubmoduleSyncEntry {
   readonly path: FilePath;
   /** Resolved URL written to `submodule.<name>.url`. */
   readonly url: string;
-  /** True when the checked-out submodule's own `remote.origin.url` was updated too. */
+  /** True when the checked-out submodule's own remote url was updated too. */
   readonly syncedRemote: boolean;
 }
 
@@ -435,26 +447,83 @@ export interface SubmoduleSyncResult {
   readonly entries: ReadonlyArray<SubmoduleSyncEntry>;
 }
 
-/** Update a checked-out submodule's own `remote.origin.url`; false when absent. */
-const syncSubmoduleRemote = async (
-  ctx: Context,
-  name: string,
-  path: FilePath,
-  url: string,
-): Promise<boolean> => {
-  const child = await deriveSubmoduleContext(ctx, name, path);
+/** The child writing its own git directory's `config`: a linked worktree's common one is left alone. */
+const atPrivateConfig = (child: Context): Context => {
+  const { commonDir, ...layout } = child.layout;
+  return commonDir === undefined ? child : deriveContext(child, { layout: Object.freeze(layout) });
+};
+
+/** The remote already on `url`, else the one the checkout fetches from by default. */
+const remoteToSync = async (child: Context, url: string): Promise<string> => {
+  const config = await readConfig(child);
+  const named = [...(config.remote ?? [])].find(([, remote]) => remote.url === url);
+  if (named !== undefined) return named[0];
+  return defaultRemoteName(config, undefined, await currentBranchName(child));
+};
+
+/** Write `url` to the remote of what is checked out at `path`; false when nothing is. */
+const syncSubmoduleRemote = async (ctx: Context, path: FilePath, url: string): Promise<boolean> => {
+  const child = await checkedOutRepository(ctx, path);
   if (child === undefined) return false;
-  await updateConfigOperations(child, [
-    { kind: 'set', section: 'remote', subsection: 'origin', key: 'url', value: url },
+  const subsection = await remoteToSync(child, url);
+  await updateConfigOperations(atPrivateConfig(child), [
+    { kind: 'set', section: 'remote', subsection, key: 'url', value: url },
   ]);
   return true;
 };
 
 /**
- * Re-point this level's submodule URLs from `.gitmodules` and, when `recursive`,
- * descend into each checked-out submodule. `depth`/`visited` bound the descent
- * (`MAX_SUBMODULE_DEPTH` + the absorbed-gitdir cycle guard). Returns this level's
- * entries; nested syncs are on-disk side effects.
+ * git's `is_submodule_active` for `sync`: when neither `submodule.<name>.active` nor
+ * `submodule.active` answers, it reads the url and dies on a last line without a value.
+ */
+const isActiveForSync = async (ctx: Context, name: string, path: FilePath): Promise<boolean> => {
+  const own = (await readConfig(ctx)).submodule?.get(name);
+  if (own?.active === undefined && !(await hasActivePathspecs(ctx))) {
+    await assertLastLineHasValue(ctx, name, 'url');
+  }
+  return isSubmoduleActive(ctx, name, path);
+};
+
+/** What every path of one `sync` level reads. */
+interface SyncRun {
+  readonly ctx: Context;
+  readonly rows: ReadonlyArray<GitmodulesRow>;
+  readonly resolveUrl: SubmoduleUrlResolver;
+}
+
+/** One gitlink's url, written here and then in its checkout; `undefined` for one left alone. */
+const syncSelected = async (
+  { ctx, rows, resolveUrl }: SyncRun,
+  path: FilePath,
+): Promise<SubmoduleSyncEntry | undefined> => {
+  const row = rowAt(rows, path);
+  if (row === undefined || !(await isActiveForSync(ctx, row.name, path))) return undefined;
+  const url = await resolveUrl(row.url ?? '');
+  await reachesModule(ctx, row.name, path);
+  await validateSubmodulePath(ctx, createLeadingPathScanner(ctx), path);
+  await updateConfigOperations(ctx, [setSubmoduleOp(row.name, 'url', url)]);
+  const syncedRemote = await syncSubmoduleRemote(ctx, path, url);
+  return { name: row.name, path, url, syncedRemote };
+};
+
+/** Sync every submodule of the repository checked out at `path`, unless it was already entered. */
+const descend = async (
+  ctx: Context,
+  path: FilePath,
+  depth: number,
+  visited: ReadonlySet<string>,
+): Promise<void> => {
+  const child = await checkedOutRepository(ctx, path);
+  if (child === undefined || visited.has(child.layout.gitDir)) return;
+  const entered = new Set([...visited, child.layout.gitDir]);
+  // Stryker disable next-line ArithmeticOperator: equivalent — `depth` is consumed only by the `depth < MAX_SUBMODULE_DEPTH` cap, never the terminating condition below a 100-deep tree (the descent ends where no deeper checkout is left), so +1 vs -1 is inert for the realistic domain.
+  await syncLevel(child, { recursive: true }, depth + 1, entered);
+};
+
+/**
+ * Re-point this level's submodule URLs from `.gitmodules`, path by path in index order and,
+ * when `recursive`, down each checked-out submodule before the next one. `depth`/`visited`
+ * bound the descent. Returns this level's entries; nested syncs are on-disk side effects.
  */
 const syncLevel = async (
   ctx: Context,
@@ -465,42 +534,27 @@ const syncLevel = async (
   await assertOperationalRepository(ctx);
   await assertRepoSettingsValid(ctx);
   const workDir = requireWorkTree(ctx, 'submodule sync');
-  const selected = selectRows(await readWorktreeGitmodules(ctx, workDir), opts.paths);
-  const config = await readConfig(ctx);
-  const resolveUrl = createSubmoduleUrlResolver(ctx, workDir);
+  const index = await readIndex(ctx);
+  const rows = await readGitmodulesRows(ctx, { workDir, entries: index.entries });
+  const run = { ctx, rows, resolveUrl: createSubmoduleUrlResolver(ctx, workDir) };
+  // Stryker disable next-line EqualityOperator: equivalent — `<` vs `<=` differs only at depth === MAX_SUBMODULE_DEPTH (100), reachable only with 100 actually-checked-out nested submodules; the descent ends where no deeper checkout is left, well below the cap, so the boundary is inert for the realistic domain.
+  const descends = opts.recursive === true && depth < MAX_SUBMODULE_DEPTH;
   const entries: SubmoduleSyncEntry[] = [];
-  const ops: ConfigOperation[] = [];
-  for (const row of selected) {
-    if (row.url === undefined) continue;
-    if (config.submodule?.get(row.name)?.url === undefined) continue;
-    const path = row.path as FilePath;
-    const url = await resolveUrl(row.url);
-    ops.push({ kind: 'set', section: 'submodule', subsection: row.name, key: 'url', value: url });
-    const syncedRemote = await syncSubmoduleRemote(ctx, row.name, path, url);
-    entries.push({ name: row.name, path, url, syncedRemote });
-  }
-  if (ops.length > 0) await updateConfigOperations(ctx, ops);
-  // Stryker disable next-line EqualityOperator: equivalent — `<` vs `<=` differs only at depth === MAX_SUBMODULE_DEPTH (100), reachable only with 100 actually-checked-out nested submodules; recursion instead terminates when deriveSubmoduleContext finds no deeper module, well below the cap, so the boundary is inert for the realistic domain (same reasoning as the depth-arithmetic equivalence documented on the recursive call below).
-  if (opts.recursive === true && depth < MAX_SUBMODULE_DEPTH) {
-    for (const row of selected) {
-      // Stryker disable next-line StringLiteral: equivalent — childGitDir feeds only the `visited` set threaded into the recursive call; deriveSubmoduleContext's `visited.has(gitDir)` guard is provably always-false under the absorbed layout (each level appends `/modules/<name>`), so the set's contents never affect traversal.
-      const childGitDir = `${ctx.layout.gitDir}/modules/${row.name}`;
-      const child = await deriveSubmoduleContext(ctx, row.name, row.path as FilePath, visited);
-      if (child === undefined) continue;
-      // Stryker disable next-line ArithmeticOperator,ArrayDeclaration: equivalent — `depth` is consumed only by the `depth < MAX_SUBMODULE_DEPTH` cap, never the terminating condition below a 100-deep tree (recursion ends when deriveSubmoduleContext finds no deeper checked-out module), so +1 vs -1 is inert for the realistic domain; the `visited` array is likewise inert (its `.has` guard is always-false under the absorbed layout).
-      await syncLevel(child, opts, depth + 1, new Set([...visited, childGitDir]));
-    }
+  for (const { path } of selectGitlinks(index, opts.paths)) {
+    const entry = await syncSelected(run, path);
+    if (entry === undefined) continue;
+    entries.push(entry);
+    if (descends) await descend(ctx, path, depth, visited);
   }
   return { entries };
 };
 
 /**
- * Re-point configured submodule URLs from `.gitmodules` (`git submodule sync`).
- * Operates only on **initialised** submodules (those already carrying
- * `submodule.<name>.url` in config); a fresh clone with nothing initialised is a
- * no-op. Overwrites `submodule.<name>.url` with the freshly resolved URL and,
- * when the submodule is checked out, its own `remote.origin.url`. With
- * `recursive`, descends into each checked-out submodule and syncs its nested ones.
+ * Re-point the submodule URLs from `.gitmodules` (`git submodule sync`). Acts on the active
+ * gitlinks of the index; a fresh clone with nothing initialised is a no-op. Writes each
+ * freshly resolved URL to `submodule.<name>.url` and, when the submodule is checked out, to
+ * the remote of the repository its `.git` leads to. With `recursive`, descends into each
+ * checked-out submodule and syncs all of its own.
  */
 export const submoduleSync = (
   ctx: Context,
@@ -642,16 +696,28 @@ const readsDiffConfig = async (
   (await isSubmoduleActive(owner, entry.name, ownerRelativePath(entry))) &&
   (await probeGitlinkCheckout(ctx, entry.path)).kind === 'repository';
 
+/** git refuses a link along a submodule's path, and a `.git` file it cannot follow. */
+const assertListable = async (
+  ctx: Context,
+  scanner: LeadingPathScanner,
+  path: FilePath,
+): Promise<void> => {
+  await validateSubmodulePath(ctx, scanner, path);
+  await readableCheckout(ctx, path);
+};
+
 /**
- * Drain the walk in order. git runs the repository's diff config pass at each active
- * checked-out submodule before reaching the next entry.
+ * Drain the walk in order. git checks each entry's path and `.git`, and runs the repository's
+ * diff config pass at each active checked-out submodule, before reaching the next entry.
  */
 const collectCheckingDiffConfig = async (
   ctx: Context,
   walk: AsyncIterable<OwnedSubmoduleEntry>,
 ): Promise<SubmoduleEntry[]> => {
+  const scanner = createLeadingPathScanner(ctx);
   const entries: SubmoduleEntry[] = [];
   for await (const owned of walk) {
+    await assertListable(ctx, scanner, owned.entry.path);
     if (await readsDiffConfig(ctx, owned)) await assertDiffConfigValid(owned.owner, 'basic');
     entries.push(owned.entry);
   }

@@ -306,4 +306,65 @@ describe('commands/submodule', () => {
       });
     });
   });
+
+  describe.each([
+    {
+      given: 'a .git file that names a missing directory',
+      content: 'gitdir: ../nowhere\n',
+      refusal: { code: 'GITFILE_NOT_A_REPOSITORY', path: 'foo/.git' },
+    },
+    {
+      given: 'a .git file that is garbage',
+      content: 'garbage\n',
+      refusal: { code: 'NOT_A_REPOSITORY', path: 'foo/.git' },
+    },
+  ])('Given $given', ({ content, refusal }) => {
+    describe('When submodules()', () => {
+      it('Then it refuses', async () => {
+        // Arrange
+        const text = '[submodule "foo"]\n\tpath = foo\n\turl = https://e/foo.git\n';
+        const { ctx } = await seedRepoWithHead(text, [{ name: 'foo', id: FAKE_COMMIT }]);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/foo/.git`, content);
+
+        // Act
+        const result = await submoduleList(ctx).catch((error: TsgitError) => error.data);
+
+        // Assert
+        expect(result).toEqual(refusal);
+      });
+    });
+  });
+
+  describe('Given a link at the path of a submodule', () => {
+    describe('When submodules()', () => {
+      it('Then it refuses the link', async () => {
+        // Arrange
+        const text = '[submodule "foo"]\n\tpath = foo\n\turl = https://e/foo.git\n';
+        const { ctx } = await seedRepoWithHead(text, [{ name: 'foo', id: FAKE_COMMIT }]);
+        await ctx.fs.symlink('elsewhere', `${ctx.layout.workDir}/foo`);
+
+        // Act
+        const result = await submoduleList(ctx).catch((error: TsgitError) => error.data);
+
+        // Assert
+        expect(result).toEqual({ code: 'SUBMODULE_PATH_IS_SYMLINK', path: 'foo' });
+      });
+    });
+  });
+
+  describe('Given an entry whose path is not in the work tree', () => {
+    describe('When submodules()', () => {
+      it('Then it is still listed', async () => {
+        // Arrange
+        const text = '[submodule "foo"]\n\tpath = foo\n\turl = https://e/foo.git\n';
+        const { ctx } = await seedRepoWithHead(text, [{ name: 'foo', id: FAKE_COMMIT }]);
+
+        // Act
+        const result = await submoduleList(ctx);
+
+        // Assert
+        expect(result.entries.map((entry) => entry.path)).toEqual(['foo']);
+      });
+    });
+  });
 });

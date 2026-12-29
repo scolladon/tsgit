@@ -943,15 +943,54 @@ describe('commands/submodule — init selects from the index', () => {
   });
 });
 
-const seedModuleConfig = async (
-  ctx: Awaited<ReturnType<typeof seed>>,
-  name: string,
-  remoteUrl: string,
-): Promise<void> => {
-  const dir = `${ctx.layout.gitDir}/modules/${name}`;
+type Seeded = Awaited<ReturnType<typeof seed>>;
+
+const STALE_URL = 'https://h.x/g/stale';
+const NEW_URL = 'https://h.x/g/a';
+
+/** What the reader takes for a repository: a HEAD, objects and refs, beside the config. */
+const seedRepository = async (ctx: Seeded, dir: string, config: string): Promise<void> => {
   await ctx.fs.writeUtf8(`${dir}/HEAD`, 'ref: refs/heads/main\n');
-  await ctx.fs.writeUtf8(`${dir}/config`, `[remote "origin"]\n\turl = ${remoteUrl}\n`);
+  await ctx.fs.writeUtf8(`${dir}/config`, config);
+  await ctx.fs.mkdir(`${dir}/objects`);
+  await ctx.fs.mkdir(`${dir}/refs`);
 };
+
+const remoteSection = (name: string, url = STALE_URL): string =>
+  `[remote "${name}"]\n\turl = ${url}\n`;
+
+const moduleDirOf = (ctx: Seeded, name: string): string => `${ctx.layout.gitDir}/modules/${name}`;
+
+const dotGitOf = (ctx: Seeded, path: string): string => `${ctx.layout.workDir}/${path}/.git`;
+
+const writeGitfile = (ctx: Seeded, path: string, target: string): Promise<void> =>
+  ctx.fs.writeUtf8(dotGitOf(ctx, path), `gitdir: ${target}\n`);
+
+/** `libs/a` checked out from its module directory. */
+const seedModuleCheckout = async (
+  ctx: Seeded,
+  config: string = remoteSection('origin'),
+): Promise<void> => {
+  await seedRepository(ctx, moduleDirOf(ctx, 'libs/a'), config);
+  await writeGitfile(ctx, 'libs/a', '../../.git/modules/libs/a');
+};
+
+const moduleConfigOf = (ctx: Seeded, name = 'libs/a'): Promise<string> =>
+  ctx.fs.readUtf8(`${moduleDirOf(ctx, name)}/config`);
+
+const STALE_REGISTRATION = `${ORIGIN}[submodule "libs/a"]\n\tactive = true\n\turl = ${STALE_URL}\n`;
+
+const registeredAs = (url: string): string => STALE_REGISTRATION.replace(STALE_URL, url);
+
+const seedRegistered = (): Promise<Seeded> =>
+  seed({ gitmodules: GITMODULES_ONE, config: STALE_REGISTRATION });
+
+const syncEntry = (syncedRemote: boolean, url = NEW_URL) => ({
+  name: 'libs/a',
+  path: 'libs/a',
+  url,
+  syncedRemote,
+});
 
 describe('commands/submodule — sync', () => {
   describe('Given a fresh clone with nothing initialised', () => {
@@ -1046,17 +1085,14 @@ describe('commands/submodule — sync', () => {
           gitmodules: GITMODULES_ONE,
           config: `${ORIGIN}[submodule "libs/a"]\n\tactive = true\n\turl = https://h.x/g/stale\n`,
         });
-        await seedModuleConfig(ctx, 'libs/a', 'https://h.x/g/stale');
+        await seedModuleCheckout(ctx);
 
         // Act
         const result = await submoduleSync(ctx);
 
         // Assert
-        expect(result.entries[0]?.syncedRemote).toBe(true);
-        const moduleConfig = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/modules/libs/a/config`);
-        expect(moduleConfig).toContain('\turl = https://h.x/g/a\n');
-        // The remote.origin.url was overwritten in place — the stale value is gone.
-        expect(moduleConfig).not.toContain('https://h.x/g/stale');
+        expect(result.entries).toEqual([syncEntry(true)]);
+        expect(await moduleConfigOf(ctx)).toBe(remoteSection('origin', NEW_URL));
       });
     });
   });
@@ -1091,6 +1127,443 @@ describe('commands/submodule — sync', () => {
         // Assert — the guard suppressed the spurious empty-config write
         expect(result.entries).toEqual([]);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/config`)).toBe(false);
+      });
+    });
+  });
+});
+
+const WORKTREE_ADMIN = 'libs/a/worktrees/w';
+
+describe('commands/submodule — sync reads each .git', () => {
+  describe.each([
+    { given: 'a module but no .git', spoil: async (_ctx: Seeded): Promise<void> => {} },
+    {
+      given: 'an empty directory for .git',
+      spoil: (ctx: Seeded): Promise<void> => ctx.fs.mkdir(dotGitOf(ctx, 'libs/a')),
+    },
+    {
+      given: 'a .git that links outside what the file system reaches',
+      spoil: (ctx: Seeded): Promise<void> => ctx.fs.symlink('/elsewhere', dotGitOf(ctx, 'libs/a')),
+    },
+  ])('Given $given', ({ spoil }) => {
+    describe('When sync runs', () => {
+      it('Then only the superproject url is written', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await seedRepository(ctx, moduleDirOf(ctx, 'libs/a'), remoteSection('origin'));
+        await spoil(ctx);
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([syncEntry(false)]);
+        expect(await readConfigText(ctx)).toBe(registeredAs(NEW_URL));
+        expect(await moduleConfigOf(ctx)).toBe(remoteSection('origin'));
+      });
+    });
+  });
+
+  describe.each([
+    { given: 'names a missing directory', content: 'gitdir: ../nowhere\n' },
+    { given: 'leads outside what the file system reaches', content: 'gitdir: /elsewhere\n' },
+  ])('Given a .git file that $given', ({ content }) => {
+    describe('When sync runs', () => {
+      it('Then it writes the superproject url and refuses the gitfile', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await seedRepository(ctx, moduleDirOf(ctx, 'libs/a'), remoteSection('origin'));
+        await ctx.fs.writeUtf8(dotGitOf(ctx, 'libs/a'), content);
+
+        // Act
+        const result = await refusalOf(submoduleSync(ctx));
+
+        // Assert
+        expect(result).toEqual({ code: 'GITFILE_NOT_A_REPOSITORY', path: 'libs/a/.git' });
+        expect(await readConfigText(ctx)).toBe(registeredAs(NEW_URL));
+        expect(await moduleConfigOf(ctx)).toBe(remoteSection('origin'));
+      });
+    });
+  });
+
+  describe('Given a .git file that is garbage', () => {
+    describe('When sync runs', () => {
+      it('Then it writes the superproject url and refuses the repository', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await seedRepository(ctx, moduleDirOf(ctx, 'libs/a'), remoteSection('origin'));
+        await ctx.fs.writeUtf8(dotGitOf(ctx, 'libs/a'), 'garbage\n');
+
+        // Act
+        const result = await refusalOf(submoduleSync(ctx));
+
+        // Assert
+        expect(result).toEqual({ code: 'NOT_A_REPOSITORY', path: 'libs/a/.git' });
+        expect(await readConfigText(ctx)).toBe(registeredAs(NEW_URL));
+        expect(await moduleConfigOf(ctx)).toBe(remoteSection('origin'));
+      });
+    });
+  });
+
+  describe('Given a submodule carrying a repository of its own', () => {
+    describe('When sync runs', () => {
+      it('Then that repository gets the url', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await seedRepository(ctx, moduleDirOf(ctx, 'libs/a'), remoteSection('origin'));
+        await seedRepository(ctx, dotGitOf(ctx, 'libs/a'), remoteSection('origin'));
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([syncEntry(true)]);
+        expect(await ctx.fs.readUtf8(`${dotGitOf(ctx, 'libs/a')}/config`)).toBe(
+          remoteSection('origin', NEW_URL),
+        );
+        expect(await moduleConfigOf(ctx)).toBe(remoteSection('origin'));
+      });
+    });
+  });
+
+  describe('Given a .git file that names the module of another name', () => {
+    describe('When sync runs', () => {
+      it('Then that module gets the url', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await seedRepository(ctx, moduleDirOf(ctx, 'libs/a'), remoteSection('origin'));
+        await seedRepository(ctx, moduleDirOf(ctx, 'other'), remoteSection('origin'));
+        await writeGitfile(ctx, 'libs/a', '../../.git/modules/other');
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([syncEntry(true)]);
+        expect(await moduleConfigOf(ctx, 'other')).toBe(remoteSection('origin', NEW_URL));
+        expect(await moduleConfigOf(ctx)).toBe(remoteSection('origin'));
+      });
+    });
+  });
+
+  describe('Given a link at the path of the submodule', () => {
+    describe('When sync runs', () => {
+      it('Then it refuses and writes nothing', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await ctx.fs.symlink('../elsewhere', `${ctx.layout.workDir}/libs/a`);
+
+        // Act
+        const result = await refusalOf(submoduleSync(ctx));
+
+        // Assert
+        expect(result).toEqual({ code: 'SUBMODULE_PATH_IS_SYMLINK', path: 'libs/a' });
+        expect(await readConfigText(ctx)).toBe(STALE_REGISTRATION);
+      });
+    });
+  });
+});
+
+describe('commands/submodule — sync selects as init does', () => {
+  describe('Given a deactivated submodule with a url', () => {
+    describe('When sync runs', () => {
+      it('Then it is left alone', async () => {
+        // Arrange
+        const config = `${ORIGIN}[submodule "libs/a"]\n\tactive = false\n\turl = ${STALE_URL}\n`;
+        const ctx = await seed({ gitmodules: GITMODULES_ONE, config });
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([]);
+        expect(await readConfigText(ctx)).toBe(config);
+      });
+    });
+  });
+
+  describe('Given an active submodule without a url in the config', () => {
+    describe('When sync runs', () => {
+      it('Then the url is written', async () => {
+        // Arrange
+        const config = `${ORIGIN}[submodule "libs/a"]\n\tactive = true\n`;
+        const ctx = await seed({ gitmodules: GITMODULES_ONE, config });
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([syncEntry(false)]);
+        expect(await readConfigText(ctx)).toBe(`${config}\turl = ${NEW_URL}\n`);
+      });
+    });
+  });
+
+  describe('Given a url whose only line has no value and nothing else activating it', () => {
+    describe('When sync runs', () => {
+      it('Then it refuses the valueless url and writes nothing', async () => {
+        // Arrange
+        const config = `${ORIGIN}[submodule "libs/a"]\n\turl\n`;
+        const ctx = await seed({ gitmodules: GITMODULES_ONE, config });
+
+        // Act
+        const result = await refusalOf(submoduleSync(ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'submodule.libs/a.url',
+          source: `${ctx.layout.gitDir}/config`,
+          line: 4,
+        });
+        expect(await readConfigText(ctx)).toBe(config);
+      });
+    });
+  });
+
+  describe.each([
+    { given: 'active = true', head: '[submodule "libs/a"]\n\tactive = true\n' },
+    {
+      given: 'submodule.active naming it',
+      head: '[submodule]\n\tactive = libs\n[submodule "libs/a"]\n',
+    },
+  ])('Given a url without a value and $given', ({ head }) => {
+    describe('When sync runs', () => {
+      it('Then the url is written', async () => {
+        // Arrange
+        const ctx = await seed({ gitmodules: GITMODULES_ONE, config: `${ORIGIN}${head}\turl\n` });
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([syncEntry(false)]);
+      });
+    });
+  });
+
+  describe('Given a gitlink without a row', () => {
+    describe('When sync runs', () => {
+      it('Then nothing is written', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitmodules`, rowFor('b'));
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([]);
+        expect(await readConfigText(ctx)).toBe(STALE_REGISTRATION);
+      });
+    });
+  });
+
+  describe('Given a row without a gitlink', () => {
+    describe('When sync runs', () => {
+      it('Then the row is left out', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await seedIndex(ctx, [{ path: 'k', text: 'k\n' }]);
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([]);
+        expect(await readConfigText(ctx)).toBe(STALE_REGISTRATION);
+      });
+    });
+
+    describe('When sync names its path', () => {
+      it('Then it refuses the pathspec', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await seedIndex(ctx, [{ path: 'k', text: 'k\n' }]);
+
+        // Act
+        const result = await refusalOf(submoduleSync(ctx, { paths: ['libs/a'] }));
+
+        // Assert
+        expect(result).toEqual(noMatchRefusal('libs/a'));
+        expect(await readConfigText(ctx)).toBe(STALE_REGISTRATION);
+      });
+    });
+  });
+
+  describe('Given an unmerged gitlink', () => {
+    describe('When sync runs', () => {
+      it('Then it is synced once', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await unmergeEntry(ctx, 'libs/a');
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([syncEntry(false)]);
+      });
+    });
+  });
+
+  describe('Given a row without a url', () => {
+    describe('When sync runs', () => {
+      it('Then an empty url is written in both configs', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await seedModuleCheckout(ctx);
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.workDir}/.gitmodules`,
+          '[submodule "libs/a"]\n\tpath = libs/a\n',
+        );
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([syncEntry(true, '')]);
+        expect(await readConfigText(ctx)).toBe(registeredAs(''));
+        expect(await moduleConfigOf(ctx)).toBe(remoteSection('origin', ''));
+      });
+    });
+  });
+
+  describe('Given a .gitmodules that is only staged', () => {
+    describe('When sync runs', () => {
+      it('Then the staged rows are read', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await seedIndex(ctx, [{ path: '.gitmodules', text: GITMODULES_ONE }, gitlinkAt('libs/a')]);
+        await ctx.fs.rm(`${ctx.layout.workDir}/.gitmodules`);
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([syncEntry(false)]);
+      });
+    });
+  });
+
+  describe('Given an unmerged .gitmodules', () => {
+    describe('When sync runs', () => {
+      it('Then nothing is written', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await seedIndex(ctx, [{ path: '.gitmodules', text: GITMODULES_ONE }, gitlinkAt('libs/a')]);
+        await unmergeEntry(ctx, '.gitmodules');
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([]);
+        expect(await readConfigText(ctx)).toBe(STALE_REGISTRATION);
+      });
+    });
+  });
+
+  describe('Given two rows for one path', () => {
+    describe('When sync runs', () => {
+      it('Then the last row is synced', async () => {
+        // Arrange
+        const config = `${ORIGIN}[submodule "libs/a"]\n\turl = ${STALE_URL}\n[submodule "z"]\n\turl = ${STALE_URL}\n`;
+        const ctx = await seed({
+          gitmodules: `${GITMODULES_ONE}[submodule "z"]\n\tpath = libs/a\n\turl = ../z\n`,
+          config,
+        });
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([
+          { name: 'z', path: 'libs/a', url: 'https://h.x/g/z', syncedRemote: false },
+        ]);
+      });
+    });
+  });
+});
+
+describe('commands/submodule — sync picks the remote of the checkout', () => {
+  const BRANCH_FOLLOWS_OTHER = '[branch "main"]\n\tremote = other\n';
+  const BRANCH_FOLLOWS_ORIGIN = '[branch "main"]\n\tremote = origin\n';
+
+  describe.each([
+    {
+      given: 'one remote that is not origin',
+      config: remoteSection('upstream'),
+      expected: remoteSection('upstream', NEW_URL),
+    },
+    {
+      given: 'a branch that follows another remote',
+      config: `${remoteSection('origin')}${remoteSection('other')}${BRANCH_FOLLOWS_OTHER}`,
+      expected: `${remoteSection('origin')}${remoteSection('other', NEW_URL)}${BRANCH_FOLLOWS_OTHER}`,
+    },
+    {
+      given: 'a remote that already has the new url',
+      config: `${remoteSection('origin')}${remoteSection('other', NEW_URL)}${BRANCH_FOLLOWS_ORIGIN}`,
+      expected: `${remoteSection('origin')}${remoteSection('other', NEW_URL)}${BRANCH_FOLLOWS_ORIGIN}`,
+    },
+    {
+      given: 'a branch without a remote among two',
+      config: `${remoteSection('origin')}${remoteSection('other')}`,
+      expected: `${remoteSection('origin', NEW_URL)}${remoteSection('other')}`,
+    },
+  ])('Given a checkout with $given', ({ config, expected }) => {
+    describe('When sync runs', () => {
+      it('Then that remote holds the url', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await seedModuleCheckout(ctx, config);
+
+        // Act
+        await submoduleSync(ctx);
+
+        // Assert
+        expect(await moduleConfigOf(ctx)).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given a detached checkout with one remote', () => {
+    describe('When sync runs', () => {
+      it('Then that remote holds the url', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await seedModuleCheckout(ctx, remoteSection('upstream'));
+        await ctx.fs.writeUtf8(`${moduleDirOf(ctx, 'libs/a')}/HEAD`, `${'1'.repeat(40)}\n`);
+
+        // Act
+        await submoduleSync(ctx);
+
+        // Assert
+        expect(await moduleConfigOf(ctx)).toBe(remoteSection('upstream', NEW_URL));
+      });
+    });
+  });
+
+  describe('Given a checkout that is a linked worktree of its module', () => {
+    describe('When sync runs', () => {
+      it('Then the config of the worktree directory is written and the common one is not', async () => {
+        // Arrange
+        const ctx = await seedRegistered();
+        await seedRepository(ctx, moduleDirOf(ctx, 'libs/a'), remoteSection('origin'));
+        const admin = moduleDirOf(ctx, WORKTREE_ADMIN);
+        await ctx.fs.writeUtf8(`${admin}/HEAD`, 'ref: refs/heads/w\n');
+        await ctx.fs.writeUtf8(`${admin}/commondir`, '../..\n');
+        await writeGitfile(ctx, 'libs/a', `../../.git/modules/${WORKTREE_ADMIN}`);
+
+        // Act
+        const result = await submoduleSync(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([syncEntry(true)]);
+        expect(await moduleConfigOf(ctx, WORKTREE_ADMIN)).toBe(
+          `[remote "origin"]\n\turl = ${NEW_URL}\n`,
+        );
+        expect(await moduleConfigOf(ctx)).toBe(remoteSection('origin'));
       });
     });
   });
