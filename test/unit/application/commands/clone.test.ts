@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { clone } from '../../../../src/application/commands/clone.js';
+import { init } from '../../../../src/application/commands/init.js';
 import { readConfig } from '../../../../src/application/primitives/config-read.js';
 import { fileExists } from '../../../../src/domain/error.js';
 import { TsgitError } from '../../../../src/domain/index.js';
@@ -70,6 +71,13 @@ const buildCloneRemote = (opts: CloneFixtureOptions): HttpTransport => {
       };
     },
   };
+};
+
+const NO_REFS: CloneFixtureOptions = {
+  refs: [],
+  head: '',
+  capabilities: [],
+  packBytes: new Uint8Array(),
 };
 
 const withTransport = (ctx: Context, transport: HttpTransport): Context => ({
@@ -636,6 +644,44 @@ describe('clone', () => {
         // guard fires before bootstrap. Asserting this pins the order of the two
         // guards at the top of clone() against any reordering mutant.
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/HEAD`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given empty url and an occupied git directory', () => {
+    describe('When clone', () => {
+      it('Then the url is refused first', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, 'own\n');
+        const sut = clone;
+
+        // Act
+        const result = await sut(ctx, { url: '' }).catch((error: unknown) => error);
+
+        // Assert
+        expect((result as TsgitError).data.code).toBe('REMOTE_ADVERTISES_NO_REFS');
+      });
+    });
+  });
+
+  describe('Given an initialBranch no ref can have', () => {
+    describe('When clone', () => {
+      it('Then it is refused before any request and nothing is made', async () => {
+        // Arrange
+        const { transport, requests } = recordedTransport(buildCloneRemote(NO_REFS));
+        const ctx = withTransport(createMemoryContext(), transport);
+        const sut = clone;
+
+        // Act
+        const result = await sut(ctx, { url: REMOTE_URL, initialBranch: 'with space' }).catch(
+          (error: unknown) => error,
+        );
+
+        // Assert
+        expect((result as TsgitError).data.code).toBe('INVALID_REF');
+        expect(requests).toEqual([]);
+        expect(await ctx.fs.exists(ctx.layout.gitDir)).toBe(false);
       });
     });
   });
@@ -1820,6 +1866,132 @@ describe('Given a git directory without a HEAD and a remote that fails', () => {
       // Assert
       await expect(result).rejects.toThrow('no answer');
       expect(await ctx.fs.readdir(ctx.layout.gitDir)).toEqual([]);
+    });
+  });
+});
+
+describe('Given a clone that waits for its peer', () => {
+  /** Runs `during` once, before the first answer of `peer`. */
+  const interrupted = (peer: HttpTransport, during: () => Promise<void>): HttpTransport => {
+    let ran = false;
+    return {
+      request: async (req) => {
+        if (!ran) {
+          ran = true;
+          await during();
+        }
+        return peer.request(req);
+      },
+    };
+  };
+  const noAnswer: HttpTransport = {
+    request: async () => {
+      throw new Error('no answer');
+    },
+  };
+
+  describe.each([
+    {
+      second: 'clone',
+      run: (ctx: Context) => clone(ctx, { url: REMOTE_URL }),
+      code: 'TARGET_DIRECTORY_NOT_EMPTY',
+    },
+    { second: 'init', run: (ctx: Context) => init(ctx), code: 'ALREADY_INITIALIZED' },
+  ])('When $second runs at the same place meanwhile', ({ run, code }) => {
+    it('Then it is refused, and the clone that waited ends as if alone', async () => {
+      // Arrange
+      const base = createMemoryContext();
+      const { packBytes, commitId } = await buildPackFromSingleCommit(base, 'alone\n');
+      const peer = buildCloneRemote({
+        capabilities: ['side-band-64k', 'ofs-delta', 'symref=HEAD:refs/heads/main'],
+        refs: [{ name: 'refs/heads/main', id: commitId }],
+        head: 'refs/heads/main',
+        packBytes,
+      });
+      const refusals: unknown[] = [];
+      const during = async (): Promise<void> => {
+        await run(withTransport(base, peer)).catch((error: unknown) => refusals.push(error));
+      };
+      const sut = clone;
+
+      // Act
+      const result = await sut(withTransport(base, interrupted(peer, during)), {
+        url: REMOTE_URL,
+      });
+
+      // Assert
+      expect(refusals.map((error) => (error as TsgitError).data.code)).toEqual([code]);
+      expect(result.head).toBe('refs/heads/main');
+      expect(await base.fs.readUtf8(`${base.layout.gitDir}/refs/heads/main`)).toBe(`${commitId}\n`);
+    });
+
+    it('Then it is refused, and nothing is left once the peer has failed', async () => {
+      // Arrange
+      const base = createMemoryContext();
+      const refusals: unknown[] = [];
+      const during = async (): Promise<void> => {
+        await run(withTransport(base, noAnswer)).catch((error: unknown) => refusals.push(error));
+      };
+      const sut = clone;
+
+      // Act
+      const result = sut(withTransport(base, interrupted(noAnswer, during)), { url: REMOTE_URL });
+
+      // Assert
+      await expect(result).rejects.toThrow('no answer');
+      expect(refusals.map((error) => (error as TsgitError).data.code)).toEqual([code]);
+      expect(await base.fs.exists(base.layout.gitDir)).toBe(false);
+    });
+  });
+});
+
+describe('Given a clone that another takes the place of as it starts', () => {
+  describe('When its first file is there already', () => {
+    it('Then it refuses, asks its peer nothing and leaves the other one', async () => {
+      // Arrange
+      const base = createMemoryContext();
+      const head = `${base.layout.gitDir}/HEAD`;
+      const fs = Object.assign(Object.create(base.fs) as typeof base.fs, {
+        writeExclusive: async (file: string, data: Uint8Array): Promise<void> => {
+          await base.fs.writeUtf8(head, 'theirs\n');
+          await base.fs.writeExclusive(file, data);
+        },
+      });
+      const { transport, requests } = recordedTransport(buildCloneRemote(NO_REFS));
+      const sut = clone;
+
+      // Act
+      const result = await sut(withTransport({ ...base, fs }, transport), {
+        url: REMOTE_URL,
+      }).catch((error: unknown) => error);
+
+      // Assert
+      expect((result as TsgitError).data).toEqual({
+        code: 'TARGET_DIRECTORY_NOT_EMPTY',
+        path: base.layout.workDir,
+      });
+      expect(requests).toEqual([]);
+      expect(await base.fs.readUtf8(head)).toBe('theirs\n');
+    });
+  });
+
+  describe('When its first file cannot be written', () => {
+    it('Then the failure goes through', async () => {
+      // Arrange
+      const base = createMemoryContext();
+      const fault = new Error('disk full');
+      const fs = Object.assign(Object.create(base.fs) as typeof base.fs, {
+        writeExclusive: async (): Promise<void> => {
+          throw fault;
+        },
+      });
+      const sut = clone;
+
+      // Act
+      const result = sut({ ...base, fs }, { url: REMOTE_URL });
+
+      // Assert
+      await expect(result).rejects.toBe(fault);
     });
   });
 });

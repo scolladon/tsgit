@@ -1,21 +1,47 @@
 /**
  * Cross-tool interop — `clone` and `init` over a git directory that already holds something:
- * git and tsgit answer alike and leave the same files.
+ * git and tsgit answer alike and leave the same files. And two clones to one place: the second
+ * is refused while the first waits for its peer.
  *
  * @proves
- *   surface:        clone, init
+ *   surface:        clone, init, submodule update
  *   bucket:         cross-tool-interop
- *   unique:         what clone refuses and what init keeps in a git directory that has no HEAD
- *   interopSurface: clone, init
+ *   unique:         what clone refuses and what init keeps in a git directory that has no HEAD, and who owns one that two clones want
+ *   interopSurface: clone, init, submodule
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
 import { clone } from '../../src/application/commands/clone.js';
 import { init } from '../../src/application/commands/init.js';
+import { submoduleUpdate } from '../../src/application/commands/submodule.js';
+import { disposePackRegistry } from '../../src/application/primitives/read-object.js';
+import type { Context } from '../../src/ports/context.js';
+import { backendTransport } from './http-backend-transport.js';
 import { GIT_AVAILABLE } from './interop-helpers.js';
 import { POSIX } from './merge-twin-fixtures.js';
-import { based, PEER_URL, removeSites, runBoth, theirs } from './submodule-gitfile-fixtures.js';
+import {
+  based,
+  PEER_URL,
+  registered,
+  removeSites,
+  runBoth,
+  SECOND,
+  spawnGit,
+  theirs,
+  upstream,
+} from './submodule-gitfile-fixtures.js';
 
 const ROW_TIMEOUT = 60_000;
 const DONE = 0;
@@ -153,6 +179,155 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('init over a git directory without HEA
           expect(git.exitCodes).toEqual([FATAL]);
           expect(ours.attempts).toEqual([{ error: expect.objectContaining({ code }) }]);
           expect(ours.state).toEqual(git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+const PEERS = [
+  { peer: 'that fails', url: NOWHERE_URL, answers: false },
+  { peer: 'that answers', url: PEER_URL, answers: true },
+];
+
+/** A context whose first request waits for `during`. */
+const waiting = (dir: string, during: () => void): Context => {
+  const transport = backendTransport(path.dirname(upstream));
+  let ran = false;
+  return {
+    ...createNodeContext({ workDir: dir }),
+    transport: {
+      request: (request) => {
+        if (!ran) {
+          ran = true;
+          during();
+        }
+        return transport.request(request);
+      },
+    },
+  };
+};
+
+/** Whether the call answered, its files closed. */
+const isAnswered = async (ctx: Context, call: (ctx: Context) => Promise<unknown>) => {
+  try {
+    await call(ctx);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await disposePackRegistry(ctx);
+  }
+};
+
+const newDirectory = (): string => mkdtempSync(path.join(path.dirname(upstream), 'clones-'));
+
+/** git's own first clone: a peer script runs the second one, then fails or serves. */
+const gitClonesTwice = (site: string, dir: string, answers: boolean) => {
+  const script = path.join(site, 'peer.sh');
+  const code = path.join(site, 'second');
+  const end = answers ? 'exec git-upload-pack "$@"' : 'exit 1';
+  writeFileSync(
+    script,
+    `#!/bin/sh\ngit clone -q '${upstream}' '${dir}'\necho $? >'${code}'\n${end}\n`,
+  );
+  chmodSync(script, 0o755);
+  const first = spawnGit(site, ['clone', '-q', '-u', script, `file://${upstream}`, dir]);
+  return { answered: first.exitCode === DONE, second: Number(readFileSync(code, 'utf8')) };
+};
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('two clones to one place', () => {
+  describe.each(PEERS)('Given a peer $peer', ({ url, answers }) => {
+    describe('When git clones there while the first clone waits for it', () => {
+      it(
+        'Then the second is refused and the first ends as if alone, in both tools',
+        async () => {
+          // Arrange
+          const sut = clone;
+          const site = newDirectory();
+          const [gitDir, dir] = [path.join(site, 'git'), path.join(site, 'ours')];
+          const seconds: Array<number | null> = [];
+          const ctx = waiting(dir, () =>
+            seconds.push(spawnGit(site, ['clone', '-q', upstream, dir]).exitCode),
+          );
+
+          // Act
+          const result = await isAnswered(ctx, (first) => sut(first, { url }));
+
+          // Assert
+          const git = gitClonesTwice(site, gitDir, answers);
+          expect(git).toEqual({ answered: answers, second: FATAL });
+          expect({ answered: result, second: seconds[0] }).toEqual(git);
+          expect(existsSync(dir)).toBe(existsSync(gitDir));
+          expect(existsSync(dir) && theirs(dir, 'config', 'remote.origin.url').trim()).toBe(
+            answers && url,
+          );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe('When git clones into the module directory while submodule update waits for it', () => {
+      it(
+        'Then the second is refused and the update ends as if alone',
+        async () => {
+          // Arrange
+          const sut = submoduleUpdate;
+          const dir = path.join(newDirectory(), 'work');
+          registered(dir, [{ name: 'a', path: 'a', pin: SECOND }]);
+          theirs(dir, 'config', 'submodule.a.url', url);
+          const module = path.join(dir, '.git/modules/a');
+          const seconds: Array<number | null> = [];
+          const ctx = waiting(dir, () =>
+            seconds.push(spawnGit(dir, ['clone', '-q', '--bare', upstream, module]).exitCode),
+          );
+
+          // Act
+          const result = await isAnswered(ctx, (first) => sut(first, { init: true }));
+
+          // Assert
+          expect(seconds).toEqual([FATAL]);
+          expect(result).toBe(answers);
+          expect(existsSync(module)).toBe(answers);
+          expect(existsSync(path.join(dir, 'a/b'))).toBe(answers);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('clone into a link to an empty directory', () => {
+  describe.each(PEERS)('Given a peer $peer', ({ url, answers }) => {
+    describe('When a bare clone runs', () => {
+      it(
+        'Then both tools clone behind the link, or leave the directory empty',
+        async () => {
+          // Arrange
+          const sut = clone;
+          const [gitSite, site] = [newDirectory(), newDirectory()];
+          for (const one of [gitSite, site]) {
+            mkdirSync(path.join(one, 'real'));
+            symlinkSync('real', path.join(one, 'link'));
+          }
+          const link = path.join(site, 'link');
+          const base = waiting(link, () => undefined);
+          const { workDir: _none, ...bare } = base.layout;
+          const ctx: Context = { ...base, layout: { ...bare, gitDir: link, bare: true } };
+
+          // Act
+          const result = await isAnswered(ctx, (first) => sut(first, { url, bare: true }));
+
+          // Assert
+          const git = spawnGit(gitSite, ['clone', '-q', '--bare', url, 'link']);
+          const headIn = (one: string): string | undefined => {
+            const real = path.join(one, 'real');
+            return readdirSync(real).length === 0 ? undefined : theirs(real, 'rev-parse', 'HEAD');
+          };
+          expect(result).toBe(answers);
+          expect(git.exitCode === DONE).toBe(answers);
+          expect(headIn(site)).toBe(headIn(gitSite));
         },
         ROW_TIMEOUT,
       );

@@ -1,5 +1,5 @@
-import { notADirectory, unsupportedOperation } from '../../domain/error.js';
-import { remoteAdvertisesNoRefs, targetDirectoryNotEmpty } from '../../domain/index.js';
+import { unsupportedOperation } from '../../domain/error.js';
+import { remoteAdvertisesNoRefs } from '../../domain/index.js';
 import { configFor } from '../../domain/objects/hash-config.js';
 import type { ObjectId, RefName } from '../../domain/objects/index.js';
 import { zeroOid } from '../../domain/objects/index.js';
@@ -13,18 +13,17 @@ import {
   unsupportedObjectFormat,
 } from '../../domain/protocol/index.js';
 import { cloneFrom } from '../../domain/reflog/reflog-messages.js';
-import { isSafeRefName } from '../../domain/refs/ref-validation.js';
+import { isSafeRefName, validateRefName } from '../../domain/refs/ref-validation.js';
 import type { Context } from '../../ports/context.js';
 import { deriveContext } from '../primitives/derive-context.js';
 import { fetchPack } from '../primitives/fetch-pack.js';
-import { statOrUnreachable } from '../primitives/internal/gitlink-head.js';
 import { assertRefTargetValid } from '../primitives/internal/ref-target.js';
 import { getRefStore, type ReflogAppend, type RefUpdate } from '../primitives/ref-store.js';
 import { updateShallow } from '../primitives/shallow-file.js';
 import { updateConfigEntries } from '../primitives/update-config.js';
 import { bootstrapRepository } from './internal/bootstrap.js';
 import { negotiateDiscovery, negotiatePackBytes } from './internal/fetch-negotiation.js';
-import { gitDirUndo } from './internal/git-dir-undo.js';
+import { holdGitDir } from './internal/git-dir-undo.js';
 import { type GitServiceSession, openGitSession } from './internal/git-service-session.js';
 import { anonymizeRemoteUrl } from './internal/remote-url.js';
 import {
@@ -83,6 +82,9 @@ export interface CloneResult {
  *
  * Working-tree materialization is out of scope here.
  *
+ * The `gitDir` is taken before the first request, as git does, so that a second clone or `init`
+ * to the same place is refused while this one waits for its peer.
+ *
  * Throws `TARGET_DIRECTORY_NOT_EMPTY`, before anything is requested, if `gitDir` already holds
  * anything, a repository or not, and `REMOTE_ADVERTISES_NO_REFS` when discovery returns no refs.
  */
@@ -96,21 +98,19 @@ export const clone = async (ctx: Context, opts: CloneOptions): Promise<CloneResu
   // client-only and reaches its source through a transport, so it has no
   // analogue for the source-side read; a destination-side gate would refuse
   // where git succeeds.
-  await assertGitDirFree(ctx);
   if (opts.url === '') throw remoteAdvertisesNoRefs();
   // Validate the filter spec up front — a bad `--filter` fails fast, before
   // any filesystem mutation or network round-trip. `formatObjectFilter`
   // canonicalises it for both the wire request and the persisted config.
   const filterSpec =
     opts.filter !== undefined ? formatObjectFilter(parseObjectFilter(opts.filter)) : undefined;
-  const undo = await gitDirUndo(ctx);
+  const initialBranch = validateRefName(opts.initialBranch ?? 'main');
+  const undo = await holdGitDir(ctx, initialBranch);
   ctx.progress.start(CLONE_DISCOVER_OP);
   try {
-    return await fetchAndPropagate(ctx, opts, filterSpec);
+    return await fetchAndPropagate(ctx, { ...opts, initialBranch }, filterSpec);
   } catch (err) {
-    // Bootstrap (now run mid-negotiation, once the peer's format is known)
-    // rolls itself back on its own error path; this mirrors the semantics
-    // for failures past that point. Only what this call made is taken back.
+    // Only what this call made is taken back.
     await undo().catch(() => undefined);
     throw err;
   } finally {
@@ -118,20 +118,12 @@ export const clone = async (ctx: Context, opts: CloneOptions): Promise<CloneResu
   }
 };
 
-/** git clones into a git directory that is missing or empty, and asks no other what it holds. */
-const assertGitDirFree = async (ctx: Context): Promise<void> => {
-  const { gitDir, workDir } = ctx.layout;
-  const standing = await statOrUnreachable(ctx, gitDir);
-  if (standing === undefined) return;
-  if (!standing.isDirectory) throw notADirectory(gitDir as FilePath);
-  if ((await ctx.fs.readdir(gitDir)).length === 0) return;
-  // A bare clone's target IS the gitDir — there is no work tree to name.
-  throw targetDirectoryNotEmpty((workDir ?? gitDir) as FilePath);
-};
+/** What a clone was asked for, once its place is held under a branch it can have. */
+type HeldClone = CloneOptions & { readonly initialBranch: RefName };
 
 const fetchAndPropagate = async (
   ctx: Context,
-  opts: CloneOptions,
+  opts: HeldClone,
   filterSpec: string | undefined,
 ): Promise<CloneResult> => {
   const session = openGitSession(ctx, opts.url, 'git-upload-pack');
@@ -182,14 +174,14 @@ const adoptPeerAlgorithm = (ctx: Context, peer: string): Context => {
 
 const negotiateAndWritePack = async (
   ctx: Context,
-  opts: CloneOptions,
+  opts: HeldClone,
   filterSpec: string | undefined,
   session: GitServiceSession,
 ): Promise<CloneResult> => {
   const discovery = await negotiateDiscovery(ctx, session);
   const cloneCtx = adoptPeerAlgorithm(ctx, discovery.objectFormat);
   const bootstrap = await bootstrapRepository(cloneCtx, {
-    initialBranch: opts.initialBranch ?? 'main',
+    initialBranch: opts.initialBranch,
     bare: opts.bare ?? false,
     objectFormat: cloneCtx.hash.algorithm,
   });

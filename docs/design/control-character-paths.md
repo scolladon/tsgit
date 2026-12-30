@@ -413,7 +413,7 @@ pass 2, each row   symbolic link refused again -> read .git back -> recordWorkTr
 ```
 
 - The url is the one of the config, else the one of `.gitmodules`, resolved (U23). With neither, `INVALID_OPTION`.
-- The clone question becomes "is `<path>/.git` there", then "is `.git/modules/<name>` a directory", not "is `.git/modules/<name>/HEAD` there". The first question alone is the fix of R-1598. A clone that fails removes only a git directory it made (`internal/git-dir-undo.ts`).
+- The clone question becomes "is `<path>/.git` there", then "is `.git/modules/<name>` a directory", not "is `.git/modules/<name>/HEAD` there". The first question alone is the fix of R-1598. A clone takes its git directory before the first request, with a `HEAD` only one can create, and one that fails removes only what it made there (`internal/git-dir-undo.ts`).
 - The checkout of pass 2 is forced, except over a repository this call has just cloned. The index was removed, so an untracked file stays (U4).
 - `materializeWorktreeFromHead` leaves this file: the checkout does the work once. It stays a public primitive.
 - A refusal git reports with exit 1 does not stop the pass (U14): a clone that fails or an occupied path in pass 1, and `CHECKOUT_OVERWRITE_DIRTY` in pass 2. The first one is thrown at the end of its pass. An abort, a wrong key and every other error stop at once.
