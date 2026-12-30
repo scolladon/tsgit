@@ -5627,3 +5627,105 @@ describe('writes of a config that holds a byte outside UTF-8', () => {
     });
   });
 });
+
+describe('config writers under a held lock', () => {
+  const HELD = '[core]\n\tconfigLockTimeout = 0\n[user]\n\tname = Ada\n';
+
+  const heldContext = async (): Promise<Context> => {
+    const ctx = createMemoryContext();
+    await seed(ctx, HELD);
+    await ctx.fs.writeUtf8(`${configPath(ctx)}.lock`, '');
+    return ctx;
+  };
+
+  const refusalOf = async (run: () => Promise<void>): Promise<unknown> => {
+    __resetConfigCacheForTests();
+    try {
+      await run();
+    } catch (err) {
+      return (err as TsgitError).data;
+    }
+    return undefined;
+  };
+
+  const lockedRefusal = (ctx: Context): unknown => ({
+    code: 'RESOURCE_LOCKED',
+    resource: 'config',
+    path: `${configPath(ctx)}.lock`,
+  });
+
+  describe('Given a held config lock', () => {
+    describe.each([
+      {
+        writer: 'setConfigEntry',
+        sut: (ctx: Context) => setConfigEntry({ ctx, key: 'user.name', value: 'Grace' }),
+      },
+      {
+        writer: 'updateConfigEntries',
+        sut: (ctx: Context) =>
+          updateConfigEntries(ctx, [{ section: 'user', key: 'name', value: 'Grace' }]),
+      },
+      {
+        writer: 'updateConfigOperations',
+        sut: (ctx: Context) =>
+          updateConfigOperations(ctx, [{ kind: 'removeSection', section: 'user' }]),
+      },
+      {
+        writer: 'unsetConfigEntry of a present key',
+        sut: (ctx: Context) => unsetConfigEntry({ ctx, key: 'user.name' }),
+      },
+      {
+        writer: 'unsetConfigEntry of an absent key',
+        sut: (ctx: Context) => unsetConfigEntry({ ctx, key: 'user.email' }),
+      },
+      {
+        writer: 'unsetAllConfigEntries of a present key',
+        sut: (ctx: Context) => unsetAllConfigEntries({ ctx, key: 'user.name' }),
+      },
+      {
+        writer: 'unsetAllConfigEntries of an absent key',
+        sut: (ctx: Context) => unsetAllConfigEntries({ ctx, key: 'user.email' }),
+      },
+    ])('When $writer runs', ({ sut }) => {
+      it('Then it refuses the locked config and leaves its bytes', async () => {
+        // Arrange
+        const ctx = await heldContext();
+
+        // Act
+        const result = await refusalOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toEqual(lockedRefusal(ctx));
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(HELD);
+      });
+    });
+  });
+
+  describe('Given settings that wait no time and a locked config that sets none', () => {
+    describe('When updateConfigOperations runs with those settings', () => {
+      it('Then it refuses the lock without waiting for it', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[user]\n\tname = Ada\n');
+        await ctx.fs.writeUtf8(`${configPath(ctx)}.lock`, '');
+        const settings = createMemoryContext();
+        await seed(settings, '[core]\n\tconfigLockTimeout = abc\n');
+        const sut = updateConfigOperations;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(ctx, [{ kind: 'removeSection', section: 'user' }], settings),
+        );
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CONFIG_BAD_NUMERIC_VALUE',
+          key: 'core.configlocktimeout',
+          source: configPath(settings),
+          value: 'abc',
+          reason: 'invalid unit',
+        });
+      });
+    });
+  });
+});

@@ -10,6 +10,7 @@ import {
   removeConfigSection,
   renameConfigSection,
 } from '../../../../src/application/primitives/update-config-sections.js';
+import type { TsgitError } from '../../../../src/domain/error.js';
 import { encodeEscaped } from '../../../../src/domain/objects/encoding.js';
 import type { Context } from '../../../../src/ports/context.js';
 
@@ -119,6 +120,69 @@ describe('section surgery on a config that holds a byte outside UTF-8', () => {
         // Assert
         const result = await ctx.fs.read(configPath(ctx));
         expect(result).toEqual(encodeEscaped(expected));
+      });
+    });
+  });
+});
+
+describe('section surgery under a held lock', () => {
+  const HELD = '[core]\n\tconfigLockTimeout = 0\n[user]\n\tname = Ada\n';
+
+  describe('Given a held config lock', () => {
+    describe.each([
+      {
+        writer: 'renameConfigSection',
+        sut: (ctx: Context) => renameConfigSection({ ctx, oldName: 'user', newName: 'author' }),
+      },
+      {
+        writer: 'removeConfigSection',
+        sut: (ctx: Context) => removeConfigSection({ ctx, sectionName: 'user' }),
+      },
+    ])('When $writer runs', ({ sut }) => {
+      it('Then it refuses the locked config and leaves its bytes', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, HELD);
+        await ctx.fs.writeUtf8(`${configPath(ctx)}.lock`, '');
+
+        // Act
+        const result = await sut(ctx).catch((err: unknown) => (err as TsgitError).data);
+
+        // Assert
+        expect(result).toEqual({
+          code: 'RESOURCE_LOCKED',
+          resource: 'config',
+          path: `${configPath(ctx)}.lock`,
+        });
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(HELD);
+      });
+    });
+  });
+});
+
+describe('section surgery on an absent section', () => {
+  describe('Given no config file', () => {
+    describe.each([
+      {
+        writer: 'renameConfigSection',
+        sut: (ctx: Context) => renameConfigSection({ ctx, oldName: 'user', newName: 'author' }),
+      },
+      {
+        writer: 'removeConfigSection',
+        sut: (ctx: Context) => removeConfigSection({ ctx, sectionName: 'user' }),
+      },
+    ])('When $writer runs', ({ sut }) => {
+      it('Then it creates the file empty and refuses the section', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.mkdir(ctx.layout.gitDir);
+
+        // Act
+        const result = await sut(ctx).catch((err: unknown) => (err as TsgitError).data);
+
+        // Assert
+        expect(result).toEqual({ code: 'CONFIG_SECTION_NOT_FOUND', name: 'user', scope: 'local' });
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe('');
       });
     });
   });

@@ -25,9 +25,10 @@ import {
 } from '../../domain/config/write-entry.js';
 import { TsgitError } from '../../domain/error.js';
 import type { Context } from '../../ports/context.js';
-import { type ConfigToken, invalidateConfigCache, parseIniSections } from './config-read.js';
-import { invalidateScopedConfigCache, resolveConfigScopePath } from './config-scoped-read.js';
+import { type ConfigToken, parseIniSections } from './config-read.js';
+import { resolveConfigScopePath } from './config-scoped-read.js';
 import { collectValues } from './internal/config-key.js';
+import { editConfigFile } from './internal/config-lock.js';
 import {
   rejectControlChars,
   rejectEmptyPlainSection,
@@ -37,12 +38,10 @@ import {
   renderEntry,
   renderSectionHeader,
 } from './internal/config-write-shared.js';
-import { writeEscapedText } from './internal/escaped-text-file.js';
 import { commonGitDir } from './path-layout.js';
 
 import {
   rawSectionName,
-  readConfigText,
   removeConfigSectionInText,
   renameConfigSectionInText,
 } from './update-config-sections.js';
@@ -173,26 +172,23 @@ export interface ConfigEntry {
 }
 
 /**
- * Read-modify-write one config file at `path`, folding `setConfigEntryInText`
- * over `entries` — the caller's key casing is kept. A missing file is treated
- * as `''`; the per-`Context` config caches are invalidated after the write.
+ * Fold `setConfigEntryInText` over `entries` into the config file at `path`,
+ * under its lock — the caller's key casing is kept. A missing file is treated
+ * as `''`.
  */
 export const updateConfigFileEntries = async (
   ctx: Context,
   path: string,
   entries: ReadonlyArray<ConfigEntry>,
 ): Promise<void> => {
-  const original = await readConfigText(ctx, path);
-  parseIniSectionsForWrite(original, path);
-  const updated = entries.reduce(
-    (text, entry) =>
-      setConfigEntryInText(text, entry.section, entry.subsection, entry.key, entry.value),
-    original,
-  );
-  await writeEscapedText(ctx, path, updated);
-  invalidateConfigCache(ctx);
-  // Stryker disable next-line CallExpression: equivalent — invalidateConfigCache already delegates to invalidateScopedConfigCache; this explicit pairing documents the contract but changes no observable cache state.
-  invalidateScopedConfigCache(ctx);
+  await editConfigFile(ctx, path, (original) => {
+    parseIniSectionsForWrite(original, path);
+    return entries.reduce(
+      (text, entry) =>
+        setConfigEntryInText(text, entry.section, entry.subsection, entry.key, entry.value),
+      original,
+    );
+  });
 };
 
 /** `updateConfigFileEntries` on the file `resolveConfigScopePath(ctx, scope)` names. */
@@ -311,22 +307,25 @@ export const appendConfigEntry = (
 };
 
 /**
- * Apply a sequence of mixed ops to `${gitDir}/config` (missing → `''`),
- * write the result, and invalidate the `readConfig` cache. The whole
- * sequence lands in one write.
+ * Apply a sequence of mixed ops to `${commonGitDir}/config` (missing → `''`).
+ * The whole sequence lands in one write. `settings` is the repository whose
+ * lock timeout counts.
  */
 export const updateConfigOperations = async (
   ctx: Context,
   ops: ReadonlyArray<ConfigOperation>,
+  settings: Context = ctx,
 ): Promise<void> => {
   const path = `${commonGitDir(ctx)}/config`;
-  const original = await readConfigText(ctx, path);
-  parseIniSectionsForWrite(original, path);
-  const updated = ops.reduce(applyConfigOpInText, original);
-  await writeEscapedText(ctx, path, updated);
-  invalidateConfigCache(ctx);
-  // Stryker disable next-line CallExpression: equivalent — invalidateConfigCache already delegates to invalidateScopedConfigCache; this explicit pairing documents the contract but changes no observable cache state.
-  invalidateScopedConfigCache(ctx);
+  await editConfigFile(
+    ctx,
+    path,
+    (original) => {
+      parseIniSectionsForWrite(original, path);
+      return ops.reduce(applyConfigOpInText, original);
+    },
+    settings,
+  );
 };
 
 /**
@@ -372,10 +371,8 @@ const parseIniSectionsForWrite = (
 };
 
 /**
- * Read-modify-write the config file for a given scope. The `transform` is a
- * pure text function (e.g. `setConfigEntryInText`) — this helper handles the
- * I/O, the missing-file → `''` fallback, the post-write cache invalidation,
- * and the scope-path resolution.
+ * Edit the config file of a scope under its lock. The `transform` is a pure
+ * text function (e.g. `setConfigEntryInText`); it gets `''` for a missing file.
  */
 const readModifyWriteScopedConfig = async (
   ctx: Context,
@@ -383,12 +380,10 @@ const readModifyWriteScopedConfig = async (
   transform: (text: string) => string,
 ): Promise<void> => {
   const path = await resolveConfigScopePath(ctx, scope);
-  const before = await readConfigText(ctx, path);
-  parseIniSectionsForWrite(before, path);
-  const after = transform(before);
-  await writeEscapedText(ctx, path, after);
-  invalidateConfigCache(ctx);
-  invalidateScopedConfigCache(ctx);
+  await editConfigFile(ctx, path, (before) => {
+    parseIniSectionsForWrite(before, path);
+    return transform(before);
+  });
 };
 
 /**
@@ -425,11 +420,11 @@ export const setConfigEntry = async ({
 
 /**
  * Remove a single `key = value` entry from the given scope. Idempotent — if
- * the key is absent the call is a no-op (no I/O). If the key appears more
- * than once in the targeted scope, throws `CONFIG_MULTIPLE_VALUES` with
- * `requested: 'remove'` (the caller should use `unsetAllConfigEntries` to
- * clear every occurrence). An emptied section loses its header unless a
- * comment stands near it, see `removeConfigEntry`.
+ * the key is absent nothing is written, though the lock is still taken. If the
+ * key appears more than once in the targeted scope, throws
+ * `CONFIG_MULTIPLE_VALUES` with `requested: 'remove'` (the caller should use
+ * `unsetAllConfigEntries` to clear every occurrence). An emptied section loses
+ * its header unless a comment stands near it, see `removeConfigEntry`.
  */
 export const unsetConfigEntry = async ({
   ctx,
@@ -443,27 +438,24 @@ export const unsetConfigEntry = async ({
   const parsed = parseConfigKey(key);
   const targetScope: ConfigScope = scope ?? 'local';
   const path = await resolveConfigScopePath(ctx, targetScope);
-  const text = await readConfigText(ctx, path);
-  // parseIniSections throws on malformed headers/values; translate header
-  // errors to CONFIG_INVALID_FILE so the shape matches git's write refusal.
-  const sections = parseIniSectionsForWrite(text, path);
-  const matches = collectValues(sections, parsed);
-  if (matches.length === 0) return;
-  if (matches.length > 1) {
-    throw configMultipleValues(key, matches.length, 'remove', targetScope);
-  }
-  const after = removeConfigEntry(text, parsed.section, parsed.subsection, parsed.name);
-  await writeEscapedText(ctx, path, after);
-  invalidateConfigCache(ctx);
-  invalidateScopedConfigCache(ctx);
+  await editConfigFile(ctx, path, (text) => {
+    // parseIniSections throws on malformed headers/values; translate header
+    // errors to CONFIG_INVALID_FILE so the shape matches git's write refusal.
+    const matches = collectValues(parseIniSectionsForWrite(text, path), parsed);
+    if (matches.length === 0) return undefined;
+    if (matches.length > 1) {
+      throw configMultipleValues(key, matches.length, 'remove', targetScope);
+    }
+    return removeConfigEntry(text, parsed.section, parsed.subsection, parsed.name);
+  });
 };
 
 /**
  * Remove every occurrence of `key` from the targeted scope. Idempotent — a
- * missing key produces no I/O. Unlike `unsetConfigEntry`, multi-valued keys
- * are explicitly supported: all matching spans are removed in a single
- * read-modify-write pass. An emptied section loses its header unless a
- * comment stands near it, see `removeConfigEntry`.
+ * missing key writes nothing, though the lock is still taken. Unlike
+ * `unsetConfigEntry`, multi-valued keys are explicitly supported: all matching
+ * spans are removed in a single edit. An emptied section loses its header
+ * unless a comment stands near it, see `removeConfigEntry`.
  */
 export const unsetAllConfigEntries = async ({
   ctx,
@@ -477,13 +469,10 @@ export const unsetAllConfigEntries = async ({
   const parsed = parseConfigKey(key);
   const targetScope: ConfigScope = scope ?? 'local';
   const path = await resolveConfigScopePath(ctx, targetScope);
-  const text = await readConfigText(ctx, path);
-  // Translate header malformation to CONFIG_INVALID_FILE (same as unsetConfigEntry).
-  const sections = parseIniSectionsForWrite(text, path);
-  const matches = collectValues(sections, parsed);
-  if (matches.length === 0) return;
-  const after = removeConfigEntry(text, parsed.section, parsed.subsection, parsed.name);
-  await writeEscapedText(ctx, path, after);
-  invalidateConfigCache(ctx);
-  invalidateScopedConfigCache(ctx);
+  await editConfigFile(ctx, path, (text) => {
+    // Translate header malformation to CONFIG_INVALID_FILE (same as unsetConfigEntry).
+    const matches = collectValues(parseIniSectionsForWrite(text, path), parsed);
+    if (matches.length === 0) return undefined;
+    return removeConfigEntry(text, parsed.section, parsed.subsection, parsed.name);
+  });
 };

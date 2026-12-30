@@ -36,9 +36,9 @@ export interface ConfigEdit {
 /**
  * Read the raw config text; a missing file yields `''` (not an error). Other
  * failures (permission denied, disk error) propagate — matching `config-read`,
- * only `FILE_NOT_FOUND` is swallowed. Shared with the config writers.
+ * only `FILE_NOT_FOUND` is swallowed.
  */
-export const readConfigText = async (ctx: Context, path: string): Promise<string> => {
+const readConfigText = async (ctx: Context, path: string): Promise<string> => {
   try {
     return await readEscapedText(ctx, path);
   } catch (err) {
