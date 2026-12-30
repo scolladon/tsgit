@@ -562,6 +562,113 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('rm of a submodule agreement', () => {
   ]);
 });
 
+/** `a`, `b` and `c`, registered by git's `init` and never cloned, then `change`. */
+const trioInitialised = (change: Seed): Seed =>
+  inDir(registeredWith(A, own('b'), own('c')), (dir) => theirs(dir, 'submodule', 'init'), change);
+
+const withoutRowOf =
+  (name: string): Seed =>
+  (dir) =>
+    theirs(dir, 'config', '-f', '.gitmodules', '--remove-section', `submodule.${name}`);
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update over several agreement', () => {
+  agree('update', [
+    {
+      given: 'the second of three with an update without a value',
+      seed: trioInitialised(configLines('[submodule "b"]\n\tupdate\n')),
+      ...UPDATE,
+      exit: FATAL,
+      refusal: missing('submodule.b.update'),
+    },
+    {
+      given: 'the second of three active and without any url',
+      seed: trioInitialised(
+        inDir(
+          configured('--unset', 'submodule.b.url'),
+          configured('-f', '.gitmodules', '--unset', 'submodule.b.url'),
+        ),
+      ),
+      ...UPDATE,
+      exit: FATAL,
+      refusal: {
+        code: 'INVALID_OPTION',
+        option: 'submodule.b.url',
+        reason: 'no url in .gitmodules',
+      },
+    },
+    {
+      given: 'the second of three inactive with an update mode git has none of',
+      seed: trioInitialised(
+        inDir(configured('submodule.b.active', 'false'), configured('submodule.b.update', 'bogus')),
+      ),
+      ...UPDATE,
+      exit: DONE,
+    },
+    {
+      given: 'another recorded work tree and a pin the checkout lacks',
+      seed: inDir(
+        updatedWith(A),
+        configured('-f', '.git/modules/a/config', 'core.worktree', '../../../elsewhere'),
+        configured('-f', '.git/modules/a/config', 'remote.origin.url', '/nowhere'),
+        (dir) => theirs(dir, 'update-index', '--cacheinfo', `160000,${'f'.repeat(40)},a`),
+      ),
+      ...UPDATE,
+      exit: FATAL,
+      refusal: { code: 'OBJECT_NOT_FOUND', id: 'f'.repeat(40) },
+      files: ['.git/modules/a/config'],
+    },
+  ]);
+});
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule rows left alone agreement', () => {
+  agree('sync', [
+    {
+      given: 'nested submodules below a deactivated one',
+      seed: inDir(nestedLib, configured('submodule.lib.active', 'false')),
+      ...SYNC_RECURSIVE,
+      exit: DONE,
+      files: ['.git/modules/lib/modules/in/config'],
+    },
+    {
+      given: 'nested submodules below one without a row',
+      seed: inDir(nestedLib, withoutRowOf('lib')),
+      ...SYNC_RECURSIVE,
+      exit: DONE,
+      files: ['.git/modules/lib/modules/in/config'],
+    },
+  ]);
+  agree('add', [
+    {
+      given: 'a repository two parts up the name',
+      seed: updatedWith({ name: 'a/b', path: '1' }),
+      ...add('z', { name: 'a/b/c' }),
+      exit: FATAL,
+      refusal: { code: 'SUBMODULE_GIT_DIR_NESTED', name: 'a/b/c', inside: 'a/b' },
+    },
+  ]);
+  agree('deinit', [
+    {
+      given: 'a file where the directory above the path was',
+      seed: inDir(updatedWith({ name: 'p', path: 'q/p' }), (dir) => {
+        rmSync(path.join(dir, 'q'), { recursive: true });
+        write(dir, 'q', 'mine\n');
+      }),
+      ...deinit('q/p'),
+      exit: DONE,
+    },
+    {
+      given: 'a gitlink without a row and a link at its path',
+      seed: inDir(registeredWith(A, own('n')), withoutRowOf('n'), (dir) => {
+        rmSync(path.join(dir, 'n'), { recursive: true, force: true });
+        symlinkSync('nowhere', path.join(dir, 'n'));
+      }),
+      ...deinit('n'),
+      exit: FATAL,
+      refusal: { code: 'SUBMODULE_PATH_IS_SYMLINK', path: 'n' },
+    },
+  ]);
+});
+
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule list agreement', () => {
   agree('list', [
     {

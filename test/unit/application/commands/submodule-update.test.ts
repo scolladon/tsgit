@@ -2255,3 +2255,81 @@ describe('commands/submodule — the update modes update reads', () => {
     });
   });
 });
+
+/** `lib` checked out on `main`, one commit of its own past the pin. */
+const seedAhead = async (): Promise<{ ctx: Context; ahead: ObjectId }> => {
+  const { ctx, pinned } = await seedCheckedOut();
+  const child = moduleContext(ctx, 'lib');
+  const known = await readObject(child, pinned);
+  if (known.type !== 'commit') throw new Error('expected a commit at the pin');
+  const own = { ...known.data, parents: [pinned], message: 'own' };
+  const ahead = (await writeObject(child, {
+    type: 'commit',
+    id: '' as ObjectId,
+    data: own,
+  })) as ObjectId;
+  await ctx.fs.writeUtf8(`${moduleDirOf(ctx, 'lib')}/refs/heads/main`, `${ahead}\n`);
+  await ctx.fs.writeUtf8(`${moduleDirOf(ctx, 'lib')}/HEAD`, 'ref: refs/heads/main\n');
+  await ctx.fs.append(
+    `${moduleDirOf(ctx, 'lib')}/config`,
+    encode(`[user]\n\tname = ${IDENTITY.name}\n\temail = ${IDENTITY.email}\n`),
+  );
+  __resetConfigCacheForTests();
+  return { ctx, ahead };
+};
+
+describe('commands/submodule — update over a branch past the pin', () => {
+  describe.each(['merge', 'rebase'] as const)('Given a branch that holds the pin', (mode) => {
+    describe(`When update runs with ${mode}`, () => {
+      it('Then nothing moves and it says so', async () => {
+        // Arrange
+        const { ctx, ahead } = await seedAhead();
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx, { mode });
+
+        // Assert
+        expect(result.entries[0]).toMatchObject({ mode, changed: false, cloned: false });
+        expect(await resolveRef(moduleContext(ctx, 'lib'), 'HEAD' as RefName)).toBe(ahead);
+      });
+    });
+  });
+});
+
+describe('commands/submodule — a key git refuses stops update at once', () => {
+  describe.each([
+    {
+      given: 'an update without a value',
+      gitmodules: rowText('b'),
+      config: registration('b', `\turl = ${SUB_URL}\n\tupdate\n`),
+      refusal: { code: 'CONFIG_MISSING_VALUE', key: 'submodule.b.update' },
+    },
+    {
+      given: 'no url anywhere',
+      gitmodules: '[submodule "b"]\n\tpath = b\n',
+      config: registration('b', '\tactive = true\n'),
+      refusal: { code: 'INVALID_OPTION', option: 'submodule.b.url' },
+    },
+  ])('Given the second of three submodules with $given', ({ gitmodules, config, refusal }) => {
+    describe('When update runs', () => {
+      it('Then the third is not cloned', async () => {
+        // Arrange
+        const { ctx } = await seedSelection({
+          gitmodules: rowText('a') + gitmodules + rowText('c'),
+          config: registration('a') + config + registration('c'),
+          gitlinks: ['a', 'b', 'c'],
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject(refusal);
+        expect(await ctx.fs.exists(moduleDirOf(ctx, 'a'))).toBe(true);
+        expect(await ctx.fs.exists(moduleDirOf(ctx, 'c'))).toBe(false);
+      });
+    });
+  });
+});

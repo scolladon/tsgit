@@ -1768,6 +1768,9 @@ const CHECKED_OUT_ROWS: ReadonlyArray<UpdateRow> = [
 const succeeded = (attempted: Attempt | undefined): boolean =>
   attempted !== undefined && 'result' in attempted;
 
+const refusalIn = (attempted: Attempt | undefined): object | undefined =>
+  attempted !== undefined && 'error' in attempted ? attempted.error : undefined;
+
 const refusedWith = (code: string, more: object = {}) => ({
   error: expect.objectContaining({ code, ...more }),
 });
@@ -1841,7 +1844,7 @@ const REFUSED_ROWS: ReadonlyArray<RefusedRow> = [
     given: 'the second of three with a url that answers nothing',
     seed: trio((dir) => theirs(dir, 'config', 'submodule.b.url', 'http://127.0.0.1:1/nothing.git')),
     exitCode: UPDATE_REFUSED,
-    refusal: { error: expect.anything() },
+    refusal: refusedWith('MISSING_SERVICE_HEADER', { expected: 'git-upload-pack', actual: '' }),
   },
   {
     given: 'the first of three with an occupied path',
@@ -2211,6 +2214,11 @@ const syncArgs = (options: SubmoduleSyncOptions = {}): ReadonlyArray<string> => 
 const list = (ctx: Context): Promise<SubmoduleListResult> => submoduleList(ctx);
 
 /** Every url of `.gitmodules` moved, so that what `sync` writes shows. */
+const syncedPaths = (attempted: Attempt | undefined): ReadonlyArray<string> | undefined =>
+  attempted !== undefined && 'result' in attempted
+    ? (attempted.result as SubmoduleSyncResult).entries.map((entry) => entry.path)
+    : undefined;
+
 const moved = rewriteGitmodules((current) => current.replaceAll(PEER_URL, MOVED_URL));
 
 /** The superproject `updated` made, its urls moved, then `spoil`ed. */
@@ -2380,43 +2388,62 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule sync interop', () => {
     initialised(inDir(moved, change));
 
   describe.each([
-    { given: 'a row without a gitlink', seed: movedThree(dropGitlinkB), paths: undefined },
+    {
+      given: 'a row without a gitlink',
+      seed: movedThree(dropGitlinkB),
+      paths: undefined,
+      synced: ['a', 'c'],
+    },
     {
       given: 'a gitlink without a row',
-      seed: movedThree(
-        rewriteGitmodules((current) => current.split('[submodule "b"]')[0] as string),
-      ),
+      seed: movedThree(inDir(withoutRowB, moved)),
       paths: undefined,
+      synced: ['a', 'c'],
     },
-    { given: 'a tracked file named', seed: movedThree(() => {}), paths: ['a', 'k'] },
-    { given: 'an unmerged gitlink', seed: movedThree(unmerge('b')), paths: undefined },
+    { given: 'a tracked file named', seed: movedThree(() => {}), paths: ['a', 'k'], synced: ['a'] },
+    {
+      given: 'an unmerged gitlink',
+      seed: movedThree(unmerge('b')),
+      paths: undefined,
+      synced: ['a', 'b', 'c'],
+    },
     {
       given: '.gitmodules removed from the work tree',
       seed: movedThree(removeGitmodules),
       paths: undefined,
+      synced: ['a', 'b', 'c'],
     },
     {
       given: 'an unmerged .gitmodules',
       seed: movedThree(unmerge('.gitmodules')),
       paths: undefined,
+      synced: [],
     },
-    { given: 'two rows for one path', seed: movedThree(rowB2), paths: undefined },
+    {
+      given: 'two rows for one path',
+      seed: movedThree(rowB2),
+      paths: undefined,
+      synced: ['a', 'c'],
+    },
     {
       given: 'a row without a url',
       seed: movedThree(
         rewriteGitmodules((current) => current.replace(`\turl = ${MOVED_URL}\n`, '')),
       ),
       paths: undefined,
+      synced: ['a', 'b', 'c'],
     },
     {
       given: 'a deactivated submodule with a url',
       seed: movedThree((dir) => theirs(dir, 'config', 'submodule.a.active', 'false')),
       paths: undefined,
+      synced: ['b', 'c'],
     },
     {
       given: 'an active submodule without a url',
       seed: three(inDir(moved, (dir) => theirs(dir, 'config', 'submodule.a.active', 'true'))),
       paths: undefined,
+      synced: ['a'],
     },
     {
       given: 'an active submodule with a url without a value',
@@ -2429,8 +2456,9 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule sync interop', () => {
         ),
       ),
       paths: undefined,
+      synced: ['a'],
     },
-  ])('Given $given', ({ seed, paths }) => {
+  ])('Given $given', ({ seed, paths, synced }) => {
     describe('When sync runs', () => {
       it(
         'Then the state is the one git leaves',
@@ -2444,7 +2472,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule sync interop', () => {
 
           // Assert
           expect(result.git.exitCodes).toEqual([0]);
-          expect(result.ours.attempts.map(succeeded)).toEqual([true]);
+          expect(result.ours.attempts.map(syncedPaths)).toEqual([synced]);
           expect(result.ours.state).toEqual(result.git.state);
         },
         ROW_TIMEOUT,
@@ -2816,6 +2844,8 @@ const deinitCall = (options: SubmoduleDeinitOptions) => (ctx: Context) =>
   submoduleDeinit(ctx, options);
 
 /** git's `deinit` and the same call of tsgit, over paths or over every submodule. */
+const DOT_GIT_OF_P = expect.stringMatching(/\/p\/\.git$/);
+
 const deinitOf = (paths: ReadonlyArray<string>, { force = false } = {}) => ({
   args: ['submodule', '-q', 'deinit', ...(force ? ['-f'] : []), '--', ...paths],
   call: deinitCall({ paths, force }),
@@ -3124,9 +3154,17 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule deinit interop', () => {
   });
 
   describe.each([
-    { given: 'a repository of its own beside its module', spoil: repositoryBesideModule },
-    { given: 'an empty directory as .git', spoil: directoryAsDotGit },
-  ])('Given $given', ({ spoil }) => {
+    {
+      given: 'a repository of its own beside its module',
+      spoil: repositoryBesideModule,
+      refusal: { code: 'DIRECTORY_NOT_EMPTY', path: DOT_GIT_OF_P },
+    },
+    {
+      given: 'an empty directory as .git',
+      spoil: directoryAsDotGit,
+      refusal: { code: 'PERMISSION_DENIED', path: DOT_GIT_OF_P },
+    },
+  ])('Given $given', ({ spoil, refusal }) => {
     describe.each([{ force: false }, { force: true }])(
       'When deinit runs, force $force',
       (options) => {
@@ -3142,7 +3180,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule deinit interop', () => {
 
             // Assert
             expect(result.git.exitCodes).toEqual([128]);
-            expect(result.ours.attempts).toEqual([{ error: expect.anything() }]);
+            expect(result.ours.attempts).toEqual([{ error: refusal }]);
             expect(result.ours.state).toEqual(result.git.state);
             expect(lstatSync(path.join(result.ours.dir, 'p/a')).isFile()).toBe(true);
           },
@@ -3159,18 +3197,21 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule deinit interop', () => {
       seed: initThreeWithoutB,
       verb: deinitOf(['b']),
       exit: 1,
+      refusal: noMatch('b').error,
     },
     {
       given: 'a row without a gitlink, a and b',
       seed: initThreeWithoutB,
       verb: deinitOf(['a', 'b']),
       exit: 1,
+      refusal: noMatch('b').error,
     },
     {
       given: 'a path the index does not hold',
       seed: initThree,
       verb: deinitOf(['a', 'nope']),
       exit: 1,
+      refusal: noMatch('nope').error,
     },
     { given: 'a tracked file', seed: initThree, verb: deinitOf(['k']), exit: 0 },
     {
@@ -3207,7 +3248,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule deinit interop', () => {
       verb: DEINIT_ALL,
       exit: 0,
     },
-  ])('Given $given', ({ seed, verb, exit }) => {
+  ])('Given $given', ({ seed, verb, exit, refusal }) => {
     describe('When deinit runs', () => {
       it(
         'Then the state is the one git leaves',
@@ -3220,7 +3261,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule deinit interop', () => {
 
           // Assert
           expect(result.git.exitCodes).toEqual([exit]);
-          expect('error' in (result.ours.attempts[0] as Attempt)).toBe(exit !== 0);
+          expect(refusalIn(result.ours.attempts[0])).toEqual(refusal);
           expect(result.ours.state).toEqual(result.git.state);
         },
         ROW_TIMEOUT,
@@ -3251,9 +3292,15 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule deinit interop', () => {
   ])('Given $given', ({ point }) => {
     describe.each([
       { how: 'clean', edit: false, force: false, exit: 0 },
-      { how: 'edited', edit: true, force: false, exit: 128 },
+      {
+        how: 'edited',
+        edit: true,
+        force: false,
+        exit: 128,
+        refusal: { code: 'SUBMODULE_HAS_MODIFICATIONS', path: 'p' },
+      },
       { how: 'edited, with force', edit: true, force: true, exit: 0 },
-    ])('When deinit runs, $how', ({ edit, force, exit }) => {
+    ])('When deinit runs, $how', ({ edit, force, exit, refusal }) => {
       it(
         'Then the superproject and the outside directory are as git leaves them',
         async () => {
@@ -3270,7 +3317,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule deinit interop', () => {
 
           // Assert
           expect(result.git.exitCodes).toEqual([exit]);
-          expect('error' in (result.ours.attempts[0] as Attempt)).toBe(exit !== 0);
+          expect(refusalIn(result.ours.attempts[0])).toEqual(refusal);
           expect(result.ours.state).toEqual(result.git.state);
           expect(outsideStateBeside(result.ours.dir)).toEqual(outsideStateBeside(result.git.dir));
         },

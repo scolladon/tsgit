@@ -794,6 +794,23 @@ describe('submodule add checking its target', () => {
     });
   });
 
+  describe('Given a repository under the module directory a/b', () => {
+    describe('When add names a submodule a/b/c', () => {
+      it('Then it refuses, naming the repository two parts up', async () => {
+        // Arrange
+        const { ctx } = await seedSuper();
+        await writeRepositoryAt(ctx, `${ctx.layout.gitDir}/modules/a/b`);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: TARGET, name: 'a/b/c' }));
+
+        // Assert
+        expect(result).toEqual({ code: 'SUBMODULE_GIT_DIR_NESTED', name: 'a/b/c', inside: 'a/b' });
+      });
+    });
+  });
+
   describe('Given a repository under the module directory a', () => {
     describe('When add names a submodule a/b', () => {
       it('Then it refuses with SUBMODULE_GIT_DIR_NESTED and nothing is requested', async () => {
@@ -1012,6 +1029,24 @@ describe('submodule add reading the repository its .git file leads to', () => {
         expect(await gitlinkOf(ctx, 'p')).toBe(remote.commits.get('main'));
         expect(await ctx.fs.readUtf8(inWork(ctx, 'a/lib.txt'))).toBe('lib v1\n');
         expect(await namesIn(ctx, inWork(ctx, 'p'))).toEqual(['.git']);
+      });
+    });
+  });
+
+  describe('Given a file of that submodule edited, and a branch asked for', () => {
+    describe('When add runs at another path', () => {
+      it('Then the branch is checked out over the edit', async () => {
+        // Arrange
+        const { ctx } = await seedShorterName();
+        await ctx.fs.writeUtf8(inWork(ctx, 'a/lib.txt'), 'edited\n');
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await sut(ctx, { url: SUB_URL, path: 'p', name: CR_NAME, branch: 'dev' });
+
+        // Assert
+        expect(result.branch).toBe('dev');
+        expect(await ctx.fs.readUtf8(inWork(ctx, 'a/lib.txt'))).toBe('lib dev\n');
       });
     });
   });

@@ -203,3 +203,22 @@ describe('Given a three-level submodule tree', () => {
 
 const ctx_text = (ctx: Context, rel: string): Promise<string> =>
   ctx.fs.readUtf8(`${ctx.layout.gitDir}/${rel}`);
+
+describe('Given a deactivated submodule holding a nested one', () => {
+  describe('When sync runs with recursion', () => {
+    it('Then neither level is synced', async () => {
+      // Arrange
+      const ctx = await seedNested();
+      const config = `[submodule "lib"]\n\turl = ${SUPER_OLD}\n\tactive = false\n`;
+      await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+      const sut = submoduleSync;
+
+      // Act
+      const result = await sut(ctx, { recursive: true });
+
+      // Assert
+      expect(result.entries).toEqual([]);
+      expect(await innerUrlOf(ctx)).toBe(INNER_OLD);
+    });
+  });
+});

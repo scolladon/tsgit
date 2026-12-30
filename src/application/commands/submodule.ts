@@ -535,13 +535,12 @@ const clearDirectory = async (ctx: Context, dir: string): Promise<boolean> => {
   return true;
 };
 
-/** Clear what is checked out in `dir`; git leaves the config alone when the directory is gone. */
+/** Clear what is checked out in `dir`, which stands. */
 const clearWorktree = async (
   ctx: Context,
   dir: string,
   child: Context | undefined,
 ): Promise<boolean> => {
-  if (!(await ctx.fs.exists(dir))) return false;
   const cleared = await clearDirectory(ctx, dir);
   if (child !== undefined) await forgetWorkTree(child);
   return cleared;

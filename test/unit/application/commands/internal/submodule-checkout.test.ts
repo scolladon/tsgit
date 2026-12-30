@@ -52,8 +52,12 @@ const childConfigured = async (ctx: Context, config: string): Promise<Context> =
   return freshChild(ctx);
 };
 
+/** The work tree spelled with `/`, which every host reads and the config needs no escape for. */
 const childRecording = async (ctx: Context, workTree: string): Promise<Context> =>
-  childConfigured(ctx, `[core]\n\tworktree = ${workTree}\n`);
+  childConfigured(ctx, `[core]\n\tworktree = ${workTree.replaceAll('\\', '/')}\n`);
+
+/** A `.git` file is read by the rules of a POSIX path, which know no drive. */
+const WINDOWS = process.platform === 'win32';
 
 const configOf = (ctx: Context): Promise<string> => ctx.fs.readUtf8(`${moduleDirOf(ctx)}/config`);
 
@@ -220,23 +224,26 @@ describe('checkedOutRepository', () => {
     });
   });
 
-  describe('Given a .git file that leads outside the superproject, on a node context', () => {
-    describe('When the checkout is read', () => {
-      it('Then that repository is reached and written', async () => {
-        // Arrange
-        const { ctx, gitDir } = await nodeRepositoryOutside();
-        const sut = checkedOutRepository;
+  describe.skipIf(WINDOWS)(
+    'Given a .git file that leads outside the superproject, on a node context',
+    () => {
+      describe('When the checkout is read', () => {
+        it('Then that repository is reached and written', async () => {
+          // Arrange
+          const { ctx, gitDir } = await nodeRepositoryOutside();
+          const sut = checkedOutRepository;
 
-        // Act
-        const result = await sut(ctx, SUB);
-        await result?.fs.writeUtf8(`${result.layout.gitDir}/written`, 'w\n');
+          // Act
+          const result = await sut(ctx, SUB);
+          await result?.fs.writeUtf8(`${result.layout.gitDir}/written`, 'w\n');
 
-        // Assert
-        expect(result?.layout.gitDir).toBe(gitDir);
-        expect(await readFile(`${gitDir}/written`, 'utf8')).toBe('w\n');
+          // Assert
+          expect(result?.layout.gitDir).toBe(gitDir);
+          expect(await readFile(`${gitDir}/written`, 'utf8')).toBe('w\n');
+        });
       });
-    });
-  });
+    },
+  );
 
   describe('Given a .git file that leads outside the superproject, on a memory context', () => {
     describe('When the checkout is read', () => {
@@ -255,25 +262,28 @@ describe('checkedOutRepository', () => {
     });
   });
 
-  describe('Given a repository that records a work tree outside the superproject', () => {
-    describe('When the checkout is read and the context writes there', () => {
-      it('Then the write is refused', async () => {
-        // Arrange
-        const { ctx, outside } = await nodeSuperproject();
-        await nodeChildRecording(ctx, outside);
-        await mkdir(workPath(ctx, 'sub'));
-        await writeFile(workPath(ctx, 'sub/.git'), 'gitdir: ../.git/modules/sub\n');
-        const sut = checkedOutRepository;
+  describe.skipIf(WINDOWS)(
+    'Given a repository that records a work tree outside the superproject',
+    () => {
+      describe('When the checkout is read and the context writes there', () => {
+        it('Then the write is refused', async () => {
+          // Arrange
+          const { ctx, outside } = await nodeSuperproject();
+          await nodeChildRecording(ctx, outside);
+          await mkdir(workPath(ctx, 'sub'));
+          await writeFile(workPath(ctx, 'sub/.git'), 'gitdir: ../.git/modules/sub\n');
+          const sut = checkedOutRepository;
 
-        // Act
-        const child = await sut(ctx, SUB);
-        const result = await refusalOf(async () => child?.fs.writeUtf8(`${outside}/w`, 'w\n'));
+          // Act
+          const child = await sut(ctx, SUB);
+          const result = await refusalOf(async () => child?.fs.writeUtf8(`${outside}/w`, 'w\n'));
 
-        // Assert
-        expect(result).toEqual({ code: 'PERMISSION_DENIED', path: `${outside}/w` });
+          // Assert
+          expect(result).toEqual({ code: 'PERMISSION_DENIED', path: `${outside}/w` });
+        });
       });
-    });
-  });
+    },
+  );
 });
 
 describe('recordWorkTree', () => {
@@ -331,7 +341,7 @@ describe('recordWorkTree', () => {
 });
 
 describe('recordWorkTree over symbolic links', () => {
-  describe('Given a directory above the repository that is a link', () => {
+  describe.skipIf(WINDOWS)('Given a directory above the repository that is a link', () => {
     describe('When the work tree is recorded', () => {
       it('Then the path between the real directories is written', async () => {
         // Arrange
@@ -426,28 +436,31 @@ describe('inRecordedWorkTree', () => {
     });
   });
 
-  describe('Given a repository outside that records a directory outside, on a node context', () => {
-    describe('When the recorded work tree is entered', () => {
-      it('Then both are reached and written', async () => {
-        // Arrange
-        const { ctx, gitDir } = await nodeRepositoryOutside();
-        const elsewhere = `${path.posix.dirname(path.posix.dirname(gitDir))}/elsewhere`;
-        await mkdir(elsewhere);
-        await writeFile(`${gitDir}/config`, `[core]\n\tworktree = ${elsewhere}\n`);
-        const reached = await checkedOutRepository(ctx, SUB);
-        const sut = inRecordedWorkTree;
+  describe.skipIf(WINDOWS)(
+    'Given a repository outside that records a directory outside, on a node context',
+    () => {
+      describe('When the recorded work tree is entered', () => {
+        it('Then both are reached and written', async () => {
+          // Arrange
+          const { ctx, gitDir } = await nodeRepositoryOutside();
+          const elsewhere = `${path.posix.dirname(path.posix.dirname(gitDir))}/elsewhere`;
+          await mkdir(elsewhere);
+          await writeFile(`${gitDir}/config`, `[core]\n\tworktree = ${elsewhere}\n`);
+          const reached = await checkedOutRepository(ctx, SUB);
+          const sut = inRecordedWorkTree;
 
-        // Act
-        const result = await sut(reached as Context);
-        await result.fs.writeUtf8(`${elsewhere}/w`, 'w\n');
-        await result.fs.writeUtf8(`${gitDir}/g`, 'g\n');
+          // Act
+          const result = await sut(reached as Context);
+          await result.fs.writeUtf8(`${elsewhere}/w`, 'w\n');
+          await result.fs.writeUtf8(`${gitDir}/g`, 'g\n');
 
-        // Assert
-        expect(await readFile(`${elsewhere}/w`, 'utf8')).toBe('w\n');
-        expect(await readFile(`${gitDir}/g`, 'utf8')).toBe('g\n');
+          // Assert
+          expect(await readFile(`${elsewhere}/w`, 'utf8')).toBe('w\n');
+          expect(await readFile(`${gitDir}/g`, 'utf8')).toBe('g\n');
+        });
       });
-    });
-  });
+    },
+  );
 
   describe('Given a repository that records a directory outside, on a node context', () => {
     describe('When the context writes beside the superproject and that directory', () => {
@@ -556,6 +569,28 @@ describe('inRecordedWorkTree', () => {
           source: `${moduleDirOf(ctx)}/config`,
           line: 2,
         });
+      });
+    });
+  });
+});
+
+describe('inRecordedWorkTree under Windows path syntax', () => {
+  describe.each([
+    { recorded: 'C:/other', named: 'C:/other' },
+    { recorded: '../../../other', named: '/repo/other' },
+  ])('Given a repository that records $recorded', ({ recorded, named }) => {
+    describe('When the recorded work tree is entered', () => {
+      it('Then a drive makes the path absolute', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const child = { ...(await childRecording(ctx, recorded)), windowsPathSyntax: true };
+        const sut = inRecordedWorkTree;
+
+        // Act
+        const result = await refusalOf(() => sut(child));
+
+        // Assert
+        expect(result).toEqual({ code: 'FILE_NOT_FOUND', path: named });
       });
     });
   });
