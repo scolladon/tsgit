@@ -91,8 +91,8 @@ workflow" / "the usual flow" resolve here (see CLAUDE.md §Development Workflow)
   intentionally code-only. It is informational today and blocking soon, so an unread
   comment is a merge-time surprise waiting to happen.
 - **Tool bootstrap in agent spawns** — every spawn prompt for an agent that will *edit
-  code* carries a short block with the two literal `ToolSearch` calls (graft's five tools,
-  serena's six) plus one worked example per tool, pre-filled from that part's own context,
+  code* carries a short block with the literal `ToolSearch` call for serena's six tools
+  plus one worked example per tool, pre-filled from that part's own context,
   above the context-file references. Measured over one full run: agents that edit code made
   321 MCP calls across 16 spawns, against 0 across 6 read-only spawns — and three read-only
   agents ran the ToolSearch calls and then used nothing. So the block is worth its prompt

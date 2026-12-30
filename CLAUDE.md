@@ -46,7 +46,7 @@ npm run test:mutation # Stryker mutation testing
 npm run build         # Compile to dist/
 ```
 
-## Code Navigation (serena + graft)
+## Code Navigation (serena)
 
 Routing table, rationale and measurements live in
 [`.claude/workflow/code-navigation.md`](.claude/workflow/code-navigation.md), which the
@@ -56,12 +56,8 @@ home, do not restate it here. Measurements: [`docs/spike/code-graph-tool-selecti
 - **serena — precision and all writes.** Exact references, symbol bodies, renames,
   diagnostics. The **only** tool that resolves `export type *` barrels, so every
   "who uses this re-exported symbol" question is serena's.
-- **graft — cheap breadth.** `graft ask` to orient, `graft skeleton` for a file's
-  signatures (~6× cheaper than reading it). Deterministic tier only — never
-  `graft build --deep`.
-
-Loop: `graft ask` → `graft skeleton` → serena `find_symbol` /
-`find_referencing_symbols` → serena `replace_*`.
+Loop: `command grep` → serena `get_symbols_overview` → `find_symbol` /
+`find_referencing_symbols` → `replace_*`.
 
 **Activate serena on the active worktree first** (`mcp__serena__activate_project` with the
 absolute worktree path, e.g. `/abs/path/tsgit-<slug>`), then use its symbol/LSP tools as

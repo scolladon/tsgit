@@ -59,35 +59,17 @@ check diagnostics.
 Everything else — reading files, running tests, git — is Bash's job. Don't spend calls proving
 otherwise.
 
-## 5. graft — cheap breadth, MCP only
+## 5. graft — evaluated and removed, 2026-12-30
 
-**Fixed 2026-09-11 — the previous "graft is broken here" note no longer applies.** The whole
-binary died at startup, CLI and MCP server alike, because `tree-sitter-kotlin` ships no prebuilt
-for darwin/arm64 at this ABI and its native build had never run, and graft imports it eagerly.
-The MCP server therefore failed as `CONNECTION_CLOSED` rather than as an error. The fix was to
-build that one module in place:
+Do not reinstall it without new evidence. What the removal rested on:
 
-```bash
-cd "$(npm root -g)/@nanonets/graft/node_modules/tree-sitter-kotlin" && npx node-gyp rebuild
-```
+- **21 calls in 14 days**, in 7 of 482 session and agent transcripts. A brief names the files, so the
+  question it answers best, *where is X*, is seldom open.
+- Its server was rooted at the **main checkout**, so it was blind to the worktree of a run.
+- It dropped the callers of a name defined more than once, and read nothing through the
+  `export type *` barrels (§4).
 
-If graft ever goes silent again, run `graft --version` first: a stack trace naming a
-`tree-sitter-*` grammar is this same failure after an upgrade or a Node major bump, and the
-command above — pointed at whichever grammar is named — is the whole remedy. There is still no
-reason to run `graft build`; the **MCP tools self-refresh** before each query:
-`ToolSearch("select:mcp__graft__graft_find_code,mcp__graft__graft_file_api,mcp__graft__graft_trace_calls")`
-
-Two limits: the graft MCP server is rooted at the **main checkout**, so it is blind to your
-worktree's own edits — use it to read unmodified code, serena for anything you touched. And
-`graft_trace_calls` drops cross-file edges for ambiguous same-name symbols (three definitions
-of `readReflog` → zero callers reported). Its "tokens saved" banners assume every touched file
-would otherwise have been read whole, repeatedly — marketing, not measurement.
-
-Do **not** grep `graft/`. Its cards are derived duplicates of `src/`; a stale card reads as a
-real hit. The exclusion is pinned in the committed `.rgignore`.
-
-Cost ladder on a 1,254-line file: `get_symbols_overview` ~1.1 KB < `graft_file_api` 8.6 KB
-(full signatures) < raw `Read` 50.7 KB.
+For a cold start in unknown code: `command grep`, then serena's `get_symbols_overview`.
 
 ## 6. tokensave — evaluated and removed, 2026-08-31
 
