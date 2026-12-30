@@ -7,13 +7,13 @@ phases: [design, review]
 kind: trap
 trigger: a fix removes a field or a precision from the stat compare every index reader shares
 evidence:
-  - src/application/commands/mv.ts:361
+  - src/application/commands/mv.ts:366
   - test/integration/whole-second-stat-match-interop.test.ts:851
   - docs/RULINGS.md:1274
 source: { run: whole-second-stat-match, phase: review, date: 2026-11-25 }
 status: active
 supersedes: []
-last-verified: 2026-12-29
+last-verified: 2026-12-30
 ---
 # 059 — A compare that drops a field is re-checked at every writer that leaned on it
 
@@ -44,7 +44,7 @@ Key a pass over racy entries on the stat data the index was read with, never on 
 
 ## Evidence
 
-`src/application/commands/mv.ts:361` — `settleMoved` and `refreshMoved`: a moved entry is
+`src/application/commands/mv.ts:366` — `settleMoved` and `refreshMoved`: a moved entry is
 compared at its new path, and only an unchanged one is handed to the index write as verified.
 `test/integration/whole-second-stat-match-interop.test.ts:851` — "a file edited at the same size
 in the second it was staged is moved", under both policies and both `core.ignorecase` values; red
