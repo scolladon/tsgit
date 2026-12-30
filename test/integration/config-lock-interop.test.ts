@@ -37,12 +37,12 @@ import {
   configRemoveSection,
   configRenameSection,
   configSet,
+  configUnset,
+  configUnsetAll,
 } from '../../src/application/commands/config.js';
 import { __resetConfigCacheForTests } from '../../src/application/primitives/config-read.js';
 import {
   setConfigEntry,
-  unsetAllConfigEntries,
-  unsetConfigEntry,
   updateConfigFileEntries,
 } from '../../src/application/primitives/update-config.js';
 import type { TsgitError } from '../../src/domain/error.js';
@@ -215,12 +215,12 @@ const set = (key: string, value: string): Pick<Row, 'args' | 'write'> => ({
 
 const unset = (key: string): Pick<Row, 'args' | 'write'> => ({
   args: ['--unset', key],
-  write: (ctx) => unsetConfigEntry({ ctx, key }),
+  write: (ctx) => configUnset(ctx, { key }),
 });
 
 const unsetAll = (key: string): Pick<Row, 'args' | 'write'> => ({
   args: ['--unset-all', key],
-  write: (ctx) => unsetAllConfigEntries({ ctx, key }),
+  write: (ctx) => configUnsetAll(ctx, { key }),
 });
 
 const rename = (oldName: string, newName: string): Pick<Row, 'args' | 'write'> => ({
@@ -325,8 +325,7 @@ const ORDER_ROWS: ReadonlyArray<Row> = [
   {
     label: 'a set of a doubled key',
     prepare: held(`${HELD_NO_WAIT}${USER}${USER}`),
-    args: ['user.name', 'Grace'],
-    write: (ctx) => setConfigEntry({ ctx, key: 'user.name', value: 'Grace' }),
+    ...grace,
   },
   {
     label: 'an unset of a doubled key',

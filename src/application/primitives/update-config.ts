@@ -9,7 +9,7 @@
  *   kind:    readback-only
  *   format:  git-config-text
  */
-import type { ConfigScope } from '../../domain/commands/config-key.js';
+import type { ConfigScope, ParsedConfigKey } from '../../domain/commands/config-key.js';
 import { parseConfigKey } from '../../domain/commands/config-key.js';
 import {
   configInvalidFile,
@@ -371,26 +371,11 @@ const parseIniSectionsForWrite = (
 };
 
 /**
- * Edit the config file of a scope under its lock. The `transform` is a pure
- * text function (e.g. `setConfigEntryInText`); it gets `''` for a missing file.
- */
-const readModifyWriteScopedConfig = async (
-  ctx: Context,
-  scope: ConfigScope,
-  transform: (text: string) => string,
-): Promise<void> => {
-  const path = await resolveConfigScopePath(ctx, scope);
-  await editConfigFile(ctx, path, (before) => {
-    parseIniSectionsForWrite(before, path);
-    return transform(before);
-  });
-};
-
-/**
  * Write a single `key = value` entry into the config file for the given scope
  * (default `'local'`). Re-runs of the same call with a different value
  * overwrite the existing entry in place (preserving comments and surrounding
- * content). The key is validated via `parseConfigKey` (throws
+ * content). A key held several times is not overwritten: throws
+ * `CONFIG_MULTIPLE_VALUES` with `requested: 'overwrite'`. The key is validated via `parseConfigKey` (throws
  * `CONFIG_KEY_INVALID` on a malformed input) and the value is validated by
  * `assertValueSafe` (throws `CONFIG_VALUE_INVALID` on a banned control char)
  * BEFORE any I/O — a rejected input never touches the file system.
@@ -413,9 +398,53 @@ export const setConfigEntry = async ({
   const parsed = parseConfigKey(key);
   assertValueSafe(key, value);
   const targetScope: ConfigScope = scope ?? 'local';
-  await readModifyWriteScopedConfig(ctx, targetScope, (text) =>
-    setConfigEntryInText(text, parsed.section, parsed.subsection, parsed.name, value),
-  );
+  const path = await resolveConfigScopePath(ctx, targetScope);
+  await editConfigFile(ctx, path, (text) => {
+    const { length } = collectValues(parseIniSectionsForWrite(text, path), parsed);
+    if (length > 1) throw configMultipleValues(key, length, 'overwrite', targetScope);
+    return setConfigEntryInText(text, parsed.section, parsed.subsection, parsed.name, value);
+  });
+};
+
+/** The values of the key in `text`, in file order; a malformed header refuses as git's writer does. */
+const valuesIn = (
+  text: string,
+  path: string,
+  parsed: ParsedConfigKey,
+): ReadonlyArray<string | null> =>
+  collectValues(parseIniSectionsForWrite(text, path), parsed).map((match) => match.value);
+
+/** What a key held several times gets. */
+type SeveralValues = 'refuse' | 'remove';
+
+/** Removes the values of `key` and answers them; none when the key was absent. */
+export const removeConfigValues = async ({
+  ctx,
+  key,
+  scope,
+  several,
+  settings,
+}: {
+  readonly ctx: Context;
+  readonly key: string;
+  readonly scope?: ConfigScope;
+  readonly several: SeveralValues;
+  /** The repository whose lock timeout counts. */
+  readonly settings?: Context;
+}): Promise<ReadonlyArray<string | null>> => {
+  const parsed = parseConfigKey(key);
+  const targetScope: ConfigScope = scope ?? 'local';
+  const path = await resolveConfigScopePath(ctx, targetScope);
+  const remove = (text: string): string | undefined => {
+    const { length } = valuesIn(text, path, parsed);
+    if (length === 0) return undefined;
+    if (length > 1 && several === 'refuse') {
+      throw configMultipleValues(key, length, 'remove', targetScope);
+    }
+    return removeConfigEntry(text, parsed.section, parsed.subsection, parsed.name);
+  };
+  const { before } = await editConfigFile(ctx, path, remove, settings);
+  return valuesIn(before, path, parsed);
 };
 
 /**
@@ -426,28 +455,12 @@ export const setConfigEntry = async ({
  * `unsetAllConfigEntries` to clear every occurrence). An emptied section loses
  * its header unless a comment stands near it, see `removeConfigEntry`.
  */
-export const unsetConfigEntry = async ({
-  ctx,
-  key,
-  scope,
-}: {
+export const unsetConfigEntry = async (input: {
   readonly ctx: Context;
   readonly key: string;
   readonly scope?: ConfigScope;
 }): Promise<void> => {
-  const parsed = parseConfigKey(key);
-  const targetScope: ConfigScope = scope ?? 'local';
-  const path = await resolveConfigScopePath(ctx, targetScope);
-  await editConfigFile(ctx, path, (text) => {
-    // parseIniSections throws on malformed headers/values; translate header
-    // errors to CONFIG_INVALID_FILE so the shape matches git's write refusal.
-    const matches = collectValues(parseIniSectionsForWrite(text, path), parsed);
-    if (matches.length === 0) return undefined;
-    if (matches.length > 1) {
-      throw configMultipleValues(key, matches.length, 'remove', targetScope);
-    }
-    return removeConfigEntry(text, parsed.section, parsed.subsection, parsed.name);
-  });
+  await removeConfigValues({ ...input, several: 'refuse' });
 };
 
 /**
@@ -457,22 +470,10 @@ export const unsetConfigEntry = async ({
  * spans are removed in a single edit. An emptied section loses its header
  * unless a comment stands near it, see `removeConfigEntry`.
  */
-export const unsetAllConfigEntries = async ({
-  ctx,
-  key,
-  scope,
-}: {
+export const unsetAllConfigEntries = async (input: {
   readonly ctx: Context;
   readonly key: string;
   readonly scope?: ConfigScope;
 }): Promise<void> => {
-  const parsed = parseConfigKey(key);
-  const targetScope: ConfigScope = scope ?? 'local';
-  const path = await resolveConfigScopePath(ctx, targetScope);
-  await editConfigFile(ctx, path, (text) => {
-    // Translate header malformation to CONFIG_INVALID_FILE (same as unsetConfigEntry).
-    const matches = collectValues(parseIniSectionsForWrite(text, path), parsed);
-    if (matches.length === 0) return undefined;
-    return removeConfigEntry(text, parsed.section, parsed.subsection, parsed.name);
-  });
+  await removeConfigValues({ ...input, several: 'remove' });
 };

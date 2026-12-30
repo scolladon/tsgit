@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import {
@@ -37,6 +37,22 @@ const withFormatRefusal = (
   ctx: Context,
   formatRefusal: RepositoryFormatRefusal = { kind: 'version', version: 99 },
 ): Context => ({ ...ctx, layout: { ...ctx.layout, formatRefusal } });
+
+const HELD_NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
+
+/** A repo context whose local config holds `text` and is locked by another writer. */
+const lockedCtx = async (text: string): Promise<Context> => {
+  const ctx = repoCtx();
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, `${HELD_NO_WAIT}${text}`);
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config.lock`, '');
+  return ctx;
+};
+
+const lockedRefusal = (ctx: Context): unknown => ({
+  code: 'RESOURCE_LOCKED',
+  resource: 'config',
+  path: `${ctx.layout.gitDir}/config.lock`,
+});
 
 describe('configGet', () => {
   describe('Given user.name=Ada in local, When configGet({ key: user.name }) runs', () => {
@@ -223,6 +239,27 @@ describe('configGet — valueless key multiplicity', () => {
 });
 
 describe('configSet', () => {
+  describe('Given a locked config with a doubled key', () => {
+    describe('When configSet runs', () => {
+      it('Then it refuses the locked config before it reads a value', async () => {
+        // Arrange
+        const ctx = await lockedCtx('[user]\n\tname = Ada\n\tname = Bob\n');
+        const sut = configSet;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut(ctx, { key: 'user.name', value: 'Cara' });
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data).toEqual(lockedRefusal(ctx));
+      });
+    });
+  });
+
   describe('Given a fresh repo, When configSet runs', () => {
     it('Then the result has the new value and scope local', async () => {
       // Arrange
@@ -302,6 +339,69 @@ describe('configSet', () => {
 });
 
 describe('configUnset', () => {
+  describe('Given a locked config without the key', () => {
+    describe('When configUnset runs', () => {
+      it('Then it refuses the locked config before it reads a value', async () => {
+        // Arrange
+        const ctx = await lockedCtx('');
+        const sut = configUnset;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut(ctx, { key: 'user.name' });
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data).toEqual(lockedRefusal(ctx));
+      });
+    });
+  });
+
+  describe('Given a value written while configUnset waits for the lock', () => {
+    describe('When the lock is released', () => {
+      it('Then it answers the value it removed', async () => {
+        // Arrange
+        const ctx = repoCtx();
+        const path = `${ctx.layout.gitDir}/config`;
+        const holding = (name: string): string =>
+          `[core]\n\tconfigLockTimeout = 1000\n[user]\n\tname = ${name}\n`;
+        await ctx.fs.writeUtf8(path, holding('Ada'));
+        await ctx.fs.writeUtf8(`${path}.lock`, '');
+        const create = ctx.fs.writeExclusive.bind(ctx.fs);
+        let tried = (): void => {};
+        const firstTry = new Promise<void>((resolve) => {
+          tried = resolve;
+        });
+        vi.spyOn(ctx.fs, 'writeExclusive').mockImplementation(async (target, data) => {
+          try {
+            await create(target, data);
+          } finally {
+            tried();
+          }
+        });
+        const sut = configUnset;
+
+        // Act
+        const pending = sut(ctx, { key: 'user.name' });
+        await firstTry;
+        await ctx.fs.writeUtf8(path, holding('Grace'));
+        await ctx.fs.rm(`${path}.lock`);
+        const result = await pending;
+
+        // Assert
+        expect(result).toEqual({
+          key: 'user.name',
+          scope: 'local',
+          removed: true,
+          previousValue: 'Grace',
+        });
+      });
+    });
+  });
+
   describe('Given the key present, When configUnset runs', () => {
     it('Then the result has removed=true and the previousValue', async () => {
       // Arrange
@@ -381,6 +481,27 @@ describe('configUnset', () => {
 });
 
 describe('configUnsetAll', () => {
+  describe('Given a locked config without the key', () => {
+    describe('When configUnsetAll runs', () => {
+      it('Then it refuses the locked config before it reads a value', async () => {
+        // Arrange
+        const ctx = await lockedCtx('');
+        const sut = configUnsetAll;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut(ctx, { key: 'user.name' });
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data).toEqual(lockedRefusal(ctx));
+      });
+    });
+  });
+
   describe('Given the key appearing three times, When configUnsetAll runs', () => {
     it('Then result.removed equals 3 and the file no longer contains the key', async () => {
       // Arrange

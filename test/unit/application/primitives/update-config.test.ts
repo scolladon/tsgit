@@ -4050,6 +4050,7 @@ describe('primitives/update-config', () => {
 import {
   parseNewSectionName,
   removeConfigSection,
+  removeConfigValues,
   renameConfigSection,
   setConfigEntry,
   unsetAllConfigEntries,
@@ -4057,6 +4058,36 @@ import {
 } from '../../../../src/application/primitives/update-config.js';
 
 describe('setConfigEntry (I/O)', () => {
+  describe('Given a key held twice in the local config', () => {
+    describe('When setConfigEntry runs', () => {
+      it('Then it refuses to overwrite and leaves the bytes', async () => {
+        // Arrange
+        const held = '[user]\n\tname = Ada\n\tname = Bob\n';
+        const ctx = createMemoryContext();
+        await seed(ctx, held);
+        const sut = setConfigEntry;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut({ ctx, key: 'user.name', value: 'Cara' });
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data).toEqual({
+          code: 'CONFIG_MULTIPLE_VALUES',
+          key: 'user.name',
+          count: 2,
+          requested: 'overwrite',
+          scope: 'local',
+        });
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(held);
+      });
+    });
+  });
+
   describe('Given a missing local config, When setConfigEntry runs', () => {
     it('Then the file is created with the new entry', async () => {
       // Arrange
@@ -4324,6 +4355,125 @@ describe('unsetAllConfigEntries (I/O)', () => {
 
       // Assert
       expect(writeSpy).toHaveBeenCalledTimes(0);
+    });
+  });
+});
+
+describe('removeConfigValues', () => {
+  const contextHolding = async (text: string): Promise<Context> => {
+    const ctx = createMemoryContext();
+    await seed(ctx, text);
+    return ctx;
+  };
+
+  describe.each([
+    {
+      held: 'one value',
+      text: '[user]\n\tname = Ada\n[a]\n\tb = c\n',
+      several: 'refuse' as const,
+      values: ['Ada'],
+    },
+    {
+      held: 'a valueless entry',
+      text: '[user]\n\tname\n[a]\n\tb = c\n',
+      several: 'refuse' as const,
+      values: [null],
+    },
+    {
+      held: 'several values it may remove',
+      text: '[user]\n\tname = Ada\n\tname\n[a]\n\tb = c\n',
+      several: 'remove' as const,
+      values: ['Ada', null],
+    },
+  ])('Given a key with $held', ({ text, several, values }) => {
+    describe('When removeConfigValues runs', () => {
+      it('Then it answers the values and removes them', async () => {
+        // Arrange
+        const ctx = await contextHolding(text);
+        const sut = removeConfigValues;
+
+        // Act
+        const result = await sut({ ctx, key: 'user.name', several });
+
+        // Assert
+        expect(result).toEqual(values);
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe('[a]\n\tb = c\n');
+      });
+    });
+  });
+
+  describe('Given a key held twice', () => {
+    describe('When removeConfigValues may not remove several', () => {
+      it('Then it refuses and leaves the bytes', async () => {
+        // Arrange
+        const held = '[user]\n\tname = Ada\n\tname = Bob\n';
+        const ctx = await contextHolding(held);
+        const sut = removeConfigValues;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut({ ctx, key: 'user.name', several: 'refuse' });
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data).toEqual({
+          code: 'CONFIG_MULTIPLE_VALUES',
+          key: 'user.name',
+          count: 2,
+          requested: 'remove',
+          scope: 'local',
+        });
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(held);
+      });
+    });
+  });
+
+  describe.each(['refuse', 'remove'] as const)('Given an absent key and %s', (several) => {
+    describe('When removeConfigValues runs', () => {
+      it('Then it answers none and writes nothing', async () => {
+        // Arrange
+        const ctx = await contextHolding('[user]\n\temail = a@b\n');
+        const renameSpy = vi.spyOn(ctx.fs, 'rename');
+        const sut = removeConfigValues;
+
+        // Act
+        const result = await sut({ ctx, key: 'user.name', several });
+
+        // Assert
+        expect(result).toEqual([]);
+        expect(renameSpy).toHaveBeenCalledTimes(0);
+      });
+    });
+  });
+
+  describe('Given settings whose lock timeout is bad', () => {
+    describe('When removeConfigValues runs with those settings', () => {
+      it('Then the settings decide the refusal', async () => {
+        // Arrange
+        const ctx = await contextHolding('[user]\n\tname = Ada\n');
+        const settings = await contextHolding('[core]\n\tconfigLockTimeout = abc\n');
+        const sut = removeConfigValues;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut({ ctx, key: 'user.name', several: 'refuse', settings });
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data).toEqual({
+          code: 'CONFIG_BAD_NUMERIC_VALUE',
+          key: 'core.configlocktimeout',
+          source: configPath(settings),
+          value: 'abc',
+          reason: 'invalid unit',
+        });
+      });
     });
   });
 });
