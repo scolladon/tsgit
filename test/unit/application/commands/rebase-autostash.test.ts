@@ -8,16 +8,18 @@ import { init } from '../../../../src/application/commands/init.js';
 import { rebaseAbort, rebaseRun } from '../../../../src/application/commands/rebase.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
 import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
+import { stage0Entry } from '../../../../src/application/primitives/internal/synthetic-index-entry.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import { getRefStore } from '../../../../src/application/primitives/ref-store.js';
 import { readReflog } from '../../../../src/application/primitives/reflog-store.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
 import { encode } from '../../../../src/domain/objects/encoding.js';
-import type { ObjectId, RefName } from '../../../../src/domain/objects/index.js';
+import { FILE_MODE } from '../../../../src/domain/objects/file-mode.js';
+import type { FilePath, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { refusingWrite } from '../primitives/fixtures.js';
-import { trackRaw } from './raw-name-before-removal-fixtures.js';
+import { replaceIndexEntries, trackRaw } from './raw-name-before-removal-fixtures.js';
 
 const AUTHOR = { name: 'Feat', email: 'feat@y', timestamp: 100, timezoneOffset: '+0000' };
 
@@ -322,6 +324,39 @@ describe('rebaseRun with autostash', () => {
           expect(logger.info).not.toHaveBeenCalled();
         },
       );
+    });
+  });
+
+  describe('Given a dirty tree, a gitlink and a .gitmodules key without a value', () => {
+    describe('When rebased with autostash', () => {
+      it('Then it refuses with the local change on the disk and no rebase state', async () => {
+        // Arrange
+        const { ctx } = await seed();
+        await write(ctx, 'f', 'f\n');
+        const { entries } = await readIndex(ctx);
+        const gitlink = stage0Entry('s' as FilePath, 'a'.repeat(40) as ObjectId, FILE_MODE.GITLINK);
+        await replaceIndexEntries(ctx, [...entries, gitlink]);
+        await commitFile(ctx, '.gitmodules', '[submodule "sub"]\n\tpath = s\n\turl\n');
+        await write(ctx, 'f', 'dirty\n');
+        const sut = rebaseRun;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut(ctx, { upstream: 'main', autostash: true });
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data).toMatchObject({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'submodule.sub.url',
+        });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/f`)).toBe('dirty\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/rebase-merge`)).toBe(false);
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/index.lock`)).toBe(false);
+      });
     });
   });
 

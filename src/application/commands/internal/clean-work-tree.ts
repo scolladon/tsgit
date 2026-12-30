@@ -128,14 +128,27 @@ export interface SubmoduleIgnoreModes {
   readonly hidesGitlink: (path: FilePath) => Promise<boolean>;
 }
 
-const currentGitmodulesRows = async (ctx: Context): Promise<ReadonlyArray<GitmodulesRow>> => {
+const gitmodulesRowsOver = async (
+  ctx: Context,
+  entries: ReadonlyArray<IndexEntry>,
+): Promise<ReadonlyArray<GitmodulesRow>> => {
   const { workDir } = ctx.layout;
   if (workDir === undefined) return [];
-  const { entries } = await readIndex(ctx);
   const rows = await readGitmodulesRows(ctx, { workDir, entries });
   assertValuesPresent(rows);
   return rows;
 };
+
+/** git's diff over an index that holds a gitlink reads `.gitmodules`, and refuses a key without a value. */
+export const assertGitlinkRowsReadable = async (
+  ctx: Context,
+  entries: ReadonlyArray<IndexEntry>,
+): Promise<void> => {
+  if (entries.some(({ mode }) => isGitlink(mode))) await gitmodulesRowsOver(ctx, entries);
+};
+
+const currentGitmodulesRows = async (ctx: Context): Promise<ReadonlyArray<GitmodulesRow>> =>
+  gitmodulesRowsOver(ctx, (await readIndex(ctx)).entries);
 
 export const submoduleIgnoreModes = (ctx: Context): SubmoduleIgnoreModes => {
   let kept: Promise<ReadonlyArray<GitmodulesRow>> | undefined;

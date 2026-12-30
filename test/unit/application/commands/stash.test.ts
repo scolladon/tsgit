@@ -428,6 +428,50 @@ describe('stash push', () => {
     });
   });
 
+  describe('Given a .gitmodules url without a value and a local change', () => {
+    const withBareUrl = async (ctx: Context): Promise<Context> => {
+      await commitFile(ctx, '.gitmodules', '[submodule "sub"]\n\tpath = sub\n\turl\n', 'modules');
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'edited\n');
+      return ctx;
+    };
+
+    describe('When push runs over an index that holds a gitlink', () => {
+      it('Then it refuses, and the change stays on the disk', async () => {
+        // Arrange
+        const ctx = await withBareUrl(await setupSameGitlinks(['sub'], ['a.txt']));
+        const sut = stashPush;
+        let caught: unknown;
+
+        // Act
+        try {
+          await sut(ctx, {});
+        } catch (err) {
+          caught = (err as TsgitError).data;
+        }
+
+        // Assert
+        expect(caught).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'submodule.sub.url' });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.workDir}/a.txt`)).toBe('edited\n');
+      });
+    });
+
+    describe('When push runs over an index without one', () => {
+      it('Then the change is saved', async () => {
+        // Arrange
+        const repo = await setupRepo();
+        await commitFile(repo, 'a.txt', 'a\n', 'add a.txt');
+        const ctx = await withBareUrl(repo);
+        const sut = stashPush;
+
+        // Act
+        const result = await sut(ctx, {});
+
+        // Assert
+        expect(result.kind).toBe('saved');
+      });
+    });
+  });
+
   describe('Given a committed gitlink removed from the index and nothing else changed', () => {
     describe('When push runs', () => {
       it('Then it reports no local changes', async () => {

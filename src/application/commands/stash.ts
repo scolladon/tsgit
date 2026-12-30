@@ -143,6 +143,7 @@ import { MAX_WORKING_TREE_BLOB_BYTES, type WalkIgnorePredicate } from '../primit
 import { walkWorkingTreeReporting } from '../primitives/walk-working-tree.js';
 import { buildRepoIgnorePredicate } from './internal/build-ignore-evaluator.js';
 import { checkOutSkippedChanges } from './internal/check-out-skipped-changes.js';
+import { assertGitlinkRowsReadable } from './internal/clean-work-tree.js';
 import { narrowedToFirstPath } from './internal/first-blocking-path.js';
 import { acquireIndexLock } from './internal/index-update.js';
 import { refuseIntentToAddInWorkTree } from './internal/intent-to-add-gate.js';
@@ -790,6 +791,7 @@ export const stashPush = async (
     ctx,
     { workDir, opts, untracked },
     {
+      afterSearch: (entries) => assertGitlinkRowsReadable(ctx, entries),
       record: (w) => pushStashRef(ctx, w.stash, w.message),
     },
   );
@@ -819,7 +821,12 @@ export const createAutostash = async (
   const result = await stashAndReset(
     ctx,
     { workDir, opts: { message: AUTOSTASH }, untracked: NO_UNTRACKED },
-    { beforeSnapshot },
+    {
+      beforeSnapshot: async (entries) => {
+        await beforeSnapshot();
+        await assertGitlinkRowsReadable(ctx, entries);
+      },
+    },
   );
   return result.kind === 'saved' ? result.stash : undefined;
 };
@@ -828,10 +835,11 @@ const AUTOSTASH = 'autostash';
 
 const NO_OP = async (): Promise<void> => {};
 
-/** What a stash run does around its snapshot: `beforeSnapshot` once there is something to
- *  stash, `record` once the stash commits exist. */
+/** What a stash run does around its snapshot: `afterSearch` once it has looked for local changes,
+ *  `beforeSnapshot` once there is something to stash, `record` once the stash commits exist. */
 interface SnapshotHooks {
-  readonly beforeSnapshot?: () => Promise<void>;
+  readonly afterSearch?: (index: ReadonlyArray<IndexEntry>) => Promise<void>;
+  readonly beforeSnapshot?: (index: ReadonlyArray<IndexEntry>) => Promise<void>;
   readonly record?: (w: { readonly stash: ObjectId; readonly message: string }) => Promise<void>;
 }
 
@@ -861,12 +869,13 @@ const snapshotAndReset = async (
   ctx: Context,
   lock: IndexLock,
   { workDir, opts, base, untracked: listed }: SnapshotInputs,
-  { beforeSnapshot = NO_OP, record = NO_OP }: SnapshotHooks,
+  { afterSearch = NO_OP, beforeSnapshot = NO_OP, record = NO_OP }: SnapshotHooks,
 ): Promise<StashPushResult> => {
   const found = await findLocalChanges(ctx, base, listed);
+  await afterSearch(found.indexEntries);
   if (!hasLocalChanges(found)) return { kind: 'no-local-changes' };
   await refuseReplacedRaw(ctx, workDir, found.indexEntries, found.head);
-  await beforeSnapshot();
+  await beforeSnapshot(found.indexEntries);
   const w = await createStashCommits(ctx, workDir, { base, found, opts });
   const { untracked, working } = w;
   await record(w);

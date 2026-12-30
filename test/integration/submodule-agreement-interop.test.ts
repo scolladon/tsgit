@@ -3,7 +3,7 @@
  * answer and the same state left.
  *
  * @proves
- *   surface:        rm, submodule init, submodule add, submodule update, submodule sync, submodule deinit, submodule list
+ *   surface:        rm, stash push, submodule init, submodule add, submodule update, submodule sync, submodule deinit, submodule list
  *   bucket:         cross-tool-interop
  *   unique:         the keys, rows, links and linked worktrees that decide what a submodule command refuses, and in which order it writes
  *   interopSurface: submodule
@@ -21,8 +21,10 @@ import {
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { add as stagePaths } from '../../src/application/commands/add.js';
+import { mergeRun } from '../../src/application/commands/merge.js';
 import { rebaseRun } from '../../src/application/commands/rebase.js';
 import { rm } from '../../src/application/commands/rm.js';
+import { stashPush } from '../../src/application/commands/stash.js';
 import { status } from '../../src/application/commands/status.js';
 import {
   type SubmoduleAddOptions,
@@ -1392,6 +1394,84 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule .gitmodules keys without a 
         theirs(dir, 'update-index', '--assume-unchanged', '.gitmodules'),
       ),
       ...RM_A,
+      exit: DONE,
+    },
+  ]);
+});
+
+/** A commit `o` beside the one that gives a url of `.gitmodules` no value. */
+const beside: Seed = (dir) => {
+  theirs(dir, 'branch', 'o', 'HEAD~1');
+  theirs(dir, 'checkout', '-q', 'o');
+  write(dir, 'beside', 'o\n');
+  theirs(dir, 'add', 'beside');
+  theirs(dir, 'commit', '-q', '-m', 'beside');
+  theirs(dir, 'checkout', '-q', '-');
+};
+
+const EDITED = 'edited';
+
+/** A tracked file with a local change. */
+const editing =
+  (...steps: ReadonlyArray<Seed>): Seed =>
+  (dir) => {
+    write(dir, EDITED, '1\n');
+    theirs(dir, 'add', EDITED);
+    theirs(dir, 'commit', '-q', '-m', EDITED);
+    inDir(...steps)(dir);
+    write(dir, EDITED, '2\n');
+  };
+
+const PUSH: Command = { args: ['stash', 'push', '-q'], call: (ctx) => stashPush(ctx) };
+const REBASE_AUTOSTASH: Command = {
+  args: ['rebase', '-q', '--autostash', 'o'],
+  call: (ctx) => rebaseRun(ctx, { upstream: 'o', autostash: true }),
+};
+const MERGE_AUTOSTASH: Command = {
+  args: ['merge', '-q', '--autostash', '--no-edit', 'o'],
+  call: (ctx) => mergeRun(ctx, { rev: 'o', autostash: true }),
+};
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('stash over .gitmodules keys without a value', () => {
+  const broken = inDir(gitmodules(URL_OF_B_MISSING), (dir) => theirs(dir, 'add', '.gitmodules'));
+  const recorded = inDir(broken, committed);
+  for (const [when, command] of [
+    ['stash push', PUSH],
+    ['rebase with autostash', REBASE_AUTOSTASH],
+    ['merge with autostash', MERGE_AUTOSTASH],
+  ] as const) {
+    agree(when, [
+      {
+        given: 'a local change, a gitlink and a url without a value',
+        seed: inDir(updatedWith(A), editing(recorded, beside)),
+        ...command,
+        exit: FATAL,
+        refusal: missing('submodule.b.url'),
+        files: [EDITED],
+      },
+    ]);
+  }
+  agree('stash push', [
+    {
+      given: 'no local change, a gitlink and a url without a value',
+      seed: inDir(updatedWith(A), recorded),
+      ...PUSH,
+      exit: FATAL,
+      refusal: missing('submodule.b.url'),
+    },
+    {
+      given: 'a local change and a url without a value, no gitlink',
+      seed: inDir(based, editing(recorded)),
+      ...PUSH,
+      exit: DONE,
+      files: [EDITED],
+    },
+  ]);
+  agree('rebase with autostash', [
+    {
+      given: 'no local change, a gitlink and a url without a value',
+      seed: inDir(updatedWith(A), recorded, beside),
+      ...REBASE_AUTOSTASH,
       exit: DONE,
     },
   ]);
