@@ -2003,6 +2003,25 @@ describe('Given a clean submodule named in the staged .gitmodules', () => {
   });
 });
 
+describe('Given an update mode git refuses in a staged .gitmodules the work tree lacks', () => {
+  describe('When rm names the submodule', () => {
+    it('Then it is removed, and the staged file stays', async () => {
+      // Arrange
+      const { ctx } = await withStagedGitmodules(`${GITMODULES_SUB}\tupdate = bogus\n`);
+      await ctx.fs.rm(work(ctx, '.gitmodules'));
+      const before = await indexIdOf(ctx, '.gitmodules');
+      const sut = rm;
+
+      // Act
+      const result = await sut(ctx, ['sub']);
+
+      // Assert
+      expect(result.removed).toEqual(['sub']);
+      expect(await indexIdOf(ctx, '.gitmodules')).toBe(before);
+    });
+  });
+});
+
 describe('Given two sections in the staged .gitmodules', () => {
   describe('When rm names the first submodule', () => {
     it('Then the other section survives byte for byte', async () => {

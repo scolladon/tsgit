@@ -1412,3 +1412,20 @@ describe('submodule add with a file where the module goes', () => {
     });
   });
 });
+
+describe('Given a superproject whose .gitignore names .gitmodules', () => {
+  describe('When add runs', () => {
+    it('Then .gitmodules is staged beside the gitlink', async () => {
+      // Arrange
+      const { ctx } = await seedSuper();
+      await ctx.fs.writeUtf8(inWork(ctx, '.gitignore'), '.gitmodules\n');
+      const sut = submoduleAdd;
+
+      // Act
+      await sut(ctx, { url: SUB_URL, path: 'sub' });
+
+      // Assert
+      expect(await pathsIn(ctx)).toEqual(['.gitmodules', 'README', 'sub']);
+    });
+  });
+});

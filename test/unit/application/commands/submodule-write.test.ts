@@ -525,6 +525,23 @@ describe('commands/submodule — init', () => {
     });
   });
 
+  describe('Given a registered url written without blanks around its equal sign', () => {
+    describe('When init runs', () => {
+      it('Then the config keeps its bytes', async () => {
+        // Arrange
+        const config = '[submodule "libs/a"]\n\turl=custom://keep\n';
+        const ctx = await seed({ gitmodules: GITMODULES_ONE, config });
+        const sut = submoduleInit;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await readConfigText(ctx)).toBe(config);
+      });
+    });
+  });
+
   describe('Given a submodule whose url and update mode are both already registered', () => {
     describe('When init runs', () => {
       it('Then the config is left as it was', async () => {

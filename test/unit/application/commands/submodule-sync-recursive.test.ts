@@ -222,3 +222,38 @@ describe('Given a deactivated submodule holding a nested one', () => {
     });
   });
 });
+
+/** `lib` is active by pattern alone, so its section is new to the superproject's config. */
+const withoutOwnSection = async (ctx: Context): Promise<void> => {
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[submodule]\n\tactive = lib\n');
+  await seedRepository(ctx, ctx.layout.gitDir);
+};
+
+describe('Given a submodule whose .git file leads to the superproject', () => {
+  describe.each([
+    { how: 'without recursion', opts: {}, at: 'lib', gitfile: 'gitdir: ../.git\n', url: SUPER_NEW },
+    {
+      how: 'with recursion, the submodule a nested one',
+      opts: { recursive: true },
+      at: 'lib/inner',
+      gitfile: 'gitdir: ../../.git\n',
+      url: INNER_NEW,
+    },
+  ])('When sync runs $how', ({ opts, at, gitfile, url }) => {
+    it('Then the url of the superproject is written before that of the remote', async () => {
+      // Arrange
+      const ctx = await seedNested();
+      await withoutOwnSection(ctx);
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${at}/.git`, gitfile);
+      const sut = submoduleSync;
+
+      // Act
+      await sut(ctx, opts);
+
+      // Assert
+      expect(await ctx_text(ctx, 'config')).toBe(
+        `[submodule]\n\tactive = lib\n[submodule "lib"]\n\turl = ${SUPER_NEW}\n[remote "origin"]\n\turl = ${url}\n`,
+      );
+    });
+  });
+});
