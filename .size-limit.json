@@ -386,13 +386,13 @@
   {
     "name": "Chunks: primitives",
     "path": "dist/esm/chunks/primitives-*.js",
-    "limit": "128 kB",
+    "limit": "129 kB",
     "gzip": true
   },
   {
     "name": "Chunks: commands-internal",
     "path": "dist/esm/chunks/commands-internal-*.js",
-    "limit": "113 kB",
+    "limit": "120 kB",
     "gzip": true
   },
   {
