@@ -3204,7 +3204,7 @@ describe('commands/submodule — one write of the config for a run', () => {
 
   describe('Given three submodules, each checked out', () => {
     describe.each([{}, { recursive: true }])('When sync runs with %j', (options) => {
-      it('Then the config is written once, and that of each checkout once', async () => {
+      it("Then the config is written ahead of the first checkout's and once for the rest", async () => {
         // Arrange
         const base = await seed({ gitmodules: THREE_ROWS, config: THREE_STALE_URLS });
         for (const name of ['a', 'b', 'c']) await checkOutModule(base, name);
@@ -3219,8 +3219,150 @@ describe('commands/submodule — one write of the config for a run', () => {
         const { gitDir } = ctx.layout;
         expect(written.filter((path) => path.endsWith('/config')).sort()).toEqual([
           `${gitDir}/config`,
+          `${gitDir}/config`,
           ...['a', 'b', 'c'].map((name) => `${gitDir}/modules/${name}/config`),
         ]);
+      });
+    });
+  });
+});
+
+const NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
+
+/** `names` registered with a stale url, and those of `checkedOut` checked out. */
+const seedForSync = async (
+  names: ReadonlyArray<string>,
+  checkedOut: ReadonlyArray<string>,
+  extra = '',
+): Promise<Seeded> => {
+  const registered = names.map((name) => `[submodule "${name}"]\n\turl = ${STALE_URL}\n`).join('');
+  const ctx = await seed({
+    gitmodules: names.map((name) => rowFor(name)).join(''),
+    config: `${NO_WAIT}${ORIGIN}${registered}${extra}`,
+  });
+  for (const name of checkedOut) await checkOutModule(ctx, name);
+  return ctx;
+};
+
+describe('commands/submodule — sync settles the superproject before a checkout', () => {
+  describe("Given two checked-out submodules and the superproject's config locked", () => {
+    describe('When sync runs', () => {
+      it('Then it is refused and no checkout has been written', async () => {
+        // Arrange
+        const ctx = await seedForSync(['a', 'b'], ['a', 'b']);
+        const lockPath = `${ctx.layout.gitDir}/config.lock`;
+        await ctx.fs.writeUtf8(lockPath, '');
+        const sut = submoduleSync;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({ code: 'RESOURCE_LOCKED', resource: 'config', path: lockPath });
+        expect(await moduleConfigOf(ctx, 'a')).toBe(ORIGIN);
+        expect(await moduleConfigOf(ctx, 'b')).toBe(ORIGIN);
+      });
+    });
+  });
+});
+
+const doubledUrl = (name: string): string => `[submodule "${name}"]\n\turl = ${STALE_URL}\n`;
+
+const severalUrls = (name: string) => ({
+  code: 'CONFIG_MULTIPLE_VALUES',
+  key: `submodule.${name}.url`,
+  count: 2,
+  requested: 'overwrite',
+});
+
+describe('commands/submodule — sync over a url held twice', () => {
+  describe("Given the superproject's url of b held twice, a and b checked out", () => {
+    describe('When sync runs', () => {
+      it('Then it is refused with a synced in both places and the module of b unchanged', async () => {
+        // Arrange
+        const ctx = await seedForSync(['a', 'b'], ['a', 'b'], doubledUrl('b'));
+        const sut = submoduleSync;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual(severalUrls('b'));
+        expect(await readConfigText(ctx)).toContain(`[submodule "a"]\n\turl = ${URL_A}\n`);
+        expect(await moduleConfigOf(ctx, 'a')).toContain(`\turl = ${URL_A}\n`);
+        expect(await moduleConfigOf(ctx, 'b')).toBe(ORIGIN);
+      });
+    });
+  });
+
+  describe("Given the superproject's url of b held twice, b not checked out and c after it", () => {
+    describe('When sync runs', () => {
+      it('Then it is refused at b and the module of c is unchanged', async () => {
+        // Arrange
+        const ctx = await seedForSync(['a', 'b', 'c'], ['a', 'c'], doubledUrl('b'));
+        const sut = submoduleSync;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual(severalUrls('b'));
+        expect(await moduleConfigOf(ctx, 'c')).toBe(ORIGIN);
+      });
+    });
+  });
+});
+
+/** `ctx` whose lock at `lockPath` is let go once a call has met it: only a caller that waits gets it. */
+const releasedOnceMet = (ctx: Seeded, lockPath: string): Context => {
+  const fs: Context['fs'] = Object.assign(Object.create(ctx.fs) as Context['fs'], {
+    writeExclusive: async (path: string, bytes: Uint8Array): Promise<void> => {
+      try {
+        await ctx.fs.writeExclusive(path, bytes);
+      } catch (error) {
+        if (path === lockPath) await ctx.fs.rm(lockPath);
+        throw error;
+      }
+    },
+  });
+  return { ...ctx, fs };
+};
+
+describe("commands/submodule — sync waits for a module's lock as the superproject says", () => {
+  describe("Given a module whose config holds 'abc' as lock timeout", () => {
+    describe('When sync runs', () => {
+      it("Then the module's url is written", async () => {
+        // Arrange
+        const ctx = await seedForSync(['a'], ['a']);
+        const file = `${ctx.layout.gitDir}/modules/a/config`;
+        await ctx.fs.writeUtf8(file, `[core]\n\tconfigLockTimeout = abc\n${ORIGIN}`);
+        const sut = submoduleSync;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries.map((entry) => entry.syncedRemote)).toEqual([true]);
+        expect(await moduleConfigOf(ctx, 'a')).toContain(`\turl = ${URL_A}\n`);
+      });
+    });
+  });
+
+  describe("Given a module's config locked and a superproject timeout of 0", () => {
+    describe('When sync runs', () => {
+      it('Then it is refused at the first try, though the lock is let go right after', async () => {
+        // Arrange
+        const ctx = await seedForSync(['a'], ['a']);
+        const lockPath = `${ctx.layout.gitDir}/modules/a/config.lock`;
+        await ctx.fs.writeUtf8(lockPath, '');
+        const sut = submoduleSync;
+
+        // Act
+        const result = await refusalOf(sut(releasedOnceMet(ctx, lockPath)));
+
+        // Assert
+        expect(result).toEqual({ code: 'RESOURCE_LOCKED', resource: 'config', path: lockPath });
+        expect(await moduleConfigOf(ctx, 'a')).toBe(ORIGIN);
       });
     });
   });

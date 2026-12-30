@@ -3,6 +3,7 @@ import type { FilePath } from '../../../domain/objects/index.js';
 import { upPathOf } from '../../../domain/submodule/relative-url.js';
 import type { Context } from '../../../ports/context.js';
 import { readConfig } from '../../primitives/config-read.js';
+import { getAllConfigValues } from '../../primitives/config-scoped-read.js';
 import { deriveContext } from '../../primitives/derive-context.js';
 import { assertRepoSettingsValid } from '../../primitives/internal/repo-settings-gate.js';
 import { reachesModule } from '../../primitives/internal/submodule-context.js';
@@ -20,7 +21,7 @@ import { isSubmoduleActive } from './submodule-active.js';
 import { checkedOutRepository } from './submodule-checkout.js';
 import { readSettledRows } from './submodule-rows.js';
 import { rowAt, selectGitlinks } from './submodule-selection.js';
-import { setSubmoduleOp } from './submodule-setting.js';
+import { SUBMODULE_SECTION, setSubmoduleOp } from './submodule-setting.js';
 import {
   createSubmoduleUrlResolver,
   currentBranchName,
@@ -64,22 +65,36 @@ const remoteToSync = async (child: Context, url: string): Promise<string> => {
 const configFileOf = (ctx: Context): Promise<string> =>
   realOrAsGiven(ctx, `${ctx.layout.gitDir}/config`);
 
+/** `settle` when first asked for, and that same outcome afterwards. */
+const onFirstCall = (settle: () => Promise<void>): (() => Promise<void>) => {
+  let outcome: Promise<void> | undefined;
+  return () => {
+    outcome ??= settle();
+    return outcome;
+  };
+};
+
 /**
- * Write `url` to the remote of what is checked out at `path`; false when nothing is. A `.git` file
- * may lead to the superproject's own config: its settings then go first, as they do in git.
+ * Write `url` to the remote of what is checked out at `path`; false when nothing is. git writes the
+ * superproject's settings before a module's, so a refusal of either leaves what git leaves. A `.git`
+ * file may lead to the superproject's own config: its settings then go before every such write.
  */
 const syncSubmoduleRemote = async (
-  { ctx, batch, ownConfig }: SyncRun,
+  { ctx, batch, ownConfig, settleBeforeModules }: SyncRun,
   path: FilePath,
   url: string,
 ): Promise<boolean> => {
   const child = await checkedOutRepository(ctx, path);
   if (child === undefined) return false;
-  if ((await configFileOf(child)) === ownConfig) await batch.flush();
+  const sharesConfig = (await configFileOf(child)) === ownConfig;
+  await (sharesConfig ? batch.flush() : settleBeforeModules());
   const subsection = await remoteToSync(child, url);
-  await updateConfigOperations(atPrivateConfig(child), [
-    { kind: 'set', section: 'remote', subsection, key: 'url', value: url },
-  ]);
+  // The wait for the module's lock is the superproject's to set: git reads no timeout in the module.
+  await updateConfigOperations(
+    atPrivateConfig(child),
+    [{ kind: 'set', section: 'remote', subsection, key: 'url', value: url }],
+    ctx,
+  );
   return true;
 };
 
@@ -91,20 +106,33 @@ interface SyncRun {
   readonly batch: ConfigBatch;
   /** The real path of the config the batch writes. */
   readonly ownConfig: string;
+  /** Writes what the batch holds ahead of the first module write of the level. */
+  readonly settleBeforeModules: () => Promise<void>;
 }
+
+/**
+ * Takes the superproject's url of `name`. git cannot overwrite a url held several times and stops
+ * there, so that one is written at once: it refuses before any later module is touched.
+ */
+const takeUrl = async ({ ctx, batch }: SyncRun, name: string, url: string): Promise<void> => {
+  batch.add(setSubmoduleOp(name, 'url', url));
+  const key = `${SUBMODULE_SECTION}.${name}.url`;
+  const { values } = await getAllConfigValues({ ctx, key, scope: 'local' });
+  if (values.length > 1) await batch.flush();
+};
 
 /** One gitlink's url, set here and then in its checkout; `undefined` for one left alone. */
 const syncSelected = async (
   run: SyncRun,
   path: FilePath,
 ): Promise<SubmoduleSyncEntry | undefined> => {
-  const { ctx, rows, resolveUrl, batch } = run;
+  const { ctx, rows, resolveUrl } = run;
   const row = rowAt(rows, path);
   if (row === undefined || !(await isSubmoduleActive(ctx, row.name, path))) return undefined;
   const url = await resolveUrl(row.url ?? '');
   await reachesModule(ctx, row.name, path);
   await validateSubmodulePath(ctx, createLeadingPathScanner(ctx), path);
-  batch.add(setSubmoduleOp(row.name, 'url', url));
+  await takeUrl(run, row.name, url);
   const remoteUrl = await resolveUrl(row.url ?? '', upPathOf(path));
   const syncedRemote = await syncSubmoduleRemote(run, path, remoteUrl);
   return { name: row.name, path, url, syncedRemote };
@@ -162,7 +190,9 @@ const syncLevel = async (
     const below = async (path: FilePath): Promise<void> => {
       if (descends) await descend(ctx, path, { depth, visited, settleAbove: batch.flush });
     };
-    return syncEach({ ctx, rows, resolveUrl, batch, ownConfig }, gitlinks, below);
+    const settleBeforeModules = onFirstCall(batch.flush);
+    const run = { ctx, rows, resolveUrl, batch, ownConfig, settleBeforeModules };
+    return syncEach(run, gitlinks, below);
   });
   return { entries };
 };
