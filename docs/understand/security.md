@@ -144,6 +144,8 @@ A `.gitmodules` section with such a name is dropped. `submodule.add` refuses one
 The `submodule` commands also hold these:
 
 - A module directory inside another repository under `.git/modules/` is refused (`SUBMODULE_GIT_DIR_NESTED`).
+- A `path` or a `url` of `.gitmodules` that starts with `-` is passed over: it reaches neither `.git/config` nor the config of a checkout.
+- `add` stages a gitlink only at a path the index can hold.
 - A symbolic link on a submodule's path is refused (`SUBMODULE_PATH_IS_SYMLINK`).
 - A submodule's `.git` that names a repository outside the superproject is followed, and that repository is written, as git does.
 - `add` checks out in the work tree that the repository records in `core.worktree`, as git does.

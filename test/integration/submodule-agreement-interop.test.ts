@@ -581,6 +581,32 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule list agreement', () => {
   ]);
 });
 
+const invalidPath = { code: 'INVALID_INDEX_ENTRY', offset: -1, reason: expect.any(String) };
+
+/** What stands at a path below a `.git`, read as a path of the superproject's index. */
+const DOT_GIT_PATHS = [
+  { at: '.git/hooks/x', folded: true, exit: DONE },
+  { at: '.git/hooks/x', folded: false, exit: DONE },
+  { at: 's/.git/x', folded: true, exit: DONE },
+  { at: 's/.git', folded: false, exit: DONE },
+  { at: '.GIT/zz', folded: true, exit: DONE },
+  { at: 's/.Git/zz', folded: true, exit: DONE },
+  { at: '.GIT/zz', folded: false, exit: FATAL, refusal: invalidPath },
+  { at: 's/.Git/zz', folded: false, exit: FATAL, refusal: invalidPath },
+  { at: 'git~1/x', folded: true, exit: FATAL, refusal: invalidPath },
+  { at: 'GIT~1/x', folded: true, exit: FATAL, refusal: invalidPath },
+  { at: 'x/git~1', folded: false, exit: FATAL, refusal: invalidPath },
+  { at: '.git\u200c/x', folded: true, exit: FATAL, refusal: invalidPath },
+  { at: '.git /x', folded: true, exit: FATAL, refusal: invalidPath },
+  { at: '.git./x', folded: false, exit: FATAL, refusal: invalidPath },
+  { at: '.git::$INDEX_ALLOCATION/x', folded: true, exit: FATAL, refusal: invalidPath },
+].map(({ at, folded, ...outcome }) => ({
+  given: `the path ${JSON.stringify(at)} and core.ignorecase = ${folded}`,
+  seed: inDir(based, configured('core.ignorecase', String(folded))),
+  ...add(at, { name: 'q' }),
+  ...outcome,
+}));
+
 const besideB = (change: Seed): Seed => inDir(updatedWith(own('b')), change);
 
 const executableGitmodules: Seed = (dir) => {
@@ -593,7 +619,57 @@ const carriageReturnGitmodules: Seed = (dir) => {
   write(dir, '.gitmodules', text.replaceAll('\n', '\r\n'));
 };
 
+const DASHED = '-u./payload';
+const NO_URL = {
+  code: 'INVALID_OPTION',
+  option: 'submodule.a.url',
+  reason: 'no url in .gitmodules',
+};
+const CHECKED_OUT_FILES = ['.git/modules/a/config'];
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule values that open with a dash', () => {
+  const withUrl = (url: string): Seed =>
+    inDir(registeredWith(A), gitmodules(`[submodule "a"]\n\tpath = a\n\turl = ${url}\n`));
+  agree('init', [
+    ...[DASHED, '-', '"-x"'].map((url) => ({
+      given: `the url ${url}`,
+      seed: withUrl(url),
+      ...INIT,
+      exit: FATAL,
+      refusal: NO_URL,
+    })),
+    {
+      given: 'a url that opens with one after a url that does not',
+      seed: withUrl(`${PEER_URL}\n\turl = ${DASHED}`),
+      ...INIT,
+      exit: DONE,
+    },
+    {
+      given: 'a path that opens with one',
+      seed: inDir(withUrl(PEER_URL), (dir) => {
+        const id = theirs(dir, 'rev-parse', ':a').trim();
+        theirs(dir, 'update-index', '--force-remove', 'a');
+        theirs(dir, 'update-index', '--add', '--cacheinfo', `160000,${id},-x`);
+        write(dir, '.gitmodules', row('a', '-x'));
+      }),
+      ...INIT,
+      exit: FATAL,
+      refusal: { code: 'SUBMODULE_NAME_NOT_FOUND', path: '-x' },
+    },
+  ]);
+  agree('sync', [
+    {
+      given: 'a url that opens with one, and a checkout',
+      seed: inDir(updatedWith(A), gitmodules(`[submodule "a"]\n\tpath = a\n\turl = ${DASHED}\n`)),
+      ...SYNC,
+      exit: DONE,
+      files: CHECKED_OUT_FILES,
+    },
+  ]);
+});
+
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule add agreement', () => {
+  agree('add', DOT_GIT_PATHS);
   agree('add', [
     {
       given: 'a path below a tracked file that is gone',

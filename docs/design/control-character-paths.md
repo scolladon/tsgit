@@ -383,7 +383,8 @@ name rules -> .gitmodules there? -> link on the path? -> path in the index?     
   -> nested module -> something at the path? -> clone                  U13, D2
   -> write .git -> read it back                                        S9 stops here
   -> checkout in the work tree it records                              A9
-  -> the url in .git/config -> stage the gitlink                       S10 writes no url
+  -> the url in .git/config                                            S10 writes none
+  -> stage the gitlink: refused at a path the index cannot hold, left out below a .git
   -> .gitmodules -> stage it -> active in .git/config                  S10 stops before it
 ```
 

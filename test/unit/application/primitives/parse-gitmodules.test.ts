@@ -310,3 +310,35 @@ describe('Given rows and a path', () => {
     });
   });
 });
+
+describe('Given a value of .gitmodules that opens with a dash', () => {
+  describe.each([
+    { key: 'url', value: '-u./payload', row: { name: 'a' } },
+    { key: 'url', value: '-', row: { name: 'a' } },
+    { key: 'path', value: '-x', row: { name: 'a' } },
+    { key: 'update', value: '-x', row: { name: 'a', update: '-x' } },
+    { key: 'branch', value: '-x', row: { name: 'a', branch: '-x' } },
+  ])('When the key $key gives $value', ({ key, value, row }) => {
+    it('Then a path or a url is as good as absent, and another key keeps it', () => {
+      // Arrange
+      const sut = parseGitmodules;
+      // Act
+      const result = sut(`[submodule "a"]\n\t${key} = ${value}\n`);
+      // Assert
+      expect(result).toStrictEqual([row]);
+    });
+  });
+
+  describe('When a name another one follows on its path gives it as a path', () => {
+    it('Then the name does not take its earlier path again', () => {
+      // Arrange
+      const text =
+        '[submodule "a"]\n\tpath = p\n[submodule "b"]\n\tpath = p\n[submodule "a"]\n\tpath = -x\n';
+      const sut = gitmodulesRowAt;
+      // Act
+      const result = sut(parseGitmodules(text), 'p');
+      // Assert
+      expect(result?.name).toBe('b');
+    });
+  });
+});

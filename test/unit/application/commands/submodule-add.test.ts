@@ -3,7 +3,10 @@ import { createMemoryContext } from '../../../../src/adapters/memory/memory-adap
 import { submoduleAdd } from '../../../../src/application/commands/submodule.js';
 import { readConfig } from '../../../../src/application/primitives/config-read.js';
 import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
-import { readIndex } from '../../../../src/application/primitives/read-index.js';
+import {
+  invalidateIndexCache,
+  readIndex,
+} from '../../../../src/application/primitives/read-index.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import { sanitizeForDisplay, TsgitError } from '../../../../src/domain/error.js';
@@ -1142,6 +1145,70 @@ describe('submodule add over a .gitmodules it cannot stage', () => {
         expect(await textIfThere(ctx, inWork(ctx, '.gitmodules'))).toContain(`path = ${TARGET}`);
         expect((await readIndex(ctx)).entries.map(({ path }) => path)).not.toContain('.gitmodules');
         expect(await ctx.fs.readUtf8(`${gitDir}/config`)).not.toContain('active');
+      });
+    });
+  });
+});
+
+const withIgnoreCase = async (ignoreCase: boolean): Promise<Context> => {
+  const { ctx } = await seedSuper();
+  await ctx.fs.writeUtf8(
+    `${ctx.layout.gitDir}/config`,
+    `[core]\n\tignorecase = ${String(ignoreCase)}\n`,
+  );
+  return ctx;
+};
+
+const pathsIn = async (ctx: Context): Promise<ReadonlyArray<string>> => {
+  invalidateIndexCache(ctx);
+  return (await readIndex(ctx)).entries.map(({ path }) => path);
+};
+
+describe('submodule add at a path with a component of .git', () => {
+  describe.each([
+    { path: '.git/hooks/x', ignoreCase: false },
+    { path: 's/.git', ignoreCase: false },
+    { path: 's/.Git/x', ignoreCase: true },
+  ])('Given the path $path and core.ignoreCase = $ignoreCase', ({ path, ignoreCase }) => {
+    describe('When add runs', () => {
+      it('Then .gitmodules is staged and no gitlink', async () => {
+        // Arrange
+        const ctx = await withIgnoreCase(ignoreCase);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await sut(ctx, { url: SUB_URL, path, name: 'q' });
+
+        // Assert
+        expect(result.path).toBe(path);
+        expect(await pathsIn(ctx)).toEqual(['.gitmodules', 'README']);
+        expect(await textIfThere(ctx, inWork(ctx, '.gitmodules'))).toContain(`path = ${path}`);
+        expect(await textIfThere(ctx, `${ctx.layout.gitDir}/config`)).toContain('active = true');
+      });
+    });
+  });
+
+  describe.each([
+    { path: 'git~1/x', ignoreCase: true },
+    { path: 's/.git /x', ignoreCase: true },
+    { path: 's/.Git/x', ignoreCase: false },
+  ])('Given the path $path and core.ignoreCase = $ignoreCase', ({ path, ignoreCase }) => {
+    describe('When add runs', () => {
+      it('Then the url is registered, and nothing is staged nor written in .gitmodules', async () => {
+        // Arrange
+        const ctx = await withIgnoreCase(ignoreCase);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path, name: 'q' }));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'INVALID_INDEX_ENTRY' });
+        expect(await pathsIn(ctx)).toEqual(['README']);
+        expect(await textIfThere(ctx, inWork(ctx, '.gitmodules'))).toBeUndefined();
+        const config = await textIfThere(ctx, `${ctx.layout.gitDir}/config`);
+        expect(config).toContain(`url = ${SUB_URL}`);
+        expect(config).not.toContain('active');
       });
     });
   });

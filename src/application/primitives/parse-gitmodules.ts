@@ -39,9 +39,15 @@ interface GitmodulesEntry {
   readonly value: string;
 }
 
+/** git's `looks_like_command_line_option`: it passes over a path or a url that a tool would take for an option. */
+const looksLikeOption = ({ key, value }: GitmodulesEntry): boolean =>
+  (key === 'path' || key === 'url') && value.startsWith('-');
+
 /** The entries of a section that say something, their keys folded: a valueless key is treated as absent. */
 const readableEntries = ({ entries }: IniSection): ReadonlyArray<GitmodulesEntry> =>
-  entries.flatMap(({ key, value }) => (value === null ? [] : [{ key: key.toLowerCase(), value }]));
+  entries
+    .flatMap(({ key, value }) => (value === null ? [] : [{ key: key.toLowerCase(), value }]))
+    .filter((entry) => !looksLikeOption(entry));
 
 const mergeKey = (acc: SubmoduleKeys, { key, value }: GitmodulesEntry): SubmoduleKeys => {
   if (key === 'path') return { ...acc, path: lossyView(value) };

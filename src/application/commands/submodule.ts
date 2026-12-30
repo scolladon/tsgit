@@ -25,6 +25,7 @@ import {
 import { entriesAtLeadingDirectories } from '../../domain/git-index/directory-file-conflict.js';
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
 import { type IndexPathKey, indexPathKey } from '../../domain/git-index/index-path-key.js';
+import { NO_PARSER_OFFSET } from '../../domain/git-index/path-validator.js';
 import {
   isStageZero,
   rewriteStageZero,
@@ -40,6 +41,7 @@ import {
   type RefName,
   zeroOid,
 } from '../../domain/objects/index.js';
+import { isDotGitWalkEntry } from '../../domain/path/verify-path.js';
 import { branchCreatedFrom } from '../../domain/reflog/reflog-messages.js';
 import { validateRefName } from '../../domain/refs/index.js';
 import { HEADS_PREFIX } from '../../domain/refs/ref-prefixes.js';
@@ -67,6 +69,7 @@ import { lstatIfReachable } from '../primitives/internal/fs-probes.js';
 import { probeGitlinkCheckout, statOrUnreachable } from '../primitives/internal/gitlink-head.js';
 import { indexEntryFromStat } from '../primitives/internal/index-entry-from-stat.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
+import { indexPathRulesOf } from '../primitives/internal/index-path-rules.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
 import { assertRepoSettingsValid } from '../primitives/internal/repo-settings-gate.js';
 import {
@@ -859,13 +862,28 @@ const stageEntry = async (ctx: Context, entry: StageZeroEntry): Promise<void> =>
   }
 };
 
-/** The gitlink of what is checked out at `path`, staged. */
+const DOT_GIT = '.git';
+
+/** Whether git's walk takes a component of `path` for a git directory, which it never looks into. */
+const runsThroughDotGit = async (ctx: Context, path: FilePath): Promise<boolean> => {
+  const components = path.split('/');
+  if (components.includes(DOT_GIT)) return true;
+  const folds = (await readConfig(ctx)).core?.ignoreCase === true;
+  return folds && components.some(isDotGitWalkEntry);
+};
+
+/**
+ * The gitlink of what is checked out at `path`, staged. git passes over one below a git directory,
+ * and refuses, before it stages anything, a path its index cannot hold.
+ */
 const stageGitlink = async (
   ctx: Context,
   workDir: string,
   path: FilePath,
   id: ObjectId,
 ): Promise<void> => {
+  if (await runsThroughDotGit(ctx, path)) return;
+  indexPathRulesOf(ctx).validateIndexPath(path, NO_PARSER_OFFSET, FILE_MODE.GITLINK);
   const stat = await ctx.fs.lstat(joinPath(workDir, path));
   await stageEntry(ctx, indexEntryFromStat(stat, FILE_MODE.GITLINK, id, path));
 };

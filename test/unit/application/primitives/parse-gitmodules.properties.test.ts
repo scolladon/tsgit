@@ -14,6 +14,10 @@ const arbValue = (): fc.Arbitrary<string> =>
     .array(fc.constantFrom('a', 'b', '/', '.', '-', '_', '1'), { minLength: 1, maxLength: 8 })
     .map((parts) => parts.join(''));
 
+/** A url or a path the reader keeps: one that opens with a dash is dropped. */
+const arbKeptValue = (): fc.Arbitrary<string> =>
+  arbValue().filter((value) => !value.startsWith('-'));
+
 const arbSafeName = (): fc.Arbitrary<string> =>
   fc.constantFrom(
     'a',
@@ -34,8 +38,8 @@ const arbRow = (name: string): fc.Arbitrary<GitmodulesRow> =>
   fc.record(
     {
       name: fc.constant(name),
-      path: arbValue(),
-      url: arbValue(),
+      path: arbKeptValue(),
+      url: arbKeptValue(),
       update: fc.constantFrom('checkout', 'rebase', 'merge', 'none'),
       branch: arbValue(),
       ignore: fc.constantFrom('none', 'untracked', 'dirty', 'all'),
@@ -92,6 +96,51 @@ describe('parseGitmodules properties', () => {
             expect(result.map((r) => r.name)).toEqual([safe]);
           }),
           { numRuns: 100 },
+        );
+      });
+    });
+  });
+
+  describe('Given sections of one name that give a path and a url many times', () => {
+    describe('When parsed', () => {
+      it('Then the last value of each that opens with no dash stands', () => {
+        // Arrange
+        const sut = parseGitmodules;
+        const lines = fc.array(
+          fc.record({
+            key: fc.constantFrom('path', 'url'),
+            value: fc.oneof(
+              arbKeptValue(),
+              arbValue().map((value) => `-${value}`),
+              fc.constant('-'),
+            ),
+            quoted: fc.boolean(),
+            opens: fc.boolean(),
+          }),
+          { maxLength: 8 },
+        );
+        fc.assert(
+          fc.property(lines, (given) => {
+            const text = given
+              .map(({ key, value, quoted, opens }) => {
+                const line = `\t${key} = ${quoted ? `"${value}"` : value}\n`;
+                return opens ? `[submodule "a"]\n${line}` : line;
+              })
+              .join('');
+            const lastOf = (wanted: string): string | undefined =>
+              given.filter(({ key, value }) => key === wanted && !value.startsWith('-')).at(-1)
+                ?.value;
+
+            // Act
+            const [result] = sut(`[submodule "a"]\n${text}`);
+
+            // Assert
+            expect({ path: result?.path, url: result?.url }).toEqual({
+              path: lastOf('path'),
+              url: lastOf('url'),
+            });
+          }),
+          { numRuns: 200, seed: 17456 },
         );
       });
     });
