@@ -312,16 +312,29 @@ const symlinkCheckout = async (
 };
 
 /**
- * A `.git` link that cannot be followed leaves nothing checked out: a dangling link, one that
- * ends beneath a file, or a loop or unsearchable target, which the adapters report alike as PERMISSION_DENIED.
+ * git's `stat`, links followed wherever they lead: `nothing` for a path that is missing, dangles
+ * or ends beneath a file, `blocked` for a loop or an unsearchable target, which the
+ * adapters report alike as PERMISSION_DENIED.
  */
-export const statOrUnreachable = async (ctx: Context, dotGit: string) => {
+export const statFollowed = async (
+  ctx: Context,
+  path: string,
+): Promise<FileStat | 'nothing' | 'blocked'> => {
   try {
-    return await metadataOf(ctx, dotGit).stat(dotGit);
+    return await metadataOf(ctx, path).stat(path);
   } catch (err) {
-    if (err instanceof TsgitError && UNREACHABLE_CODES.has(err.data.code)) return undefined;
-    throw err;
+    if (!(err instanceof TsgitError && UNREACHABLE_CODES.has(err.data.code))) throw err;
+    return err.data.code === 'PERMISSION_DENIED' ? 'blocked' : 'nothing';
   }
+};
+
+/** A `.git` link that leads to nothing, or cannot be followed, leaves nothing checked out. */
+export const statOrUnreachable = async (
+  ctx: Context,
+  dotGit: string,
+): Promise<FileStat | undefined> => {
+  const followed = await statFollowed(ctx, dotGit);
+  return typeof followed === 'string' ? undefined : followed;
 };
 
 const metadataOf = (ctx: Context, path: string): AlternatePathProbe =>

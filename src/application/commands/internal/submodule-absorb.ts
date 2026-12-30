@@ -26,6 +26,7 @@ import {
   brokenCheckoutRefusal,
   isGitDirectory,
   probeGitlinkCheckout,
+  statFollowed,
   statOrUnreachable,
 } from '../../primitives/internal/gitlink-head.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
@@ -109,14 +110,14 @@ const checkoutGitlinks = async (child: Context): Promise<CheckoutGitlinks> => {
 const isDirectoryAt = async (ctx: Context, path: FilePath): Promise<boolean> =>
   (await lstatIfReachable(ctx.fs, checkoutDirOf(ctx, path)))?.isDirectory === true;
 
-/** `<path>/.git` as git's `stat` sees it, links followed: nothing usable, a regular file, or anything else (a directory, a FIFO, a socket). */
+/** `<path>/.git` as git's `stat` sees it, links followed: nothing, a regular file, or anything else (a directory, a FIFO, a socket, a link that loops). */
 type DotGitShape = 'absent' | 'file' | 'other';
 
 const dotGitShapeOf = async (ctx: Context, path: FilePath): Promise<DotGitShape> => {
-  const dotGit = dotGitOf(ctx, path);
-  const entry = await lstatIfReachable(ctx.fs, dotGit);
-  const followed = entry?.isSymbolicLink === true ? await statOrUnreachable(ctx, dotGit) : entry;
-  if (followed === undefined) return 'absent';
+  const followed = await statFollowed(ctx, dotGitOf(ctx, path));
+  if (followed === 'nothing') return 'absent';
+  // One that loops stands in the way of a gitfile: git fails to write there.
+  if (followed === 'blocked') return 'other';
   return followed.isFile ? 'file' : 'other';
 };
 

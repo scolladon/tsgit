@@ -725,6 +725,46 @@ describe('absorbGitDirs', () => {
     });
   });
 
+  describe('Given a submodule whose .git is a link to itself', () => {
+    describe('When the matched gitlinks are absorbed', () => {
+      it('Then it refuses where the gitfile goes and the link stays', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await linkDotGitTo(ctx, '.git');
+        const sut = absorbGitDirs;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB),
+        );
+
+        // Assert
+        expect(result).toEqual({ code: 'PERMISSION_DENIED', path: work(ctx, 'sub/.git') });
+        expect(await ctx.fs.readlink(work(ctx, 'sub/.git'))).toBe('.git');
+      });
+    });
+  });
+
+  describe('Given a submodule whose .git is a link to nothing', () => {
+    describe('When the matched gitlinks are absorbed', () => {
+      it('Then it is left alone', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await linkDotGitTo(ctx, 'gone');
+        const sut = absorbGitDirs;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB),
+        );
+
+        // Assert
+        expect(result).toBeUndefined();
+        expect(await ctx.fs.readlink(work(ctx, 'sub/.git'))).toBe('gone');
+      });
+    });
+  });
+
   describe('Given a regular file in place of the submodule', () => {
     describe('When the matched gitlinks are absorbed', () => {
       it('Then it is left alone', async () => {

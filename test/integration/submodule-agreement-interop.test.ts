@@ -97,6 +97,11 @@ const LIST_RECURSIVE: Command = {
 const STATUS: Command = { args: ['status', '--porcelain'], call: (ctx) => status(ctx) };
 const RM_A: Command = { args: ['rm', '-q', 'a'], call: (ctx) => rm(ctx, ['a']) };
 
+const RM_FORCE_A: Command = {
+  args: ['rm', '-q', '-f', 'a'],
+  call: (ctx) => rm(ctx, ['a'], { force: true }),
+};
+
 const deinit = (at: string, { force = false } = {}): Command => ({
   args: submodule('deinit', ...(force ? ['-f'] : []), '--', at),
   call: (ctx) => submoduleDeinit(ctx, { paths: [at], force }),
@@ -1360,6 +1365,32 @@ const movedWithRows =
     theirs(dir, 'commit', '-q', '-m', 'dropped');
     theirs(dir, 'checkout', '-q', 'side');
   };
+
+/** `a/.git` a link to itself. */
+const dotGitLoops: Seed = inDir(updatedWith(A, own('b')), (dir) => {
+  rmSync(path.join(dir, 'a/.git'));
+  symlinkSync('.git', path.join(dir, 'a/.git'));
+});
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule .git that loops agreement', () => {
+  const unwritable = { code: 'PERMISSION_DENIED', path: expect.stringMatching(/a\/\.git$/) };
+  for (const [when, command, exit, refusal] of [
+    ['rm', RM_A, FATAL, unwritable],
+    ['rm with force', RM_FORCE_A, FATAL, unwritable],
+    ['deinit', deinit('a'), FATAL, unwritable],
+    ['deinit with force', deinit('a', { force: true }), DONE],
+  ] as const) {
+    agree(when, [
+      {
+        given: 'a .git that links to itself',
+        seed: dotGitLoops,
+        ...command,
+        exit,
+        ...(refusal === undefined ? {} : { refusal }),
+      },
+    ]);
+  }
+});
 
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule path a name left agreement', () => {
   const checkedOut = updatedWith({ name: 'n', path: 'p' });
