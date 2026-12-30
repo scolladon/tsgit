@@ -160,7 +160,7 @@ const layDown = async (
     await reconnectModule(run, selected, child.layout.gitDir);
     return false;
   }
-  await cloneSubmoduleInto(run.ctx, run.workDir, child, url, name, path);
+  await cloneSubmoduleInto(run.ctx, run.workDir, child, { name, path, url });
   return true;
 };
 

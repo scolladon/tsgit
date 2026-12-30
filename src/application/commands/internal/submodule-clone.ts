@@ -52,6 +52,13 @@ export const assertNoFileAbove = async (
   }
 };
 
+/** The submodule to clone: `url` is the resolved one. */
+export interface SubmoduleToClone {
+  readonly name: string;
+  readonly path: FilePath;
+  readonly url: string;
+}
+
 /**
  * Clone a submodule into its absorbed gitdir (`child`) and connect the worktree to it:
  * the `.git` gitfile, then the module's `core.worktree`. Shared by `add` and `update`'s
@@ -61,24 +68,22 @@ export const cloneSubmoduleInto = async (
   ctx: Context,
   workDir: string,
   child: Context,
-  resolvedUrl: string,
-  name: string,
-  path: string,
+  { name, path, url }: SubmoduleToClone,
 ): Promise<void> => {
   await refuseNestedModuleDir(ctx, name);
   // git makes this before its clone looks at the target, so a refused target leaves it behind.
   await ctx.fs.mkdir(dirname(child.layout.gitDir));
   if (await isPopulated(ctx, joinPath(workDir, path))) {
-    throw targetDirectoryNotEmpty(path as FilePath);
+    throw targetDirectoryNotEmpty(path);
   }
   await assertNoFileAbove(ctx, workDir, path);
   // A file in the module's place refuses the clone, and git has made the work tree by then.
   if ((await lstatIfReachable(ctx.fs, child.layout.gitDir)) !== undefined) {
     await ctx.fs.mkdir(joinPath(workDir, path));
   }
-  const cloned = await clone(child, { url: resolvedUrl });
+  const cloned = await clone(child, { url });
   assertSameObjectFormat(ctx, cloned);
-  await connectWorkTreeAndGitDir(ctx, path as FilePath, child.layout.gitDir);
+  await connectWorkTreeAndGitDir(ctx, path, child.layout.gitDir);
 };
 
 /** The repository `<path>/.git` leads to; a path without one is refused. */

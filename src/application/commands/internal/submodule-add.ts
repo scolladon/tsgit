@@ -89,9 +89,28 @@ export interface SubmoduleAddEntry {
 
 export type SubmoduleAddResult = SubmoduleAddEntry;
 
+/** What `add` checks out where, and under which name. */
+interface AddTarget {
+  readonly name: string;
+  readonly path: FilePath;
+}
+
+/** The caller's strings, before any is checked. `rawUrl` is the url as given, not the resolved one. */
+interface AddInputs {
+  readonly name: string;
+  readonly path: string;
+  readonly rawUrl: string;
+}
+
+/** The `.gitmodules` block of an added submodule: it records the url as given, not the resolved one. */
+interface GitmodulesEntry extends AddTarget {
+  readonly rawUrl: string;
+  readonly branch: string | undefined;
+}
+
 /** Reject empty/unsafe `name`/`path`/`url` before any filesystem mutation. */
-const assertAddInputs = (name: string, path: string, url: string): void => {
-  if (url === '') throw invalidOption('submodule.add', 'url must not be empty');
+const assertAddInputs = ({ name, path, rawUrl }: AddInputs): void => {
+  if (rawUrl === '') throw invalidOption('submodule.add', 'url must not be empty');
   if (path === '') throw invalidOption('submodule.add', 'path must not be empty');
   // The index names it with U+FFFD, so the checkout would stand under another name than the entry.
   if (hasEscapedBytes(path))
@@ -160,8 +179,7 @@ const assertIndexUnlocked = async (ctx: Context): Promise<void> => {
 const assertAddTarget = async (
   ctx: Context,
   workDir: string,
-  name: string,
-  path: FilePath,
+  { name, path }: AddTarget,
 ): Promise<void> => {
   const source = { workDir, entries: (await readIndex(ctx)).entries };
   await assertGitmodulesWritable(ctx, source);
@@ -180,10 +198,7 @@ const assertAddTarget = async (
 const writeGitmodulesEntry = async (
   ctx: Context,
   workDir: string,
-  name: string,
-  path: string,
-  rawUrl: string,
-  branch: string | undefined,
+  { name, path, rawUrl, branch }: GitmodulesEntry,
 ): Promise<void> => {
   const file = joinPath(workDir, GITMODULES_FILE);
   const existing = (await ctx.fs.exists(file)) ? await readEscapedText(ctx, file) : '';
@@ -341,7 +356,7 @@ const recordAdded = async (
   const path = opts.path as FilePath;
   await registerUrl(ctx, name, url);
   await stageGitlink(ctx, workDir, path, id);
-  await writeGitmodulesEntry(ctx, workDir, name, path, opts.url, opts.branch);
+  await writeGitmodulesEntry(ctx, workDir, { name, path, rawUrl: opts.url, branch: opts.branch });
   await stageGitmodules(ctx);
   await registerActive(ctx, name, path);
 };
@@ -363,16 +378,16 @@ export const submoduleAdd = async (
   await assertOperationalRepository(ctx);
   const workDir = requireWorkTree(ctx, 'submodule add');
   const name = opts.name ?? opts.path;
-  assertAddInputs(name, opts.path, opts.url);
+  assertAddInputs({ name, path: opts.path, rawUrl: opts.url });
   // Validate `branch` as a ref component — it is joined into `refs/heads/<branch>`
   // and written as a file, so an unchecked `../`-laden value could traverse out
   // of the module gitdir.
   if (opts.branch !== undefined) validateRefName(`${HEADS_PREFIX}${opts.branch}`);
   const path = opts.path as FilePath;
-  await assertAddTarget(ctx, workDir, name, path);
+  await assertAddTarget(ctx, workDir, { name, path });
   const url = await createSubmoduleUrlResolver(ctx, workDir)(opts.url);
   const child = deriveSubmoduleCloneContext(ctx, name, path);
-  await cloneSubmoduleInto(ctx, workDir, child, url, name, path);
+  await cloneSubmoduleInto(ctx, workDir, child, { name, path, url });
   const reached = await inRecordedWorkTree(await reachedRepository(ctx, path));
   const added = await checkOutAdded(reached, opts.branch);
   await recordAdded(ctx, workDir, opts, { name, id: added.id, url });
