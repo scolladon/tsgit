@@ -7,7 +7,7 @@ export const setSubmoduleOp = (
   subsection: string,
   key: string,
   value: string,
-): ConfigOperation => ({
+): Extract<ConfigOperation, { readonly kind: 'set' }> => ({
   kind: 'set',
   section: SUBMODULE_SECTION,
   subsection,

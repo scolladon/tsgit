@@ -30,6 +30,7 @@ import { submodulePathExists } from '../../../domain/submodule/error.js';
 import { isUnsafeSubmoduleName } from '../../../domain/submodule/name.js';
 import type { Context } from '../../../ports/context.js';
 import { readConfig } from '../../primitives/config-read.js';
+import { warnPastConfigFault } from '../../primitives/internal/config-fault.js';
 import { editConfigFile } from '../../primitives/internal/config-lock.js';
 import { lstatIfReachable } from '../../primitives/internal/fs-probes.js';
 import { indexEntryFromStat } from '../../primitives/internal/index-entry-from-stat.js';
@@ -332,13 +333,17 @@ const LINE_FEED = '\n';
 /** git goes on when it cannot write the url: a name no section header can hold is refused at `.gitmodules`. */
 const registerUrl = async (ctx: Context, name: string, url: string): Promise<void> => {
   if (name.includes(LINE_FEED)) return;
-  await updateConfigOperations(ctx, [setSubmoduleOp(name, 'url', url)]);
+  await warnPastConfigFault(ctx, 'submodule url left unregistered in the config', () =>
+    updateConfigOperations(ctx, [setSubmoduleOp(name, 'url', url)]),
+  );
 };
 
-/** `active`, unless `submodule.active` covers the path. */
+/** `active`, unless `submodule.active` covers the path; git goes on without this write too. */
 const registerActive = async (ctx: Context, name: string, path: FilePath): Promise<void> => {
   if (await isCoveredByActivePathspecs(ctx, path)) return;
-  await updateConfigOperations(ctx, [setSubmoduleOp(name, 'active', 'true')]);
+  await warnPastConfigFault(ctx, 'submodule left not marked active in the config', () =>
+    updateConfigOperations(ctx, [setSubmoduleOp(name, 'active', 'true')]),
+  );
 };
 
 /** The url registered, the gitlink staged, `.gitmodules` written and staged, then `active`: git's order. */

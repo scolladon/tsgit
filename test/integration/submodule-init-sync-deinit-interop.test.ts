@@ -235,11 +235,13 @@ const linkGitmodules = (dir: string): void => {
 const GITMODULES_FAULTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/could not lock config file/, 'lock'],
   [/invalid path '\.gitmodules'/, 'invalid path'],
+  [/bad numeric config value/, 'bad number'],
 ];
 
 const TSGIT_GITMODULES_FAULTS: Readonly<Record<string, string>> = {
   RESOURCE_LOCKED: 'lock',
   INVALID_INDEX_ENTRY: 'invalid path',
+  CONFIG_BAD_NUMERIC_VALUE: 'bad number',
 };
 
 interface GitmodulesVerb {
@@ -302,6 +304,128 @@ const GITMODULES_ROWS: ReadonlyArray<{
   { state: '.gitmodules.lock held', verb, prepare: (dir) => holdLockOf(gitmodulesOf(dir)) },
   { state: 'an untracked .gitmodules that is a link', verb, prepare: linkGitmodules },
 ]);
+
+const INIT: GitmodulesVerb = {
+  label: 'init',
+  args: ['submodule', 'init'],
+  ours: (ctx) => submoduleInit(ctx),
+};
+
+const DEINIT: GitmodulesVerb = {
+  label: 'deinit',
+  args: ['submodule', 'deinit', 'libs/sub'],
+  ours: (ctx) => submoduleDeinit(ctx, { paths: ['libs/sub'] }),
+};
+
+const appendBadTimeout = (dir: string): void => appendFileSync(superConfigOf(dir), BAD_TIMEOUT);
+
+const addTwice = (dir: string, key: string, value: string): void => {
+  for (const times of [1, 2]) git(dir, 'config', '--add', key, `${value}${times}`);
+};
+
+const holdSuperLock = (dir: string): void => holdLockOf(superConfigOf(dir));
+
+/** A registration that lacks only `active`: its url and update mode stand, `active` says no. */
+const registerInactive = (dir: string): void => {
+  git(dir, 'config', 'submodule.libs/sub.url', path.join(base, 'sub'));
+  git(dir, 'config', 'submodule.libs/sub.update', 'rebase');
+  git(dir, 'config', 'submodule.libs/sub.active', 'false');
+};
+
+const checkOutSubmodule = (dir: string): void => {
+  git(dir, 'submodule', '-q', 'update', '--init');
+};
+
+const LOCK_ROWS: ReadonlyArray<{
+  readonly state: string;
+  readonly verb: GitmodulesVerb;
+  readonly prepare: (dir: string) => void;
+}> = [
+  { state: "the superproject's config locked", verb: ADD_PLAIN, prepare: holdSuperLock },
+  {
+    state: 'the url of the new submodule held twice',
+    verb: ADD_PLAIN,
+    prepare: (dir) => addTwice(dir, 'submodule.plain.url', '/u'),
+  },
+  { state: 'a url to write and the config locked', verb: INIT, prepare: holdSuperLock },
+  {
+    state: 'only active to write and the config locked',
+    verb: INIT,
+    prepare: (dir) => {
+      registerInactive(dir);
+      holdSuperLock(dir);
+    },
+  },
+  {
+    state: 'active held twice',
+    verb: INIT,
+    prepare: (dir) => {
+      for (const value of ['false', 'false']) {
+        git(dir, 'config', '--add', 'submodule.libs/sub.active', value);
+      }
+    },
+  },
+  {
+    state: "the superproject's config locked",
+    verb: DEINIT,
+    prepare: (dir) => {
+      checkOutSubmodule(dir);
+      holdSuperLock(dir);
+    },
+  },
+  {
+    state: "the module's config locked",
+    verb: DEINIT,
+    prepare: (dir) => {
+      checkOutSubmodule(dir);
+      holdLockOf(path.join(dir, MODULE_CONFIG));
+    },
+  },
+  { state: 'a bad lock timeout', verb: ADD_PLAIN, prepare: appendBadTimeout },
+  {
+    state: 'a bad lock timeout',
+    verb: INIT,
+    prepare: (dir) => {
+      registerInactive(dir);
+      appendBadTimeout(dir);
+    },
+  },
+  {
+    state: 'a bad lock timeout',
+    verb: DEINIT,
+    prepare: (dir) => {
+      checkOutSubmodule(dir);
+      appendBadTimeout(dir);
+    },
+  },
+  {
+    state: 'a bad lock timeout and an emptied directory',
+    verb: DEINIT,
+    prepare: (dir) => {
+      checkOutSubmodule(dir);
+      rmSync(path.join(dir, 'libs/sub'), { recursive: true });
+      mkdirSync(path.join(dir, 'libs/sub'));
+      appendBadTimeout(dir);
+    },
+  },
+];
+
+const textIfThere = (file: string): string | undefined =>
+  existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+
+/** What `add`, `init` and `deinit` leave of the two configs, the index and the directories. */
+const registrationStateOf = (dir: string) => ({
+  config: readFileSync(superConfigOf(dir), 'utf8'),
+  moduleConfig: moduleConfigOf(dir),
+  gitmodules: textIfThere(gitmodulesOf(dir)),
+  index: git(dir, 'ls-files', '--stage'),
+  checkout: existsSync(path.join(dir, 'libs', 'sub'))
+    ? readdirSync(path.join(dir, 'libs', 'sub')).sort()
+    : 'absent',
+  locks: [superConfigOf(dir), path.join(dir, MODULE_CONFIG)].map((file) =>
+    existsSync(`${file}.lock`),
+  ),
+});
 
 let base: string;
 let superDir: string;
@@ -501,6 +625,31 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
           // Assert
           expect(result).toBe(theirs);
           expect(gitmodulesStateOf(seeded)).toEqual(gitmodulesStateOf(peer));
+        },
+      );
+    });
+  });
+
+  describe('Given a config that cannot take the registration', () => {
+    describe('When git and tsgit each run the verb', () => {
+      it.each(LOCK_ROWS)(
+        'Then $verb.label over $state ends alike and leaves the same state',
+        async ({ verb, prepare }) => {
+          // Arrange
+          const seeded = freshClone();
+          appendFileSync(superConfigOf(seeded), NO_WAIT);
+          prepare(seeded);
+          const peer = `${seeded}-peer`;
+          cpSync(seeded, peer, { recursive: true });
+          const theirs = gitVerdict(peer, verb);
+          const sut = tsgitVerdict;
+
+          // Act
+          const result = await sut(seeded, verb);
+
+          // Assert
+          expect(result).toBe(theirs);
+          expect(registrationStateOf(seeded)).toEqual(registrationStateOf(peer));
         },
       );
     });

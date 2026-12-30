@@ -3,6 +3,7 @@ import type { FilePath } from '../../../domain/objects/index.js';
 import { submoduleNameNotFound } from '../../../domain/submodule/error.js';
 import type { SubmoduleUpdateMode } from '../../../domain/submodule/update-mode.js';
 import type { Context } from '../../../ports/context.js';
+import { warnPastConfigFault } from '../../primitives/internal/config-fault.js';
 import { assertRepoSettingsValid } from '../../primitives/internal/repo-settings-gate.js';
 import type { GitmodulesRow } from '../../primitives/parse-gitmodules.js';
 import { readIndex } from '../../primitives/read-index.js';
@@ -76,12 +77,18 @@ interface InitRun {
   readonly batch: ConfigBatch;
 }
 
+/** One path's entry, and whether its url or update mode waits to be written: git dies without those. */
+interface Registration {
+  readonly entry: SubmoduleInitEntry;
+  readonly mustWrite: boolean;
+}
+
 /** The url, then the update mode, each written only where the config has none. */
 const writeRegistration = async (
   { ctx, updateModes, batch, ...run }: InitRun,
   row: PathedRow,
   path: FilePath,
-): Promise<SubmoduleInitEntry> => {
+): Promise<Registration> => {
   const { name } = row;
   const known = await lastSubmoduleValue(ctx, name, 'url');
   const url = known ?? (await resolveRowUrl(run, row));
@@ -89,16 +96,17 @@ const writeRegistration = async (
   if (registered) batch.add(setSubmoduleOp(name, 'url', url));
   const knownUpdate = await lastSubmoduleValue(ctx, name, 'update');
   const update = updateModes.get(name);
-  if (update === undefined) return { name, path, url, registered };
-  if (knownUpdate === undefined) batch.add(setSubmoduleOp(name, 'update', update));
-  return { name, path, url, registered, update };
+  const addsUpdate = update !== undefined && knownUpdate === undefined;
+  if (addsUpdate) batch.add(setSubmoduleOp(name, 'update', update));
+  const entry = { name, path, url, registered, ...(update === undefined ? {} : { update }) };
+  return { entry, mustWrite: registered || addsUpdate };
 };
 
-const registerSubmodule = async (run: InitRun, path: FilePath): Promise<SubmoduleInitEntry> => {
+const registerSubmodule = async (run: InitRun, path: FilePath): Promise<Registration> => {
   const row = rowAt(run.rows, path);
   if (row === undefined) throw submoduleNameNotFound(path);
   if (!(await isSubmoduleActive(run.ctx, row.name, path))) {
-    run.batch.add(setSubmoduleOp(row.name, 'active', 'true'));
+    run.batch.add({ ...setSubmoduleOp(row.name, 'active', 'true'), whenDoubled: 'keep' });
   }
   return writeRegistration(run, row, path);
 };
@@ -107,10 +115,26 @@ const registerSubmodule = async (run: InitRun, path: FilePath): Promise<Submodul
 const registerEach = async (
   run: InitRun,
   gitlinks: ReadonlyArray<IndexEntry>,
+): Promise<ReadonlyArray<Registration>> => {
+  const registrations: Registration[] = [];
+  for (const { path } of gitlinks) registrations.push(await registerSubmodule(run, path));
+  return registrations;
+};
+
+/** git goes on when the only thing it cannot write is `active`. */
+const registerAll = async (
+  run: InitRun,
+  gitlinks: ReadonlyArray<IndexEntry>,
 ): Promise<ReadonlyArray<SubmoduleInitEntry>> => {
-  const entries: SubmoduleInitEntry[] = [];
-  for (const { path } of gitlinks) entries.push(await registerSubmodule(run, path));
-  return entries;
+  const registrations = await registerEach(run, gitlinks);
+  if (!registrations.some(({ mustWrite }) => mustWrite)) {
+    await warnPastConfigFault(
+      run.ctx,
+      'submodule left not marked active in the config',
+      run.batch.flush,
+    );
+  }
+  return registrations.map(({ entry }) => entry);
 };
 
 /** {@link submoduleInit}, resolving relative urls through `shared` when the caller
@@ -130,7 +154,7 @@ export const initSubmodules = async (
   const narrows = opts.paths === undefined && (await hasActivePathspecs(ctx));
   const selected = narrows ? await activeGitlinks(ctx, settled.rows, gitlinks) : gitlinks;
   const entries = await inConfigBatch(ctx, (batch) =>
-    registerEach({ ctx, ...settled, resolveUrl, batch }, selected),
+    registerAll({ ctx, ...settled, resolveUrl, batch }, selected),
   );
   return { entries };
 };

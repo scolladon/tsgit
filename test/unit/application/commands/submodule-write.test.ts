@@ -3367,3 +3367,244 @@ describe("commands/submodule — sync waits for a module's lock as the superproj
     });
   });
 });
+
+/** A seeded superproject that keeps the warnings it is given. */
+const seedWarned = async (parts: SeedParts) => {
+  const warnings: string[] = [];
+  const seeded = await seed(parts);
+  const ctx: Context = { ...seeded, logger: { warn: (message) => warnings.push(message) } };
+  return { ctx, warnings };
+};
+
+const holdConfigLock = (ctx: Context, gitDir = ctx.layout.gitDir): Promise<void> =>
+  ctx.fs.writeUtf8(`${gitDir}/config.lock`, '');
+
+/** Registered under `ORIGIN`, but left out by `submodule.active`: `init` has only `active` to write. */
+const ONLY_ACTIVE_TO_WRITE = `${ORIGIN}${NO_WAIT}[submodule]\n\tactive = other\n[submodule "libs/a"]\n\turl = https://h.x/g/a\n`;
+
+describe('commands/submodule — init over a config it cannot write', () => {
+  describe('Given a locked config and only active to write', () => {
+    describe('When init runs', () => {
+      it('Then it returns the entry, warns and leaves the config', async () => {
+        // Arrange
+        const { ctx, warnings } = await seedWarned({
+          gitmodules: GITMODULES_ONE,
+          config: ONLY_ACTIVE_TO_WRITE,
+        });
+        await holdConfigLock(ctx);
+        const sut = submoduleInit;
+
+        // Act
+        const result = await sut(ctx, { paths: ['libs/a'] });
+
+        // Assert
+        expect(result.entries).toEqual([
+          { name: 'libs/a', path: 'libs/a', url: 'https://h.x/g/a', registered: false },
+        ]);
+        expect(warnings).toEqual(['submodule left not marked active in the config']);
+        expect(await readConfigText(ctx)).toBe(ONLY_ACTIVE_TO_WRITE);
+      });
+    });
+  });
+
+  describe.each([
+    { wanted: 'a url', gitmodules: GITMODULES_ONE, registered: ORIGIN },
+    {
+      wanted: 'only an update mode',
+      gitmodules: `${GITMODULES_ONE}\tupdate = rebase\n`,
+      registered: `${ORIGIN}[submodule "libs/a"]\n\tactive = true\n\turl = https://h.x/g/a\n`,
+    },
+  ])('Given a locked config and $wanted to write', ({ gitmodules, registered }) => {
+    describe('When init runs', () => {
+      it('Then it refuses the lock and registers nothing', async () => {
+        // Arrange
+        const config = `${registered}${NO_WAIT}`;
+        const { ctx, warnings } = await seedWarned({ gitmodules, config });
+        await holdConfigLock(ctx);
+        const sut = submoduleInit;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { paths: ['libs/a'] }));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'RESOURCE_LOCKED', resource: 'config' });
+        expect(warnings).toEqual([]);
+        expect(await readConfigText(ctx)).toBe(config);
+      });
+    });
+  });
+
+  describe('Given a locked config, a url to write and then only active', () => {
+    describe('When init runs', () => {
+      it('Then it refuses the lock', async () => {
+        // Arrange
+        const gitmodules = `${GITMODULES_ONE}[submodule "libs/b"]\n\tpath = libs/b\n\turl = ../b\n`;
+        const config = `${ORIGIN}${NO_WAIT}[submodule]\n\tactive = other\n[submodule "libs/b"]\n\turl = https://h.x/g/b\n`;
+        const { ctx, warnings } = await seedWarned({ gitmodules, config });
+        await holdConfigLock(ctx);
+        const sut = submoduleInit;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { paths: ['libs/a', 'libs/b'] }));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'RESOURCE_LOCKED', resource: 'config' });
+        expect(warnings).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given active held twice and no url', () => {
+    const DOUBLED = `${ORIGIN}[submodule "libs/a"]\n\tactive = false\n\tactive = false\n`;
+
+    describe('When init runs', () => {
+      it('Then both stay, the url is written and it warns', async () => {
+        // Arrange
+        const { ctx, warnings } = await seedWarned({
+          gitmodules: GITMODULES_ONE,
+          config: DOUBLED,
+        });
+        const sut = submoduleInit;
+
+        // Act
+        await sut(ctx, { paths: ['libs/a'] });
+
+        // Assert
+        expect(await readConfigText(ctx)).toBe(`${DOUBLED}\turl = https://h.x/g/a\n`);
+        expect(warnings).toEqual(['config key holds several values and is left as it stands']);
+      });
+    });
+  });
+});
+
+/** A registered submodule, checked out, its config naming the working tree. */
+const seedDeinit = async (superConfig: string, moduleConfig: string) => {
+  const { ctx, warnings } = await seedWarned({ gitmodules: GITMODULES_ONE, config: superConfig });
+  await seedCheckedOut(ctx, 'libs/a');
+  const module = `${ctx.layout.gitDir}/modules/libs/a`;
+  await ctx.fs.writeUtf8(`${module}/config`, moduleConfig);
+  await writeWorktreeFile(ctx, 'libs/a', 'file.txt');
+  __resetConfigCacheForTests();
+  return { ctx, warnings, module };
+};
+
+const directoryOf = (ctx: Context): Promise<unknown> =>
+  ctx.fs.readdir(`${ctx.layout.workDir}/libs/a`);
+
+const WITHOUT_WORK_TREE = '[core]\n\tbare = false\n';
+
+describe('commands/submodule — deinit over a config it cannot write', () => {
+  describe('Given a locked superproject config', () => {
+    describe('When deinit runs', () => {
+      it('Then it clears the directory, keeps the section and warns', async () => {
+        // Arrange
+        const config = `${REGISTERED_ONE}${NO_WAIT}`;
+        const { ctx, warnings, module } = await seedDeinit(config, NAMES_WORK_TREE);
+        await holdConfigLock(ctx);
+        const sut = submoduleDeinit;
+
+        // Act
+        const result = await sut(ctx, { paths: ['libs/a'], force: true });
+
+        // Assert
+        expect(result.entries[0]?.cleared).toBe(true);
+        expect(await directoryOf(ctx)).toEqual([]);
+        expect(await readConfigText(ctx)).toBe(config);
+        expect(await ctx.fs.readUtf8(`${module}/config`)).toBe(WITHOUT_WORK_TREE);
+        expect(warnings).toEqual(['submodule left registered in the config']);
+      });
+    });
+  });
+
+  describe('Given a locked module config', () => {
+    describe('When deinit runs', () => {
+      it('Then it unregisters, keeps the working tree key and warns', async () => {
+        // Arrange
+        const { ctx, warnings, module } = await seedDeinit(
+          `${REGISTERED_ONE}${NO_WAIT}`,
+          NAMES_WORK_TREE,
+        );
+        await holdConfigLock(ctx, module);
+        const sut = submoduleDeinit;
+
+        // Act
+        await sut(ctx, { paths: ['libs/a'], force: true });
+
+        // Assert
+        expect(await readConfigText(ctx)).not.toContain('[submodule "libs/a"]');
+        expect(await ctx.fs.readUtf8(`${module}/config`)).toBe(NAMES_WORK_TREE);
+        expect(warnings).toEqual(['submodule config still names a working tree']);
+      });
+    });
+  });
+
+  describe('Given the working tree key held twice in the module', () => {
+    describe('When deinit runs', () => {
+      it('Then both stay and it warns', async () => {
+        // Arrange
+        const doubled = `${NAMES_WORK_TREE}\tworktree = other\n`;
+        const { ctx, warnings, module } = await seedDeinit(REGISTERED_ONE, doubled);
+        const sut = submoduleDeinit;
+
+        // Act
+        await sut(ctx, { paths: ['libs/a'], force: true });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${module}/config`)).toBe(doubled);
+        expect(warnings).toEqual(['submodule config still names a working tree']);
+      });
+    });
+  });
+
+  describe("Given a lock timeout that is not a number in the module's own config", () => {
+    describe('When deinit runs', () => {
+      it('Then the working tree key is removed all the same', async () => {
+        // Arrange
+        const bad = '[core]\n\tconfigLockTimeout = abc\n';
+        const { ctx, warnings, module } = await seedDeinit(
+          REGISTERED_ONE,
+          `${NAMES_WORK_TREE}${bad}`,
+        );
+        const sut = submoduleDeinit;
+
+        // Act
+        await sut(ctx, { paths: ['libs/a'], force: true });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${module}/config`)).toBe(`${WITHOUT_WORK_TREE}${bad}`);
+        expect(warnings).toEqual([]);
+      });
+    });
+  });
+
+  describe.each([
+    { given: 'a populated directory', arrange: async (): Promise<void> => {} },
+    {
+      given: 'an emptied directory',
+      arrange: (ctx: Context): Promise<void> => ctx.fs.rm(`${ctx.layout.workDir}/libs/a/file.txt`),
+    },
+  ])(
+    "Given a lock timeout that is not a number in the superproject's config, $given",
+    ({ arrange }) => {
+      describe('When deinit runs', () => {
+        it('Then it refuses the value, leaving no directory and the working tree key', async () => {
+          // Arrange
+          const { ctx, module } = await seedDeinit(
+            `${REGISTERED_ONE}[core]\n\tconfigLockTimeout = abc\n`,
+            NAMES_WORK_TREE,
+          );
+          await arrange(ctx);
+          const sut = submoduleDeinit;
+
+          // Act
+          const result = await refusalOf(sut(ctx, { paths: ['libs/a'], force: true }));
+
+          // Assert
+          expect(result).toMatchObject({ code: 'CONFIG_BAD_NUMERIC_VALUE', value: 'abc' });
+          expect(await ctx.fs.exists(`${ctx.layout.workDir}/libs/a`)).toBe(false);
+          expect(await ctx.fs.readUtf8(`${module}/config`)).toBe(NAMES_WORK_TREE);
+        });
+      });
+    },
+  );
+});
