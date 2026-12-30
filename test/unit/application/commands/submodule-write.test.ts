@@ -32,6 +32,7 @@ import {
 } from '../../../../src/domain/objects/index.js';
 import { isUnsafeSubmoduleName } from '../../../../src/domain/submodule/name.js';
 import type { Context } from '../../../../src/ports/context.js';
+import type { FileStat } from '../../../../src/ports/file-system.js';
 import { buildSeededContext } from '../primitives/fixtures.js';
 import { type IndexRow, seedIndex } from './add-index-fixtures.js';
 import { asBareContext } from './fixtures.js';
@@ -3005,6 +3006,51 @@ describe('commands/submodule — deinit asks what a removal of the path would', 
 
         // Assert
         expect(result).toEqual(refused ? dirtyRefusal('k*') : 'done');
+      });
+    });
+  });
+});
+
+/** `base` with the files written, one item a write. */
+const countingFiles = (base: Context) => {
+  const written: string[] = [];
+  const fs: Context['fs'] = Object.assign(Object.create(base.fs) as Context['fs'], {
+    write: (path: string, bytes: Uint8Array): Promise<FileStat> => {
+      written.push(path);
+      return base.fs.write(path, bytes);
+    },
+  });
+  return { ctx: { ...base, fs } as Context, written };
+};
+
+const THREE_ROWS = rowFor('a') + rowFor('b') + rowFor('c');
+
+describe('commands/submodule — one write of the config for a run', () => {
+  describe.each([
+    { verb: 'init', run: submoduleInit, config: ORIGIN },
+    {
+      verb: 'sync',
+      run: submoduleSync,
+      config: ['a', 'b', 'c'].reduce(
+        (text, name) => `${text}[submodule "${name}"]\n\turl = ${STALE_URL}\n`,
+        ORIGIN,
+      ),
+    },
+  ])('Given three submodules and nothing checked out', ({ verb, run, config }) => {
+    describe(`When ${verb} runs`, () => {
+      it('Then the config is written once, with the url of each', async () => {
+        // Arrange
+        const { ctx, written } = countingFiles(await seed({ gitmodules: THREE_ROWS, config }));
+        const sut = run;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const file = `${ctx.layout.gitDir}/config`;
+        expect(written.filter((path) => path === file)).toHaveLength(1);
+        const text = await ctx.fs.readUtf8(file);
+        expect(text.match(/\turl = https:\/\/h\.x\/g\/[abc]\n/g)).toHaveLength(3);
       });
     });
   });

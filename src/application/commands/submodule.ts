@@ -98,6 +98,7 @@ import { type OwnedSubmoduleEntry, walkOwnedSubmodules } from '../primitives/wal
 import { add } from './add.js';
 import { checkout } from './checkout.js';
 import { type CloneResult, clone } from './clone.js';
+import { type ConfigBatch, inConfigBatch } from './internal/config-batch.js';
 import { defaultRemoteName } from './internal/default-remote.js';
 import { buildRemoteTable } from './internal/remote-config.js';
 import {
@@ -129,6 +130,7 @@ import { readSettledRows, validateUpdateModes } from './internal/submodule-rows.
 import {
   type GitmodulesSource,
   headGitmodulesBlob,
+  type RepositoryCheckout,
   readGitmodulesRows,
 } from './internal/submodule-state.js';
 import { mergeRun } from './merge.js';
@@ -281,6 +283,7 @@ interface InitRun {
   readonly updateModes: ReadonlyMap<string, SubmoduleUpdateMode>;
   readonly resolveUrl: SubmoduleUrlResolver;
   readonly scope: InitScope;
+  readonly batch: ConfigBatch;
 }
 
 const SUBMODULE_SECTION = 'submodule';
@@ -304,7 +307,7 @@ const resolveRowUrl = (
 
 /** The url, then the update mode, each written only where the config has none. */
 const writeRegistration = async (
-  { ctx, updateModes, ...run }: InitRun,
+  { ctx, updateModes, batch, ...run }: InitRun,
   row: PathedRow,
   path: FilePath,
 ): Promise<SubmoduleInitEntry> => {
@@ -312,13 +315,11 @@ const writeRegistration = async (
   const known = await lastSubmoduleValue(ctx, name, 'url');
   const url = known ?? (await resolveRowUrl(run, row));
   const registered = known === undefined;
-  if (registered) await updateConfigOperations(ctx, [setSubmoduleOp(name, 'url', url)]);
+  if (registered) batch.add(setSubmoduleOp(name, 'url', url));
   const knownUpdate = await lastSubmoduleValue(ctx, name, 'update');
   const update = updateModes.get(name);
   if (update === undefined) return { name, path, url, registered };
-  if (knownUpdate === undefined) {
-    await updateConfigOperations(ctx, [setSubmoduleOp(name, 'update', update)]);
-  }
+  if (knownUpdate === undefined) batch.add(setSubmoduleOp(name, 'update', update));
   return { name, path, url, registered, update };
 };
 
@@ -331,13 +332,11 @@ const registerSubmodule = async (
   const active = row !== undefined && (await isSubmoduleActive(run.ctx, row.name, path));
   if (run.scope === 'active-only' && !active) return undefined;
   if (row === undefined) throw submoduleNameNotFound(path);
-  if (!active) {
-    await updateConfigOperations(run.ctx, [setSubmoduleOp(row.name, 'active', 'true')]);
-  }
+  if (!active) run.batch.add(setSubmoduleOp(row.name, 'active', 'true'));
   return writeRegistration(run, row, path);
 };
 
-/** Each gitlink's registration in turn: the writes of one precede the refusal of the next. */
+/** Each gitlink's registration in turn: what one sets stands when the next refuses. */
 const registerEach = async (
   run: InitRun,
   gitlinks: ReadonlyArray<IndexEntry>,
@@ -364,8 +363,11 @@ const initSubmodules = async (
   const gitlinks = selectGitlinks(index, opts.paths);
   const settled = await readSettledRows(ctx, { workDir, entries: index.entries }, gitlinks);
   const resolveUrl = shared ?? createSubmoduleUrlResolver(ctx, workDir);
-  const run = { ctx, ...settled, resolveUrl, scope: await initScope(ctx, opts.paths) };
-  return { entries: await registerEach(run, gitlinks) };
+  const scope = await initScope(ctx, opts.paths);
+  const entries = await inConfigBatch(ctx, (batch) =>
+    registerEach({ ctx, ...settled, resolveUrl, scope, batch }, gitlinks),
+  );
+  return { entries };
 };
 
 export interface SubmoduleSyncOptions {
@@ -402,10 +404,18 @@ const remoteToSync = async (child: Context, url: string): Promise<string> => {
   return defaultRemoteName(config, undefined, await currentBranchName(child));
 };
 
-/** Write `url` to the remote of what is checked out at `path`; false when nothing is. */
-const syncSubmoduleRemote = async (ctx: Context, path: FilePath, url: string): Promise<boolean> => {
+/**
+ * Write `url` to the remote of what is checked out at `path`; false when nothing is. The settings
+ * of the superproject go first: a `.git` file may lead anywhere, its own repository included.
+ */
+const syncSubmoduleRemote = async (
+  { ctx, batch }: SyncRun,
+  path: FilePath,
+  url: string,
+): Promise<boolean> => {
   const child = await checkedOutRepository(ctx, path);
   if (child === undefined) return false;
+  await batch.flush();
   const subsection = await remoteToSync(child, url);
   await updateConfigOperations(atPrivateConfig(child), [
     { kind: 'set', section: 'remote', subsection, key: 'url', value: url },
@@ -418,21 +428,23 @@ interface SyncRun {
   readonly ctx: Context;
   readonly rows: ReadonlyArray<GitmodulesRow>;
   readonly resolveUrl: SubmoduleUrlResolver;
+  readonly batch: ConfigBatch;
 }
 
-/** One gitlink's url, written here and then in its checkout; `undefined` for one left alone. */
+/** One gitlink's url, set here and then in its checkout; `undefined` for one left alone. */
 const syncSelected = async (
-  { ctx, rows, resolveUrl }: SyncRun,
+  run: SyncRun,
   path: FilePath,
 ): Promise<SubmoduleSyncEntry | undefined> => {
+  const { ctx, rows, resolveUrl, batch } = run;
   const row = rowAt(rows, path);
   if (row === undefined || !(await isSubmoduleActive(ctx, row.name, path))) return undefined;
   const url = await resolveUrl(row.url ?? '');
   await reachesModule(ctx, row.name, path);
   await validateSubmodulePath(ctx, createLeadingPathScanner(ctx), path);
-  await updateConfigOperations(ctx, [setSubmoduleOp(row.name, 'url', url)]);
+  batch.add(setSubmoduleOp(row.name, 'url', url));
   const remoteUrl = await resolveUrl(row.url ?? '', upPathOf(path));
-  const syncedRemote = await syncSubmoduleRemote(ctx, path, remoteUrl);
+  const syncedRemote = await syncSubmoduleRemote(run, path, remoteUrl);
   return { name: row.name, path, url, syncedRemote };
 };
 
@@ -467,17 +479,31 @@ const syncLevel = async (
   const index = await readIndex(ctx);
   const gitlinks = selectGitlinks(index, opts.paths);
   const { rows } = await readSettledRows(ctx, { workDir, entries: index.entries }, gitlinks);
-  const run = { ctx, rows, resolveUrl: createSubmoduleUrlResolver(ctx, workDir) };
+  const resolveUrl = createSubmoduleUrlResolver(ctx, workDir);
   // Stryker disable next-line EqualityOperator: equivalent — `<` vs `<=` differs only at depth === MAX_SUBMODULE_DEPTH (100), reachable only with 100 actually-checked-out nested submodules; the descent ends where no deeper checkout is left, well below the cap, so the boundary is inert for the realistic domain.
   const descends = opts.recursive === true && depth < MAX_SUBMODULE_DEPTH;
+  const below = (path: FilePath): Promise<void> =>
+    descends ? descend(ctx, path, depth, visited) : Promise.resolve();
+  const entries = await inConfigBatch(ctx, (batch) =>
+    syncEach({ ctx, rows, resolveUrl, batch }, gitlinks, below),
+  );
+  return { entries };
+};
+
+/** Each gitlink in turn, and what lies `below` it before the next one. */
+const syncEach = async (
+  run: SyncRun,
+  gitlinks: ReadonlyArray<IndexEntry>,
+  below: (path: FilePath) => Promise<void>,
+): Promise<ReadonlyArray<SubmoduleSyncEntry>> => {
   const entries: SubmoduleSyncEntry[] = [];
   for (const { path } of gitlinks) {
     const entry = await syncSelected(run, path);
     if (entry === undefined) continue;
     entries.push(entry);
-    if (descends) await descend(ctx, path, depth, visited);
+    await below(path);
   }
-  return { entries };
+  return entries;
 };
 
 /**
@@ -661,23 +687,23 @@ const coerceRef = (ref: string, config: HashConfig): RefName | ObjectId =>
 const ownerRelativePath = ({ path, parent }: SubmoduleEntry): FilePath =>
   parent === undefined ? path : (path.slice(parent.length + 1) as FilePath);
 
-/** git reads the diff config at a submodule only once it is active and its `.git` leads to a repository. */
-const readsDiffConfig = async (
-  ctx: Context,
-  { entry, owner }: OwnedSubmoduleEntry,
-): Promise<boolean> =>
-  (await isSubmoduleActive(owner, entry.name, ownerRelativePath(entry))) &&
-  (await probeGitlinkCheckout(ctx, entry.path)).kind === 'repository';
+const isActiveEntry = ({ entry, owner }: OwnedSubmoduleEntry): Promise<boolean> =>
+  isSubmoduleActive(owner, entry.name, ownerRelativePath(entry));
 
-/** git refuses a link along a submodule's path, an update mode of its `.gitmodules`, and a `.git` file it cannot follow. */
+/** git's status goes into a submodule only once it is active and its `.git` leads to a repository. */
+const isEntered = async (ctx: Context, owned: OwnedSubmoduleEntry): Promise<boolean> =>
+  (await isActiveEntry(owned)) &&
+  (await probeGitlinkCheckout(ctx, owned.entry.path)).kind === 'repository';
+
+/** What is checked out at the entry. git refuses a link along a submodule's path, an update mode of its `.gitmodules`, and a `.git` file it cannot follow. */
 const assertListable = async (
   ctx: Context,
   scanner: LeadingPathScanner,
   { entry, rows }: OwnedSubmoduleEntry,
-): Promise<void> => {
+): Promise<RepositoryCheckout | undefined> => {
   await validateSubmodulePath(ctx, scanner, entry.path);
   validateUpdateModes(rows);
-  await readableCheckout(ctx, entry.path);
+  return readableCheckout(ctx, entry.path);
 };
 
 /**
@@ -691,8 +717,9 @@ const collectCheckingDiffConfig = async (
   const scanner = createLeadingPathScanner(ctx);
   const entries: SubmoduleEntry[] = [];
   for await (const owned of walk) {
-    await assertListable(ctx, scanner, owned);
-    if (await readsDiffConfig(ctx, owned)) await assertDiffConfigValid(owned.owner, 'basic');
+    const checkout = await assertListable(ctx, scanner, owned);
+    const active = await isActiveEntry(owned);
+    if (active && checkout !== undefined) await assertDiffConfigValid(owned.owner, 'basic');
     entries.push(owned.entry);
   }
   return entries;
@@ -706,7 +733,6 @@ export const submoduleList = async (
   requireWorkTree(ctx, 'submodule status');
   const ref = coerceRef(opts.ref ?? 'HEAD', ctx.hashConfig);
   const recursive = opts.recursive === true;
-  // git's status recurses only into a submodule it judges active and checked out.
   const walk = walkOwnedSubmodules(
     ctx,
     {
@@ -715,7 +741,7 @@ export const submoduleList = async (
       // Stryker disable next-line ConditionalExpression,ObjectLiteral: equivalent — `walkOwnedSubmodules` reads `options?.maxDepth ?? MAX_SUBMODULE_DEPTH`, so spreading `{ maxDepth: undefined }` is identical to spreading `{}`; the conditional only exists to keep the spread well-typed under `exactOptionalPropertyTypes`.
       ...(opts.maxDepth !== undefined ? { maxDepth: opts.maxDepth } : {}),
     },
-    (owned) => readsDiffConfig(ctx, owned),
+    (owned) => isEntered(ctx, owned),
   );
   return { entries: await collectCheckingDiffConfig(ctx, walk) };
 };

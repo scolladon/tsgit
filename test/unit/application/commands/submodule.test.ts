@@ -368,3 +368,48 @@ describe('commands/submodule', () => {
     });
   });
 });
+
+/** `base` with each call its file system gets for `file`. */
+const watching = (base: Context, file: string) => {
+  const calls: string[] = [];
+  const fs = new Proxy(base.fs, {
+    get: (target, key) => {
+      const member: unknown = Reflect.get(target, key, target);
+      if (typeof member !== 'function') return member;
+      return (...args: ReadonlyArray<unknown>): unknown => {
+        if (args[0] === file) calls.push(String(key));
+        return Reflect.apply(member, target, args);
+      };
+    },
+  });
+  return { ctx: { ...base, fs } as Context, calls };
+};
+
+describe('commands/submodule — list over a checked-out submodule', () => {
+  describe('Given an active submodule whose .git file leads to its module', () => {
+    describe('When submodules()', () => {
+      it('Then the .git file is looked at once', async () => {
+        // Arrange
+        const text = '[submodule "foo"]\n\tpath = foo\n\turl = https://e/foo.git\n';
+        const { ctx: base } = await seedRepoWithHead(text, [{ name: 'foo', id: FAKE_COMMIT }]);
+        const { gitDir, workDir } = base.layout;
+        await base.fs.writeUtf8(`${gitDir}/config`, '[submodule "foo"]\n\tactive = true\n');
+        await base.fs.writeUtf8(`${workDir}/foo/.git`, 'gitdir: ../.git/modules/foo\n');
+        await base.fs.writeUtf8(`${gitDir}/modules/foo/HEAD`, 'ref: refs/heads/main\n');
+        await base.fs.mkdir(`${gitDir}/modules/foo/objects`);
+        await base.fs.mkdir(`${gitDir}/modules/foo/refs`);
+        __resetConfigCacheForTests();
+        const { ctx, calls } = watching(base, `${workDir}/foo/.git`);
+        const sut = submoduleList;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries.map(({ name }) => name)).toEqual(['foo']);
+        expect(calls).toHaveLength(new Set(calls).size);
+        expect(calls.length).toBeGreaterThan(0);
+      });
+    });
+  });
+});
