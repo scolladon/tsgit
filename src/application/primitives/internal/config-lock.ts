@@ -8,12 +8,23 @@
  *   kind:    readback-only
  *   format:  git-config-text
  */
-import { TsgitError } from '../../../domain/error.js';
+import { parseConfigKey } from '../../../domain/commands/config-key.js';
+import { configBadNumericValue } from '../../../domain/commands/error.js';
+import {
+  GIT_C_INT_MAX,
+  GIT_C_INT_MIN,
+  parseGitInt,
+  parseIniSections,
+} from '../../../domain/config/config-ini.js';
+import { operationAborted, TsgitError } from '../../../domain/error.js';
 import { encodeEscaped } from '../../../domain/objects/encoding.js';
 import type { Context, Session } from '../../../ports/context.js';
-import { withLockFile } from '../atomic-write.js';
+import { type CreateLock, tryCreateLock, withLockFile } from '../atomic-write.js';
 import { invalidateConfigCache } from '../config-read.js';
+import { getAllConfigValues, resolveConfigScopePath } from '../config-scoped-read.js';
+import { collectValues } from './config-key.js';
 import { readEscapedText } from './escaped-text-file.js';
+import { layoutFailsAcceptance } from './layout-verdict.js';
 
 export interface ConfigEdit {
   readonly before: string;
@@ -63,23 +74,131 @@ const turnsOf = (session: Session): Turns => {
   return turns;
 };
 
+const DEFAULT_LOCK_TIMEOUT_MS = 1000;
+const MAX_STEP_MS = 1000;
+/** git spreads each wait around its step, so that waiters do not retry together. */
+const LOWEST_JITTER = 0.75;
+const JITTER_SPREAD = 0.5;
+
+const TIMEOUT_KEY = 'core.configlocktimeout';
+
+interface TimeoutSetting {
+  readonly value: string | null;
+  readonly source: string;
+}
+
+/** git's `git_config_int`: a value outside the C `int` grammar or range is fatal. */
+const timeoutOf = ({ value, source }: TimeoutSetting): number => {
+  const text = value ?? '';
+  const parsed = parseGitInt(text);
+  if (!parsed.ok) throw configBadNumericValue(TIMEOUT_KEY, source, text, parsed.reason);
+  if (parsed.value < GIT_C_INT_MIN || parsed.value > GIT_C_INT_MAX) {
+    throw configBadNumericValue(TIMEOUT_KEY, source, text, 'out of range');
+  }
+  return parsed.value;
+};
+
+/** For a layout with no local scope to read, as when `init` writes over a standing config. */
+const lastSettingInFile = async (
+  ctx: Context,
+  path: string,
+): Promise<TimeoutSetting | undefined> => {
+  const sections = parseIniSections(await readConfigText(ctx, path), path);
+  const last = collectValues(sections, parseConfigKey(TIMEOUT_KEY)).at(-1);
+  return last === undefined ? undefined : { value: last.value, source: path };
+};
+
+const lastSetting = async (
+  settings: Context,
+  path: string,
+): Promise<TimeoutSetting | undefined> => {
+  if (layoutFailsAcceptance(settings.layout)) return lastSettingInFile(settings, path);
+  const { values } = await getAllConfigValues({ ctx: settings, key: TIMEOUT_KEY });
+  const last = values.at(-1);
+  if (last === undefined) return undefined;
+  return { value: last.value, source: await resolveConfigScopePath(settings, last.scope) };
+};
+
+/** A malformed file counts as holding no key, so that the edit reports it in its own words. */
+const lockTimeoutMs = async (settings: Context, path: string): Promise<number> => {
+  try {
+    const setting = await lastSetting(settings, path);
+    return setting === undefined ? DEFAULT_LOCK_TIMEOUT_MS : timeoutOf(setting);
+  } catch (err) {
+    if (err instanceof TsgitError && err.data.code === 'CONFIG_PARSE_ERROR') {
+      return DEFAULT_LOCK_TIMEOUT_MS;
+    }
+    throw err;
+  }
+};
+
+const pause = (ms: number, signal: AbortSignal | undefined): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(operationAborted());
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(operationAborted());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+
+/** A negative timeout sets no limit. */
+const isExpired = (startedAt: number, timeoutMs: number): boolean =>
+  timeoutMs >= 0 && Date.now() - startedAt >= timeoutMs;
+
+const stepAfter = (attempt: number): number =>
+  Math.min(attempt * attempt, MAX_STEP_MS) * (LOWEST_JITTER + Math.random() * JITTER_SPREAD);
+
+/** Tries the lock until it is free or `timeoutMs` has passed since `startedAt`. */
+const waitingLock =
+  (startedAt: number, timeoutMs: number): CreateLock =>
+  async (ctx, lockPath) => {
+    for (let attempt = 1; !(await tryCreateLock(ctx, lockPath)); attempt += 1) {
+      if (isExpired(startedAt, timeoutMs)) return false;
+      await pause(stepAfter(attempt), ctx.signal);
+    }
+    return true;
+  };
+
 const editUnderLock = (
   ctx: Context,
   path: string,
   edit: (text: string) => string | undefined,
+  createLock: CreateLock,
 ): Promise<ConfigEdit> =>
-  withLockFile(ctx, path, configLocked, async (commit) => {
-    const before = await readConfigText(ctx, path);
-    const after = edit(before);
-    if (after !== undefined) {
-      await commit(encodeEscaped(after));
-      invalidateConfigCache(ctx);
-    }
-    return { before, after };
-  });
+  withLockFile(
+    ctx,
+    path,
+    configLocked,
+    async (commit) => {
+      const before = await readConfigText(ctx, path);
+      const after = edit(before);
+      if (after !== undefined) {
+        await commit(encodeEscaped(after));
+        invalidateConfigCache(ctx);
+      }
+      return { before, after };
+    },
+    createLock,
+  );
 
 export const editConfigFile = (
   ctx: Context,
   path: string,
   edit: (text: string) => string | undefined,
-): Promise<ConfigEdit> => inTurn(turnsOf(ctx.session), path, () => editUnderLock(ctx, path, edit));
+  settings: Context = ctx,
+): Promise<ConfigEdit> => {
+  // The wait counts from the call, so calls queued behind a held lock do not add up their waits.
+  const startedAt = Date.now();
+  return inTurn(turnsOf(ctx.session), path, async () => {
+    const createLock = waitingLock(startedAt, await lockTimeoutMs(settings, path));
+    return editUnderLock(ctx, path, edit, createLock);
+  });
+};

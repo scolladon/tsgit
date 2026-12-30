@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import { readConfig } from '../../../../../src/application/primitives/config-read.js';
 import {
@@ -102,7 +102,8 @@ describe('editConfigFile', () => {
     describe('When editConfigFile is called', () => {
       it('Then it refuses naming the config lock and leaves the file and the lock', async () => {
         // Arrange
-        const { ctx, path } = await seeded('before\n');
+        const config = '[core]\n\tconfigLockTimeout = 0\n';
+        const { ctx, path } = await seeded(config);
         await ctx.fs.writeUtf8(`${path}.lock`, 'theirs\n');
         const edit = vi.fn(() => 'after\n');
         const sut = editConfigFile;
@@ -123,7 +124,7 @@ describe('editConfigFile', () => {
           path: `${path}.lock`,
         });
         expect(edit).not.toHaveBeenCalled();
-        expect(await ctx.fs.readUtf8(path)).toBe('before\n');
+        expect(await ctx.fs.readUtf8(path)).toBe(config);
         expect(await ctx.fs.readUtf8(`${path}.lock`)).toBe('theirs\n');
       });
     });
@@ -376,6 +377,477 @@ describe('inTurn', () => {
 
         // Assert
         expect(ran).toEqual(['second', 'third']);
+      });
+    });
+  });
+});
+
+const held = async (
+  config = 'before\n',
+): Promise<{ readonly ctx: Context; readonly path: string }> => {
+  const repo = await seeded(config);
+  await repo.ctx.fs.writeUtf8(`${repo.path}.lock`, 'theirs\n');
+  return repo;
+};
+
+/** Says how a call ended, without leaving its rejection unhandled while time is advanced. */
+const tracked = <T>(
+  call: Promise<T>,
+): { readonly settled: () => boolean; readonly ended: Promise<unknown> } => {
+  let done = false;
+  const ended = call.then(
+    (value) => {
+      done = true;
+      return value;
+    },
+    (error: unknown) => {
+      done = true;
+      return error;
+    },
+  );
+  return { settled: () => done, ended };
+};
+
+const lockedData = (path: string) => ({
+  code: 'RESOURCE_LOCKED',
+  resource: 'config',
+  path: `${path}.lock`,
+});
+
+const useFixedJitter = (random = 0.5): void => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(random);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+};
+
+describe('editConfigFile waiting for a held lock', () => {
+  useFixedJitter();
+
+  describe('Given a lock released during the wait', () => {
+    describe('When editConfigFile is called', () => {
+      it('Then it edits the file', async () => {
+        // Arrange
+        const { ctx, path } = await held();
+        const sut = editConfigFile;
+        const call = tracked(sut(ctx, path, () => 'after\n'));
+        await vi.advanceTimersByTimeAsync(50);
+
+        // Act
+        await ctx.fs.rm(`${path}.lock`);
+        await vi.advanceTimersByTimeAsync(2000);
+        const result = await call.ended;
+
+        // Assert
+        expect(result).toEqual({ before: 'before\n', after: 'after\n' });
+      });
+    });
+  });
+
+  describe('Given a lock never released and no timeout configured', () => {
+    describe('When editConfigFile is called', () => {
+      it('Then it refuses after a second, not before, leaving the file and the lock', async () => {
+        // Arrange
+        const { ctx, path } = await held();
+        const sut = editConfigFile;
+
+        // Act
+        const call = tracked(sut(ctx, path, () => 'after\n'));
+        await vi.advanceTimersByTimeAsync(999);
+        const settledEarly = call.settled();
+        await vi.advanceTimersByTimeAsync(1001);
+        const result = await call.ended;
+
+        // Assert
+        expect(settledEarly).toBe(false);
+        expect((result as TsgitError).data).toEqual(lockedData(path));
+        expect(await ctx.fs.readUtf8(path)).toBe('before\n');
+        expect(await ctx.fs.readUtf8(`${path}.lock`)).toBe('theirs\n');
+      });
+    });
+  });
+});
+
+const withTimeout = (value: string): string => `[core]\n\tconfigLockTimeout = ${value}\n`;
+
+describe('editConfigFile with a configured lock timeout', () => {
+  useFixedJitter();
+
+  describe('Given a timeout of 0 and a held lock', () => {
+    describe('When editConfigFile is called', () => {
+      it('Then it tries the lock once and refuses without waiting', async () => {
+        // Arrange
+        const { ctx, path } = await held(withTimeout('0'));
+        const writeExclusive = vi.spyOn(ctx.fs, 'writeExclusive');
+        const sut = editConfigFile;
+
+        // Act
+        const call = tracked(sut(ctx, path, () => 'after\n'));
+        await vi.advanceTimersByTimeAsync(0);
+
+        // Assert
+        expect(call.settled()).toBe(true);
+        expect(((await call.ended) as TsgitError).data).toEqual(lockedData(path));
+        expect(writeExclusive).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+      });
+    });
+  });
+
+  describe('Given a negative timeout and a lock released after a minute', () => {
+    describe('When editConfigFile is called', () => {
+      it('Then it is still waiting then, and edits the file', async () => {
+        // Arrange
+        const { ctx, path } = await held(withTimeout('-1'));
+        const sut = editConfigFile;
+        const call = tracked(sut(ctx, path, () => 'after\n'));
+        await vi.advanceTimersByTimeAsync(60_000);
+        const settledEarly = call.settled();
+
+        // Act
+        await ctx.fs.rm(`${path}.lock`);
+        await vi.advanceTimersByTimeAsync(2000);
+        const result = await call.ended;
+
+        // Assert
+        expect(settledEarly).toBe(false);
+        expect(result).toEqual({ before: withTimeout('-1'), after: 'after\n' });
+      });
+    });
+  });
+
+  describe('Given a timeout with a unit suffix and a held lock', () => {
+    describe('When editConfigFile is called', () => {
+      it('Then it waits that many times 1024 ms before refusing', async () => {
+        // Arrange
+        const { ctx, path } = await held(withTimeout('1k'));
+        const sut = editConfigFile;
+
+        // Act
+        const call = tracked(sut(ctx, path, () => 'after\n'));
+        await vi.advanceTimersByTimeAsync(1023);
+        const settledEarly = call.settled();
+        await vi.advanceTimersByTimeAsync(277);
+
+        // Assert
+        expect(settledEarly).toBe(false);
+        expect(call.settled()).toBe(true);
+        expect(((await call.ended) as TsgitError).data).toEqual(lockedData(path));
+      });
+    });
+  });
+
+  describe('Given a bad timeout followed by a timeout of 0 and a held lock', () => {
+    describe('When editConfigFile is called', () => {
+      it('Then only the last value counts', async () => {
+        // Arrange
+        const { ctx, path } = await held(`${withTimeout('abc')}\tconfigLockTimeout = 0\n`);
+        const sut = editConfigFile;
+
+        // Act
+        const call = tracked(sut(ctx, path, () => 'after\n'));
+        await vi.advanceTimersByTimeAsync(0);
+
+        // Assert
+        expect(((await call.ended) as TsgitError).data).toEqual(lockedData(path));
+      });
+    });
+  });
+});
+
+describe('editConfigFile over a config that does not parse', () => {
+  useFixedJitter();
+
+  describe('Given a malformed config file and a lock released during the wait', () => {
+    describe('When editConfigFile is called', () => {
+      it('Then it waits the default time and hands the text to the edit', async () => {
+        // Arrange
+        const { ctx, path } = await held('[core\n');
+        const sut = editConfigFile;
+        const call = tracked(sut(ctx, path, () => undefined));
+        await vi.advanceTimersByTimeAsync(500);
+
+        // Act
+        await ctx.fs.rm(`${path}.lock`);
+        await vi.advanceTimersByTimeAsync(1000);
+        const result = await call.ended;
+
+        // Assert
+        expect(result).toEqual({ before: '[core\n', after: undefined });
+      });
+    });
+  });
+});
+
+describe('editConfigFile with a lock timeout that is not a number', () => {
+  describe.each([
+    { label: 'a word', config: withTimeout('abc'), value: 'abc', reason: 'invalid unit' },
+    { label: 'empty', config: withTimeout(''), value: '', reason: 'invalid unit' },
+    {
+      label: 'valueless',
+      config: '[core]\n\tconfigLockTimeout\n',
+      value: '',
+      reason: 'invalid unit',
+    },
+    { label: 'above an int', config: withTimeout('3g'), value: '3g', reason: 'out of range' },
+    { label: 'below an int', config: withTimeout('-3g'), value: '-3g', reason: 'out of range' },
+  ])('Given a timeout that is $label and no held lock', ({ config, value, reason }) => {
+    describe('When editConfigFile is called', () => {
+      it('Then it refuses naming the key and its file, and writes nothing', async () => {
+        // Arrange
+        const { ctx, path } = await seeded(config);
+        const writeExclusive = vi.spyOn(ctx.fs, 'writeExclusive');
+        const sut = editConfigFile;
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut(ctx, path, () => 'after\n');
+          expect.unreachable();
+        } catch (error) {
+          caught = error;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'CONFIG_BAD_NUMERIC_VALUE',
+          key: 'core.configlocktimeout',
+          source: path,
+          value,
+          reason,
+        });
+        expect(writeExclusive).not.toHaveBeenCalled();
+        expect(await ctx.fs.readUtf8(path)).toBe(config);
+      });
+    });
+  });
+});
+
+const FORTY_WAITS = 40;
+const squareOrCeiling = Array.from({ length: FORTY_WAITS }, (_, index) =>
+  Math.min((index + 1) ** 2, 1000),
+);
+
+describe.each([
+  { label: 'the lowest', random: 0, factor: 0.75 },
+  { label: 'close to the highest', random: 0.999999, factor: 1.2499995 },
+])('editConfigFile with $label jitter', ({ random, factor }) => {
+  useFixedJitter(random);
+
+  describe('Given no limit and a held lock', () => {
+    describe('When editConfigFile retries', () => {
+      it('Then wait n lasts n squared ms, at most 1000, times the jitter', async () => {
+        // Arrange
+        const { ctx, path } = await held(withTimeout('-1'));
+        const timers = vi.spyOn(globalThis, 'setTimeout');
+        const abandoned = new AbortController();
+        const sut = editConfigFile;
+
+        // Act
+        tracked(sut({ ...ctx, signal: abandoned.signal }, path, () => 'after\n'));
+        while (timers.mock.calls.length < FORTY_WAITS) await vi.advanceTimersToNextTimerAsync();
+
+        // Assert
+        const delays = timers.mock.calls.slice(0, FORTY_WAITS).map(([, delay]) => delay);
+        delays.forEach((delay, index) => {
+          expect(delay).toBeCloseTo((squareOrCeiling[index] as number) * factor, 6);
+        });
+        abandoned.abort();
+      });
+    });
+  });
+});
+
+describe('editConfigFile with the settings of another repository', () => {
+  useFixedJitter();
+
+  describe('Given settings holding 0 and a context holding no limit, under a held lock', () => {
+    describe('When editConfigFile is called', () => {
+      it('Then the key of the settings counts, and the one of the context does not', async () => {
+        // Arrange
+        const { ctx, path } = await held(withTimeout('-1'));
+        const { ctx: settings } = await seeded(withTimeout('0'));
+        const sut = editConfigFile;
+
+        // Act
+        const call = tracked(sut(ctx, path, () => 'after\n', settings));
+        await vi.advanceTimersByTimeAsync(0);
+
+        // Assert
+        expect(call.settled()).toBe(true);
+        expect(((await call.ended) as TsgitError).data).toEqual(lockedData(path));
+      });
+    });
+  });
+});
+
+describe('editConfigFile over a layout that is not accepted', () => {
+  useFixedJitter();
+
+  describe('Given a bad timeout in the file being written', () => {
+    describe('When editConfigFile is called', () => {
+      it('Then it refuses naming that file', async () => {
+        // Arrange
+        const { ctx, path } = await seeded(withTimeout('abc'));
+        const unaccepted: Context = { ...ctx, layout: { ...ctx.layout, untrusted: true } };
+        const sut = editConfigFile;
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut(unaccepted, path, () => 'after\n');
+          expect.unreachable();
+        } catch (error) {
+          caught = error;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'CONFIG_BAD_NUMERIC_VALUE',
+          key: 'core.configlocktimeout',
+          source: path,
+          value: 'abc',
+          reason: 'invalid unit',
+        });
+        expect(await ctx.fs.readUtf8(path)).toBe(withTimeout('abc'));
+      });
+    });
+  });
+});
+
+describe('editConfigFile when the lock cannot be created', () => {
+  useFixedJitter();
+
+  describe('Given a fault other than a held lock', () => {
+    describe('When editConfigFile tries the lock', () => {
+      it('Then that fault is thrown after one attempt', async () => {
+        // Arrange
+        const { ctx, path } = await seeded('before\n');
+        const fault = new TsgitError({ code: 'PERMISSION_DENIED', path: `${path}.lock` });
+        const writeExclusive = vi.spyOn(ctx.fs, 'writeExclusive').mockRejectedValue(fault);
+        const sut = editConfigFile;
+
+        // Act
+        const call = tracked(sut(ctx, path, () => 'after\n'));
+        await vi.advanceTimersByTimeAsync(0);
+
+        // Assert
+        expect(await call.ended).toBe(fault);
+        expect(writeExclusive).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+});
+
+const aborting = (ctx: Context): { readonly ctx: Context; readonly abort: () => void } => {
+  const controller = new AbortController();
+  return { ctx: { ...ctx, signal: controller.signal }, abort: () => controller.abort() };
+};
+
+describe('editConfigFile aborted while the lock is held', () => {
+  useFixedJitter();
+
+  describe('Given a signal aborted before the first wait', () => {
+    describe('When editConfigFile meets the held lock', () => {
+      it('Then it ends as aborted, leaving the lock and no timer', async () => {
+        // Arrange
+        const repo = await held(withTimeout('-1'));
+        const { ctx, abort } = aborting(repo.ctx);
+        abort();
+        const sut = editConfigFile;
+
+        // Act
+        const call = tracked(sut(ctx, repo.path, () => 'after\n'));
+        await vi.advanceTimersByTimeAsync(0);
+
+        // Assert
+        expect(call.settled()).toBe(true);
+        expect(((await call.ended) as TsgitError).data).toEqual({ code: 'OPERATION_ABORTED' });
+        expect(await ctx.fs.readUtf8(`${repo.path}.lock`)).toBe('theirs\n');
+        expect(vi.getTimerCount()).toBe(0);
+      });
+    });
+  });
+
+  describe('Given a signal aborted during a wait', () => {
+    describe('When editConfigFile is waiting', () => {
+      it('Then it ends as aborted at once, leaving no timer', async () => {
+        // Arrange
+        const repo = await held(withTimeout('-1'));
+        const { ctx, abort } = aborting(repo.ctx);
+        const sut = editConfigFile;
+        const call = tracked(sut(ctx, repo.path, () => 'after\n'));
+        await vi.advanceTimersByTimeAsync(5000);
+
+        // Act
+        abort();
+        await vi.advanceTimersByTimeAsync(0);
+
+        // Assert
+        expect(call.settled()).toBe(true);
+        expect(((await call.ended) as TsgitError).data).toEqual({ code: 'OPERATION_ABORTED' });
+        expect(vi.getTimerCount()).toBe(0);
+      });
+    });
+  });
+
+  describe('Given a signal that lives through several waits', () => {
+    describe('When editConfigFile takes the lock in the end', () => {
+      it('Then every abort listener it added is removed', async () => {
+        // Arrange
+        const repo = await held(withTimeout('-1'));
+        const { ctx } = aborting(repo.ctx);
+        const added = vi.spyOn(ctx.signal as AbortSignal, 'addEventListener');
+        const removed = vi.spyOn(ctx.signal as AbortSignal, 'removeEventListener');
+        const sut = editConfigFile;
+        const call = tracked(sut(ctx, repo.path, () => 'after\n'));
+        await vi.advanceTimersByTimeAsync(50);
+
+        // Act
+        await ctx.fs.rm(`${repo.path}.lock`);
+        await vi.advanceTimersByTimeAsync(2000);
+        await call.ended;
+
+        // Assert
+        expect(added.mock.calls.length).toBeGreaterThan(1);
+        expect(removed.mock.calls.map(([, listener]) => listener)).toEqual(
+          added.mock.calls.map(([, listener]) => listener),
+        );
+      });
+    });
+  });
+});
+
+describe('editConfigFile called several times at once', () => {
+  useFixedJitter();
+
+  describe('Given three calls under a lock that stays', () => {
+    describe('When one timeout has passed', () => {
+      it('Then all are refused, each after at least one attempt', async () => {
+        // Arrange
+        const { ctx, path } = await held();
+        const writeExclusive = vi.spyOn(ctx.fs, 'writeExclusive');
+        const sut = editConfigFile;
+        const calls = ['first', 'second', 'third'].map((name) =>
+          tracked(sut(ctx, path, () => `${name}\n`)),
+        );
+        await vi.advanceTimersByTimeAsync(999);
+        const attemptsOfTheFirst = writeExclusive.mock.calls.length;
+
+        // Act
+        await vi.advanceTimersByTimeAsync(301);
+
+        // Assert
+        expect(calls.map((call) => call.settled())).toEqual([true, true, true]);
+        const results = await Promise.all(calls.map((call) => call.ended));
+        expect(results.map((result) => (result as TsgitError).data)).toEqual(
+          [path, path, path].map(lockedData),
+        );
+        expect(writeExclusive.mock.calls.length).toBeGreaterThanOrEqual(attemptsOfTheFirst + 3);
       });
     });
   });
