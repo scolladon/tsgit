@@ -14,7 +14,7 @@ import type { FileStat, FileSystem } from '../../../ports/file-system.js';
 import type { AlternatePathProbe } from '../../../ports/object-source-access.js';
 import { narrowAlternatePathProbe } from '../object-store.js';
 import { resolveRefOrMissing } from '../resolve-ref.js';
-import { readEscapedUtf8 } from './fs-probes.js';
+import { lstatIfReachable, readEscapedUtf8 } from './fs-probes.js';
 import { refStorageOf } from './gitlink-ref-storage.js';
 import { type HeadFile, seedHeadFile } from './head-file.js';
 import { joinPath } from './join-working-tree-path.js';
@@ -34,10 +34,10 @@ const COMMONDIR_MAX_BYTES = MAX_GITFILE_SIZE;
 // Resolving HEAD reads the whole file, which a ref line cannot outgrow: PATH_MAX for the name plus `ref: `.
 const HEAD_REF_LINE_MAX_BYTES = 4096 + 'ref: '.length;
 const NUL = 0;
-const UNFOLLOWED_LINK_CODES: ReadonlySet<string> = new Set(['FILE_NOT_FOUND', 'PERMISSION_DENIED']);
-const NOT_A_DIRECTORY_CODES: ReadonlySet<string> = new Set([
-  ...UNFOLLOWED_LINK_CODES,
+const UNREACHABLE_CODES: ReadonlySet<string> = new Set([
+  'FILE_NOT_FOUND',
   'NOT_A_DIRECTORY',
+  'PERMISSION_DENIED',
 ]);
 
 /** How `<path>/.git` reaches the repository: as the directory itself (a link to one included), or as a gitfile git reads. */
@@ -254,7 +254,7 @@ const isDirectory = async (fs: FileSystem, absolute: string): Promise<boolean> =
   try {
     return (await fs.stat(absolute)).isDirectory;
   } catch (err) {
-    if (err instanceof TsgitError && NOT_A_DIRECTORY_CODES.has(err.data.code)) return false;
+    if (err instanceof TsgitError && UNREACHABLE_CODES.has(err.data.code)) return false;
     throw err;
   }
 };
@@ -265,7 +265,8 @@ const locateCheckout = async (
   path: FilePath,
 ): Promise<Located | Broken | Oversized | undefined> => {
   const dotGit = `${checkout}${SEPARATOR}${DOT_GIT}`;
-  const stat = await lstatOrMissing(ctx, dotGit);
+  // git finds no `.git` beneath a file, wherever on the path the file stands.
+  const stat = await lstatIfReachable(ctx.fs, dotGit);
   if (stat === undefined) return undefined;
   if (stat.isDirectory) return directoryCheckout(ctx, checkout, path);
   if (stat.isSymbolicLink) return symlinkCheckout(ctx, checkout, path);
@@ -311,14 +312,14 @@ const symlinkCheckout = async (
 };
 
 /**
- * A `.git` link that cannot be followed leaves nothing checked out: a dangling link, or a
- * loop or unsearchable target, which the adapters report alike as PERMISSION_DENIED.
+ * A `.git` link that cannot be followed leaves nothing checked out: a dangling link, one that
+ * ends beneath a file, or a loop or unsearchable target, which the adapters report alike as PERMISSION_DENIED.
  */
 export const statOrUnreachable = async (ctx: Context, dotGit: string) => {
   try {
     return await metadataOf(ctx, dotGit).stat(dotGit);
   } catch (err) {
-    if (err instanceof TsgitError && UNFOLLOWED_LINK_CODES.has(err.data.code)) return undefined;
+    if (err instanceof TsgitError && UNREACHABLE_CODES.has(err.data.code)) return undefined;
     throw err;
   }
 };
@@ -355,13 +356,4 @@ const gitfileCheckout = async (
     shown: dotGit,
     fs: worktreeScopedFs(ctx, gitDir),
   };
-};
-
-const lstatOrMissing = async (ctx: Context, absolute: string) => {
-  try {
-    return await ctx.fs.lstat(absolute);
-  } catch (err) {
-    if (err instanceof TsgitError && err.data.code === 'FILE_NOT_FOUND') return undefined;
-    throw err;
-  }
 };

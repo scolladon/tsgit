@@ -30,6 +30,8 @@ const countingLstat = (ctx: Context, seen: string[]): Context =>
   ({
     ...ctx,
     fs: Object.assign(Object.create(ctx.fs), {
+      tryLstat: undefined,
+      lstatIfReachable: undefined,
       lstat: async (path: string) => {
         seen.push(path);
         return ctx.fs.lstat(path);

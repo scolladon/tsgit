@@ -8,9 +8,18 @@
  *   unique:         the keys, rows, links and linked worktrees that decide what a submodule command refuses, and in which order it writes
  *   interopSurface: submodule
  */
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { add as stagePaths } from '../../src/application/commands/add.js';
 import { rebaseRun } from '../../src/application/commands/rebase.js';
 import { rm } from '../../src/application/commands/rm.js';
 import { status } from '../../src/application/commands/status.js';
@@ -81,6 +90,10 @@ const SYNC_RECURSIVE: Command = {
   call: (ctx) => submoduleSync(ctx, { recursive: true }),
 };
 const LIST: Command = { args: ['submodule', 'status'], call: (ctx) => submoduleList(ctx) };
+const LIST_RECURSIVE: Command = {
+  args: ['submodule', 'status', '--recursive'],
+  call: (ctx) => submoduleList(ctx, { recursive: true }),
+};
 const STATUS: Command = { args: ['status', '--porcelain'], call: (ctx) => status(ctx) };
 const RM_A: Command = { args: ['rm', '-q', 'a'], call: (ctx) => rm(ctx, ['a']) };
 
@@ -268,8 +281,53 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update agreement', () => {
   ]);
 });
 
+/** `submodule.active` covers `a` and `b`, and `b` says of itself what is no boolean. */
+const secondActiveMalformed: Seed = inDir(
+  registeredWith(A, own('b')),
+  configLines('[submodule]\n\tactive = .\n[submodule "b"]\n\tactive = zz\n'),
+);
+const badActiveOfB = { ...badActive, key: 'submodule.b.active' };
+
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule init agreement', () => {
+  agree('update --init', [
+    {
+      given: 'submodule.active and a second submodule whose active is no boolean',
+      seed: secondActiveMalformed,
+      ...UPDATE_INIT,
+      exit: FATAL,
+      refusal: badActiveOfB,
+    },
+  ]);
   agree('init', [
+    {
+      given: 'submodule.active and a second submodule whose active is no boolean',
+      seed: secondActiveMalformed,
+      ...INIT,
+      exit: FATAL,
+      refusal: badActiveOfB,
+    },
+    {
+      given: 'a second submodule whose active is no boolean, and no submodule.active',
+      seed: inDir(registeredWith(A, own('b')), configured('submodule.b.active', 'zz')),
+      ...INIT,
+      exit: FATAL,
+      refusal: badActiveOfB,
+    },
+    {
+      given: 'submodule.active and a second submodule without a url',
+      seed: inDir(
+        registeredWith(A, own('b')),
+        configured('submodule.active', '.'),
+        gitmodules(`${row('a', 'a')}[submodule "b"]\n\tpath = b\n`),
+      ),
+      ...INIT,
+      exit: FATAL,
+      refusal: {
+        code: 'INVALID_OPTION',
+        option: 'submodule.b.url',
+        reason: 'no url in .gitmodules',
+      },
+    },
     {
       given: 'an active that is no boolean',
       seed: inDir(registeredWith(A), configured('submodule.a.active', 'zz')),
@@ -565,6 +623,76 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('rm of a submodule agreement', () => {
   ]);
 });
 
+/** A file at the path of a submodule or at its parent, every url of `.gitmodules` moved. */
+const FILE_ABOVE_DOT_GIT = [
+  { given: 'a file at the path of the submodule', at: 'a', file: 'a' },
+  { given: 'a file at the parent of the path', at: 'x/a', file: 'x' },
+].map(({ given, at, file }) => ({
+  given,
+  at,
+  seed: inDir(updatedWith({ name: 'n', path: at }, own('b')), (dir) => {
+    renameSync(path.join(dir, file), path.join(siteOf(dir), 'moved'));
+    write(dir, file, 'mine\n');
+  }),
+}));
+const movedUrls: Seed = (dir) =>
+  gitmodules(readFileSync(path.join(dir, '.gitmodules'), 'utf8').replaceAll('/up/', '/elsewhere/'))(
+    dir,
+  );
+
+/** `a/.git` a link that ends beneath the tracked file `k`. */
+const dotGitBeneathFile: Seed = inDir(updatedWith(A, own('b')), (dir) => {
+  rmSync(path.join(dir, 'a/.git'));
+  symlinkSync('../k/x', path.join(dir, 'a/.git'));
+});
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule beneath a file agreement', () => {
+  for (const [when, command, exit, refusal] of [
+    ['sync', SYNC, DONE],
+    ['list', LIST, DONE],
+    ['status', STATUS, DONE],
+    ['deinit with force', deinit('a', { force: true }), DONE],
+    ['deinit', deinit('a'), FATAL, modified('a')],
+    ['update', UPDATE, FATAL, { code: 'NOT_A_REPOSITORY', path: 'a/.git' }],
+  ] as const) {
+    agree(when, [
+      {
+        given: 'a .git that links beneath a file',
+        seed: dotGitBeneathFile,
+        ...command,
+        exit,
+        ...(refusal === undefined ? {} : { refusal }),
+      },
+    ]);
+  }
+  for (const { given, at, seed } of FILE_ABOVE_DOT_GIT) {
+    for (const [when, command, exit, code] of [
+      ['sync', SYNC, DONE],
+      ['sync --recursive', SYNC_RECURSIVE, DONE],
+      ['list', LIST, DONE],
+      ['list --recursive', LIST_RECURSIVE, DONE],
+      ['deinit', deinit(at), DONE],
+      ['deinit with force', deinit(at, { force: true }), DONE],
+      ['update', UPDATE, 1, at === 'a' ? 'FILE_EXISTS' : 'NOT_A_DIRECTORY'],
+    ] as const) {
+      const refusal = code === undefined ? {} : { refusal: expect.objectContaining({ code }) };
+      agree(when, [
+        {
+          given,
+          seed: inDir(seed, movedUrls),
+          ...command,
+          exit,
+          files: ['.git/modules/b/config'],
+          ...refusal,
+        },
+      ]);
+    }
+    const paths: Command = { args: ['add', '--', at], call: (ctx) => stagePaths(ctx, [at]) };
+    agree('status', [{ given, seed, ...STATUS, exit: DONE }]);
+    agree('add', [{ given, seed, ...paths, exit: DONE }]);
+  }
+});
+
 /** What stands at `.git/modules/a` and is no repository. */
 const MODULE_DIRECTORIES: ReadonlyArray<{ readonly given: string; readonly at: Seed }> = [
   { given: 'an empty directory', at: (dir) => mkdirSync(path.join(dir, '.git/modules/a')) },
@@ -816,6 +944,55 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule list agreement', () => {
       ...LIST,
       exit: FATAL,
       refusal: badActive,
+    },
+  ]);
+});
+
+const unstaged =
+  (at: string, below = ''): Seed =>
+  (dir) =>
+    theirs(path.join(dir, below), 'update-index', '--force-remove', at);
+const urlMissingIn =
+  (at: string): Seed =>
+  (dir) =>
+    appendFileSync(path.join(dir, at), `[submodule "z"]\n${VALUELESS_URL}`);
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule list reading .gitmodules agreement', () => {
+  const nestedMissing = urlMissingIn('lib/.gitmodules');
+  agree('list --recursive', [
+    {
+      given: 'a url without a value and no gitlink in the index',
+      seed: inDir(nestedLib, unstaged('lib'), urlMissingIn('.gitmodules')),
+      ...LIST_RECURSIVE,
+      exit: DONE,
+    },
+    {
+      given: 'a url without a value one level down',
+      seed: inDir(nestedLib, nestedMissing),
+      ...LIST_RECURSIVE,
+      exit: FATAL,
+      refusal: missing('submodule.z.url'),
+    },
+    {
+      given: 'a url without a value one level down, where no gitlink is left',
+      seed: inDir(nestedLib, unstaged('in', 'lib'), nestedMissing),
+      ...LIST_RECURSIVE,
+      exit: DONE,
+    },
+    {
+      given: 'a url without a value one level down a submodule that left the index',
+      seed: inDir(nestedLib, unstaged('lib'), nestedMissing),
+      ...LIST_RECURSIVE,
+      exit: DONE,
+    },
+  ]);
+  agree('list', [
+    {
+      given: 'a url without a value, one gitlink gone from the index and one left',
+      seed: inDir(updatedWith(A, own('b')), unstaged('a'), urlMissingIn('.gitmodules')),
+      ...LIST,
+      exit: FATAL,
+      refusal: missing('submodule.z.url'),
     },
   ]);
 });
@@ -1148,6 +1325,13 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule add under a sparse checkout
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule add agreement', () => {
   agree('add', DOT_GIT_PATHS);
   agree('add', [
+    {
+      given: 'the index locked',
+      seed: inDir(based, (dir) => write(dir, '.git/index.lock', '')),
+      ...add('a'),
+      exit: FATAL,
+      refusal: expect.objectContaining({ code: 'RESOURCE_LOCKED', resource: 'index' }),
+    },
     {
       given: 'a path below a tracked file that is gone',
       seed: inDir(based, (dir) => rmSync(path.join(dir, 'k'))),

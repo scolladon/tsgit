@@ -373,12 +373,13 @@ each path     -> the name that took that path last in .gitmodules               
 `selectGitlinks(index, paths)` and `rowAt(rows, path)` replace `selectRows` and `gitlinkFromIndex`. `readGitmodulesRows` of `internal/submodule-state.ts` replaces `readWorktreeGitmodules`: `rm` and `status` use it already.
 A tracked path that is not a submodule is accepted and selects nothing. `paths` stays an exact match, without globs, as on main.
 
-**`submodule.init`**: path by path, each write before the next path is read (V12, V13). `active` is written when `isSubmoduleActive` says no; `url` and `update` each when the config has none.
+**`submodule.init`**: path by path, each write before the next path is read (V12, V13). `active` is written when `isSubmoduleActive` says no; `url` and `update` each when the config has none. Under a set `submodule.active` and no path given, git judges every path before it writes the first one, and so does tsgit.
 
 **`submodule.add`**, git's order:
 
 ```
 name rules -> .gitmodules there? -> link on the path? -> path in the index?     D7, D2, D5
+  -> index locked?
   -> directory there? -> name used elsewhere?                          D1, D3, D6
   -> a directory at .git/modules/<name>?
   -> nested module -> something at the path? -> clone                  U13, D2

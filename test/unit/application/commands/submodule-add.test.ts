@@ -738,6 +738,28 @@ describe('submodule add checking its target', () => {
     });
   });
 
+  describe('Given a locked index', () => {
+    describe('When add runs', () => {
+      it('Then it refuses, nothing is requested and nothing is left', async () => {
+        // Arrange
+        const seeded = await seedSuper();
+        const lock = await acquireIndexLock(seeded.ctx);
+        const { ctx, requests } = observed(seeded.ctx);
+        const before = await footprint(ctx);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: TARGET }));
+
+        // Assert
+        expect(result).toEqual(expect.objectContaining({ code: 'RESOURCE_LOCKED' }));
+        expect(requests).toEqual([]);
+        expect(await footprint(ctx)).toEqual(before);
+        await lock.release();
+      });
+    });
+  });
+
   describe('Given a url without a value in .gitmodules', () => {
     describe('When add runs', () => {
       it('Then it refuses and nothing is requested', async () => {

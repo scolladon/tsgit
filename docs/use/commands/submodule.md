@@ -59,7 +59,7 @@ interface SubmoduleEntry {
 - **Name validation** rejects CVE-2018-17456-style attacks (empty / `.` / `..` segments, backslash, absolute, drive-prefixed, leading `-`, NUL) — this is a check on the `.gitmodules` **subsection name**, distinct from the gitlink tree-path check above. Every other control character is accepted, as git accepts it (see [`add`](#add) for a name that ends in a CR or holds a line feed).
 - **CVE-2018-11235 hardening:** `.gitmodules` is only read when the tree entry mode is `100644` / `100755` (symlink / directory / gitlink modes are ignored).
 - **A malformed `submodule.<name>.active` value throws** at the entry that asks whether it is active: the last value of the key, when git's boolean grammar refuses it, throws `CONFIG_BAD_BOOLEAN_VALUE`. The key of a name no entry has is not read. The subsectionless `[submodule] active` is a pathspec, and is never checked as a boolean.
-- **An update mode git has none of throws.** A `submodule.<name>.update` of `.gitmodules` that is `!command` or an unknown token throws `INVALID_OPTION` at the first entry, whichever name has it. The mode is read where `git submodule status` reads it: in the working file, else in the staged blob, else in `HEAD:.gitmodules`.
+- **An update mode git has none of throws.** A `submodule.<name>.update` of `.gitmodules` that is `!command` or an unknown token throws `INVALID_OPTION` at the first entry, whichever name has it. The mode is read where `git submodule status` reads it: in the working file, else in the staged blob, else in `HEAD:.gitmodules`. A repository whose index holds no gitlink reads none, and neither does a submodule that the index above it does not hold.
 - **A key of the working `.gitmodules` without a value throws.** A `path`, `url`, `update`, `branch` or `ignore` that stands alone on its line throws `CONFIG_MISSING_VALUE` (`source: '.gitmodules'`) at the first entry, whichever name has it. In a recorded `.gitmodules` it ends the reading instead: the rows before it stand, as git keeps them.
 - **One row per name.** The sections of one name are read as one, the last value of each key standing. A `path` or a `url` that starts with `-` is passed over, as if its line were not there. A path belongs to the name that took it last.
 - **The diff config is read at an active, checked-out submodule.** `list` loads git's `basic` diff class (the `[diff "<driver>"]` keys, `diff.renameLimit`, `diff.suppressBlankEmpty` and `diff.indentHeuristic`: `CONFIG_MISSING_VALUE`, `CONFIG_BAD_BOOLEAN_VALUE`, `CONFIG_BAD_NUMERIC_VALUE`) once per repository, at its first active and checked-out submodule, as `git submodule status` does; with no such submodule a malformed key is ignored. Each nested repository runs the same pass in its own config before its own entries. A submodule is active when `submodule.<name>.active` says so, else when a `submodule.active` pathspec matches its path, else when it has a `submodule.<name>.url` (a last line without a value throws `CONFIG_MISSING_VALUE`). Each key is read only when those before it do not answer.
@@ -127,6 +127,7 @@ Before anything is requested, `add` also refuses:
 
 - a `.gitmodules` that the index or `HEAD` records and the work tree lacks
   (`FILE_NOT_FOUND`);
+- a locked index (`RESOURCE_LOCKED`, `resource: 'index'`);
 - a directory at `path`, even an empty one (`FILE_EXISTS`). Adding a repository
   that already stands at the path is not supported;
 - a `name` that `.gitmodules` holds for another path (`INVALID_OPTION`,
@@ -295,7 +296,7 @@ Registers each gitlink of the index into `.git/config`, one after the other:
 (when declared) a validated `update` mode, each only where the config has none, in
 git's key order. An already-registered submodule keeps its url
 (`registered: false`). Without `paths`, a set `submodule.active` narrows the walk
-to the active submodules. A gitlink without a row refuses
+to the active submodules, all of them judged before the first is registered. A gitlink without a row refuses
 `SUBMODULE_NAME_NOT_FOUND`, a row without a url `INVALID_OPTION`; what was
 written for the earlier ones stays. A `url` or `update` whose last line in
 `.git/config` has no value refuses `CONFIG_MISSING_VALUE`. Relative

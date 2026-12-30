@@ -1293,6 +1293,14 @@ A well-formed repository, but a configuration, layout or argument shape few call
   deinit of the path :x, :/x, :!x or :(top)x:         git exits 128, nothing emptied   tsgit empties and unregisters
   ```
 
+- **(submodule, `shallow`, `fetchRecurseSubmodules`)** A `.gitmodules` that gives `shallow` or `fetchRecurseSubmodules` a value git cannot read is accepted — pinned against git 2.56.1. git parses the whole file once the index holds a gitlink, and exits 128 whichever submodule has the key; nothing is written. tsgit reads neither key, so `init`, `list` and `status` answer, and `add` clones and stages. Without a value both tools go on. Locus: `VALUED_KEYS` and `mergeKey` in `src/application/primitives/parse-gitmodules.ts`. Not folded: tsgit has no reader for the two keys.
+  ```
+  submodules a and b checked out, [submodule "b"] shallow = zz   (the same with fetchRecurseSubmodules = zz)
+  git submodule init, git submodule status, git status --porcelain, git submodule add <url> z   exit 128 each, nothing written
+  tsgit submodule.init, submodule.list, status                                                  answer
+  tsgit submodule.add                                                                           z cloned, checked out and staged
+  ```
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.

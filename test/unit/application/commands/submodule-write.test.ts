@@ -867,6 +867,30 @@ describe('commands/submodule — init selects from the index', () => {
       });
     });
 
+    describe('When a later submodule holds an active that is no boolean', () => {
+      it('Then it refuses before the first is registered', async () => {
+        // Arrange
+        const malformed = `${config}[submodule "b"]\n\tactive = zz\n`;
+        const ctx = await seed({
+          gitmodules: `${rowFor('a')}${rowFor('b')}`,
+          config: malformed,
+        });
+        const sut = submoduleInit;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CONFIG_BAD_BOOLEAN_VALUE',
+          key: 'submodule.b.active',
+          source: `${ctx.layout.gitDir}/config`,
+          value: 'zz',
+        });
+        expect(await readConfigText(ctx)).toBe(malformed);
+      });
+    });
+
     describe('When init names the other one', () => {
       it('Then it is activated and registered', async () => {
         // Arrange
@@ -1166,6 +1190,16 @@ const WORKTREE_ADMIN = 'libs/a/worktrees/w';
 describe('commands/submodule — sync reads each .git', () => {
   describe.each([
     { given: 'a module but no .git', spoil: async (_ctx: Seeded): Promise<void> => {} },
+    {
+      given: 'a module and a file at the path',
+      spoil: (ctx: Seeded): Promise<void> =>
+        ctx.fs.writeUtf8(`${ctx.layout.workDir}/libs/a`, 'mine\n'),
+    },
+    {
+      given: 'a module and a file at the parent of the path',
+      spoil: (ctx: Seeded): Promise<void> =>
+        ctx.fs.writeUtf8(`${ctx.layout.workDir}/libs`, 'mine\n'),
+    },
     {
       given: 'an empty directory for .git',
       spoil: (ctx: Seeded): Promise<void> => ctx.fs.mkdir(dotGitOf(ctx, 'libs/a')),

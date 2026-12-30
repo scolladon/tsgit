@@ -269,14 +269,21 @@ export const submoduleInit = (
   opts: SubmoduleInitOptions = {},
 ): Promise<SubmoduleInitResult> => initSubmodules(ctx, opts);
 
-/** Which of the selected gitlinks `init` registers. */
-type InitScope = 'every-selected' | 'active-only';
-
-const initScope = async (
+/** git's `module_list_active`: each gitlink is judged before the first is registered. */
+const activeGitlinks = async (
   ctx: Context,
-  paths: ReadonlyArray<string> | undefined,
-): Promise<InitScope> =>
-  paths === undefined && (await hasActivePathspecs(ctx)) ? 'active-only' : 'every-selected';
+  rows: ReadonlyArray<GitmodulesRow>,
+  gitlinks: ReadonlyArray<IndexEntry>,
+): Promise<ReadonlyArray<IndexEntry>> => {
+  const active: IndexEntry[] = [];
+  for (const gitlink of gitlinks) {
+    const row = rowAt(rows, gitlink.path);
+    if (row !== undefined && (await isSubmoduleActive(ctx, row.name, gitlink.path))) {
+      active.push(gitlink);
+    }
+  }
+  return active;
+};
 
 /** What every path of one `init` run reads. */
 interface InitRun {
@@ -284,7 +291,6 @@ interface InitRun {
   readonly rows: ReadonlyArray<GitmodulesRow>;
   readonly updateModes: ReadonlyMap<string, SubmoduleUpdateMode>;
   readonly resolveUrl: SubmoduleUrlResolver;
-  readonly scope: InitScope;
   readonly batch: ConfigBatch;
 }
 
@@ -325,16 +331,12 @@ const writeRegistration = async (
   return { name, path, url, registered, update };
 };
 
-/** One gitlink's registration; `undefined` for one the scope leaves out. */
-const registerSubmodule = async (
-  run: InitRun,
-  path: FilePath,
-): Promise<SubmoduleInitEntry | undefined> => {
+const registerSubmodule = async (run: InitRun, path: FilePath): Promise<SubmoduleInitEntry> => {
   const row = rowAt(run.rows, path);
-  const active = row !== undefined && (await isSubmoduleActive(run.ctx, row.name, path));
-  if (run.scope === 'active-only' && !active) return undefined;
   if (row === undefined) throw submoduleNameNotFound(path);
-  if (!active) run.batch.add(setSubmoduleOp(row.name, 'active', 'true'));
+  if (!(await isSubmoduleActive(run.ctx, row.name, path))) {
+    run.batch.add(setSubmoduleOp(row.name, 'active', 'true'));
+  }
   return writeRegistration(run, row, path);
 };
 
@@ -344,10 +346,7 @@ const registerEach = async (
   gitlinks: ReadonlyArray<IndexEntry>,
 ): Promise<ReadonlyArray<SubmoduleInitEntry>> => {
   const entries: SubmoduleInitEntry[] = [];
-  for (const { path } of gitlinks) {
-    const entry = await registerSubmodule(run, path);
-    if (entry !== undefined) entries.push(entry);
-  }
+  for (const { path } of gitlinks) entries.push(await registerSubmodule(run, path));
   return entries;
 };
 
@@ -365,9 +364,10 @@ const initSubmodules = async (
   const gitlinks = selectGitlinks(index, opts.paths);
   const settled = await readSettledRows(ctx, { workDir, entries: index.entries }, gitlinks);
   const resolveUrl = shared ?? createSubmoduleUrlResolver(ctx, workDir);
-  const scope = await initScope(ctx, opts.paths);
+  const narrows = opts.paths === undefined && (await hasActivePathspecs(ctx));
+  const selected = narrows ? await activeGitlinks(ctx, settled.rows, gitlinks) : gitlinks;
   const entries = await inConfigBatch(ctx, (batch) =>
-    registerEach({ ctx, ...settled, resolveUrl, scope, batch }, gitlinks),
+    registerEach({ ctx, ...settled, resolveUrl, batch }, selected),
   );
   return { entries };
 };
@@ -697,15 +697,29 @@ const isEntered = async (ctx: Context, owned: OwnedSubmoduleEntry): Promise<bool
   (await isActiveEntry(owned)) &&
   (await probeGitlinkCheckout(ctx, owned.entry.path)).kind === 'repository';
 
-/** Refuse, once per repository, the `.gitmodules` git's status would read there. */
-const createRowsCheck = (): ((owner: Context) => Promise<void>) => {
-  const checked = new Set<Context>();
-  return async (owner) => {
-    if (checked.has(owner)) return;
-    checked.add(owner);
-    const workDir = requireWorkTree(owner, 'submodule status');
-    const { entries } = await readIndex(owner);
-    validateRows(await readGitmodulesRows(owner, { workDir, entries }));
+/** The gitlinks git's status goes through in a repository: with none, it reads no `.gitmodules`. */
+const statusGitlinks = async (owner: Context): Promise<ReadonlySet<string>> => {
+  const workDir = requireWorkTree(owner, 'submodule status');
+  const index = await readIndex(owner);
+  const gitlinks = selectGitlinks(index, undefined);
+  await readSettledRows(owner, { workDir, entries: index.entries }, gitlinks);
+  return new Set(gitlinks.map(({ path }) => path));
+};
+
+type RowsCheck = (owned: OwnedSubmoduleEntry) => Promise<void>;
+
+/**
+ * Refuse, once per repository, the `.gitmodules` git's status would read there. git goes into a
+ * submodule from the index that holds it, so one that only the walked tree holds is not read.
+ */
+const createRowsCheck = (): RowsCheck => {
+  const gitlinksOf = new Map<Context, ReadonlySet<string>>();
+  const entered = new Set<string>();
+  return async ({ entry, owner }) => {
+    if (entry.parent !== undefined && !entered.has(entry.parent)) return;
+    const gitlinks = gitlinksOf.get(owner) ?? (await statusGitlinks(owner));
+    gitlinksOf.set(owner, gitlinks);
+    if (gitlinks.has(ownerRelativePath(entry))) entered.add(entry.path);
   };
 };
 
@@ -713,12 +727,13 @@ const createRowsCheck = (): ((owner: Context) => Promise<void>) => {
 const assertListable = async (
   ctx: Context,
   scanner: LeadingPathScanner,
-  checkRows: (owner: Context) => Promise<void>,
-  { entry, owner }: OwnedSubmoduleEntry,
+  checkRows: RowsCheck,
+  owned: OwnedSubmoduleEntry,
 ): Promise<RepositoryCheckout | undefined> => {
-  await validateSubmodulePath(ctx, scanner, entry.path);
-  await checkRows(owner);
-  return readableCheckout(ctx, entry.path);
+  const { path } = owned.entry;
+  await validateSubmodulePath(ctx, scanner, path);
+  await checkRows(owned);
+  return readableCheckout(ctx, path);
 };
 
 /**
@@ -847,6 +862,12 @@ const assertNoModule = async (ctx: Context, name: string): Promise<void> => {
   }
 };
 
+/** git runs a dry `git add` of the path before it clones, and that one takes the index lock. */
+const assertIndexUnlocked = async (ctx: Context): Promise<void> => {
+  const lock = await acquireIndexLock(ctx);
+  await lock.release();
+};
+
 /** git's checks on the target of `add`, in git's order, all before anything is requested. */
 const assertAddTarget = async (
   ctx: Context,
@@ -858,6 +879,7 @@ const assertAddTarget = async (
   await assertGitmodulesWritable(ctx, source);
   await validateSubmodulePath(ctx, createLeadingPathScanner(ctx), path);
   assertPathFree(source.entries, path);
+  await assertIndexUnlocked(ctx);
   await assertNoDirectory(ctx, workDir, path);
   await assertNameFree(ctx, source, name, path);
   await assertNoModule(ctx, name);

@@ -3,7 +3,8 @@ import { createMemoryContext } from '../../../../src/adapters/memory/memory-adap
 import { add } from '../../../../src/application/commands/add.js';
 import { serializeAndHash } from '../../../../src/application/primitives/internal/serialize-and-hash.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
-import { notADirectory, TsgitError } from '../../../../src/domain/index.js';
+import { pathTooLong } from '../../../../src/domain/error.js';
+import { TsgitError } from '../../../../src/domain/index.js';
 import { FILE_MODE, type ObjectId } from '../../../../src/domain/objects/index.js';
 import {
   buildRefBlock,
@@ -1046,7 +1047,7 @@ describe('add over a gitlink whose probing fails for a reason that is no missing
         const ctx = await superproject({ checkout: 'linked' });
         const stat = ctx.fs.stat.bind(ctx.fs);
         vi.spyOn(ctx.fs, 'stat').mockImplementation((target) =>
-          target.endsWith('/sub/.git') ? Promise.reject(notADirectory(target)) : stat(target),
+          target.endsWith('/sub/.git') ? Promise.reject(pathTooLong(target)) : stat(target),
         );
         const before = (await readIndex(ctx)).entries.map(({ id }) => id);
         const sut = add;
@@ -1056,7 +1057,7 @@ describe('add over a gitlink whose probing fails for a reason that is no missing
 
         // Assert
         expect(refusal).toEqual({
-          code: 'NOT_A_DIRECTORY',
+          code: 'PATH_TOO_LONG',
           path: `${ctx.layout.workDir}/sub/.git`,
         });
         expect((await readIndex(ctx)).entries.map(({ id }) => id)).toEqual(before);
