@@ -8,9 +8,10 @@
  */
 import { lossyView } from '../../domain/objects/encoding.js';
 import { isUnsafeSubmoduleName } from '../../domain/submodule/name.js';
+import { parseUpdateMode } from '../../domain/submodule/update-mode.js';
 import { type IniSection, parseIniSections } from './config-read.js';
 
-/** A `[submodule "<name>"]` section reduced to the keys the write/read paths consume. */
+/** What every `[submodule "<name>"]` section of one name gives together, reduced to the keys the write/read paths consume. */
 export interface GitmodulesRow {
   readonly name: string;
   /** Spelled as the index and the trees spell a path: U+FFFD where its bytes are not UTF-8. */
@@ -29,49 +30,56 @@ interface SubmoduleKeys {
   readonly ignore?: string;
 }
 
-const mergeKey = (
-  acc: SubmoduleKeys,
-  kv: { readonly key: string; readonly value: string | null },
-): SubmoduleKeys => {
-  // String-typed fields skip null (valueless key treated as absent).
-  if (kv.value === null) return acc;
-  const k = kv.key.toLowerCase();
-  if (k === 'path') return { ...acc, path: lossyView(kv.value) };
-  if (k === 'url') return { ...acc, url: kv.value };
-  if (k === 'update') return { ...acc, update: kv.value };
-  if (k === 'branch') return { ...acc, branch: kv.value };
-  if (k === 'ignore') return { ...acc, ignore: kv.value };
+/** git dies on the first mode it refuses, whatever the file says later. */
+const settledUpdate = (known: string | undefined, next: string): string =>
+  known !== undefined && parseUpdateMode(known) === undefined ? known : next;
+
+interface GitmodulesEntry {
+  readonly key: string;
+  readonly value: string;
+}
+
+/** The entries of a section that say something, their keys folded: a valueless key is treated as absent. */
+const readableEntries = ({ entries }: IniSection): ReadonlyArray<GitmodulesEntry> =>
+  entries.flatMap(({ key, value }) => (value === null ? [] : [{ key: key.toLowerCase(), value }]));
+
+const mergeKey = (acc: SubmoduleKeys, { key, value }: GitmodulesEntry): SubmoduleKeys => {
+  if (key === 'path') return { ...acc, path: lossyView(value) };
+  if (key === 'url') return { ...acc, url: value };
+  if (key === 'update') return { ...acc, update: settledUpdate(acc.update, value) };
+  if (key === 'branch') return { ...acc, branch: value };
+  if (key === 'ignore') return { ...acc, ignore: value };
   return acc;
 };
 
-const reduceSection = (section: IniSection): GitmodulesRow | undefined => {
+/** The name of a section that describes a submodule; `undefined` for any other, and for a name git drops. */
+const submoduleNameOf = ({ section, subsection }: IniSection): string | undefined => {
   // Section names are matched case-insensitively, as git does — `[Submodule
   // "libs/foo"]` is the same section as `[submodule "libs/foo"]`. The
   // subsection stays case-sensitive, also as git does.
-  if (section.section.toLowerCase() !== 'submodule') return undefined;
-  if (section.subsection === undefined) return undefined;
-  if (isUnsafeSubmoduleName(section.subsection)) return undefined;
-  const keys = section.entries.reduce(mergeKey, {});
-  return {
-    name: section.subsection,
-    // Stryker disable next-line ConditionalExpression,ObjectLiteral: equivalent — `{ path: undefined }` and `{}` are equal under Vitest structural equality; consumers read `row.path === undefined` either way.
-    ...(keys.path !== undefined ? { path: keys.path } : {}),
-    // Stryker disable next-line ConditionalExpression,ObjectLiteral: equivalent — `{ url: undefined }` matches a missing `url` field under structural equality.
-    ...(keys.url !== undefined ? { url: keys.url } : {}),
-    // Stryker disable next-line ConditionalExpression,ObjectLiteral: equivalent — `{ update: undefined }` matches a missing `update` field under structural equality.
-    ...(keys.update !== undefined ? { update: keys.update } : {}),
-    // Stryker disable next-line ConditionalExpression,ObjectLiteral: equivalent — `{ branch: undefined }` matches a missing `branch` field under structural equality.
-    ...(keys.branch !== undefined ? { branch: keys.branch } : {}),
-    ...(keys.ignore !== undefined ? { ignore: keys.ignore } : {}),
-  };
+  if (section.toLowerCase() !== 'submodule' || subsection === undefined) return undefined;
+  return isUnsafeSubmoduleName(subsection) ? undefined : subsection;
 };
 
+/**
+ * One row per name, holding the last value the file gives each key. The rows come in the order
+ * in which the names took their path, so that the last row at a path is the name git finds there.
+ */
 export const parseGitmodules = (text: string): ReadonlyArray<GitmodulesRow> => {
-  const rows: GitmodulesRow[] = [];
+  const keysOf = new Map<string, SubmoduleKeys>();
   for (const section of parseIniSections(text, '.gitmodules')) {
-    const row = reduceSection(section);
-    if (row === undefined) continue;
-    rows.push(row);
+    const name = submoduleNameOf(section);
+    if (name === undefined) continue;
+    const entries = readableEntries(section);
+    const keys = entries.reduce(mergeKey, keysOf.get(name) ?? {});
+    if (entries.some(({ key }) => key === 'path')) keysOf.delete(name);
+    keysOf.set(name, keys);
   }
-  return rows;
+  return [...keysOf].map(([name, keys]) => ({ name, ...keys }));
 };
+
+/** The row git finds at a path: that of the name which took it last. */
+export const gitmodulesRowAt = (
+  rows: ReadonlyArray<GitmodulesRow>,
+  path: string,
+): GitmodulesRow | undefined => rows.filter((row) => row.path === path).at(-1);

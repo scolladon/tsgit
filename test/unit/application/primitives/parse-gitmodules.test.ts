@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseGitmodules } from '../../../../src/application/primitives/parse-gitmodules.js';
+import {
+  gitmodulesRowAt,
+  parseGitmodules,
+} from '../../../../src/application/primitives/parse-gitmodules.js';
 import { TsgitError } from '../../../../src/domain/error.js';
 
 describe('Given .gitmodules text', () => {
@@ -218,6 +221,92 @@ describe('Given .gitmodules text', () => {
       expect(result).toEqual([
         { name: 'n\uDCE9', path: 'p\uFFFD', url: 'u\uDCE9', branch: 'b\uDCE9' },
       ]);
+    });
+  });
+});
+
+describe('Given several sections of one name in .gitmodules', () => {
+  describe('When they give different keys', () => {
+    it('Then one row holds them all', () => {
+      // Arrange
+      const text = '[submodule "a"]\n\tpath = p\n[submodule "a"]\n\turl = u\n';
+      const sut = parseGitmodules;
+      // Act
+      const result = sut(text);
+      // Assert
+      expect(result).toEqual([{ name: 'a', path: 'p', url: 'u' }]);
+    });
+  });
+
+  describe('When they give one key twice', () => {
+    it('Then the last value stands', () => {
+      // Arrange
+      const text =
+        '[submodule "a"]\n\tpath = p\n\turl = u\n[submodule "a"]\n\tpath = q\n\turl = v\n';
+      const sut = parseGitmodules;
+      // Act
+      const result = sut(text);
+      // Assert
+      expect(result).toEqual([{ name: 'a', path: 'q', url: 'v' }]);
+    });
+  });
+
+  describe('When a refused update mode comes before one git knows', () => {
+    it('Then the refused one stands', () => {
+      // Arrange
+      const text = '[submodule "a"]\n\tupdate = !x\n\tupdate = merge\n';
+      const sut = parseGitmodules;
+      // Act
+      const result = sut(text);
+      // Assert
+      expect(result).toEqual([{ name: 'a', update: '!x' }]);
+    });
+  });
+
+  describe('When a known update mode comes before another', () => {
+    it('Then the last one stands', () => {
+      // Arrange
+      const text = '[submodule "a"]\n\tupdate = merge\n\tupdate = rebase\n';
+      const sut = parseGitmodules;
+      // Act
+      const result = sut(text);
+      // Assert
+      expect(result).toEqual([{ name: 'a', update: 'rebase' }]);
+    });
+  });
+});
+
+describe('Given rows and a path', () => {
+  describe.each([
+    { given: 'two names take it', order: ['a:p', 'b:p'], expected: 'b' },
+    { given: 'the first name takes it again', order: ['a:p', 'b:p', 'a:p'], expected: 'a' },
+    { given: 'its name moves to another path', order: ['a:p', 'a:q'], expected: undefined },
+    { given: 'no name takes it', order: ['a:q'], expected: undefined },
+  ])('When $given', ({ order, expected }) => {
+    it('Then the name that took it last is there', () => {
+      // Arrange
+      const text = order
+        .map((pair) => pair.split(':'))
+        .map(([name, path]) => `[submodule "${name}"]\n\tpath = ${path}\n`)
+        .join('');
+      const sut = gitmodulesRowAt;
+      // Act
+      const result = sut(parseGitmodules(text), 'p');
+      // Assert
+      expect(result?.name).toBe(expected);
+    });
+  });
+
+  describe('When a later section gives the name a url only', () => {
+    it('Then the path stays with the name that took it last', () => {
+      // Arrange
+      const text =
+        '[submodule "a"]\n\tpath = p\n[submodule "b"]\n\tpath = p\n[submodule "a"]\n\turl = u\n';
+      const sut = gitmodulesRowAt;
+      // Act
+      const result = sut(parseGitmodules(text), 'p');
+      // Assert
+      expect(result?.name).toBe('b');
     });
   });
 });

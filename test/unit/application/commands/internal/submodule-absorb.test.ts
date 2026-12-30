@@ -1749,3 +1749,92 @@ describe('absorbGitDirs over the rows and repositories git consults', () => {
     });
   });
 });
+
+const WORKTREES = 'sub/.git/worktrees';
+
+describe('absorbGitDirs over a repository with linked worktrees', () => {
+  describe.each([
+    { given: 'a worktree', entry: 'w/gitdir', text: '/elsewhere/.git\n' },
+    { given: 'a locked worktree', entry: 'w/locked', text: '' },
+    { given: 'a file among the worktrees', entry: 'stray', text: '' },
+  ])('Given $given', ({ entry, text }) => {
+    describe('When the matched gitlinks are absorbed', () => {
+      it('Then it refuses before its name is looked up and makes no directory', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await embed(ctx, 'sub', `${ctx.layout.gitDir}/modules/sub`);
+        await ctx.fs.rmRecursive(`${ctx.layout.gitDir}/modules`);
+        await ctx.fs.writeUtf8(work(ctx, `${WORKTREES}/${entry}`), text);
+        const sut = absorbGitDirs;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], []),
+        );
+
+        // Assert
+        expect(result).toEqual({ code: 'SUBMODULE_HAS_WORKTREES', path: 'sub' });
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/modules`)).toBe(false);
+        expect((await ctx.fs.lstat(work(ctx, 'sub/.git'))).isDirectory).toBe(true);
+      });
+    });
+  });
+
+  describe.each([
+    {
+      given: 'an empty worktrees directory',
+      arrange: (ctx: Context) => ctx.fs.mkdir(work(ctx, WORKTREES)),
+    },
+    {
+      given: 'a file named worktrees',
+      arrange: (ctx: Context) => ctx.fs.writeUtf8(work(ctx, WORKTREES), ''),
+    },
+  ])('Given $given', ({ arrange }) => {
+    describe('When the matched gitlinks are absorbed', () => {
+      it('Then the repository moves', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await embed(ctx, 'sub', `${ctx.layout.gitDir}/modules/sub`);
+        await arrange(ctx);
+        const sut = absorbGitDirs;
+
+        // Act
+        await sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB);
+
+        // Assert
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/modules/sub/HEAD`)).toBe(true);
+      });
+    });
+  });
+});
+
+describe('absorbGitDirs over rows git refuses', () => {
+  describe('Given a row of another submodule with an update mode git refuses', () => {
+    describe('When the matched gitlinks are absorbed', () => {
+      it('Then it refuses and the repository stays', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await embed(ctx, 'sub', `${ctx.layout.gitDir}/modules/sub`);
+        const sut = absorbGitDirs;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(
+            ctx,
+            createLeadingPathScanner(ctx),
+            ['sub' as FilePath],
+            [...ROWS_SUB, { name: 'b', update: '!x' }],
+          ),
+        );
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'submodule.b.update',
+          reason: "invalid value '!x'",
+        });
+        expect((await ctx.fs.lstat(work(ctx, 'sub/.git'))).isDirectory).toBe(true);
+      });
+    });
+  });
+});

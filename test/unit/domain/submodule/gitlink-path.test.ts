@@ -25,6 +25,10 @@ describe('Given a module directory and a working-tree path', () => {
       ],
       ['main worktree', '/r/.git/modules/sub', '/r/sub', '../../../sub'],
       ['nested name', '/r/.git/modules/a/b', '/r/sub', '../../../../sub'],
+      ['an ancestor', '/r/.git/modules/sub', '/r', '../../../'],
+      ['the root', '/r/a', '/', '../../'],
+      ['the directory itself', '/r/a', '/r/a', './'],
+      ['a directory below', '/r/a', '/r/a/b', 'b'],
       ['nested path', '/r/.git/modules/sub', '/r/x/y', '../../../x/y'],
     ])('Then %s matches the submodule core.worktree shape', (_label, from, to, expected) => {
       // Arrange + Act

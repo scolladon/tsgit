@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import {
   hasActivePathspecs,
+  isCoveredByActivePathspecs,
   isSubmoduleActive,
 } from '../../../../../src/application/commands/internal/submodule-active.js';
 import { deriveContext } from '../../../../../src/application/primitives/derive-context.js';
@@ -317,6 +318,111 @@ describe('hasActivePathspecs', () => {
 
         // Act
         const result = await sut(ctx);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+});
+
+const REFUSED_KEYS = [
+  {
+    given: 'an own active that is no boolean',
+    config: `${URL}[submodule "m"]\n\tactive = maybe\n`,
+    refusal: {
+      code: 'CONFIG_BAD_BOOLEAN_VALUE',
+      key: 'submodule.m.active',
+      source: '/repo/.git/config',
+      value: 'maybe',
+    },
+  },
+  {
+    given: 'a url whose last line has no value',
+    config: `${URL}\turl\n`,
+    refusal: {
+      code: 'CONFIG_MISSING_VALUE',
+      key: 'submodule.m.url',
+      source: '/repo/.git/config',
+      line: 3,
+    },
+  },
+];
+
+describe('isSubmoduleActive over a key git refuses', () => {
+  describe.each(REFUSED_KEYS)('Given $given', ({ config, refusal }) => {
+    describe('When the submodule is judged', () => {
+      it('Then the key refuses', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+        const sut = isSubmoduleActive;
+
+        // Act
+        const result = await sut(ctx, NAME, PATH).catch((error: TsgitError) => error.data);
+
+        // Assert
+        expect(result).toEqual(refusal);
+      });
+    });
+  });
+
+  describe.each([
+    { given: 'an own active before a valueless url', config: `${DEACTIVATED}\turl\n` },
+    {
+      given: 'a submodule.active elsewhere before a valueless url',
+      config: `${activePathspecs('zz')}[submodule "m"]\n\turl\n`,
+    },
+    {
+      given: 'an own active that is no boolean before one that is',
+      config: `[submodule "m"]\n\tactive = maybe\n${DEACTIVATED}`,
+    },
+  ])('Given $given', ({ config }) => {
+    describe('When the submodule is judged', () => {
+      it('Then the key that answers decides alone', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+        const sut = isSubmoduleActive;
+
+        // Act
+        const result = await sut(ctx, NAME, PATH);
+
+        // Assert
+        expect(result).toBe(false);
+      });
+    });
+  });
+});
+
+describe('isCoveredByActivePathspecs', () => {
+  describe.each([
+    { given: 'no submodule.active', config: ACTIVATED, expected: false },
+    { given: 'the path itself', config: activePathspecs('l/m'), expected: true },
+    { given: 'a star that crosses a directory', config: activePathspecs('l*'), expected: true },
+    { given: 'the directory above', config: activePathspecs('l'), expected: false },
+    { given: 'the path below ./', config: activePathspecs('./l/m'), expected: false },
+    { given: 'a path above the work tree', config: activePathspecs('../m'), expected: false },
+    {
+      given: 'a second value naming the path',
+      config: activePathspecs('zz', 'l/m'),
+      expected: true,
+    },
+    {
+      given: 'the path and a later valueless line',
+      config: `${activePathspecs('l/m')}\tactive\n`,
+      expected: false,
+    },
+  ])('Given $given', ({ config, expected }) => {
+    describe('When the path is looked up', () => {
+      it('Then each value is matched as it is written', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+        const sut = isCoveredByActivePathspecs;
+
+        // Act
+        const result = await sut(ctx, 'l/m' as FilePath);
 
         // Assert
         expect(result).toBe(expected);

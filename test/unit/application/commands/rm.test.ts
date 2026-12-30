@@ -3188,3 +3188,44 @@ describe('Given an embedded repository under a name that ends in a CR', () => {
     });
   });
 });
+
+describe('Given a staged .gitmodules with an update mode git refuses', () => {
+  describe('When rm names the submodule', () => {
+    it('Then the directory goes, and the index and .gitmodules stay', async () => {
+      // Arrange
+      const text = `${GITMODULES_SUB}${GITMODULES_SUB2}\tupdate = !x\n`;
+      const { ctx } = await withStagedGitmodules(text);
+      const sut = rm;
+
+      // Act
+      const err = await expectError(() => sut(ctx, ['sub']), 'INVALID_OPTION');
+
+      // Assert
+      expect(err.data).toEqual({
+        code: 'INVALID_OPTION',
+        option: 'submodule.sub2.update',
+        reason: "invalid value '!x'",
+      });
+      expect(await ctx.fs.exists(work(ctx, 'sub'))).toBe(false);
+      expect(await ctx.fs.readUtf8(work(ctx, '.gitmodules'))).toBe(text);
+      expect(await indexPaths(ctx)).toContain('sub@0');
+    });
+  });
+});
+
+describe('Given two names at the path of the submodule in the staged .gitmodules', () => {
+  describe('When rm names the submodule', () => {
+    it('Then the section of the last one goes', async () => {
+      // Arrange
+      const later = '[submodule "later"]\n\tpath = sub\n\turl = ../up\n';
+      const { ctx } = await withStagedGitmodules(GITMODULES_SUB + later);
+      const sut = rm;
+
+      // Act
+      await sut(ctx, ['sub']);
+
+      // Assert
+      expect(await ctx.fs.readUtf8(work(ctx, '.gitmodules'))).toBe(GITMODULES_SUB);
+    });
+  });
+});

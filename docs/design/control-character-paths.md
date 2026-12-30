@@ -367,7 +367,7 @@ add, update, sync, deinit, list      -> now the same reader
 ```
 paths given?  one that no index entry has  -> PATHSPEC_NO_MATCH, nothing done     (V10)
 index entries -> gitlinks only -> one per path across stages -> index order       (V9, V11)
-each path     -> the last actionable row of .gitmodules with that path            (V12, V14)
+each path     -> the name that took that path last in .gitmodules                 (V12, V14)
 ```
 
 `selectGitlinks(index, paths)` and `rowAt(rows, path)` replace `selectRows` and `gitlinkFromIndex`. `readGitmodulesRows` of `internal/submodule-state.ts` replaces `readWorktreeGitmodules`: `rm` and `status` use it already.
@@ -382,18 +382,20 @@ name rules -> .gitmodules there? -> link on the path? -> path in the index?     
   -> directory there? -> name used elsewhere?                          D1, D3, D6
   -> nested module -> something at the path? -> clone                  U13, D2
   -> write .git -> read it back                                        S9 stops here
-  -> checkout in the work tree it records -> stage the gitlink         A9; S10 stops after it
-  -> .gitmodules -> stage it -> .git/config
+  -> checkout in the work tree it records                              A9
+  -> the url in .git/config -> stage the gitlink                       S10 writes no url
+  -> .gitmodules -> stage it -> active in .git/config                  S10 stops before it
 ```
 
-`stageSubmodule` staged both entries under one lock. It becomes `stageEntry`, called twice, as git runs `add` twice. The files of a fresh clone are written without force; those of a repository that was there are forced, as git's `checkout -f` (A1).
+`stageSubmodule` staged both entries under one lock. The gitlink is now staged alone, and drops the entry of a file above its path. `.gitmodules` goes through `add` with `force`, as git runs `add --force .gitmodules`. `active` is written only where no `submodule.active` pattern covers the path. The files of a fresh clone are written without force; those of a repository that was there are forced, as git's `checkout -f` (A1).
 
 **`submodule.update`**, two passes in index order, as git's:
 
 ```
 pass 0             with --init, the whole of `init`                  U22 stops here
-pass 1, each row   unmerged, no row, or not active: skipped          U22, U23
-                   valueless keys -> mode; none ends the row
+pass 1             the update modes of .gitmodules, all of them
+pass 1, each row   unmerged or no row: skipped                       U22
+                   mode; none ends the row -> not active: skipped    U23
                    symbolic link refused -> is <path>/.git there?
                      yes  nothing
                      no   nested module refused
@@ -413,7 +415,7 @@ pass 2, each row   symbolic link refused again -> read .git back -> recordWorkTr
 - `cloned` keeps its meaning. `changed` is true when the checkout ran, as git then prints `checked out`. `mode` is the mode applied: `checkout` for U5 and U6. `entries` follow the index.
 - **`checkout`**, `finishSwitch`: a detached `HEAD` that stays on its commit is not written, so it logs nothing.
 
-**`submodule.sync`**: per path, `isSubmoduleActive` (V16), the link refusal, then `.git/config`, then the remote of the repository read back (V1 to V3). The remote is the one that already has the url, else `defaultRemoteName` of `internal/default-remote.ts` (V17).
+**`submodule.sync`**: per path, `isSubmoduleActive` (V16), the link refusal, then `.git/config`, then the remote of the repository read back (V1 to V3). The remote is the one that already has the url, else `defaultRemoteName` of `internal/default-remote.ts` (V17). Its url is resolved a second time: where the remote of the superproject is a relative path, it gets one `../` per component of the submodule's path.
 It is written in the `config` of the git directory itself, not of the common one (O3). The descent of `recursive` reads `.git` too. The batch of config writes goes, as git writes path by path.
 
 **`submodule.deinit`**: git's `rm -n` is the gate, not only the state of the files.
@@ -421,13 +423,14 @@ It is written in the `config` of the git directory itself, not of the common one
 ```
 per path  link refused -> no row: nothing -> is the path a directory?
             yes   .git is a directory, or a link to one: absorbGitDirs          V7, O6
-                  without force: guardRemoval of rm.ts, on this entry            V4 to V6, V18
+                  a repository with linked worktrees refuses before the move
+                  without force: guardRemoval of rm.ts, on what the path names   V4 to V6, V18
                   emptied
             no    a file stays, a missing directory is made                      V19, V6
           core.worktree unset by name (A5) -> section removed from .git/config
 ```
 
-`guardRemoval` is exported from `rm.ts`. Its refusals `RM_STAGED_AND_LOCAL_CHANGES`, `RM_STAGED_CHANGES`, `RM_LOCAL_MODIFICATIONS` and `GITMODULES_NOT_STAGED` become `SUBMODULE_HAS_MODIFICATIONS`, the one git prints. Every other error goes through.
+`guardRemoval` is exported from `rm.ts`. Its refusals `RM_STAGED_AND_LOCAL_CHANGES`, `RM_STAGED_CHANGES`, `RM_LOCAL_MODIFICATIONS` and `GITMODULES_NOT_STAGED` become `SUBMODULE_HAS_MODIFICATIONS`, the one git prints. Every other error goes through. The path is read as a pathspec, and an entry outside the sparse checkout is not among those it names: a path that names none refuses the same way (`internal/submodule-removal.ts`).
 
 **`submodule.list`**: the link refusal and `readableCheckout` on each entry before the diff config (V8).
 

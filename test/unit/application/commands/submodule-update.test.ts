@@ -2189,3 +2189,69 @@ describe('commands/submodule — update in two passes', () => {
     });
   });
 });
+
+describe('commands/submodule — the update modes update reads', () => {
+  const refused = `${rowText('b')}\tupdate = !x\n`;
+
+  describe('Given an update mode git refuses on a row of no gitlink', () => {
+    describe('When update has another submodule to look up', () => {
+      it('Then it refuses before anything is requested', async () => {
+        // Arrange
+        const { ctx, requests } = await seedSelection({
+          gitmodules: rowText('lib') + refused,
+          config: registration('lib'),
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'submodule.b.update',
+          reason: "invalid value '!x'",
+        });
+        expect(requests).toEqual([]);
+      });
+    });
+
+    describe('When update has none to look up', () => {
+      it('Then it has nothing to do', async () => {
+        // Arrange
+        const { ctx } = await seedSelection({ gitmodules: refused, gitlinks: [] });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given an inactive submodule', () => {
+    describe.each([
+      { mode: 'none', reported: ['none'] },
+      { mode: 'merge', reported: [] },
+      { mode: '!x', reported: [] },
+    ])('When update reads $mode from its config', ({ mode, reported }) => {
+      it('Then only none is answered before activity is asked', async () => {
+        // Arrange
+        const { ctx, requests } = await seedSelection({
+          gitmodules: rowText('lib'),
+          config: registration('lib', `\tactive = false\n\tupdate = ${mode}\n`),
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries.map((entry) => entry.mode)).toEqual(reported);
+        expect(requests).toEqual([]);
+      });
+    });
+  });
+});

@@ -1,4 +1,13 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -316,6 +325,29 @@ describe('recordWorkTree', () => {
 
         // Assert
         expect(await configOf(ctx)).toBe(`[core]\n\tworktree = ${OWN_WORK_TREE}\n`);
+      });
+    });
+  });
+});
+
+describe('recordWorkTree over symbolic links', () => {
+  describe('Given a directory above the repository that is a link', () => {
+    describe('When the work tree is recorded', () => {
+      it('Then the path between the real directories is written', async () => {
+        // Arrange
+        const { ctx, outside } = await nodeSuperproject();
+        await init(freshChild(ctx));
+        await mkdir(workPath(ctx, 'sub'));
+        await rename(`${ctx.layout.gitDir}/modules`, `${outside}/modules`);
+        await symlink(`${outside}/modules`, `${ctx.layout.gitDir}/modules`);
+        const child = await childRecording(ctx, '../../../elsewhere');
+        const sut = recordWorkTree;
+
+        // Act
+        await sut(child);
+
+        // Assert
+        expect(await configOf(ctx)).toBe('[core]\n\tworktree = ../../../super/sub\n');
       });
     });
   });

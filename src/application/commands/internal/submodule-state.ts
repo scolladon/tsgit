@@ -28,7 +28,11 @@ import {
 } from '../../primitives/internal/gitlink-head.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
 import { findTreeEntry } from '../../primitives/internal/resolve-tree-path.js';
-import { type GitmodulesRow, parseGitmodules } from '../../primitives/parse-gitmodules.js';
+import {
+  type GitmodulesRow,
+  gitmodulesRowAt,
+  parseGitmodules,
+} from '../../primitives/parse-gitmodules.js';
 import { readBlob } from '../../primitives/read-blob.js';
 import { resolveRefOrMissing } from '../../primitives/resolve-ref.js';
 import { MAX_GITMODULES_BYTES } from '../../primitives/types.js';
@@ -153,7 +157,7 @@ export const configuredSubmoduleIgnore = async (
   path: FilePath,
   rows: ReadonlyArray<GitmodulesRow>,
 ): Promise<SubmoduleIgnore | undefined> => {
-  const row = rows.find((candidate) => candidate.path === path);
+  const row = gitmodulesRowAt(rows, path);
   if (row === undefined) return undefined;
   const own = configuredOrUndefined(
     await findLastSubsectionEntry(ctx, 'submodule', row.name, 'ignore'),

@@ -10,7 +10,6 @@
  * `internal/submodule-namespace.ts`.
  */
 import {
-  configMissingValue,
   invalidOption,
   pathspecNoMatch,
   targetDirectoryNotEmpty,
@@ -23,6 +22,7 @@ import {
   TsgitError,
   unsupportedOperation,
 } from '../../domain/error.js';
+import { entriesAtLeadingDirectories } from '../../domain/git-index/directory-file-conflict.js';
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
 import { type IndexPathKey, indexPathKey } from '../../domain/git-index/index-path-key.js';
 import {
@@ -30,10 +30,9 @@ import {
   rewriteStageZero,
   type StageZeroEntry,
 } from '../../domain/git-index/stage-zero-rewrite.js';
-import { encodeEscaped, hasEscapedBytes } from '../../domain/objects/encoding.js';
+import { hasEscapedBytes } from '../../domain/objects/encoding.js';
 import {
   FILE_MODE,
-  type FileMode,
   type FilePath,
   type HashConfig,
   isOid,
@@ -48,7 +47,6 @@ import { shortBranchName } from '../../domain/refs/short-branch-name.js';
 import { DEFAULT_REMOTE } from '../../domain/remote.js';
 import { notARepository } from '../../domain/repository/error.js';
 import {
-  submoduleHasModifications,
   submoduleNameNotFound,
   submoduleObjectFormatMismatch,
   submodulePathExists,
@@ -57,16 +55,12 @@ import { isUnsafeSubmoduleName } from '../../domain/submodule/name.js';
 import {
   isRelativeSubmoduleUrl,
   resolveSubmoduleUrl,
+  upPathOf,
 } from '../../domain/submodule/relative-url.js';
 import { parseUpdateMode, type SubmoduleUpdateMode } from '../../domain/submodule/update-mode.js';
 import type { Context } from '../../ports/context.js';
-import {
-  findLastSubsectionEntry,
-  type ParsedConfig,
-  readConfig,
-} from '../primitives/config-read.js';
+import { type ParsedConfig, readConfig } from '../primitives/config-read.js';
 import { deriveContext } from '../primitives/derive-context.js';
-import { assertValidBooleanConfigInSection } from '../primitives/internal/boolean-config-guard.js';
 import { assertDiffConfigValid } from '../primitives/internal/diff-config-gate.js';
 import { readEscapedText, writeEscapedText } from '../primitives/internal/escaped-text-file.js';
 import { lstatIfReachable } from '../primitives/internal/fs-probes.js';
@@ -85,7 +79,7 @@ import {
   type LeadingPathScanner,
 } from '../primitives/internal/symlinked-leading-path.js';
 import { leadingDirectoriesOf } from '../primitives/materialize-tree.js';
-import type { GitmodulesRow } from '../primitives/parse-gitmodules.js';
+import { type GitmodulesRow, gitmodulesRowAt } from '../primitives/parse-gitmodules.js';
 import { readIndex } from '../primitives/read-index.js';
 import { readObject } from '../primitives/read-object.js';
 import { getRefStore } from '../primitives/ref-store.js';
@@ -98,7 +92,7 @@ import {
   updateConfigOperations,
 } from '../primitives/update-config.js';
 import { type OwnedSubmoduleEntry, walkOwnedSubmodules } from '../primitives/walk-submodules.js';
-import { writeObject } from '../primitives/write-object.js';
+import { add } from './add.js';
 import { checkout } from './checkout.js';
 import { type CloneResult, clone } from './clone.js';
 import { defaultRemoteName } from './internal/default-remote.js';
@@ -116,12 +110,19 @@ import {
   refuseNestedModuleDir,
   validateSubmodulePath,
 } from './internal/submodule-absorb.js';
-import { hasActivePathspecs, isSubmoduleActive } from './internal/submodule-active.js';
+import {
+  hasActivePathspecs,
+  isCoveredByActivePathspecs,
+  isSubmoduleActive,
+  lastSubmoduleValue,
+} from './internal/submodule-active.js';
 import {
   checkedOutRepository,
   inRecordedWorkTree,
   recordWorkTree,
 } from './internal/submodule-checkout.js';
+import { createRemovalCheck, type RemovalCheck } from './internal/submodule-removal.js';
+import { readSettledRows, validateUpdateModes } from './internal/submodule-rows.js';
 import {
   type GitmodulesSource,
   headGitmodulesBlob,
@@ -129,7 +130,6 @@ import {
 } from './internal/submodule-state.js';
 import { mergeRun } from './merge.js';
 import { rebaseRun } from './rebase.js';
-import { guardRemoval } from './rm.js';
 
 export type { SubmoduleEntry };
 
@@ -150,27 +150,6 @@ interface PathedRow extends GitmodulesRow {
  */
 const isActionableRow = (row: GitmodulesRow): row is PathedRow =>
   row.path !== undefined && !isUnsafeSubmoduleName(row.path);
-
-/**
- * Validate every declared `submodule.<name>.update` up front — git parses the
- * whole `.gitmodules` before acting, so a single invalid (`!command` / unknown)
- * value refuses the command before any write. Returns the validated mode per
- * row name.
- */
-const validateUpdateModes = (
-  rows: ReadonlyArray<GitmodulesRow>,
-): ReadonlyMap<string, SubmoduleUpdateMode> => {
-  const modes = new Map<string, SubmoduleUpdateMode>();
-  for (const row of rows) {
-    if (row.update === undefined) continue;
-    const mode = parseUpdateMode(row.update);
-    if (mode === undefined) {
-      throw invalidOption(`submodule.${row.name}.update`, `invalid value '${row.update}'`);
-    }
-    modes.set(row.name, mode);
-  }
-  return modes;
-};
 
 /** git's `module_list_compute`: the gitlinks of the index in its order, one per path. */
 const selectGitlinks = (
@@ -197,12 +176,11 @@ const namedGitlinks = (
     (entry) => entry.mode === FILE_MODE.GITLINK && paths.includes(entry.path),
   );
 
-/** The last actionable `.gitmodules` row with that path. */
-const rowAt = (rows: ReadonlyArray<GitmodulesRow>, path: FilePath): PathedRow | undefined =>
-  rows
-    .filter(isActionableRow)
-    .filter((row) => row.path === path)
-    .at(-1);
+/** The `.gitmodules` row git finds at that path, when it is actionable. */
+const rowAt = (rows: ReadonlyArray<GitmodulesRow>, path: FilePath): PathedRow | undefined => {
+  const row = gitmodulesRowAt(rows, path);
+  return row !== undefined && isActionableRow(row) ? row : undefined;
+};
 
 /** The short name of the branch HEAD is on; `undefined` when detached. */
 const currentBranchName = async (ctx: Context): Promise<string | undefined> => {
@@ -227,8 +205,11 @@ const resolveBaseUrl = async (
   return config.remote?.get(remoteName)?.url ?? workDir;
 };
 
-/** Resolves a `.gitmodules` url to the url a submodule is registered under. */
-type SubmoduleUrlResolver = (url: string) => Promise<string>;
+/**
+ * Resolves a `.gitmodules` url to the url a submodule is registered under, or, given the way up
+ * from the submodule to the superproject, to the url its own remote gets.
+ */
+type SubmoduleUrlResolver = (url: string, upPath?: string) => Promise<string>;
 
 /**
  * git's `resolve_relative_url`: only a relative url reads the superproject's
@@ -241,10 +222,10 @@ const createSubmoduleUrlResolver = (ctx: Context, workDir: string): SubmoduleUrl
     await buildRemoteTable(ctx);
     return resolveBaseUrl(ctx, workDir, await readConfig(ctx));
   };
-  return async (url) => {
+  return async (url, upPath) => {
     if (!isRelativeSubmoduleUrl(url)) return url;
     base ??= readBase();
-    return resolveSubmoduleUrl(await base, url);
+    return resolveSubmoduleUrl(await base, url, upPath);
   };
 };
 
@@ -318,16 +299,6 @@ const resolveRowUrl = (
   return run.resolveUrl(url);
 };
 
-/** git reads a key by its last line, and dies when that line gives it no value. */
-const assertLastLineHasValue = async (
-  ctx: Context,
-  name: string,
-  key: 'url' | 'update',
-): Promise<void> => {
-  const last = await findLastSubsectionEntry(ctx, SUBMODULE_SECTION, name, key);
-  if (last?.value === null) throw configMissingValue(last.key, last.source, last.line);
-};
-
 /** The url, then the update mode, each written only where the config has none. */
 const writeRegistration = async (
   { ctx, updateModes, ...run }: InitRun,
@@ -335,14 +306,14 @@ const writeRegistration = async (
   path: FilePath,
 ): Promise<SubmoduleInitEntry> => {
   const { name } = row;
-  const known = (await readConfig(ctx)).submodule?.get(name);
-  const url = known?.url ?? (await resolveRowUrl(run, row));
-  const registered = known?.url === undefined;
+  const known = await lastSubmoduleValue(ctx, name, 'url');
+  const url = known ?? (await resolveRowUrl(run, row));
+  const registered = known === undefined;
   if (registered) await updateConfigOperations(ctx, [setSubmoduleOp(name, 'url', url)]);
-  await assertLastLineHasValue(ctx, name, 'update');
+  const knownUpdate = await lastSubmoduleValue(ctx, name, 'update');
   const update = updateModes.get(name);
   if (update === undefined) return { name, path, url, registered };
-  if (known?.update === undefined) {
+  if (knownUpdate === undefined) {
     await updateConfigOperations(ctx, [setSubmoduleOp(name, 'update', update)]);
   }
   return { name, path, url, registered, update };
@@ -357,24 +328,10 @@ const registerSubmodule = async (
   const active = row !== undefined && (await isSubmoduleActive(run.ctx, row.name, path));
   if (run.scope === 'active-only' && !active) return undefined;
   if (row === undefined) throw submoduleNameNotFound(path);
-  await assertLastLineHasValue(run.ctx, row.name, 'url');
   if (!active) {
     await updateConfigOperations(run.ctx, [setSubmoduleOp(row.name, 'active', 'true')]);
   }
   return writeRegistration(run, row, path);
-};
-
-const createInitRun = async (
-  ctx: Context,
-  workDir: string,
-  { entries }: GitIndex,
-  { paths }: SubmoduleInitOptions,
-  shared: SubmoduleUrlResolver | undefined,
-): Promise<InitRun> => {
-  const rows = await readGitmodulesRows(ctx, { workDir, entries });
-  const updateModes = validateUpdateModes(rows);
-  const resolveUrl = shared ?? createSubmoduleUrlResolver(ctx, workDir);
-  return { ctx, rows, updateModes, resolveUrl, scope: await initScope(ctx, paths) };
 };
 
 /** Each gitlink's registration in turn: the writes of one precede the refusal of the next. */
@@ -401,8 +358,11 @@ const initSubmodules = async (
   await assertRepoSettingsValid(ctx);
   const workDir = requireWorkTree(ctx, 'submodule init');
   const index = await readIndex(ctx);
-  const run = await createInitRun(ctx, workDir, index, opts, shared);
-  return { entries: await registerEach(run, selectGitlinks(index, opts.paths)) };
+  const gitlinks = selectGitlinks(index, opts.paths);
+  const settled = await readSettledRows(ctx, { workDir, entries: index.entries }, gitlinks);
+  const resolveUrl = shared ?? createSubmoduleUrlResolver(ctx, workDir);
+  const run = { ctx, ...settled, resolveUrl, scope: await initScope(ctx, opts.paths) };
+  return { entries: await registerEach(run, gitlinks) };
 };
 
 export interface SubmoduleSyncOptions {
@@ -450,18 +410,6 @@ const syncSubmoduleRemote = async (ctx: Context, path: FilePath, url: string): P
   return true;
 };
 
-/**
- * git's `is_submodule_active` for `sync`: when neither `submodule.<name>.active` nor
- * `submodule.active` answers, it reads the url and dies on a last line without a value.
- */
-const isActiveForSync = async (ctx: Context, name: string, path: FilePath): Promise<boolean> => {
-  const own = (await readConfig(ctx)).submodule?.get(name);
-  if (own?.active === undefined && !(await hasActivePathspecs(ctx))) {
-    await assertLastLineHasValue(ctx, name, 'url');
-  }
-  return isSubmoduleActive(ctx, name, path);
-};
-
 /** What every path of one `sync` level reads. */
 interface SyncRun {
   readonly ctx: Context;
@@ -475,12 +423,13 @@ const syncSelected = async (
   path: FilePath,
 ): Promise<SubmoduleSyncEntry | undefined> => {
   const row = rowAt(rows, path);
-  if (row === undefined || !(await isActiveForSync(ctx, row.name, path))) return undefined;
+  if (row === undefined || !(await isSubmoduleActive(ctx, row.name, path))) return undefined;
   const url = await resolveUrl(row.url ?? '');
   await reachesModule(ctx, row.name, path);
   await validateSubmodulePath(ctx, createLeadingPathScanner(ctx), path);
   await updateConfigOperations(ctx, [setSubmoduleOp(row.name, 'url', url)]);
-  const syncedRemote = await syncSubmoduleRemote(ctx, path, url);
+  const remoteUrl = await resolveUrl(row.url ?? '', upPathOf(path));
+  const syncedRemote = await syncSubmoduleRemote(ctx, path, remoteUrl);
   return { name: row.name, path, url, syncedRemote };
 };
 
@@ -513,12 +462,13 @@ const syncLevel = async (
   await assertRepoSettingsValid(ctx);
   const workDir = requireWorkTree(ctx, 'submodule sync');
   const index = await readIndex(ctx);
-  const rows = await readGitmodulesRows(ctx, { workDir, entries: index.entries });
+  const gitlinks = selectGitlinks(index, opts.paths);
+  const { rows } = await readSettledRows(ctx, { workDir, entries: index.entries }, gitlinks);
   const run = { ctx, rows, resolveUrl: createSubmoduleUrlResolver(ctx, workDir) };
   // Stryker disable next-line EqualityOperator: equivalent — `<` vs `<=` differs only at depth === MAX_SUBMODULE_DEPTH (100), reachable only with 100 actually-checked-out nested submodules; the descent ends where no deeper checkout is left, well below the cap, so the boundary is inert for the realistic domain.
   const descends = opts.recursive === true && depth < MAX_SUBMODULE_DEPTH;
   const entries: SubmoduleSyncEntry[] = [];
-  for (const { path } of selectGitlinks(index, opts.paths)) {
+  for (const { path } of gitlinks) {
     const entry = await syncSelected(run, path);
     if (entry === undefined) continue;
     entries.push(entry);
@@ -594,21 +544,13 @@ const clearWorktree = async (
   return cleared;
 };
 
-/** The refusals of `git rm -n` that `deinit` reports as local modifications. */
-const REMOVAL_REFUSALS: ReadonlySet<string> = new Set([
-  'RM_STAGED_AND_LOCAL_CHANGES',
-  'RM_STAGED_CHANGES',
-  'RM_LOCAL_MODIFICATIONS',
-  'GITMODULES_NOT_STAGED',
-]);
-
 /** What every path of one `deinit` run reads. */
 interface DeinitRun {
   readonly ctx: Context;
   readonly workDir: string;
-  readonly index: GitIndex;
   readonly rows: ReadonlyArray<GitmodulesRow>;
-  readonly force: boolean;
+  /** Asked before a directory is emptied; none under `force`. */
+  readonly assertRemovable: RemovalCheck | undefined;
 }
 
 const assertDeinitScope = ({ paths, all }: SubmoduleDeinitOptions): void => {
@@ -618,31 +560,6 @@ const assertDeinitScope = ({ paths, all }: SubmoduleDeinitOptions): void => {
   }
   if (all !== true && !hasPaths) {
     throw invalidOption('submodule.deinit', "use 'all: true' to deinitialise every submodule");
-  }
-};
-
-/** The gitlink `git rm` judges: the merged entry, else our side of a conflict. */
-const judgedEntries = ({ entries }: GitIndex, path: FilePath): ReadonlyArray<IndexEntry> =>
-  entries.filter(
-    (entry) =>
-      entry.path === path &&
-      entry.mode === FILE_MODE.GITLINK &&
-      (isStageZero(entry) || entry.flags.stage === 2),
-  );
-
-const wouldRefuseRemoval = (error: unknown): boolean =>
-  error instanceof TsgitError && REMOVAL_REFUSALS.has(error.data.code);
-
-/** git runs `rm -n` on the path and keeps the work tree when that refuses. */
-const assertRemovable = async (
-  { ctx, workDir, index }: DeinitRun,
-  path: FilePath,
-): Promise<void> => {
-  try {
-    await guardRemoval(ctx, workDir, index, judgedEntries(index, path), {});
-  } catch (error) {
-    if (!wouldRefuseRemoval(error)) throw error;
-    throw submoduleHasModifications(path);
   }
 };
 
@@ -656,7 +573,7 @@ const keepRepository = async (ctx: Context, path: FilePath, row: PathedRow): Pro
 /** Empty the directory at `path`, unless git's removal check refuses it. */
 const clearCheckout = async (run: DeinitRun, path: FilePath, row: PathedRow): Promise<boolean> => {
   await keepRepository(run.ctx, path, row);
-  if (!run.force) await assertRemovable(run, path);
+  await run.assertRemovable?.(path);
   const child = await deriveSubmoduleContext(run.ctx, row.name, path);
   return clearWorktree(run.ctx, joinPath(run.workDir, path), child);
 };
@@ -707,10 +624,12 @@ export const submoduleDeinit = async (
   const workDir = requireWorkTree(ctx, 'submodule deinit');
   assertDeinitScope(opts);
   const index = await readIndex(ctx);
-  const rows = await readGitmodulesRows(ctx, { workDir, entries: index.entries });
-  const run = { ctx, workDir, index, rows, force: opts.force === true };
+  const gitlinks = selectGitlinks(index, opts.all === true ? undefined : opts.paths);
+  const { rows } = await readSettledRows(ctx, { workDir, entries: index.entries }, gitlinks);
+  const assertRemovable = opts.force === true ? undefined : createRemovalCheck(ctx, workDir, index);
+  const run = { ctx, workDir, rows, assertRemovable };
   const entries: SubmoduleDeinitEntry[] = [];
-  for (const { path } of selectGitlinks(index, opts.all === true ? undefined : opts.paths)) {
+  for (const { path } of gitlinks) {
     const entry = await deinitOne(run, path);
     if (entry !== undefined) entries.push(entry);
   }
@@ -748,14 +667,15 @@ const readsDiffConfig = async (
   (await isSubmoduleActive(owner, entry.name, ownerRelativePath(entry))) &&
   (await probeGitlinkCheckout(ctx, entry.path)).kind === 'repository';
 
-/** git refuses a link along a submodule's path, and a `.git` file it cannot follow. */
+/** git refuses a link along a submodule's path, an update mode of its `.gitmodules`, and a `.git` file it cannot follow. */
 const assertListable = async (
   ctx: Context,
   scanner: LeadingPathScanner,
-  path: FilePath,
+  { entry, rows }: OwnedSubmoduleEntry,
 ): Promise<void> => {
-  await validateSubmodulePath(ctx, scanner, path);
-  await readableCheckout(ctx, path);
+  await validateSubmodulePath(ctx, scanner, entry.path);
+  validateUpdateModes(rows);
+  await readableCheckout(ctx, entry.path);
 };
 
 /**
@@ -769,7 +689,7 @@ const collectCheckingDiffConfig = async (
   const scanner = createLeadingPathScanner(ctx);
   const entries: SubmoduleEntry[] = [];
   for await (const owned of walk) {
-    await assertListable(ctx, scanner, owned.entry.path);
+    await assertListable(ctx, scanner, owned);
     if (await readsDiffConfig(ctx, owned)) await assertDiffConfigValid(owned.owner, 'basic');
     entries.push(owned.entry);
   }
@@ -782,11 +702,6 @@ export const submoduleList = async (
 ): Promise<SubmoduleListResult> => {
   await assertOperationalRepository(ctx);
   requireWorkTree(ctx, 'submodule status');
-  // A subsectionless `[submodule] active` is inert in git — only the
-  // per-instance `submodule.<name>.active` form can refuse.
-  await assertValidBooleanConfigInSection(ctx, 'submodule', ['active'], {
-    requireSubsection: true,
-  });
   const ref = coerceRef(opts.ref ?? 'HEAD', ctx.hashConfig);
   const recursive = opts.recursive === true;
   // git's status recurses only into a submodule it judges active and checked out.
@@ -866,7 +781,7 @@ const assertNoDirectory = async (ctx: Context, workDir: string, path: string): P
   if (found?.isDirectory === true) throw fileExists(path);
 };
 
-/** git keeps the first `path` a name is given; a name it holds for another path is taken. */
+/** A name has one path, the last one the file gives it; a name held for another path is taken. */
 const assertNameFree = async (
   ctx: Context,
   source: GitmodulesSource,
@@ -874,7 +789,8 @@ const assertNameFree = async (
   path: string,
 ): Promise<void> => {
   const rows = await readGitmodulesRows(ctx, source);
-  const used = rows.find((row) => row.name === name && row.path !== undefined)?.path;
+  validateUpdateModes(rows);
+  const used = rows.find((row) => row.name === name)?.path;
   if (used !== undefined && used !== path) {
     throw invalidOption('submodule.add.name', `'${name}' already used for path '${used}'`);
   }
@@ -906,7 +822,7 @@ const writeGitmodulesEntry = async (
   path: string,
   rawUrl: string,
   branch: string | undefined,
-): Promise<Uint8Array> => {
+): Promise<void> => {
   const file = joinPath(workDir, GITMODULES_FILE);
   const existing = (await ctx.fs.exists(file)) ? await readEscapedText(ctx, file) : '';
   const ordered = [setSubmoduleOp(name, 'path', path), setSubmoduleOp(name, 'url', rawUrl)];
@@ -914,7 +830,19 @@ const writeGitmodulesEntry = async (
   let text = existing;
   for (const op of ordered) text = applyConfigOpInText(text, op);
   await writeEscapedText(ctx, file, text);
-  return encodeEscaped(text);
+};
+
+/** The entries once `entry` is among them: it takes its path, and that of a file it now stands below. */
+const withEntry = (
+  merged: ReadonlyArray<StageZeroEntry>,
+  entry: StageZeroEntry,
+): ReadonlyArray<StageZeroEntry> => {
+  const entries = new Map<IndexPathKey, StageZeroEntry>(merged.map((e) => [indexPathKey(e), e]));
+  for (const above of entriesAtLeadingDirectories(entries, entry.path)) {
+    entries.delete(indexPathKey(above));
+  }
+  entries.set(indexPathKey(entry), entry);
+  return [...entries.values()];
 };
 
 /** One `git add` of an entry: the index locked, read, rewritten and replaced. */
@@ -922,12 +850,8 @@ const stageEntry = async (ctx: Context, entry: StageZeroEntry): Promise<void> =>
   const lock = await acquireIndexLock(ctx);
   try {
     const index = await readIndex(ctx);
-    const entries = new Map<IndexPathKey, StageZeroEntry>(
-      index.entries.filter(isStageZero).map((e) => [indexPathKey(e), e]),
-    );
-    entries.set(indexPathKey(entry), entry);
     await lock.commit(
-      rewriteStageZero(index.entries, () => [...entries.values()]),
+      rewriteStageZero(index.entries, (merged) => withEntry(merged, entry)),
       'update',
     );
   } finally {
@@ -935,13 +859,24 @@ const stageEntry = async (ctx: Context, entry: StageZeroEntry): Promise<void> =>
   }
 };
 
-/** The stage-0 entry of what stands in the work tree at `path`, naming the object `id`. */
-const worktreeEntry = async (
+/** The gitlink of what is checked out at `path`, staged. */
+const stageGitlink = async (
   ctx: Context,
   workDir: string,
-  { path, mode, id }: { readonly path: FilePath; readonly mode: FileMode; readonly id: ObjectId },
-): Promise<StageZeroEntry> =>
-  indexEntryFromStat(await ctx.fs.lstat(joinPath(workDir, path)), mode, id, path);
+  path: FilePath,
+  id: ObjectId,
+): Promise<void> => {
+  const stat = await ctx.fs.lstat(joinPath(workDir, path));
+  await stageEntry(ctx, indexEntryFromStat(stat, FILE_MODE.GITLINK, id, path));
+};
+
+/** git's `git add --force .gitmodules`: its mode and its conversion are those of any tracked file. */
+const stageGitmodules = async (ctx: Context): Promise<void> => {
+  const { sparse } = await add(ctx, [GITMODULES_FILE], { force: true });
+  if (sparse.length > 0) {
+    throw unsupportedOperation('submodule.add', '.gitmodules is outside the sparse checkout');
+  }
+};
 
 /**
  * git refuses a submodule whose object format differs from the
@@ -1059,7 +994,21 @@ const checkOutAdded = async (
   return { id: await resolveRef(reached, HEAD_REF), branch: headBranchName(head) };
 };
 
-/** The gitlink staged, `.gitmodules` written and staged, then the registration: git's order. */
+const LINE_FEED = '\n';
+
+/** git goes on when it cannot write the url: a name no section header can hold is refused at `.gitmodules`. */
+const registerUrl = async (ctx: Context, name: string, url: string): Promise<void> => {
+  if (name.includes(LINE_FEED)) return;
+  await updateConfigOperations(ctx, [setSubmoduleOp(name, 'url', url)]);
+};
+
+/** `active`, unless `submodule.active` covers the path. */
+const registerActive = async (ctx: Context, name: string, path: FilePath): Promise<void> => {
+  if (await isCoveredByActivePathspecs(ctx, path)) return;
+  await updateConfigOperations(ctx, [setSubmoduleOp(name, 'active', 'true')]);
+};
+
+/** The url registered, the gitlink staged, `.gitmodules` written and staged, then `active`: git's order. */
 const recordAdded = async (
   ctx: Context,
   workDir: string,
@@ -1067,24 +1016,20 @@ const recordAdded = async (
   { name, id, url }: { readonly name: string; readonly id: ObjectId; readonly url: string },
 ): Promise<void> => {
   const path = opts.path as FilePath;
-  const gitlink = { path, mode: FILE_MODE.GITLINK, id };
-  await stageEntry(ctx, await worktreeEntry(ctx, workDir, gitlink));
-  const content = await writeGitmodulesEntry(ctx, workDir, name, path, opts.url, opts.branch);
-  const blob = await writeObject(ctx, { type: 'blob', id: '' as ObjectId, content });
-  const gitmodules = { path: GITMODULES_FILE as FilePath, mode: FILE_MODE.REGULAR, id: blob };
-  await stageEntry(ctx, await worktreeEntry(ctx, workDir, gitmodules));
-  await updateConfigOperations(ctx, [
-    setSubmoduleOp(name, 'url', url),
-    setSubmoduleOp(name, 'active', 'true'),
-  ]);
+  await registerUrl(ctx, name, url);
+  await stageGitlink(ctx, workDir, path, id);
+  await writeGitmodulesEntry(ctx, workDir, name, path, opts.url, opts.branch);
+  await stageGitmodules(ctx);
+  await registerActive(ctx, name, path);
 };
 
 /**
  * Clone a new submodule into the worktree + `.git/modules/<name>` and register
  * it (`git submodule add`). Clones the remote into the absorbed gitdir, connects
  * the worktree to it, checks out in the repository the `.git` file leads to and
- * in the work tree that repository records, stages the gitlink, writes and stages
- * `.gitmodules`, and records `submodule.<name>.{url,active}` in `.git/config`.
+ * in the work tree that repository records, registers the url in `.git/config`, stages the
+ * gitlink, writes and stages `.gitmodules`, and records `submodule.<name>.active` where
+ * `submodule.active` does not cover the path.
  * Refuses, before anything is requested, an unsafe or empty name/path/url, a
  * target git would not write to and a name already used.
  */
@@ -1138,31 +1083,6 @@ export interface SubmoduleUpdateResult {
 }
 
 /**
- * The update mode git applies, by precedence: `opts.mode` (CLI) over config
- * `submodule.<n>.update` over the `.gitmodules` mode over the `checkout` default.
- * The config mode overrides `.gitmodules` in both directions. An unrecognised
- * config value refuses with the same `invalidOption` shape as the `.gitmodules`
- * path (`validateUpdateModes`) — but only when no CLI mode shadows it: git
- * validates the config value at the point it would be consumed, so a CLI mode
- * overrides an invalid config value without reading it.
- */
-const resolveUpdateMode = (
-  opts: SubmoduleUpdateOptions,
-  config: ParsedConfig,
-  gitmodulesMode: SubmoduleUpdateMode | undefined,
-  name: string,
-): SubmoduleUpdateMode => {
-  // A CLI mode wins without consuming the config value, so it is never validated.
-  if (opts.mode !== undefined) return opts.mode;
-  const configRaw = config.submodule?.get(name)?.update;
-  const configMode = configRaw === undefined ? undefined : parseUpdateMode(configRaw);
-  if (configRaw !== undefined && configMode === undefined) {
-    throw invalidOption(`submodule.${name}.update`, `invalid value '${configRaw}'`);
-  }
-  return configMode ?? gitmodulesMode ?? 'checkout';
-};
-
-/**
  * Reconcile a submodule to the pinned oid per `mode`, unless `HEAD` is there
  * already. `checkout` detaches HEAD at the pin; `rebase`/`merge` delegate to the
  * faithful `rebaseRun`/`mergeRun` on the submodule's current branch. Returns
@@ -1193,15 +1113,33 @@ interface UpdateRun {
   readonly opts: SubmoduleUpdateOptions;
   readonly rows: ReadonlyArray<GitmodulesRow>;
   readonly updateModes: ReadonlyMap<string, SubmoduleUpdateMode>;
-  readonly config: ParsedConfig;
   readonly resolveUrl: SubmoduleUrlResolver;
 }
 
 type SelectedSubmodule = Omit<SubmoduleUpdateEntry, 'cloned' | 'changed'>;
 
+/**
+ * The update mode a submodule declares, by precedence: `opts.mode` (CLI) over config
+ * `submodule.<n>.update` over the `.gitmodules` mode over the `checkout` default. The config is
+ * read, and refuses a last line without a value, whichever wins.
+ */
+const declaredUpdate = async (run: UpdateRun, name: string): Promise<string> => {
+  const configured = await lastSubmoduleValue(run.ctx, name, 'update');
+  return run.opts.mode ?? configured ?? run.updateModes.get(name) ?? 'checkout';
+};
+
+/** The declared mode, refused as the `.gitmodules` one is when git has none of that name. */
+const settledMode = (name: string, declared: string): SubmoduleUpdateMode => {
+  const mode = parseUpdateMode(declared);
+  if (mode === undefined) {
+    throw invalidOption(`submodule.${name}.update`, `invalid value '${declared}'`);
+  }
+  return mode;
+};
+
 /** The url the config records, else the one of `.gitmodules`, resolved. */
 const updateUrl = async (run: UpdateRun, row: PathedRow): Promise<string> =>
-  run.config.submodule?.get(row.name)?.url ?? resolveRowUrl(run, row);
+  (await lastSubmoduleValue(run.ctx, row.name, 'url')) ?? resolveRowUrl(run, row);
 
 /** A submodule after the first pass: `connected` when this call wrote its `.git`. */
 interface Prepared extends Omit<SubmoduleUpdateEntry, 'changed'> {
@@ -1266,18 +1204,16 @@ const selectedUpdate = async (
 ): Promise<(() => Promise<Prepared>) | undefined> => {
   const row = isStageZero(entry) ? rowAt(run.rows, entry.path) : undefined;
   if (row === undefined) return undefined;
-  // git reads `submodule.<n>.update` before `url` and refuses a valueless one
-  // with strict priority, regardless of file-line order.
-  await assertLastLineHasValue(run.ctx, row.name, 'update');
-  await assertLastLineHasValue(run.ctx, row.name, 'url');
-  if (!(await isSubmoduleActive(run.ctx, row.name, entry.path))) return undefined;
-  const mode = resolveUpdateMode(run.opts, run.config, run.updateModes.get(row.name), row.name);
-  const selected = { name: row.name, path: entry.path, id: entry.id, mode };
-  if (mode === 'none') {
-    return () => Promise.resolve({ ...selected, connected: false, cloned: false });
+  const selected = { name: row.name, path: entry.path, id: entry.id };
+  const declared = await declaredUpdate(run, row.name);
+  // git leaves such a submodule before it asks whether it is active, or for its url.
+  if (declared === 'none') {
+    return async () => ({ ...selected, mode: 'none', connected: false, cloned: false });
   }
+  if (!(await isSubmoduleActive(run.ctx, row.name, entry.path))) return undefined;
+  const mode = settledMode(row.name, declared);
   const url = await updateUrl(run, row);
-  return () => prepareOne(run, selected, url);
+  return () => prepareOne(run, { ...selected, mode }, url);
 };
 
 /**
@@ -1379,17 +1315,12 @@ export const submoduleUpdate = async (
   const workDir = requireWorkTree(ctx, 'submodule update');
   const index = await readIndex(ctx);
   const gitlinks = selectGitlinks(index, opts.paths);
+  // git reads the file for its own settings too, so one it cannot parse refuses without a gitlink.
   const rows = await readGitmodulesRows(ctx, { workDir, entries: index.entries });
-  const updateModes = validateUpdateModes(rows);
+  const updateModes = validateUpdateModes(gitlinks.some(isStageZero) ? rows : []);
   const resolveUrl = createSubmoduleUrlResolver(ctx, workDir);
-  // A subsectionless `[submodule] active` is a pathspec, not a boolean — only
-  // the per-instance `submodule.<name>.active` form can refuse.
-  await assertValidBooleanConfigInSection(ctx, 'submodule', ['active'], {
-    requireSubsection: true,
-  });
   if (opts.init === true) await initSubmodules(ctx, opts, resolveUrl);
-  const config = await readConfig(ctx);
-  const run = { ctx, workDir, opts, rows, updateModes, config, resolveUrl };
+  const run = { ctx, workDir, opts, rows, updateModes, resolveUrl };
   const prepared = await prepareUpdates(run, gitlinks);
   return { entries: await checkOutPrepared(ctx, prepared) };
 };

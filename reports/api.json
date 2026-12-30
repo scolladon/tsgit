@@ -181009,7 +181009,15 @@
 									},
 									{
 										"kind": "text",
-										"text": " file leads to and\nin the work tree that repository records, stages the gitlink, writes and stages\n"
+										"text": " file leads to and\nin the work tree that repository records, registers the url in "
+									},
+									{
+										"kind": "code",
+										"text": "`.git/config`"
+									},
+									{
+										"kind": "text",
+										"text": ", stages the\ngitlink, writes and stages "
 									},
 									{
 										"kind": "code",
@@ -181021,19 +181029,19 @@
 									},
 									{
 										"kind": "code",
-										"text": "`submodule.<name>.{url,active}`"
+										"text": "`submodule.<name>.active`"
 									},
 									{
 										"kind": "text",
-										"text": " in "
+										"text": " where\n"
 									},
 									{
 										"kind": "code",
-										"text": "`.git/config`"
+										"text": "`submodule.active`"
 									},
 									{
 										"kind": "text",
-										"text": ".\nRefuses, before anything is requested, an unsafe or empty name/path/url, a\ntarget git would not write to and a name already used."
+										"text": " does not cover the path.\nRefuses, before anything is requested, an unsafe or empty name/path/url, a\ntarget git would not write to and a name already used."
 									}
 								]
 							},

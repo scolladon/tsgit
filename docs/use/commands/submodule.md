@@ -58,8 +58,10 @@ interface SubmoduleEntry {
   `.git` file that is not a pointer refuses `NOT_A_REPOSITORY`.
 - **Name validation** rejects CVE-2018-17456-style attacks (empty / `.` / `..` segments, backslash, absolute, drive-prefixed, leading `-`, NUL) — this is a check on the `.gitmodules` **subsection name**, distinct from the gitlink tree-path check above. Every other control character is accepted, as git accepts it (see [`add`](#add) for a name that ends in a CR or holds a line feed).
 - **CVE-2018-11235 hardening:** `.gitmodules` is only read when the tree entry mode is `100644` / `100755` (symlink / directory / gitlink modes are ignored).
-- **A malformed `submodule.<name>.active` value throws.** Checked once per call across every `submodule.<n>.active` entry in `.git/config`; a value git's boolean grammar refuses throws `CONFIG_BAD_BOOLEAN_VALUE`. The subsectionless `[submodule] active` is inert in git and is never checked.
-- **The diff config is read at an active, checked-out submodule.** `list` loads git's `basic` diff class (the `[diff "<driver>"]` keys, `diff.renameLimit`, `diff.suppressBlankEmpty` and `diff.indentHeuristic`: `CONFIG_MISSING_VALUE`, `CONFIG_BAD_BOOLEAN_VALUE`, `CONFIG_BAD_NUMERIC_VALUE`) once per repository, at its first active and checked-out submodule, as `git submodule status` does; with no such submodule a malformed key is ignored. Each nested repository runs the same pass in its own config before its own entries. A submodule is active when `submodule.<name>.active` says so, else when a `submodule.active` pathspec matches its path, else when it has a `submodule.<name>.url`.
+- **A malformed `submodule.<name>.active` value throws** at the entry that asks whether it is active: the last value of the key, when git's boolean grammar refuses it, throws `CONFIG_BAD_BOOLEAN_VALUE`. The key of a name no entry has is not read. The subsectionless `[submodule] active` is a pathspec, and is never checked as a boolean.
+- **An update mode git has none of throws.** A `submodule.<name>.update` of `.gitmodules` that is `!command` or an unknown token throws `INVALID_OPTION` at the first entry, whichever name has it.
+- **One row per name.** The sections of one name are read as one, the last value of each key standing. A path belongs to the name that took it last.
+- **The diff config is read at an active, checked-out submodule.** `list` loads git's `basic` diff class (the `[diff "<driver>"]` keys, `diff.renameLimit`, `diff.suppressBlankEmpty` and `diff.indentHeuristic`: `CONFIG_MISSING_VALUE`, `CONFIG_BAD_BOOLEAN_VALUE`, `CONFIG_BAD_NUMERIC_VALUE`) once per repository, at its first active and checked-out submodule, as `git submodule status` does; with no such submodule a malformed key is ignored. Each nested repository runs the same pass in its own config before its own entries. A submodule is active when `submodule.<name>.active` says so, else when a `submodule.active` pathspec matches its path, else when it has a `submodule.<name>.url` (a last line without a value throws `CONFIG_MISSING_VALUE`). Each key is read only when those before it do not answer.
 - **`submodule.active` patterns are placed as git's `prefix_path` places them.** A relative pattern is normalised (`.` and `..` segments collapsed); an absolute one inside the work tree is judged as the relative path it names, and one outside it refuses `PATHSPEC_OUTSIDE_REPO`. An absolute one that runs through a missing directory, below a file or into a symlink loop refuses `INVALID_PATH` naming where resolution stopped, as git dies `Invalid path '<path>'` (`More than 32 nested symlinks on path '<path>'` for the loop). An empty pattern refuses `EMPTY_PATHSPEC`. A leading `!` is a literal byte, not an exclusion, and long-form `:(…)` magic is not supported. A valueless `submodule.active` falls through to the url test.
 
 For streaming use [`walkSubmodules`](../primitives/walk-submodules.md) directly.
@@ -75,7 +77,7 @@ await repo.submodule.list({ ref: 'main', recursive: true, maxDepth: 2 });
 
 ## Network verbs (`add` / `update`)
 
-`add` rewrites only the stage-0 entry it records: the conflict stages of other paths in the index are kept, as git keeps them.
+`add` rewrites the stage-0 entry it records, and drops that of a file recorded where a directory above it must be. The conflict stages of other paths in the index are kept, as git keeps them.
 
 `add` and `update` clone a submodule over smart-HTTP into the absorbed gitdir
 `.git/modules/<name>`, write the `.git` gitfile + `core.worktree`, and materialise
@@ -109,10 +111,12 @@ interface SubmoduleAddResult {
 }
 ```
 
-Clones the remote into `.git/modules/<name>`, writes `.gitmodules`
-(`path`, raw `url`, optional `branch`), stages the gitlink (`160000`) **and** the
-`.gitmodules` blob into the superproject index, and records
-`submodule.<name>.{url,active}` in `.git/config`. With `branch`, creates a local
+Clones the remote into `.git/modules/<name>`, records `submodule.<name>.url` in
+`.git/config`, stages the gitlink (`160000`), writes `.gitmodules` (`path`, raw
+`url`, optional `branch`), stages it as [`add`](add.md) stages a file, with its
+mode and its conversion, and records `submodule.<name>.active`, in that order. No
+`active` is written where a `submodule.active` pattern covers the path: there each
+value is matched as it is written against the whole path. With `branch`, creates a local
 tracking branch at `origin/<branch>` and checks it out (git's `add -b`). Refuses
 an unsafe/empty `name`/`path`/`url` (CVE-2018-17456 lineage) or an already-tracked
 path (`SUBMODULE_PATH_EXISTS`). Neither the index nor `.gitmodules` is committed —
@@ -125,7 +129,8 @@ Before anything is requested, `add` also refuses:
 - a directory at `path`, even an empty one (`FILE_EXISTS`). Adding a repository
   that already stands at the path is not supported;
 - a `name` that `.gitmodules` holds for another path (`INVALID_OPTION`,
-  `option: 'submodule.add.name'`).
+  `option: 'submodule.add.name'`). The last path of the name counts;
+- an update mode in `.gitmodules` that git has none of (`INVALID_OPTION`).
 
 A file at `path` refuses `TARGET_DIRECTORY_NOT_EMPTY`. After the clone, `add`
 checks out in the repository the `.git` file leads to, and in the work tree that
@@ -137,6 +142,9 @@ not read back as a repository, refuses `GITFILE_NOT_A_REPOSITORY`; the clone and
 the `.git` file stay, and a second `add` refuses `FILE_EXISTS`. A name with a
 line feed inside stages the gitlink and then refuses `INVALID_OPTION`
 (`option: 'config'`) at the section header.
+
+A `.gitmodules` that the sparse checkout leaves out refuses
+`UNSUPPORTED_OPERATION` once it is written; the gitlink is staged by then.
 
 A submodule whose remote uses a **different hash algorithm** than the
 superproject refuses `SUBMODULE_OBJECT_FORMAT_MISMATCH` (`{ local, remote }`):
@@ -210,10 +218,12 @@ the module config (tsgit reads local config only).
 
 `submodule.<name>.url` and `.update` in `.git/config` are read by their last line;
 a last line without a value refuses `CONFIG_MISSING_VALUE`, also under a CLI
-`mode`. An unrecognised `submodule.<name>.update` value refuses `INVALID_OPTION`,
-unless a CLI `mode` wins over it. A malformed `submodule.<name>.active` value
-(git's boolean grammar) refuses `CONFIG_BAD_BOOLEAN_VALUE`, checked once per call
-across every submodule regardless of `mode`.
+`mode`. An unrecognised `submodule.<name>.update` value in `.git/config` refuses
+`INVALID_OPTION` at an active submodule, unless a CLI `mode` wins over it; one in
+`.gitmodules` refuses whatever the row, before anything is cloned. A malformed
+`submodule.<name>.active` value (git's boolean grammar) refuses
+`CONFIG_BAD_BOOLEAN_VALUE` when that submodule is reached. A submodule set to `none`
+is reported before its activity is asked.
 
 ```ts
 await repo.submodule.update({ init: true });              // clone + checkout every pin
@@ -233,7 +243,9 @@ prints — "registered for path …", "Synchronizing …", "Cleared directory �
 exactly; one that is not in the index refuses `PATHSPEC_NO_MATCH`. Submodule
 sections whose **name** is unsafe (`..`/empty segment, absolute, drive-prefixed,
 backslash, NUL, leading `-`) are dropped (CVE-2018-17456 lineage); a
-`.gitmodules` over 1 MiB refuses.
+`.gitmodules` over 1 MiB refuses. All three refuse an `update` mode of
+`.gitmodules` that git has none of (`INVALID_OPTION`), on any row, before they do
+anything; a call that selects no gitlink does not read `.gitmodules`.
 
 `init` and `sync` refuse a malformed `core.maxTreeDepth` / `core.deltaBaseCacheLimit`
 with `CONFIG_BAD_NUMERIC_VALUE` (the repo-settings class), checked right after the
@@ -296,9 +308,11 @@ existing value (unlike `init`). Operates only on **active** submodules: a fresh
 clone with nothing initialised is a no-op, and a gitlink without a row is left
 out. Where neither `submodule.<name>.active` nor `submodule.active` answers, a
 url whose last line has no value refuses `CONFIG_MISSING_VALUE`. When the
-submodule is checked out, the same url is written in the repository its `.git`
+submodule is checked out, the url is written in the repository its `.git`
 leads to, to the remote already on that url, else to the checkout's default
-remote (`syncedRemote: true`). A symbolic link on the path refuses
+remote (`syncedRemote: true`). Where the superproject's remote is a relative path,
+that url starts with one `../` per component of the submodule's path; `url` in the
+result is the one of `.git/config`. A symbolic link on the path refuses
 `SUBMODULE_PATH_IS_SYMLINK`; a `.git` file that names no repository refuses
 `GITFILE_NOT_A_REPOSITORY`, one that is not a pointer `NOT_A_REPOSITORY`. With
 `recursive`, descends into each checked-out submodule and syncs all of its nested
@@ -328,11 +342,14 @@ is left alone. For each of the others, one after the other:
 
 - A repository kept in the submodule's own `.git` directory moves to
   `.git/modules/<name>` first. A module already there, or an empty `.git`
-  directory, refuses.
+  directory, refuses. One with linked worktrees refuses `SUBMODULE_HAS_WORKTREES`,
+  before a directory is made.
 - Without `force`, what `rm` would refuse refuses
   `SUBMODULE_HAS_MODIFICATIONS`: local changes in the submodule, files in the
   directory without a `.git`, a gitlink or `.gitmodules` with changes not
-  committed or not staged, no commit yet. The files stay.
+  committed or not staged, a gitlink outside the sparse checkout, no commit yet.
+  The files stay. `rm` reads the path as a pathspec: `k*` is judged with every
+  tracked file it matches.
 - The directory is emptied and `core.worktree` is unset in
   `.git/modules/<name>/config`. A directory already deleted is made again when
   its parent is there, and the config is left as it is. A file at the path stays.

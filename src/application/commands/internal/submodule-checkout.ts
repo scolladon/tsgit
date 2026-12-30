@@ -15,7 +15,7 @@ import { assertNoValuelessConfig } from '../../primitives/internal/valueless-con
 import { worktreeScopedFs } from '../../primitives/internal/worktree-context.js';
 import { commonGitDir } from '../../primitives/path-layout.js';
 import { updateConfigOperations } from '../../primitives/update-config.js';
-import { readableCheckout } from './submodule-absorb.js';
+import { readableCheckout, realOrAsGiven } from './submodule-absorb.js';
 
 /** The repository `<path>/.git` leads to, with the file system the reader opened; none when there is none. */
 export const checkedOutRepository = async (
@@ -27,7 +27,9 @@ export const checkedOutRepository = async (
 export const recordWorkTree = async (child: Context): Promise<void> => {
   const recorded = await findLastEntry(child, 'core', 'worktree');
   if (recorded === undefined) return;
-  const value = relativePathBetween(child.layout.gitDir, requireWorkTree(child, 'recordWorkTree'));
+  const from = await realOrAsGiven(child, child.layout.gitDir);
+  const to = await realOrAsGiven(child, requireWorkTree(child, 'recordWorkTree'));
+  const value = relativePathBetween(from, to);
   if (recorded.value === value) return;
   await updateConfigOperations(child, [{ kind: 'set', section: 'core', key: 'worktree', value }]);
 };

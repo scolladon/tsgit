@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { TsgitError } from '../../../../src/domain/error.js';
-import { relativeUrl, resolveSubmoduleUrl } from '../../../../src/domain/submodule/relative-url.js';
+import {
+  relativeUrl,
+  resolveSubmoduleUrl,
+  upPathOf,
+} from '../../../../src/domain/submodule/relative-url.js';
 
 describe('Given a relative submodule URL and a base remote URL', () => {
   describe('When resolving an https base', () => {
@@ -200,6 +204,62 @@ describe('Given a .gitmodules submodule url and a base', () => {
       expect(resolveSubmoduleUrl('https://h.x/super', 'https://other/x.git')).toBe(
         'https://other/x.git',
       );
+    });
+  });
+});
+
+describe('Given a path up to where a relative base holds', () => {
+  describe.each([
+    { base: '../sup', url: '../up', expected: '../../../up' },
+    { base: './sup', url: '../up', expected: '../../up' },
+    { base: 'sup', url: './up', expected: '../../sup/up' },
+  ])('When $url resolves against the relative base $base', ({ base, url, expected }) => {
+    it('Then the result starts with that path', () => {
+      // Arrange
+      const sut = resolveSubmoduleUrl;
+
+      // Act
+      const result = sut(base, url, '../../');
+
+      // Assert
+      expect(result).toBe(expected);
+    });
+  });
+
+  describe.each([
+    { base: '/r/sup', url: '../up', expected: '/r/up' },
+    { base: 'http://h/r/sup', url: '../up', expected: 'http://h/r/up' },
+    { base: 'git@h:r/sup', url: '../up', expected: 'git@h:r/up' },
+    { base: '../sup', url: 'http://h/up', expected: 'http://h/up' },
+    { base: '../sup', url: '/r/up', expected: '/r/up' },
+  ])('When $url resolves against $base', ({ base, url, expected }) => {
+    it('Then the result is left without it', () => {
+      // Arrange
+      const sut = resolveSubmoduleUrl;
+
+      // Act
+      const result = sut(base, url, '../../');
+
+      // Assert
+      expect(result).toBe(expected);
+    });
+  });
+});
+
+describe('Given the path of a submodule', () => {
+  describe.each([
+    { path: 'a', expected: '../' },
+    { path: 'l/a', expected: '../../' },
+  ])('When the way up from $path is asked', ({ path, expected }) => {
+    it('Then it holds one step per component', () => {
+      // Arrange
+      const sut = upPathOf;
+
+      // Act
+      const result = sut(path);
+
+      // Assert
+      expect(result).toBe(expected);
     });
   });
 });

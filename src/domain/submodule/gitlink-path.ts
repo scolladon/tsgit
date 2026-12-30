@@ -10,15 +10,19 @@ const commonPrefixLength = (from: ReadonlyArray<string>, to: ReadonlyArray<strin
   return length;
 };
 
+const UP = '../';
+const HERE = './';
+
 /**
- * The relative path git writes as `core.worktree`: from the module directory up to the
- * deepest ancestor it shares with the working-tree path, then down to it. Both inputs are
- * absolute and normalised, so a split on `/` yields exact segments.
+ * git's `relative_path`: from a directory up to the deepest ancestor it shares with the
+ * target, then down to it. An ancestor ends in the `/` of the last step up, and the directory
+ * itself is `./`. Both inputs are absolute and normalised, so a split on `/` yields exact
+ * segments.
  */
 export const relativePathBetween = (fromDirectory: string, toPath: string): string => {
   const from = fromDirectory.split('/');
   const to = toPath.split('/');
   const shared = commonPrefixLength(from, to);
-  const climb = from.slice(shared).map(() => '..');
-  return [...climb, ...to.slice(shared)].join('/');
+  const climb = UP.repeat(from.length - shared);
+  return `${climb}${to.slice(shared).join('/')}` || HERE;
 };

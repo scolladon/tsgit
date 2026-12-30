@@ -58,7 +58,11 @@ import {
   createLeadingPathScanner,
   type LeadingPathScanner,
 } from '../primitives/internal/symlinked-leading-path.js';
-import { type GitmodulesRow, parseGitmodules } from '../primitives/parse-gitmodules.js';
+import {
+  type GitmodulesRow,
+  gitmodulesRowAt,
+  parseGitmodules,
+} from '../primitives/parse-gitmodules.js';
 import { readExecutableBitTrust } from '../primitives/read-executable-bit-trust.js';
 import { readHeadTreeEscaped } from '../primitives/read-head-tree.js';
 import { readIndex } from '../primitives/read-index.js';
@@ -79,6 +83,7 @@ import {
   type GitlinkLocalModification,
   gitlinkLocalModification,
 } from './internal/submodule-absorb.js';
+import { validateUpdateModes } from './internal/submodule-rows.js';
 import { readRecordedGitmodules, readWorkingGitmodules } from './internal/submodule-state.js';
 import { removeDirectory, removeFile } from './internal/working-tree.js';
 import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
@@ -189,7 +194,7 @@ const removeFromWorkTree = async (
   const entries = removedGroups
     .map(([first]) => first as IndexEntry)
     .filter((entry) => !isLossy(entry));
-  await removeWorkingTree(ctx, workDir, entries, gitmodules.refusesEdit);
+  await removeWorkingTree(ctx, workDir, entries, gitmodules);
   return dropGitmodulesSections(ctx, workDir, entries.filter(isGitlinkEntry), gitmodules);
 };
 
@@ -243,21 +248,27 @@ const removalRunsOf = (entries: ReadonlyArray<IndexEntry>): ReadonlyArray<Remova
 
 /**
  * git prunes the directories each file empties and never those above a submodule, so a run's
- * files are pruned before its submodule goes. A submodule whose `.gitmodules` is unmerged
+ * files are pruned before its submodule goes. A submodule whose `.gitmodules` cannot be edited
  * refuses right after its directory went, as git does.
  */
 const removeWorkingTree = async (
   ctx: Context,
   workDir: string,
   entries: ReadonlyArray<IndexEntry>,
-  gitmodulesRefusesEdit: boolean,
+  gitmodules: Gitmodules,
 ): Promise<void> => {
   for (const { files, submodule } of removalRunsOf(entries)) {
     await removeFiles(ctx, workDir, files);
     if (submodule === undefined) continue;
     await removeSubmodule(ctx, workDir, submodule.path).catch(ignoreAlreadyGone);
-    if (gitmodulesRefusesEdit) throw gitmodulesUnmerged();
+    assertEditable(gitmodules);
   }
+};
+
+/** git reads the working `.gitmodules` whole before it drops a section: an unmerged one, or an update mode it refuses, stops there. */
+const assertEditable = ({ text, rows, refusesEdit }: Gitmodules): void => {
+  if (refusesEdit) throw gitmodulesUnmerged();
+  if (text !== undefined) validateUpdateModes(rows);
 };
 
 const removeFiles = async (
@@ -311,7 +322,7 @@ const dropGitmodulesSections = async (
   gitlinks: ReadonlyArray<IndexEntry>,
   { text, rows }: Gitmodules,
 ): Promise<IndexEntry | undefined> => {
-  const sections = rows.filter((row) => gitlinks.some(({ path }) => row.path === path));
+  const sections = gitlinks.flatMap(({ path }) => gitmodulesRowAt(rows, path) ?? []);
   if (text === undefined || sections.length === 0) return undefined;
   const file = joinPath(workDir, GITMODULES_FILE);
   const edited = sections.reduce(removeSection, text);
@@ -328,7 +339,7 @@ const removeSection = (text: string, row: GitmodulesRow): string =>
   removeConfigSectionInText(text, `submodule.${row.name}`);
 
 /** Every stage of a path, in index order, so an unmerged path stays whole. */
-const groupByPath = (
+export const groupByPath = (
   entries: ReadonlyArray<IndexEntry>,
 ): Map<IndexPathKey, ReadonlyArray<IndexEntry>> => {
   const byPath = new Map<IndexPathKey, IndexEntry[]>();

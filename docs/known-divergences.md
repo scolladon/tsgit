@@ -1287,6 +1287,12 @@ A well-formed repository, but a configuration, layout or argument shape few call
   control, core.sparseCheckout=false: sparse is empty
   ```
 
+- **(submodule deinit)** `deinit` reads a submodule name and a leading `:` literally, where git reads them as patterns — pinned against git 2.56.1. git asks for the config section with `--get-regexp submodule.<name>\.`, so a name that does not match itself as a pattern leaves the section in `.git/config`, exit 0; tsgit removes it. git asks `rm -n <path>` with the path as a pathspec, so a path that opens with `:` is read as magic and refuses. tsgit reads `*`, `?` and `[…]` there as git does, but not the magic. Locus: `unregister` in `src/application/commands/submodule.ts`, `entriesNamed` in `src/application/commands/internal/submodule-removal.ts`. Not folded: out of scope.
+  ```
+  deinit p, the name is c++, x[1], (z, a*, ^t or q?:  git keeps [submodule "<name>"]   tsgit removes it
+  deinit of the path :x, :/x, :!x or :(top)x:         git exits 128, nothing emptied   tsgit empties and unregisters
+  ```
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.

@@ -9,15 +9,20 @@ import {
   submoduleSync,
 } from '../../../../src/application/commands/submodule.js';
 import { __resetConfigCacheForTests } from '../../../../src/application/primitives/config-read.js';
+import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
 import { deriveGitlinkContext } from '../../../../src/application/primitives/internal/submodule-context.js';
 import { parseGitmodules } from '../../../../src/application/primitives/parse-gitmodules.js';
-import { invalidateIndexCache } from '../../../../src/application/primitives/read-index.js';
+import {
+  invalidateIndexCache,
+  readIndex,
+} from '../../../../src/application/primitives/read-index.js';
 import { readObject } from '../../../../src/application/primitives/read-object.js';
 import { resolveRef } from '../../../../src/application/primitives/resolve-ref.js';
 import { MAX_GITMODULES_BYTES } from '../../../../src/application/primitives/types.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import { TsgitError } from '../../../../src/domain/error.js';
+import type { IndexEntry } from '../../../../src/domain/git-index/index.js';
 import {
   FILE_MODE,
   type FileMode,
@@ -406,10 +411,12 @@ describe('commands/submodule — init', () => {
     describe('When init runs', () => {
       it('Then it refuses with WORKING_TREE_FILE_TOO_LARGE', async () => {
         // Arrange
-        const ctx = await seed({
-          gitmodules: 'x'.repeat(MAX_GITMODULES_BYTES + 1),
-          config: ORIGIN,
-        });
+        const ctx = await seed({ config: ORIGIN });
+        await commitGitlinks(ctx, ['m']);
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.workDir}/.gitmodules`,
+          'x'.repeat(MAX_GITMODULES_BYTES + 1),
+        );
 
         // Act + Assert
         try {
@@ -949,6 +956,7 @@ describe('commands/submodule — init selects from the index', () => {
       it('Then it refuses the .gitmodules text and writes nothing', async () => {
         // Arrange
         const ctx = await seed({ config: ORIGIN });
+        await commitGitlinks(ctx, ['m']);
         await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitmodules`, rowFor('a\nb', 'm'));
         const sut = submoduleInit;
 
@@ -2708,6 +2716,198 @@ describe('commands/submodule — deinit over an unmerged gitlink', () => {
         // Assert
         expect(result.entries).toEqual([{ ...UNREGISTERED_SUB, cleared: true }]);
         expect(await ctx.fs.readdir(workPath(ctx, 'sub'))).toEqual([]);
+      });
+    });
+  });
+});
+
+const REFUSED_MODE = '\tupdate = !x\n';
+
+describe('commands/submodule — rows read only for a gitlink', () => {
+  describe.each([
+    { verb: 'init', run: submoduleInit },
+    { verb: 'sync', run: submoduleSync },
+  ])('Given a .gitmodules git cannot parse and no gitlink', ({ verb, run }) => {
+    describe(`When ${verb} runs`, () => {
+      it('Then it has nothing to do', async () => {
+        // Arrange
+        const ctx = await seed({ config: ORIGIN });
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitmodules`, '[submodule "a\n');
+        const sut = run;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given an update mode git refuses on a row of no gitlink', () => {
+    describe('When deinit names another submodule', () => {
+      it('Then it refuses, and the files and the registration stay', async () => {
+        // Arrange
+        const { ctx } = await seedSubmodule();
+        const rows = `${rowFor('sub')}${rowFor('b')}${REFUSED_MODE}`;
+        await ctx.fs.writeUtf8(workPath(ctx, '.gitmodules'), rows);
+        const sut = submoduleDeinit;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { paths: ['sub'], force: true }));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'submodule.b.update',
+          reason: "invalid value '!x'",
+        });
+        expect(await ctx.fs.exists(workPath(ctx, 'sub/u'))).toBe(true);
+        expect(await isRegistered(ctx)).toBe(true);
+      });
+    });
+  });
+});
+
+describe('commands/submodule — sync over a relative remote of the superproject', () => {
+  describe.each([
+    { remote: '../sup', own: '../a', remoteUrl: '../../../a' },
+    { remote: 'sup', own: 'a', remoteUrl: '../../a' },
+    { remote: '/r/sup', own: '/r/a', remoteUrl: '/r/a' },
+  ])('Given the remote url $remote and a checkout two directories deep', (scenario) => {
+    describe('When sync runs', () => {
+      it('Then each repository gets the url as it is read from there', async () => {
+        // Arrange
+        const { remote, own, remoteUrl } = scenario;
+        const ctx = await seedRegistered();
+        await seedModuleCheckout(ctx);
+        const config = STALE_REGISTRATION.replace('https://h.x/g/super.git', remote);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+        __resetConfigCacheForTests();
+        const sut = submoduleSync;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries.map(({ url }) => url)).toEqual([own]);
+        expect(await readConfigText(ctx)).toContain(`\turl = ${own}\n`);
+        expect(await moduleConfigOf(ctx)).toContain(`\turl = ${remoteUrl}\n`);
+      });
+    });
+  });
+});
+
+const keepInIndex = async (
+  ctx: Context,
+  change: (entry: IndexEntry) => ReadonlyArray<IndexEntry>,
+): Promise<void> => {
+  const index = await readIndex(ctx);
+  const entries = index.entries.flatMap(change);
+  const lock = await acquireIndexLock(ctx);
+  await lock.commit(entries, 'update');
+};
+
+const skipSubmodule = (ctx: Context): Promise<void> =>
+  keepInIndex(ctx, (entry) => [
+    entry.path === 'sub' ? { ...entry, flags: { ...entry.flags, skipWorktree: true } } : entry,
+  ]);
+
+const leaveOutOfSparseCheckout = async (ctx: Context): Promise<void> => {
+  const { gitDir } = ctx.layout;
+  const config = await ctx.fs.readUtf8(`${gitDir}/config`);
+  await ctx.fs.writeUtf8(`${gitDir}/config`, `${config}[core]\n\tsparseCheckout = true\n`);
+  await ctx.fs.writeUtf8(`${gitDir}/info/sparse-checkout`, '/k\n');
+  __resetConfigCacheForTests();
+};
+
+describe('commands/submodule — deinit asks what a removal of the path would', () => {
+  describe.each([
+    { given: 'a gitlink marked skip-worktree', arrange: skipSubmodule },
+    { given: 'a gitlink outside the sparse checkout', arrange: leaveOutOfSparseCheckout },
+  ])('Given $given', ({ arrange }) => {
+    describe('When deinit runs without force', () => {
+      it('Then it refuses and the files stay', async () => {
+        // Arrange
+        const { ctx } = await seedSubmodule();
+        await arrange(ctx);
+        const sut = submoduleDeinit;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { paths: ['sub'] }));
+
+        // Assert
+        expect(result).toEqual(dirtyRefusal('sub'));
+        expect(await ctx.fs.readUtf8(workPath(ctx, 'sub/u'))).toBe('u\n');
+      });
+    });
+  });
+
+  describe('Given a sparse checkout that keeps the gitlink', () => {
+    describe('When deinit runs without force', () => {
+      it('Then the submodule is emptied', async () => {
+        // Arrange
+        const { ctx } = await seedSubmodule();
+        await leaveOutOfSparseCheckout(ctx);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/info/sparse-checkout`, '/sub\n');
+        const sut = submoduleDeinit;
+
+        // Act
+        const result = await sut(ctx, { paths: ['sub'] });
+
+        // Assert
+        expect(result.entries).toEqual([{ ...UNREGISTERED_SUB, cleared: true }]);
+      });
+    });
+  });
+
+  describe('Given a gitlink without a stage of our side, edited', () => {
+    describe('When deinit runs without force', () => {
+      it('Then the submodule is emptied', async () => {
+        // Arrange
+        const fixture = await seedSubmodule();
+        const { ctx } = fixture;
+        await addUntracked(fixture);
+        await keepInIndex(ctx, (entry) =>
+          entry.path === 'sub'
+            ? ([1, 3] as const).map((stage) => ({ ...entry, flags: { ...entry.flags, stage } }))
+            : [entry],
+        );
+        const sut = submoduleDeinit;
+
+        // Act
+        const result = await sut(ctx, { paths: ['sub'] });
+
+        // Assert
+        expect(result.entries).toEqual([{ ...UNREGISTERED_SUB, cleared: true }]);
+      });
+    });
+  });
+
+  describe('Given a path that is a pattern', () => {
+    describe.each([
+      { given: 'an edited file it matches', edited: 'k', refused: true },
+      { given: 'an edited file it does not match', edited: 'other', refused: false },
+    ])('When deinit runs over $given', ({ edited, refused }) => {
+      it('Then the files it matches are judged as the submodule is', async () => {
+        // Arrange
+        const { ctx, child } = await withSubmodule('k*', 'sub');
+        const id = await headOfSubmodule(child);
+        const tracked = ['k', 'other'].map((path) => ({ path, text: `${path}\n` }));
+        await recordGitlink(ctx, 'k*', id, tracked);
+        await ctx.fs.writeUtf8(workPath(ctx, 'other'), 'other\n');
+        await ctx.fs.writeUtf8(workPath(ctx, edited), 'edited\n');
+        await ctx.fs.writeUtf8(workPath(ctx, '.gitmodules'), rowFor('sub', 'k*'));
+        const sut = submoduleDeinit;
+
+        // Act
+        const result = await sut(ctx, { paths: ['k*'] }).then(
+          () => 'done',
+          (error: TsgitError) => error.data,
+        );
+
+        // Assert
+        expect(result).toEqual(refused ? dirtyRefusal('k*') : 'done');
       });
     });
   });

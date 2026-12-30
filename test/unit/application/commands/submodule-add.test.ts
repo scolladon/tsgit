@@ -1074,3 +1074,75 @@ describe('submodule add reading the repository its .git file leads to', () => {
     });
   });
 });
+
+describe('submodule add over what the index holds', () => {
+  describe('Given a file recorded where a directory above the path must be', () => {
+    describe('When add runs', () => {
+      it('Then the gitlink takes its place in the index', async () => {
+        // Arrange
+        const { ctx } = await seedSuper();
+        await trackPaths(ctx, ['libs']);
+        const sut = submoduleAdd;
+
+        // Act
+        await sut(ctx, { url: SUB_URL, path: TARGET });
+
+        // Assert
+        const { entries } = await readIndex(ctx);
+        expect(entries.map(({ path }) => path)).toEqual(['.gitmodules', 'README', TARGET]);
+      });
+    });
+  });
+});
+
+describe('submodule add and submodule.active', () => {
+  describe.each([
+    { given: 'one that covers the path', active: 'libs/*', written: false },
+    { given: 'one that does not', active: 'other', written: true },
+  ])('Given $given', ({ active, written }) => {
+    describe('When add runs', () => {
+      it('Then the submodule is activated only when it has to be', async () => {
+        // Arrange
+        const { ctx } = await seedSuper();
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/config`,
+          `[submodule]\n\tactive = ${active}\n`,
+        );
+        const sut = submoduleAdd;
+
+        // Act
+        await sut(ctx, { url: SUB_URL, path: TARGET });
+
+        // Assert
+        const config = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+        expect(config.includes('active = true')).toBe(written);
+        expect(config).toContain(`url = ${SUB_URL}`);
+      });
+    });
+  });
+});
+
+describe('submodule add over a .gitmodules it cannot stage', () => {
+  describe('Given a sparse checkout that leaves .gitmodules out', () => {
+    describe('When add runs', () => {
+      it('Then it refuses with the gitlink staged and .gitmodules written', async () => {
+        // Arrange
+        const { ctx, remote } = await seedSuper();
+        const { gitDir } = ctx.layout;
+        await ctx.fs.writeUtf8(`${gitDir}/config`, '[core]\n\tsparseCheckout = true\n');
+        await ctx.fs.writeUtf8(`${gitDir}/info/sparse-checkout`, '/libs/\n');
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: TARGET }));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
+        expect(await gitlinkOf(ctx, TARGET)).toBe(remote.commits.get('main'));
+        expect(await textIfThere(ctx, inWork(ctx, '.gitmodules'))).toContain(`path = ${TARGET}`);
+        expect((await readIndex(ctx)).entries.map(({ path }) => path)).not.toContain('.gitmodules');
+        expect(await ctx.fs.readUtf8(`${gitDir}/config`)).not.toContain('active');
+      });
+    });
+  });
+});
