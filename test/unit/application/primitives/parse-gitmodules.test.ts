@@ -376,8 +376,23 @@ describe('Given rows and a path', () => {
     { given: 'the first name takes it again', order: ['a:p', 'b:p', 'a:p'], expected: 'a' },
     { given: 'its name moves to another path', order: ['a:p', 'a:q'], expected: undefined },
     { given: 'no name takes it', order: ['a:q'], expected: undefined },
+    {
+      given: 'a name another one followed on it moves away',
+      order: ['a:p', 'b:p', 'a:q'],
+      expected: undefined,
+    },
+    {
+      given: 'a name another one followed on it takes it again and moves away',
+      order: ['a:p', 'b:p', 'a:p', 'b:q'],
+      expected: undefined,
+    },
+    {
+      given: 'a name takes it after another one took it away',
+      order: ['a:p', 'b:p', 'a:q', 'b:p'],
+      expected: 'b',
+    },
   ])('When $given', ({ order, expected }) => {
-    it('Then the name that took it last is there', () => {
+    it(`Then ${expected ?? 'no name'} is there`, () => {
       // Arrange
       const text = order
         .map((pair) => pair.split(':'))

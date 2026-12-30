@@ -550,6 +550,40 @@ describe('commands/submodule — list below a submodule whose .gitmodules lacks 
   });
 });
 
+describe('commands/submodule — list over names that share a path', () => {
+  const rowOf = (name: string, path: string): string =>
+    `[submodule "${name}"]\n\tpath = ${path}\n\turl = of-${name}\n`;
+
+  describe.each([
+    {
+      given: 'two names for the path',
+      text: `${rowOf('x', 'foo')}${rowOf('y', 'foo')}`,
+      expected: { name: 'y', url: 'of-y' },
+    },
+    {
+      given: 'a first name that moves away after the second took the path',
+      text: `${rowOf('x', 'foo')}${rowOf('y', 'foo')}${rowOf('x', 'bar')}`,
+      expected: { name: 'foo' },
+    },
+  ])('Given $given', ({ text, expected }) => {
+    describe('When submodules()', () => {
+      it('Then the entry has the name git finds there, and its path where there is none', async () => {
+        // Arrange
+        const { ctx } = await seedRepoWithHead(text, [{ name: 'foo', id: FAKE_COMMIT }]);
+        const sut = submoduleList;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([
+          { ...expected, path: 'foo', commit: FAKE_COMMIT, depth: 0 },
+        ]);
+      });
+    });
+  });
+});
+
 describe('commands/submodule — list beneath a file', () => {
   describe('Given a file at the path of a submodule', () => {
     describe('When submodules()', () => {

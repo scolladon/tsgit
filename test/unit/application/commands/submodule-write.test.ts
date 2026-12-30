@@ -803,6 +803,26 @@ describe('commands/submodule — init selects from the index', () => {
     });
   });
 
+  describe('Given a name that leaves a path another name took since', () => {
+    describe('When init runs', () => {
+      it('Then no name is found there and nothing is written', async () => {
+        // Arrange
+        const ctx = await seed({
+          gitmodules: `${rowFor('m', 'a')}${rowFor('n', 'a')}${rowFor('m', 'b')}`,
+          config: ORIGIN,
+        });
+        const sut = submoduleInit;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { paths: ['a'] }));
+
+        // Assert
+        expect(result).toEqual({ code: 'SUBMODULE_NAME_NOT_FOUND', path: 'a' });
+        expect(await readConfigText(ctx)).toBe(ORIGIN);
+      });
+    });
+  });
+
   describe('Given a registered url and a declared update mode', () => {
     describe('When init runs', () => {
       it('Then update is written and the url is kept', async () => {

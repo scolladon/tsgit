@@ -367,7 +367,8 @@ add, update, sync, deinit, list      -> now the same reader
 ```
 paths given?  one that no index entry has  -> PATHSPEC_NO_MATCH, nothing done     (V10)
 index entries -> gitlinks only -> one per path across stages -> index order       (V9, V11)
-each path     -> the name that took that path last in .gitmodules                 (V12, V14)
+each path     -> the name that took that path last in .gitmodules, none once a
+                 name has left the path                                           (V12, V14)
 ```
 
 `selectGitlinks(index, paths)` and `rowAt(rows, path)` replace `selectRows` and `gitlinkFromIndex`. `readGitmodulesRows` of `internal/submodule-state.ts` replaces `readWorktreeGitmodules`: `rm` and `status` use it already.

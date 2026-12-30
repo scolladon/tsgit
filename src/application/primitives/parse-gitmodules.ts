@@ -26,6 +26,8 @@ interface MissingValue {
 /** What every `[submodule "<name>"]` section of one name gives together, reduced to the keys the write/read paths consume. */
 export interface GitmodulesRow extends SubmoduleKeys {
   readonly name: string;
+  /** Set on a name git does not find at the path it holds: {@link gitmodulesRowAt} passes over it. */
+  readonly displaced?: true;
 }
 
 interface SubmoduleKeys {
@@ -90,14 +92,35 @@ const namedEntriesOf = (text: string): ReadonlyArray<NamedEntry> => {
   return entries;
 };
 
+/** git drops the record of the path a name leaves, whichever name took that path last. */
+const recordMove = (
+  nameAt: Map<string, string>,
+  name: string,
+  { path: left }: SubmoduleKeys,
+  { path: taken }: SubmoduleKeys,
+): void => {
+  if (left !== undefined) nameAt.delete(left);
+  if (taken !== undefined) nameAt.set(taken, name);
+};
+
+const rowOf = (
+  name: string,
+  keys: SubmoduleKeys,
+  nameAt: ReadonlyMap<string, string>,
+): GitmodulesRow => {
+  const isFound = keys.path === undefined || nameAt.get(keys.path) === name;
+  return isFound ? { name, ...keys } : { name, ...keys, displaced: true };
+};
+
 /**
- * The rows of the working file, one per name, holding the last value the file gives each key. They
- * come in the order in which the names took their path, so that the last row at a path is the name
- * git finds there. The reading ends at a key without the value it needs, which its row tells:
+ * The rows of the working file, one per name in file order, holding the last value the file gives
+ * each key. Beside the names, git records which one it finds at a path: a row says when that is
+ * not its own. The reading ends at a key without the value it needs, which its row tells:
  * {@link assertValuesPresent} refuses it.
  */
 export const parseWorkingGitmodules = (text: string): ReadonlyArray<GitmodulesRow> => {
   const keysOf = new Map<string, SubmoduleKeys>();
+  const nameAt = new Map<string, string>();
   for (const entry of namedEntriesOf(text)) {
     const known = keysOf.get(entry.name) ?? {};
     const missingValue = missingValueOf(entry);
@@ -106,10 +129,10 @@ export const parseWorkingGitmodules = (text: string): ReadonlyArray<GitmodulesRo
       break;
     }
     const keys = mergeKey(known, entry);
-    if (entry.key === 'path' && keys !== known) keysOf.delete(entry.name);
+    if (entry.key === 'path' && keys !== known) recordMove(nameAt, entry.name, known, keys);
     keysOf.set(entry.name, keys);
   }
-  return [...keysOf].map(([name, keys]) => ({ name, ...keys }));
+  return [...keysOf].map(([name, keys]) => rowOf(name, keys, nameAt));
 };
 
 /** The rows of a recorded `.gitmodules`: git keeps what it read before a key without a value, and goes on. */
@@ -124,8 +147,16 @@ export const assertValuesPresent = (rows: ReadonlyArray<GitmodulesRow>): void =>
   }
 };
 
-/** The row git finds at a path: that of the name which took it last. */
+const isFoundAtPath = (row: GitmodulesRow): boolean => row.displaced !== true;
+
+/** The row git finds at a path: that of the name which took it last, unless a name has left it since. */
 export const gitmodulesRowAt = (
   rows: ReadonlyArray<GitmodulesRow>,
   path: string,
-): GitmodulesRow | undefined => rows.filter((row) => row.path === path).at(-1);
+): GitmodulesRow | undefined => rows.find((row) => row.path === path && isFoundAtPath(row));
+
+/** {@link gitmodulesRowAt} of every path at once. */
+export const gitmodulesRowsByPath = (
+  rows: ReadonlyArray<GitmodulesRow>,
+): ReadonlyMap<string | undefined, GitmodulesRow> =>
+  new Map(rows.filter(isFoundAtPath).map((row) => [row.path, row]));

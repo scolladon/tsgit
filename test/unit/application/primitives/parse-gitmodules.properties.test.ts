@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   type GitmodulesRow,
+  gitmodulesRowAt,
   parseGitmodules,
 } from '../../../../src/application/primitives/parse-gitmodules.js';
 
@@ -72,7 +73,9 @@ describe('parseGitmodules properties', () => {
               .uniqueArray(arbSafeName(), { minLength: 1, maxLength: 5 })
               .chain((names) => fc.tuple(...names.map((n) => arbRow(n)))),
             (rows) => {
-              const result = parseGitmodules(serialize(rows));
+              const result = parseGitmodules(serialize(rows)).map(
+                ({ displaced: _, ...row }) => row,
+              );
               expect(result).toEqual(rows);
             },
           ),
@@ -117,7 +120,7 @@ describe('parseGitmodules properties', () => {
             const text = `${serialize(before)}\t${key}\n${serialize(rows.slice(cut + 1))}`;
 
             // Act
-            const result = sut(text);
+            const result = sut(text).map(({ displaced: _, ...row }) => row);
 
             // Assert
             expect(result).toEqual(before);
@@ -168,6 +171,52 @@ describe('parseGitmodules properties', () => {
             });
           }),
           { numRuns: 200, seed: 17456 },
+        );
+      });
+    });
+  });
+
+  describe('Given names that take and leave paths in any order', () => {
+    describe('When the row at each path is asked for', () => {
+      it('Then it is the last name to take the path, unless a name has left it since', () => {
+        // Arrange
+        const sut = gitmodulesRowAt;
+        const paths = ['p', 'q', 'r/s'];
+        const steps = fc.array(
+          fc.record({
+            name: fc.constantFrom('a', 'b', 'libs/c'),
+            path: fc.constantFrom(...paths, '-x'),
+          }),
+          { maxLength: 9 },
+        );
+        const nameFoundAt = (
+          given: ReadonlyArray<{ readonly name: string; readonly path: string }>,
+          path: string,
+        ): string | undefined => {
+          const taken = given.filter((step) => !step.path.startsWith('-'));
+          const last = taken.map((step) => step.path).lastIndexOf(path);
+          const hasLeft = ({ name }: { readonly name: string }, at: number): boolean =>
+            at > last &&
+            taken
+              .slice(0, at)
+              .filter((step) => step.name === name)
+              .at(-1)?.path === path;
+          return taken.some(hasLeft) ? undefined : taken[last]?.name;
+        };
+        fc.assert(
+          fc.property(steps, (given) => {
+            const text = given
+              .map(({ name, path }) => `[submodule "${name}"]\n\tpath = ${path}\n`)
+              .join('');
+            const rows = parseGitmodules(text);
+
+            // Act
+            const result = paths.map((path) => sut(rows, path)?.name);
+
+            // Assert
+            expect(result).toEqual(paths.map((path) => nameFoundAt(given, path)));
+          }),
+          { numRuns: 200 },
         );
       });
     });

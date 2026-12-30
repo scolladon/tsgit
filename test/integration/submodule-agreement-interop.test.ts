@@ -1191,6 +1191,75 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule .gitmodules keys without a 
   ]);
 });
 
+/** `m` takes `p`, `n` takes it after, then `m` moves to `q`: git finds no name at `p`. */
+const PATH_LEFT = `${row('m', 'p')}${row('n', 'p')}${row('m', 'q')}`;
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule path a name left agreement', () => {
+  const checkedOut = updatedWith({ name: 'n', path: 'p' });
+  const RM_P: Command = { args: ['rm', '-q', 'p'], call: (ctx) => rm(ctx, ['p']) };
+  const nothingAtP = { code: 'SUBMODULE_NAME_NOT_FOUND', path: 'p' };
+  agree('init', [
+    {
+      given: 'a gitlink there',
+      seed: inDir(registeredWith({ name: 'n', path: 'p' }), gitmodules(PATH_LEFT)),
+      ...INIT,
+      exit: FATAL,
+      refusal: nothingAtP,
+    },
+    {
+      given: 'a gitlink where the name went',
+      seed: inDir(registeredWith({ name: 'n', path: 'q' }), gitmodules(PATH_LEFT)),
+      ...INIT,
+      exit: DONE,
+    },
+  ]);
+  agree('update --init', [
+    {
+      given: 'a gitlink there',
+      seed: inDir(registeredWith({ name: 'n', path: 'p' }), gitmodules(PATH_LEFT)),
+      ...UPDATE_INIT,
+      exit: FATAL,
+      refusal: nothingAtP,
+    },
+  ]);
+  for (const [when, command, exit] of [
+    ['update', UPDATE, DONE],
+    ['sync', SYNC, DONE],
+    ['deinit', deinit('p', { force: true }), DONE],
+    ['status', STATUS, DONE],
+  ] as const) {
+    agree(when, [
+      {
+        given: 'a checkout there, a file of it edited and ignored under the name',
+        seed: inDir(
+          checkedOut,
+          gitmodules(PATH_LEFT),
+          configured('submodule.n.ignore', 'all'),
+          (dir) => write(dir, 'p/a', 'edited\n'),
+        ),
+        ...command,
+        exit,
+      },
+    ]);
+  }
+  agree('rm', [
+    {
+      given: 'a checkout there',
+      seed: inDir(checkedOut, gitmodules(PATH_LEFT), committed),
+      ...RM_P,
+      exit: DONE,
+    },
+  ]);
+  agree('add', [
+    {
+      given: 'the name that is held for the path without being found there',
+      seed: inDir(based, gitmodules(PATH_LEFT)),
+      ...add('p', { name: 'n' }),
+      exit: DONE,
+    },
+  ]);
+});
+
 const DASHED = '-u./payload';
 const NO_URL = {
   code: 'INVALID_OPTION',
