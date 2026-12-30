@@ -1303,6 +1303,12 @@ A well-formed repository, but a configuration, layout or argument shape few call
          excludesFile; [user] a bare name
   ```
 
+- **(clone, a killed process)** A process killed in the middle of a clone leaves a submodule that `submodule.update` cannot finish — pinned against git 2.56.1. git writes the whole skeleton and the remote before it asks its peer anything, so the next `git submodule update` fetches into what stands there. tsgit writes `HEAD` first, the rest once the peer has answered, and the remote last, and its `update` fetches into no standing module: it refuses, and `.git/modules/<name>` has to be removed by hand. A clone that fails without being killed takes back what it made. Locus: `holdGitDir` in `src/application/commands/internal/git-dir-undo.ts`, `writeCloneConfig` in `src/application/commands/clone.ts`. Not folded: it needs a fetch inside `update`.
+  ```
+  .git/modules/a as a killed git clone leaves it:    git submodule update --init   exit 0, checked out
+  .git/modules/a with HEAD alone:                    git submodule update --init   exit 128
+  ```
+
 - **(submodule, `shallow`, `fetchRecurseSubmodules`)** A `.gitmodules` that gives `shallow` or `fetchRecurseSubmodules` a value git cannot read is accepted — pinned against git 2.56.1. git parses the whole file once the index holds a gitlink, and exits 128 whichever submodule has the key; nothing is written. tsgit reads neither key, so `init`, `list` and `status` answer, and `add` clones and stages. Without a value both tools go on. Locus: `VALUED_KEYS` and `mergeKey` in `src/application/primitives/parse-gitmodules.ts`. Not folded: tsgit has no reader for the two keys.
   ```
   submodules a and b checked out, [submodule "b"] shallow = zz   (the same with fetchRecurseSubmodules = zz)
