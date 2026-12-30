@@ -2264,3 +2264,184 @@ describe('branch rename — a name the files backend has no path for', () => {
     });
   });
 });
+
+const SECTION_HEAD = '[user]\n\tname = Ada\n';
+const TR_FIRST = '[branch "tr"]\n\tremote = o\n';
+const TR_DOTTED = '[branch "tr.y"]\n\tremote = y\n';
+const TR_SECOND = '[branch "tr"]\n\tmerge = refs/heads/x\n';
+const N_OWN = '[branch "n"]\n\tremote = n\n';
+/** One attempt at a held config lock, no wait. */
+const NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
+
+const configFileOf = (ctx: Context): string => `${ctx.layout.gitDir}/config`;
+const readConfigFile = (ctx: Context): Promise<string> => ctx.fs.readUtf8(configFileOf(ctx));
+
+interface SectionFixture {
+  readonly ctx: Context;
+  readonly commitId: ObjectId;
+  /** The config `init` wrote, before the fixture's own sections. */
+  readonly initial: string;
+  readonly warnings: string[];
+}
+
+const seedBranchWithConfig = async (sections: string): Promise<SectionFixture> => {
+  const { ctx: seeded, commitId } = await seedWithCommit();
+  const warnings: string[] = [];
+  const ctx: Context = { ...seeded, logger: { warn: (message) => warnings.push(message) } };
+  await plantBranch(ctx, 'tr', commitId);
+  const initial = await readConfigFile(ctx);
+  await appendConfig(ctx, sections);
+  return { ctx, commitId, initial, warnings };
+};
+
+const holdConfigLock = (ctx: Context): Promise<void> =>
+  ctx.fs.writeUtf8(`${configFileOf(ctx)}.lock`, '');
+
+const refusalDataOf = async (action: () => Promise<unknown>): Promise<TsgitError['data']> => {
+  try {
+    await action();
+  } catch (error) {
+    return (error as TsgitError).data;
+  }
+  return expect.unreachable();
+};
+
+describe('branch — the config section of the branch', () => {
+  describe('Given two sections of the branch around one of a dotted namesake', () => {
+    describe('When branch delete runs', () => {
+      it('Then both sections of the branch go and every other byte stays', async () => {
+        // Arrange
+        const { ctx, initial } = await seedBranchWithConfig(
+          `${SECTION_HEAD}${TR_FIRST}${TR_DOTTED}${TR_SECOND}`,
+        );
+        const sut = branchDelete;
+
+        // Act
+        await sut(ctx, { name: 'tr' });
+
+        // Assert
+        expect(await readConfigFile(ctx)).toBe(`${initial}${SECTION_HEAD}${TR_DOTTED}`);
+      });
+    });
+  });
+
+  describe('Given a branch with no section', () => {
+    describe('When branch delete runs', () => {
+      it('Then it returns and the config reads the same', async () => {
+        // Arrange
+        const { ctx, initial } = await seedBranchWithConfig(TR_DOTTED);
+        const sut = branchDelete;
+
+        // Act
+        const result = await sut(ctx, { name: 'tr' });
+
+        // Assert
+        expect(result).toEqual({ name: 'refs/heads/tr' });
+        expect(await readConfigFile(ctx)).toBe(`${initial}${TR_DOTTED}`);
+      });
+    });
+  });
+
+  describe('Given a held config lock and a branch with a section', () => {
+    describe('When branch delete runs', () => {
+      it('Then the branch goes, the section stays and a warning is logged', async () => {
+        // Arrange
+        const { ctx, initial, warnings } = await seedBranchWithConfig(`${NO_WAIT}${TR_FIRST}`);
+        await holdConfigLock(ctx);
+        const sut = branchDelete;
+
+        // Act
+        const result = await sut(ctx, { name: 'tr' });
+
+        // Assert
+        expect(result).toEqual({ name: 'refs/heads/tr' });
+        expect(warnings).toEqual(['cannot remove the config section of a deleted branch']);
+        expect(await refExists(ctx, 'refs/heads/tr' as RefName)).toBe(false);
+        expect(await readConfigFile(ctx)).toBe(`${initial}${NO_WAIT}${TR_FIRST}`);
+      });
+    });
+  });
+
+  describe('Given a config lock timeout that is not a number', () => {
+    describe('When branch delete runs', () => {
+      it('Then it refuses on the value after the branch has gone', async () => {
+        // Arrange
+        const { ctx } = await seedBranchWithConfig('[core]\n\tconfigLockTimeout = abc\n');
+        const sut = branchDelete;
+
+        // Act
+        const result = await refusalDataOf(() => sut(ctx, { name: 'tr' }));
+
+        // Assert
+        expect(result).toMatchObject({
+          code: 'CONFIG_BAD_NUMERIC_VALUE',
+          key: 'core.configlocktimeout',
+          value: 'abc',
+        });
+        expect(await refExists(ctx, 'refs/heads/tr' as RefName)).toBe(false);
+      });
+    });
+  });
+
+  describe.each([
+    {
+      label: 'a branch with one section',
+      sections: `${TR_FIRST}${TR_DOTTED}`,
+      force: false,
+      expected: `[branch "n"]\n\tremote = o\n${TR_DOTTED}`,
+    },
+    {
+      label: 'a branch with two sections',
+      sections: `${TR_FIRST}${TR_DOTTED}${TR_SECOND}`,
+      force: false,
+      expected: `[branch "n"]\n\tremote = o\n${TR_DOTTED}[branch "n"]\n\tmerge = refs/heads/x\n`,
+    },
+    {
+      label: 'a forced destination that has a section of its own',
+      sections: `${N_OWN}${TR_FIRST}`,
+      force: true,
+      expected: `${N_OWN}[branch "n"]\n\tremote = o\n`,
+    },
+  ])('Given $label', ({ sections, force, expected }) => {
+    describe('When branch rename runs', () => {
+      it('Then every section of the source stands under the new name', async () => {
+        // Arrange
+        const { ctx, commitId, initial } = await seedBranchWithConfig(sections);
+        if (force) await plantBranch(ctx, 'n', commitId);
+        const sut = branchRename;
+
+        // Act
+        await sut(ctx, { from: 'tr', to: 'n', force });
+
+        // Assert
+        expect(await readConfigFile(ctx)).toBe(`${initial}${expected}`);
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'another name', to: 'n' },
+    { label: 'its own name', to: 'tr' },
+  ])('Given a held config lock and a rename to $label', ({ to }) => {
+    describe('When branch rename runs', () => {
+      it('Then it is refused on the lock, the ref renamed and the section kept', async () => {
+        // Arrange
+        const { ctx, initial } = await seedBranchWithConfig(`${NO_WAIT}${TR_FIRST}`);
+        await holdConfigLock(ctx);
+        const sut = branchRename;
+
+        // Act
+        const result = await refusalDataOf(() => sut(ctx, { from: 'tr', to }));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'RESOURCE_LOCKED',
+          resource: 'config',
+          path: `${configFileOf(ctx)}.lock`,
+        });
+        expect(await refExists(ctx, `refs/heads/${to}` as RefName)).toBe(true);
+        expect(await readConfigFile(ctx)).toBe(`${initial}${NO_WAIT}${TR_FIRST}`);
+      });
+    });
+  });
+});

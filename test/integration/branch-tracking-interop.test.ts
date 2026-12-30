@@ -5,7 +5,9 @@
  * runs canonical git's `branch` against one and tsgit's `branchCreate`
  * against the other, and compares the `branch.z.*` config both write. git's
  * `branch 'z' set up to track '…'` line is rebuilt from the structured
- * `upstream` field and compared to git's stdout.
+ * `upstream` field and compared to git's stdout. Further rows cover the config
+ * section a delete drops and a rename moves, and the writes of these commands
+ * over a held config lock.
  *
  * @proves
  *   surface:        branch.create
@@ -14,7 +16,8 @@
  *                    git's setup_tracking writes, for every track mode
  *   interopSurface: branch
  */
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { appendFile, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -24,10 +27,14 @@ import {
   type BranchCreateInput,
   type BranchUpstream,
   branchCreate,
+  branchDelete,
+  branchRename,
 } from '../../src/application/commands/branch.js';
 import { checkout } from '../../src/application/commands/checkout.js';
+import { worktreeAdd } from '../../src/application/commands/worktree.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import { openRepository } from '../../src/index.node.js';
+import type { Context } from '../../src/ports/context.js';
 import {
   disableAutoMaintenance,
   GIT_AVAILABLE,
@@ -295,6 +302,174 @@ const branchConfig = (dir: string): string =>
 const branchExists = (dir: string): boolean =>
   tryRunGitWithExit(['-C', dir, 'rev-parse', '-q', '--verify', 'refs/heads/z']).exitCode === 0;
 
+const TR_FIRST = '[branch "tr"]\n\tremote = o\n';
+const TR_DOTTED = '[branch "tr.y"]\n\tremote = y\n';
+const TR_SECOND = '[branch "tr"]\n\tmerge = refs/heads/x\n';
+const DOUBLED = `${TR_FIRST}${TR_DOTTED}${TR_SECOND}`;
+const ONTO = `[branch "n"]\n\tremote = n\n${TR_FIRST}`;
+/** One attempt at a held config lock, no wait. */
+const NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
+const BAD_TIMEOUT = '[core]\n\tconfigLockTimeout = abc\n';
+
+interface SectionRow {
+  readonly label: string;
+  readonly sections: string;
+  readonly branches: ReadonlyArray<string>;
+  readonly args: ReadonlyArray<string>;
+  readonly run: (ctx: Context) => Promise<unknown>;
+}
+
+const deleteTr = (ctx: Context): Promise<unknown> => branchDelete(ctx, { name: 'tr' });
+const renameTr =
+  (to: string, force = false) =>
+  (ctx: Context): Promise<unknown> =>
+    branchRename(ctx, { from: 'tr', to, force });
+
+const SECTION_ROWS: ReadonlyArray<SectionRow> = [
+  {
+    label: 'a delete of a branch with two sections beside a dotted namesake',
+    sections: DOUBLED,
+    branches: ['tr'],
+    args: ['-d', 'tr'],
+    run: deleteTr,
+  },
+  {
+    label: 'a rename of a branch with two sections beside a dotted namesake',
+    sections: DOUBLED,
+    branches: ['tr'],
+    args: ['-m', 'tr', 'n'],
+    run: renameTr('n'),
+  },
+  {
+    label: 'a rename of a branch with no section',
+    sections: TR_DOTTED,
+    branches: ['tr'],
+    args: ['-m', 'tr', 'n'],
+    run: renameTr('n'),
+  },
+  {
+    label: 'a forced rename onto a branch that has a section',
+    sections: ONTO,
+    branches: ['tr', 'n'],
+    args: ['-M', 'tr', 'n'],
+    run: renameTr('n', true),
+  },
+  {
+    label: 'a rename of a branch onto itself',
+    sections: DOUBLED,
+    branches: ['tr'],
+    args: ['-m', 'tr', 'tr'],
+    run: renameTr('tr'),
+  },
+];
+
+interface LockedRow extends SectionRow {
+  readonly exitCode: number;
+  readonly refusal: string | undefined;
+  readonly warnings: number;
+}
+
+const LOCKED_ROWS: ReadonlyArray<LockedRow> = [
+  {
+    label: 'a held lock and a delete',
+    sections: `${NO_WAIT}${TR_FIRST}`,
+    branches: ['tr'],
+    args: ['-d', 'tr'],
+    run: deleteTr,
+    exitCode: 0,
+    refusal: undefined,
+    warnings: 1,
+  },
+  {
+    label: 'a held lock and a rename',
+    sections: `${NO_WAIT}${TR_FIRST}`,
+    branches: ['tr'],
+    args: ['-m', 'tr', 'n'],
+    run: renameTr('n'),
+    exitCode: 128,
+    refusal: 'RESOURCE_LOCKED',
+    warnings: 0,
+  },
+  {
+    label: 'a held lock and a rename onto itself',
+    sections: `${NO_WAIT}${TR_FIRST}`,
+    branches: ['tr'],
+    args: ['-m', 'tr', 'tr'],
+    run: renameTr('tr'),
+    exitCode: 128,
+    refusal: 'RESOURCE_LOCKED',
+    warnings: 0,
+  },
+  {
+    label: 'a lock timeout that is not a number and a delete',
+    sections: `${BAD_TIMEOUT}${TR_FIRST}`,
+    branches: ['tr'],
+    args: ['-d', 'tr'],
+    run: deleteTr,
+    exitCode: 128,
+    refusal: 'CONFIG_BAD_NUMERIC_VALUE',
+    warnings: 0,
+  },
+];
+
+interface CreateRow {
+  readonly label: string;
+  readonly args: ReadonlyArray<string>;
+  readonly run: (ctx: Context) => Promise<unknown>;
+}
+
+const CREATE_ROWS: ReadonlyArray<CreateRow> = [
+  {
+    label: 'git branch and tsgit branchCreate',
+    args: ['branch', 'z', 'origin/main'],
+    run: (ctx) => branchCreate(ctx, { name: 'z', startPoint: 'origin/main' }),
+  },
+  {
+    label: 'git worktree add and tsgit worktreeAdd',
+    args: ['worktree', 'add', '-q', '-b', 'z', '../wt', 'origin/main'],
+    run: (ctx) => worktreeAdd(ctx, { path: '../wt', branch: 'z', commitish: 'origin/main' }),
+  },
+];
+
+const SWITCH_ROWS: ReadonlyArray<CreateRow> = [
+  {
+    label: 'git checkout -b and tsgit checkout with createBranch',
+    args: ['checkout', '-q', '-b', 'other', 'origin/other'],
+    run: (ctx) => checkout(ctx, { rev: 'origin/other', createBranch: { name: 'other' } }),
+  },
+  {
+    label: 'git checkout and tsgit checkout guessing the branch',
+    args: ['checkout', '-q', 'other'],
+    run: (ctx) => checkout(ctx, { rev: 'other' }),
+  },
+];
+
+const configText = (dir: string): Promise<string> =>
+  readFile(path.join(dir, '.git', 'config'), 'utf8');
+
+const refNames = (dir: string): string => git(dir, 'for-each-ref', '--format=%(refname)');
+
+const headRef = (dir: string): string => git(dir, 'symbolic-ref', 'HEAD');
+
+/** Index and work tree against `HEAD`, and the bytes of the file the other branch changes. */
+const workState = async (dir: string) => ({
+  status: git(dir, 'status', '--porcelain'),
+  index: git(dir, 'ls-files', '-s'),
+  file: await readFile(path.join(dir, 'file'), 'utf8').catch(() => undefined),
+});
+
+/** Runs tsgit on `dir` and gives what it refused on and what it warned. */
+const outcomeOf = async (dir: string, run: (ctx: Context) => Promise<unknown>) => {
+  const warnings: string[] = [];
+  const repo = await openRepository({ cwd: dir });
+  try {
+    await run({ ...repo.ctx, logger: { warn: (message) => warnings.push(message) } });
+    return { refusal: undefined, warnings: warnings.length };
+  } catch (error) {
+    return { refusal: (error as TsgitError).data.code, warnings: warnings.length };
+  }
+};
+
 describe.skipIf(!GIT_AVAILABLE)('branch create — upstream tracking interop', () => {
   const caseRoots: string[] = [];
 
@@ -415,4 +590,107 @@ describe.skipIf(!GIT_AVAILABLE)('branch create — upstream tracking interop', (
       });
     },
   );
+
+  const sectionRepo = async (slug: string, row: SectionRow): Promise<string> => {
+    const dir = await caseRepo(slug, []);
+    for (const branch of row.branches) git(dir, 'branch', '--no-track', branch);
+    await appendFile(path.join(dir, '.git', 'config'), row.sections);
+    return dir;
+  };
+
+  describe.each(SECTION_ROWS)('Given $label', (row) => {
+    describe('When git branch and tsgit run', () => {
+      it(
+        'Then both leave the same config bytes and refs',
+        async () => {
+          // Arrange
+          const slug = row.label.replace(/[^a-z]+/gi, '-');
+          const peer = await sectionRepo(`${slug}-git`, row);
+          const ours = await sectionRepo(`${slug}-ts`, row);
+          const expected = tryRunGitWithExit(['-C', peer, 'branch', ...row.args]);
+
+          // Act
+          const result = await outcomeOf(ours, row.run);
+
+          // Assert
+          expect(expected.exitCode).toBe(0);
+          expect(result).toEqual({ refusal: undefined, warnings: 0 });
+          expect(await configText(ours)).toBe(await configText(peer));
+          expect(refNames(ours)).toBe(refNames(peer));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(LOCKED_ROWS)('Given $label', (row) => {
+    describe('When git branch and tsgit run', () => {
+      it(
+        'Then both end the same way and leave the same config and refs',
+        async () => {
+          // Arrange
+          const slug = row.label.replace(/[^a-z]+/gi, '-');
+          const peer = await sectionRepo(`${slug}-git`, row);
+          const ours = await sectionRepo(`${slug}-ts`, row);
+          for (const dir of [peer, ours])
+            await writeFile(path.join(dir, '.git', 'config.lock'), '');
+          const expected = tryRunGitWithExit(['-C', peer, 'branch', ...row.args]);
+
+          // Act
+          const result = await outcomeOf(ours, row.run);
+
+          // Assert
+          expect(expected.exitCode).toBe(row.exitCode);
+          expect(result).toEqual({ refusal: row.refusal, warnings: row.warnings });
+          expect(await configText(ours)).toBe(await configText(peer));
+          expect(refNames(ours)).toBe(refNames(peer));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  /** `origin/other` differs from `HEAD` by one file, and the config is locked. */
+  const lockedRepo = async (slug: string): Promise<string> => {
+    const dir = await caseRepo(slug, []);
+    git(dir, 'checkout', '-q', '--detach');
+    await writeFile(path.join(dir, 'file'), 'other\n');
+    git(dir, 'add', 'file');
+    git(dir, 'commit', '-q', '-m', 'other');
+    git(dir, 'update-ref', 'refs/remotes/origin/other', 'HEAD');
+    git(dir, 'checkout', '-q', 'main');
+    await appendFile(path.join(dir, '.git', 'config'), NO_WAIT);
+    await writeFile(path.join(dir, '.git', 'config.lock'), '');
+    return dir;
+  };
+
+  describe.each([...CREATE_ROWS, ...SWITCH_ROWS])('Given a held lock over $label', (row) => {
+    describe('When both create a tracking branch', () => {
+      it(
+        'Then both refuse with the branch created, no tracking and HEAD where it was',
+        async () => {
+          // Arrange
+          const slug = row.label.replace(/[^a-z]+/gi, '-');
+          const peer = await lockedRepo(`${slug}-git`);
+          const ours = await lockedRepo(`${slug}-ts`);
+          const expected = tryRunGitWithExit(['-C', peer, ...row.args]);
+
+          // Act
+          const result = await outcomeOf(ours, row.run);
+
+          // Assert
+          expect(expected.exitCode).not.toBe(0);
+          expect(result.refusal).toBe('RESOURCE_LOCKED');
+          expect(await configText(ours)).toBe(await configText(peer));
+          expect(refNames(ours)).toBe(refNames(peer));
+          expect(headRef(ours)).toBe(headRef(peer));
+          expect(await workState(ours)).toEqual(await workState(peer));
+          expect(existsSync(path.join(ours, '..', 'wt'))).toBe(
+            existsSync(path.join(peer, '..', 'wt')),
+          );
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 });

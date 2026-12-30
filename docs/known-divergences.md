@@ -1096,23 +1096,22 @@ A well-formed repository, but a configuration, layout or argument shape few call
   logs/refs/heads/main    clone                            clone, "branch: Created from origin/main"
   ```
 
-- **(config writes over several values)** `remote.setUrl`, `remote.rename`, `submodule.sync` and `branch.create` with tracking replace the first value of a key that holds several, where git refuses, or warns and keeps them all — pre-existing, pinned against git 2.56.1. At the filing bar, over the net-zero cap (R-1170) of the raw-ref-name-bytes run. `setUrl` then returns the last value, not the one it wrote. Locus: `setConfigEntryInText` in `src/application/primitives/update-config.ts`. Not folded: out of scope.
+- **(`core.sharedRepository`)** `core.sharedRepository` is read nowhere, so a new config file gets the mode of any new file, 644 under a umask of 022, where git gives 664 — pre-existing, pinned against git 2.56.1 (macOS). A config file that is rewritten keeps its mode. Locus: `modeToKeep` in `src/application/primitives/internal/config-lock.ts`. Not folded: it takes a mechanism for every file the library creates, not for the config alone.
   ```
-  remote.o.url = u1, u2, u3
-  git remote set-url o new      exit 128 "could not set 'remote.o.url' to 'new'"; u1, u2, u3
-  tsgit remote.setUrl           ok, returns "u3"; new, u2, u3
+  git config core.sharedRepository group; umask 022
+  git sparse-checkout set --cone b          .git/config.worktree   664
+  tsgit sparseCheckout.set                  .git/config.worktree   644
+  ```
 
-  the same, and branch.main.remote = o, o
-  git remote rename o n         exit 128 "could not set 'branch.main.remote' to 'n'"; section renamed; o, o
-  tsgit remote.rename           ok; section renamed; n, o
+- **(config, global and system files)** With the Node adapter the global and system config files are past its roots: a write there throws `PERMISSION_DENIED` and a read answers empty, so `core.configLockTimeout` set there has no effect — pre-existing, pinned against git 2.56.1 (the global file; the system file from code, not run). Locus: `resolveConfigScopePath` in `src/application/primitives/config-scoped-read.ts` and the root check of `src/adapters/node/node-file-system.ts`. Not folded: it changes what the adapter may reach.
+  ```
+  the global file holds [a] b = 1
+                                            git                          tsgit
+  config.get a.b, global scope              1                            no value
+  config.set a.c 2, global scope            written                      PERMISSION_DENIED
 
-  submodule m, remote.origin.url = sub, u2, .gitmodules moved
-  git submodule sync            exit 128 "failed to update remote for submodule 'm'"; sub, u2
-  tsgit submodule.sync          ok; moved, u2
-
-  branch.t.remote = r1, r2
-  git branch -t t up            exit 0, warning "branch.t.remote has multiple values"; r1, r2
-  tsgit branch.create, track    ok; ., r2
+  the global file holds [core] configLockTimeout = abc
+  config a.b 1                              exit 128, bad numeric value  written
   ```
 
 - **(ref names too long for a path)** `clone`, `packRefs`, `push` and `fetch` throw `PATH_TOO_LONG` on a valid ref name the file system cannot hold, where git keeps it in `packed-refs` and pushes it — pre-existing, pinned against git 2.56.1 (macOS). It takes a component of about 255 bytes, on a reftable remote or already packed. `clone` leaves no repository; `packRefs` packs nothing. git's push fails to write the tracking ref, says so, and exits 0. Both tools refuse the fetch, but tsgit has already moved the tracking refs before the long one, where git moves none. Locus: `applyRefUpdates` and `packRefs` in `src/application/primitives/ref-store.ts`, where `importPacked` does what git's clone does for raw names; `src/application/commands/push.ts`. Not folded: out of scope.
@@ -1315,11 +1314,12 @@ A well-formed repository, but a configuration, layout or argument shape few call
   deinit of the path :x, :/x, :!x or :(top)x:         git exits 128, nothing emptied   tsgit empties and unregisters
   ```
 
-- **(init over a config without `HEAD`)** `init` accepts three kinds of standing config that git refuses — pinned against git 2.56.1. In a git directory without `HEAD`, both tools refuse a recorded format they do not know, and nothing is written. git also exits 128 for an `--object-format` other than the recorded one, for a format key held twice, and for a config that holds a value git cannot read, a `core` key or not; tsgit creates the repository, and replaces the value where the key is `core.bare` or `core.filemode`. Locus: `configureStanding` in `src/application/commands/internal/bootstrap.ts`. Not folded: a check of its own, for a git directory that is damaged already.
+- **(init over a config without `HEAD`)** `init` accepts two kinds of standing config that git refuses — pinned against git 2.56.1. In a git directory without `HEAD`, both tools refuse an unknown `core.repositoryformatversion`, with nothing written, and `core.repositoryformatversion`, `core.filemode` or `core.bare` held twice. git also exits 128 for an `--object-format` other than the recorded one, for `extensions.objectformat` held twice or unknown, and for a config that holds a value git cannot read, a `core` key or not; tsgit creates the repository, and replaces the value where the key is `core.bare` or `core.filemode`. Locus: `writeConfig` in `src/application/commands/internal/bootstrap.ts`. Not folded: a check of its own, for a git directory that is damaged already.
   ```
   .git/config alone, then init                                git init                                    tsgit init
   sha256 recorded, sha1 asked for                             exit 128 "different hash"                   sha256 kept, repository made
-  [core] bare = true, bare = false                            exit 128 "multiple values"                  first value replaced, repository made
+  [extensions] objectformat = sha256, twice                   exit 128 "multiple values"                  both kept, repository made
+  [extensions] objectformat = sha9                            exit 128 "invalid value"                    value kept, repository made
   [core] bare = zz, or filemode = zz                          exit 128, config unchanged                  value replaced, repository made
   [core] symlinks = zz, compression = zz, or a bare           exit 128, config unchanged                  value kept, repository made
          excludesFile; [user] a bare name
