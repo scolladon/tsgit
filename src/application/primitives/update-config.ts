@@ -27,7 +27,7 @@ import { TsgitError } from '../../domain/error.js';
 import type { Context } from '../../ports/context.js';
 import { type ConfigToken, parseIniSections } from './config-read.js';
 import { resolveConfigScopePath } from './config-scoped-read.js';
-import { collectValues } from './internal/config-key.js';
+import { collectValues, qualifyKey } from './internal/config-key.js';
 import { editConfigFile } from './internal/config-lock.js';
 import {
   rejectControlChars,
@@ -172,23 +172,17 @@ export interface ConfigEntry {
 }
 
 /**
- * Fold `setConfigEntryInText` over `entries` into the config file at `path`,
- * under its lock — the caller's key casing is kept. A missing file is treated
- * as `''`.
+ * Set `entries` one after the other in the config file at `path`, under its
+ * lock — the caller's key casing is kept. A missing file is treated as `''`.
+ * A key held several times refuses as in `updateConfigOperations`.
  */
 export const updateConfigFileEntries = async (
   ctx: Context,
   path: string,
   entries: ReadonlyArray<ConfigEntry>,
 ): Promise<void> => {
-  await editConfigFile(ctx, path, (original) => {
-    parseIniSectionsForWrite(original, path);
-    return entries.reduce(
-      (text, entry) =>
-        setConfigEntryInText(text, entry.section, entry.subsection, entry.key, entry.value),
-      original,
-    );
-  });
+  const ops = entries.map((entry): ConfigOperation => ({ kind: 'set', ...entry }));
+  await applyOperationsToFile(ctx, path, ops);
 };
 
 /** `updateConfigFileEntries` on the file `resolveConfigScopePath(ctx, scope)` names. */
@@ -231,6 +225,8 @@ export type ConfigOperation =
       readonly subsection?: string;
       readonly key: string;
       readonly value: string;
+      /** A key held several times is left as it stands, with a warning, instead of refused. */
+      readonly whenDoubled?: 'keep';
     }
   | {
       /**
@@ -254,6 +250,8 @@ export type ConfigOperation =
       readonly section: string;
       readonly subsection?: string;
       readonly key: string;
+      /** A key held several times is left as it stands, with a warning, instead of removed. */
+      readonly whenDoubled?: 'keep';
     }
   | { readonly kind: 'removeSection'; readonly section: string; readonly subsection?: string }
   | {
@@ -306,26 +304,94 @@ export const appendConfigEntry = (
   return insertEntryInText(text, entriesOf(section, subsection, key).inSection, lines);
 };
 
+/** A key the file holds more than once, under the name git reports it by. */
+interface SeveralHeld {
+  readonly key: string;
+  readonly count: number;
+}
+
+interface FoldedOperations {
+  readonly text: string;
+  readonly kept: ReadonlyArray<SeveralHeld>;
+  readonly refusal?: TsgitError;
+}
+
+/** The doubled key `op` cannot write over as it stands; a plain removal takes every value. */
+const severalHeldBy = (
+  text: string,
+  path: string,
+  op: ConfigOperation,
+): SeveralHeld | undefined => {
+  const writesOneValue =
+    op.kind === 'set' || (op.kind === 'removeEntry' && op.whenDoubled === 'keep');
+  if (!writesOneValue) return undefined;
+  const { subsection } = op;
+  const parsed = { section: op.section.toLowerCase(), subsection, name: op.key.toLowerCase() };
+  const { length } = collectValues(parseIniSections(text, path), parsed);
+  if (length <= 1) return undefined;
+  const key = qualifyKey({ section: op.section, subsection, entries: [] }, op.key);
+  return { key, count: length };
+};
+
+const foldOperation = (
+  state: FoldedOperations,
+  op: ConfigOperation,
+  path: string,
+): FoldedOperations => {
+  if (state.refusal !== undefined) return state;
+  const held = severalHeldBy(state.text, path, op);
+  if (held === undefined) return { ...state, text: applyConfigOpInText(state.text, op) };
+  if ('whenDoubled' in op && op.whenDoubled === 'keep') {
+    return { ...state, kept: [...state.kept, held] };
+  }
+  return { ...state, refusal: configMultipleValues(held.key, held.count, 'overwrite') };
+};
+
+/** `ops` one after the other, as git writes them: the first refusal ends the run. */
+const foldOperations = (
+  original: string,
+  path: string,
+  ops: ReadonlyArray<ConfigOperation>,
+): FoldedOperations => {
+  parseIniSectionsForWrite(original, path);
+  return ops.reduce<FoldedOperations>((state, op) => foldOperation(state, op, path), {
+    text: original,
+    kept: [],
+  });
+};
+
+/** What came before a refusal is written; a refusal of the first change leaves the file alone. */
+const applyOperationsToFile = async (
+  ctx: Context,
+  path: string,
+  ops: ReadonlyArray<ConfigOperation>,
+  settings: Context = ctx,
+): Promise<void> => {
+  const edit = (original: string): string | undefined => {
+    const { text, refusal } = foldOperations(original, path, ops);
+    return refusal !== undefined && text === original ? undefined : text;
+  };
+  const { before } = await editConfigFile(ctx, path, edit, settings);
+  const { kept, refusal } = foldOperations(before, path, ops);
+  for (const held of kept) {
+    ctx.logger?.warn?.('config key holds several values and is left as it stands', { ...held });
+  }
+  if (refusal !== undefined) throw refusal;
+};
+
 /**
- * Apply a sequence of mixed ops to `${commonGitDir}/config` (missing → `''`).
- * The whole sequence lands in one write. `settings` is the repository whose
- * lock timeout counts.
+ * Apply a sequence of mixed ops to `${commonGitDir}/config` (missing → `''`),
+ * in one write. A `set` of a key held several times throws
+ * `CONFIG_MULTIPLE_VALUES` with `requested: 'overwrite'`, after writing what
+ * the operations before it changed. `settings` is the repository whose lock
+ * timeout counts.
  */
 export const updateConfigOperations = async (
   ctx: Context,
   ops: ReadonlyArray<ConfigOperation>,
   settings: Context = ctx,
 ): Promise<void> => {
-  const path = `${commonGitDir(ctx)}/config`;
-  await editConfigFile(
-    ctx,
-    path,
-    (original) => {
-      parseIniSectionsForWrite(original, path);
-      return ops.reduce(applyConfigOpInText, original);
-    },
-    settings,
-  );
+  await applyOperationsToFile(ctx, `${commonGitDir(ctx)}/config`, ops, settings);
 };
 
 /**

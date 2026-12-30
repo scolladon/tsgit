@@ -237,11 +237,13 @@ const installUpstream = async (
   }
   const remote = source.remote ?? LOCAL_REMOTE;
   const at = { section: 'branch', subsection: branch } as const;
+  // git warns and goes on where one of these keys is held several times.
+  const keeping = { ...at, whenDoubled: 'keep' } as const;
   await updateConfigOperations(ctx, [
-    { kind: 'set', ...at, key: 'remote', value: remote },
-    { kind: 'removeEntry', ...at, key: 'merge' },
+    { kind: 'set', ...keeping, key: 'remote', value: remote },
+    { kind: 'removeEntry', ...keeping, key: 'merge' },
     ...merges.map((merge) => ({ kind: 'appendEntry', ...at, key: 'merge', value: merge }) as const),
-    ...(rebase ? [{ kind: 'set', ...at, key: 'rebase', value: 'true' } as const] : []),
+    ...(rebase ? [{ kind: 'set', ...keeping, key: 'rebase', value: 'true' } as const] : []),
   ]);
   return { remote, merges, rebase };
 };

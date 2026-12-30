@@ -25,6 +25,7 @@ import {
   type BranchUpstream,
   branchCreate,
 } from '../../src/application/commands/branch.js';
+import { checkout } from '../../src/application/commands/checkout.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import { openRepository } from '../../src/index.node.js';
 import {
@@ -158,6 +159,34 @@ const ROWS: ReadonlyArray<Row> = [
     config: [['remote.origin.fetch', '^refs/heads/m*']],
     args: ['z', 'origin/z'],
     input: z({ startPoint: 'origin/z' }),
+  },
+  {
+    label: 'branch.z.remote held twice before z exists',
+    config: [
+      ['branch.z.remote', 'a'],
+      ['branch.z.remote', 'b'],
+    ],
+    args: ['z', 'origin/main'],
+    input: z({ startPoint: 'origin/main' }),
+  },
+  {
+    label: 'branch.z.merge held twice before z exists',
+    config: [
+      ['branch.z.merge', 'refs/heads/a'],
+      ['branch.z.merge', 'refs/heads/b'],
+    ],
+    args: ['z', 'origin/main'],
+    input: z({ startPoint: 'origin/main' }),
+  },
+  {
+    label: 'branch.z.rebase held twice before z exists',
+    config: [
+      ['branch.autoSetupRebase', 'always'],
+      ['branch.z.rebase', 'false'],
+      ['branch.z.rebase', 'false'],
+    ],
+    args: ['z', 'origin/main'],
+    input: z({ startPoint: 'origin/main' }),
   },
 ];
 
@@ -318,6 +347,34 @@ describe.skipIf(!GIT_AVAILABLE)('branch create — upstream tracking interop', (
           expect(expected.exitCode).toBe(0);
           expect(branchConfig(ours)).toBe(branchConfig(peer));
           expect(trackingLine('z', result.upstream)).toBe(expected.stdout);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given branch.z.merge held twice before checkout creates z', () => {
+    describe('When git checkout -b and tsgit checkout run', () => {
+      it(
+        'Then both keep the two values and add the new one',
+        async () => {
+          // Arrange
+          const config: Config = [
+            ['branch.z.merge', 'refs/heads/a'],
+            ['branch.z.merge', 'refs/heads/b'],
+          ];
+          const peer = await caseRepo('checkout-doubled-git', config);
+          const ours = await caseRepo('checkout-doubled-ts', config);
+          const expected = tryRunGitWithExit(['-C', peer, 'checkout', '-b', 'z', 'origin/main']);
+          const repo = await openRepository({ cwd: ours });
+          const sut = checkout;
+
+          // Act
+          await sut(repo.ctx, { rev: 'origin/main', createBranch: { name: 'z' } });
+
+          // Assert
+          expect(expected.exitCode).toBe(0);
+          expect(branchConfig(ours)).toBe(branchConfig(peer));
         },
         ROW_TIMEOUT,
       );

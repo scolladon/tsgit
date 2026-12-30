@@ -40,6 +40,8 @@ import {
   configUnset,
   configUnsetAll,
 } from '../../src/application/commands/config.js';
+import { init } from '../../src/application/commands/init.js';
+import { remoteRename, remoteSetUrl } from '../../src/application/commands/remote.js';
 import { __resetConfigCacheForTests } from '../../src/application/primitives/config-read.js';
 import {
   setConfigEntry,
@@ -151,6 +153,7 @@ const GIT_FAULTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/bad numeric config value/, 'number'],
   [/bad config/, 'parse'],
   [/no such section/, 'no-section'],
+  [/has multiple values|cannot overwrite multiple values/, 'several'],
 ];
 
 const TSGIT_FAULTS: Readonly<Record<string, string>> = {
@@ -162,13 +165,17 @@ const TSGIT_FAULTS: Readonly<Record<string, string>> = {
   CONFIG_BAD_NUMERIC_VALUE: 'number',
   CONFIG_PARSE_ERROR: 'parse',
   CONFIG_SECTION_NOT_FOUND: 'no-section',
+  CONFIG_MULTIPLE_VALUES: 'several',
 };
 
-const gitFault = (dir: string, args: ReadonlyArray<string>): string => {
-  const { exitCode, stderr } = tryRunGitWithExit(['-C', dir, 'config', ...args]);
+const commandFault = (dir: string, args: ReadonlyArray<string>): string => {
+  const { exitCode, stderr } = tryRunGitWithExit(['-C', dir, ...args]);
   if (exitCode === 0) return 'done';
   return GIT_FAULTS.find(([pattern]) => pattern.test(stderr))?.[1] ?? `git ${exitCode} ${stderr}`;
 };
+
+const gitFault = (dir: string, args: ReadonlyArray<string>): string =>
+  commandFault(dir, ['config', ...args]);
 
 type Write = (ctx: Context) => Promise<unknown>;
 
@@ -190,6 +197,19 @@ interface Row {
   readonly args: ReadonlyArray<string>;
   readonly write: Write;
 }
+
+/** `args` of a row name a whole git command, not only what follows `config`. */
+const bothCommands = async ({
+  prepare,
+  args,
+  write,
+}: Row): Promise<{ readonly peer: Outcome; readonly ours: Outcome }> => {
+  const pair = await pairOf(prepare);
+  return {
+    peer: { fault: commandFault(pair.peer, args), tree: await treeOf(pair.peer) },
+    ours: { fault: await tsgitFault(pair.ours, write), tree: await treeOf(pair.ours) },
+  };
+};
 
 interface Outcome {
   readonly fault: string;
@@ -344,6 +364,65 @@ const ORDER_ROWS: ReadonlyArray<Row> = [
     ...rename('absent', 'other'),
   },
   { label: 'a removal of an absent section', prepare: held(HELD_NO_WAIT), ...remove('absent') },
+];
+
+const originWith = (lines: string): Prepare =>
+  configured(`[remote "origin"]\n${lines}\tfetch = +refs/heads/*:refs/remotes/origin/*\n`);
+
+const setUrl = (push: boolean): Pick<Row, 'args' | 'write'> => ({
+  args: ['remote', 'set-url', ...(push ? ['--push'] : []), 'origin', '/new'],
+  write: (ctx) => remoteSetUrl(ctx, { name: 'origin', url: '/new', push }),
+});
+
+/** A git directory with a config and no `HEAD`: both tools initialise over it. */
+const unborn =
+  (config: string): Prepare =>
+  async (dir) => {
+    await rm(path.join(dir, '.git', 'HEAD'));
+    await writeFile(configOf(dir), config);
+  };
+
+const initOver: Pick<Row, 'args' | 'write'> = {
+  args: ['init', '-q', '--initial-branch=main'],
+  write: (ctx) => init(ctx),
+};
+
+const SEVERAL_ROWS: ReadonlyArray<Row> = [
+  {
+    label: 'remote set-url over two urls',
+    prepare: originWith('\turl = /a\n\turl = /b\n'),
+    ...setUrl(false),
+  },
+  {
+    label: 'remote set-url --push over two push urls',
+    prepare: originWith('\turl = /a\n\tpushurl = /b\n\tpushurl = /c\n'),
+    ...setUrl(true),
+  },
+  {
+    label: 'remote rename with branch.main.remote held twice',
+    prepare: configured(
+      '[remote "origin"]\n\turl = /a\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n\tremote = origin\n',
+    ),
+    args: ['remote', 'rename', 'origin', 'upstream'],
+    write: (ctx) => remoteRename(ctx, { from: 'origin', to: 'upstream' }),
+  },
+  {
+    label: 'init over core.bare twice and nothing else',
+    prepare: unborn('[core]\n\tbare = false\n\tbare = false\n'),
+    ...initOver,
+  },
+  {
+    label: 'init over core.bare twice among the format keys',
+    prepare: unborn(
+      '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tbare = false\n',
+    ),
+    ...initOver,
+  },
+  {
+    label: 'init over core.filemode twice',
+    prepare: unborn('[core]\n\tfilemode = true\n\tfilemode = true\n'),
+    ...initOver,
+  },
 ];
 
 /** Moves the config to `target`, under `.git`, and leaves a link with `text` in its place. */
@@ -697,6 +776,27 @@ describe.skipIf(!GIT_AVAILABLE)('config lock interop', () => {
 
           // Assert
           expect(result.ours.tree).toEqual(result.peer.tree);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a key held several times', () => {
+    describe.each(SEVERAL_ROWS)('When both tools run $label', (row) => {
+      it(
+        'Then both refuse and leave the same config',
+        async () => {
+          // Arrange
+          const sut = row.write;
+
+          // Act
+          const result = await bothCommands({ ...row, write: sut });
+
+          // Assert
+          expect(result.ours.fault).toBe(result.peer.fault);
+          expect(result.ours.tree['.git/config']).toBe(result.peer.tree['.git/config']);
+          expect(result.ours.tree['.git/config.lock']).toBeUndefined();
         },
         ROW_TIMEOUT,
       );

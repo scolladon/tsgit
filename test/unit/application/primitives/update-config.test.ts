@@ -5879,3 +5879,189 @@ describe('config writers under a held lock', () => {
     });
   });
 });
+
+const DOUBLED_USER = '[user]\n\tname = Ada\n\tname = Bob\n';
+
+const doubledRefusal = {
+  code: 'CONFIG_MULTIPLE_VALUES',
+  key: 'user.name',
+  count: 2,
+  requested: 'overwrite',
+};
+
+const doubledContext = async () => {
+  const warn = vi.fn();
+  const ctx: Context = { ...createMemoryContext(), logger: { warn } };
+  await seed(ctx, DOUBLED_USER);
+  return { ctx, warn };
+};
+
+const refusalData = async (run: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    await run();
+  } catch (err) {
+    return (err as TsgitError).data;
+  }
+  return undefined;
+};
+
+const setName = { kind: 'set', section: 'user', key: 'name', value: 'Cara' } as const;
+const setBare = { kind: 'set', section: 'core', key: 'bare', value: 'false' } as const;
+const setMail = { kind: 'set', section: 'user', key: 'email', value: 'a@b.c' } as const;
+
+describe('updateConfigOperations over a key held several times', () => {
+  describe('Given the first operation sets that key', () => {
+    describe('When updateConfigOperations runs', () => {
+      it('Then it refuses and leaves the file alone', async () => {
+        // Arrange
+        const { ctx } = await doubledContext();
+        const write = vi.spyOn(ctx.fs, 'rename');
+        const sut = updateConfigOperations;
+
+        // Act
+        const result = await refusalData(() => sut(ctx, [setName, setMail]));
+
+        // Assert
+        expect(result).toEqual(doubledRefusal);
+        expect(write).not.toHaveBeenCalled();
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(DOUBLED_USER);
+      });
+    });
+  });
+
+  describe('Given an operation before the one that sets that key', () => {
+    describe('When updateConfigOperations runs', () => {
+      it('Then it writes what came before, nothing after, and refuses', async () => {
+        // Arrange
+        const { ctx } = await doubledContext();
+        const sut = updateConfigOperations;
+
+        // Act
+        const result = await refusalData(() => sut(ctx, [setBare, setName, setMail]));
+
+        // Assert
+        expect(result).toEqual(doubledRefusal);
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(
+          `${DOUBLED_USER}[core]\n\tbare = false\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given a key spelled in another case in the file', () => {
+    describe('When updateConfigOperations sets it', () => {
+      it('Then it counts both values and refuses', async () => {
+        // Arrange
+        const { ctx } = await doubledContext();
+        const sut = updateConfigOperations;
+
+        // Act
+        const result = await refusalData(() =>
+          sut(ctx, [{ kind: 'set', section: 'User', key: 'Name', value: 'Cara' }]),
+        );
+
+        // Assert
+        expect(result).toEqual(doubledRefusal);
+      });
+    });
+  });
+
+  describe.each(['set', 'removeEntry'] as const)('Given a %s that keeps a doubled key', (kind) => {
+    describe('When updateConfigOperations runs', () => {
+      it('Then the key stands, one warning names it and the next operation is written', async () => {
+        // Arrange
+        const { ctx, warn } = await doubledContext();
+        const sut = updateConfigOperations;
+
+        // Act
+        await sut(ctx, [{ ...setName, kind, whenDoubled: 'keep' }, setBare]);
+
+        // Assert
+        expect(warn.mock.calls).toEqual([
+          [
+            'config key holds several values and is left as it stands',
+            { key: 'user.name', count: 2 },
+          ],
+        ]);
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(
+          `${DOUBLED_USER}[core]\n\tbare = false\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given a kept key and no logger', () => {
+    describe('When updateConfigOperations runs', () => {
+      it('Then it resolves and leaves the key', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, DOUBLED_USER);
+        const sut = updateConfigOperations;
+
+        // Act
+        await sut(ctx, [{ ...setName, whenDoubled: 'keep' }]);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(DOUBLED_USER);
+      });
+    });
+  });
+
+  describe('Given a kept key held once', () => {
+    describe('When updateConfigOperations sets it', () => {
+      it('Then it is replaced and nothing is warned', async () => {
+        // Arrange
+        const warn = vi.fn();
+        const ctx: Context = { ...createMemoryContext(), logger: { warn } };
+        await seed(ctx, '[user]\n\tname = Ada\n');
+        const sut = updateConfigOperations;
+
+        // Act
+        await sut(ctx, [{ ...setName, whenDoubled: 'keep' }]);
+
+        // Assert
+        expect(warn).not.toHaveBeenCalled();
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe('[user]\n\tname = Cara\n');
+      });
+    });
+  });
+
+  describe('Given a plain removeEntry of a doubled key', () => {
+    describe('When updateConfigOperations runs', () => {
+      it('Then every value goes', async () => {
+        // Arrange
+        const { ctx } = await doubledContext();
+        const sut = updateConfigOperations;
+
+        // Act
+        await sut(ctx, [{ kind: 'removeEntry', section: 'user', key: 'name' }]);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe('');
+      });
+    });
+  });
+});
+
+describe('updateConfigFileEntries over a key held several times', () => {
+  describe('Given an entry before the one for that key', () => {
+    describe('When updateConfigFileEntries runs', () => {
+      it('Then it writes what came before, nothing after, and refuses', async () => {
+        // Arrange
+        const { ctx } = await doubledContext();
+        const sut = updateConfigFileEntries;
+
+        // Act
+        const result = await refusalData(() =>
+          sut(ctx, configPath(ctx), [setBare, setName, setMail]),
+        );
+
+        // Assert
+        expect(result).toEqual(doubledRefusal);
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(
+          `${DOUBLED_USER}[core]\n\tbare = false\n`,
+        );
+      });
+    });
+  });
+});

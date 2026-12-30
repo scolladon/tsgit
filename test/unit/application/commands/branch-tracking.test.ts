@@ -603,4 +603,45 @@ describe('branchCreate — upstream tracking', () => {
       });
     });
   });
+
+  describe.each([
+    {
+      key: 'branch.z.remote',
+      held: '\tremote = a\n\tremote = b\n',
+      written: '\tmerge = refs/heads/main\n',
+    },
+    {
+      key: 'branch.z.merge',
+      held: '\tmerge = refs/heads/a\n\tmerge = refs/heads/b\n',
+      written: '\tremote = origin\n\tmerge = refs/heads/main\n',
+    },
+    {
+      key: 'branch.z.rebase',
+      held: '\trebase = false\n\trebase = false\n',
+      written: '\tremote = origin\n\tmerge = refs/heads/main\n',
+    },
+  ])('Given $key held twice before z exists', ({ key, held, written }) => {
+    describe('When branchCreate cuts z from a remote-tracking ref', () => {
+      it('Then both values stay, the rest is written and one warning names the key', async () => {
+        // Arrange
+        const { ctx, warnings } = await seed(
+          `[branch]\n\tautoSetupRebase = always\n[branch "z"]\n${held}`,
+        );
+        const sut = branchCreate;
+
+        // Act
+        await sut(ctx, { name: 'z', startPoint: 'origin/main' });
+
+        // Assert
+        const rebase = key === 'branch.z.rebase' ? '' : '\trebase = true\n';
+        expect(await branchSection(ctx, 'z')).toBe(`[branch "z"]\n${held}${written}${rebase}`);
+        expect(warnings).toEqual([
+          {
+            message: 'config key holds several values and is left as it stands',
+            context: { key, count: 2 },
+          },
+        ]);
+      });
+    });
+  });
 });
