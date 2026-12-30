@@ -51,12 +51,11 @@ const entriesNamed = (
 ): ReadonlyArray<IndexEntry> => {
   if (!hasGlobSpecial(path)) return removable.get(keyOfPath(path)) ?? [];
   const patterns = compilePathspec([`${EXCLUSION_MARK}${path}`]);
-  return [...removable.values()]
-    .filter(([first]) =>
-      // Stryker disable next-line MethodExpression: equivalent — the list holds the one pattern compiled above, where `some` and `every` agree.
-      patterns.some(({ compiled }) => compiled.test(escapedPathOf(first as IndexEntry))),
-    )
-    .flat();
+  const isNamed = ([first]: ReadonlyArray<IndexEntry>): boolean => {
+    // Stryker disable next-line MethodExpression: equivalent — the list holds the one pattern compiled above, where `some` and `every` agree.
+    return patterns.some(({ compiled }) => compiled.test(escapedPathOf(first as IndexEntry)));
+  };
+  return [...removable.values()].filter(isNamed).flat();
 };
 
 const wouldRefuseRemoval = (error: unknown): boolean =>
