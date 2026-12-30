@@ -3134,6 +3134,20 @@ const countingFiles = (base: Context) => {
 };
 
 const THREE_ROWS = rowFor('a') + rowFor('b') + rowFor('c');
+const THREE_STALE_URLS = ['a', 'b', 'c'].reduce(
+  (text, name) => `${text}[submodule "${name}"]\n\turl = ${STALE_URL}\n`,
+  ORIGIN,
+);
+
+/** `name` checked out from its module directory. */
+const checkOutModule = async (ctx: Context, name: string): Promise<void> => {
+  const module = `${ctx.layout.gitDir}/modules/${name}`;
+  await ctx.fs.writeUtf8(`${module}/HEAD`, 'ref: refs/heads/main\n');
+  await ctx.fs.writeUtf8(`${module}/config`, ORIGIN);
+  await ctx.fs.mkdir(`${module}/objects`);
+  await ctx.fs.mkdir(`${module}/refs`);
+  await ctx.fs.writeUtf8(workPath(ctx, `${name}/.git`), `gitdir: ../.git/modules/${name}\n`);
+};
 
 describe('commands/submodule — one write of the config for a run', () => {
   describe.each([
@@ -3141,10 +3155,7 @@ describe('commands/submodule — one write of the config for a run', () => {
     {
       verb: 'sync',
       run: submoduleSync,
-      config: ['a', 'b', 'c'].reduce(
-        (text, name) => `${text}[submodule "${name}"]\n\turl = ${STALE_URL}\n`,
-        ORIGIN,
-      ),
+      config: THREE_STALE_URLS,
     },
   ])('Given three submodules and nothing checked out', ({ verb, run, config }) => {
     describe(`When ${verb} runs`, () => {
@@ -3161,6 +3172,29 @@ describe('commands/submodule — one write of the config for a run', () => {
         expect(written.filter((path) => path === file)).toHaveLength(1);
         const text = await ctx.fs.readUtf8(file);
         expect(text.match(/\turl = https:\/\/h\.x\/g\/[abc]\n/g)).toHaveLength(3);
+      });
+    });
+  });
+
+  describe('Given three submodules, each checked out', () => {
+    describe('When sync runs', () => {
+      it('Then the config is written once, and that of each checkout once', async () => {
+        // Arrange
+        const base = await seed({ gitmodules: THREE_ROWS, config: THREE_STALE_URLS });
+        for (const name of ['a', 'b', 'c']) await checkOutModule(base, name);
+        const { ctx, written } = countingFiles(base);
+        const sut = submoduleSync;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries.map((entry) => entry.syncedRemote)).toEqual([true, true, true]);
+        const { gitDir } = ctx.layout;
+        expect(written.filter((path) => path.endsWith('/config')).sort()).toEqual([
+          `${gitDir}/config`,
+          ...['a', 'b', 'c'].map((name) => `${gitDir}/modules/${name}/config`),
+        ]);
       });
     });
   });

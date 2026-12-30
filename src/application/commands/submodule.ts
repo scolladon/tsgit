@@ -84,6 +84,7 @@ import {
 } from '../primitives/internal/symlinked-leading-path.js';
 import { leadingDirectoriesOf } from '../primitives/materialize-tree.js';
 import { type GitmodulesRow, gitmodulesRowAt } from '../primitives/parse-gitmodules.js';
+import { commonGitDir } from '../primitives/path-layout.js';
 import { readIndex } from '../primitives/read-index.js';
 import { readObject } from '../primitives/read-object.js';
 import { loadSparseLookup } from '../primitives/read-sparse-checkout.js';
@@ -113,6 +114,7 @@ import {
   connectWorkTreeAndGitDir,
   isPopulated,
   readableCheckout,
+  realOrAsGiven,
   refuseNestedModuleDir,
   validateSubmodulePath,
 } from './internal/submodule-absorb.js';
@@ -406,18 +408,21 @@ const remoteToSync = async (child: Context, url: string): Promise<string> => {
   return defaultRemoteName(config, undefined, await currentBranchName(child));
 };
 
+const configFileOf = (ctx: Context): Promise<string> =>
+  realOrAsGiven(ctx, `${ctx.layout.gitDir}/config`);
+
 /**
- * Write `url` to the remote of what is checked out at `path`; false when nothing is. The settings
- * of the superproject go first: a `.git` file may lead anywhere, its own repository included.
+ * Write `url` to the remote of what is checked out at `path`; false when nothing is. A `.git` file
+ * may lead to the superproject's own config: its settings then go first, as they do in git.
  */
 const syncSubmoduleRemote = async (
-  { ctx, batch }: SyncRun,
+  { ctx, batch, ownConfig }: SyncRun,
   path: FilePath,
   url: string,
 ): Promise<boolean> => {
   const child = await checkedOutRepository(ctx, path);
   if (child === undefined) return false;
-  await batch.flush();
+  if ((await configFileOf(child)) === ownConfig) await batch.flush();
   const subsection = await remoteToSync(child, url);
   await updateConfigOperations(atPrivateConfig(child), [
     { kind: 'set', section: 'remote', subsection, key: 'url', value: url },
@@ -431,6 +436,8 @@ interface SyncRun {
   readonly rows: ReadonlyArray<GitmodulesRow>;
   readonly resolveUrl: SubmoduleUrlResolver;
   readonly batch: ConfigBatch;
+  /** The real path of the config the batch writes. */
+  readonly ownConfig: string;
 }
 
 /** One gitlink's url, set here and then in its checkout; `undefined` for one left alone. */
@@ -484,11 +491,16 @@ const syncLevel = async (
   const resolveUrl = createSubmoduleUrlResolver(ctx, workDir);
   // Stryker disable next-line EqualityOperator: equivalent — `<` vs `<=` differs only at depth === MAX_SUBMODULE_DEPTH (100), reachable only with 100 actually-checked-out nested submodules; the descent ends where no deeper checkout is left, well below the cap, so the boundary is inert for the realistic domain.
   const descends = opts.recursive === true && depth < MAX_SUBMODULE_DEPTH;
-  const below = (path: FilePath): Promise<void> =>
-    descends ? descend(ctx, path, depth, visited) : Promise.resolve();
-  const entries = await inConfigBatch(ctx, (batch) =>
-    syncEach({ ctx, rows, resolveUrl, batch }, gitlinks, below),
-  );
+  const ownConfig = await realOrAsGiven(ctx, `${commonGitDir(ctx)}/config`);
+  const entries = await inConfigBatch(ctx, (batch) => {
+    const below = async (path: FilePath): Promise<void> => {
+      if (!descends) return;
+      // A checkout further down may lead back to the config of this level.
+      await batch.flush();
+      await descend(ctx, path, depth, visited);
+    };
+    return syncEach({ ctx, rows, resolveUrl, batch, ownConfig }, gitlinks, below);
+  });
   return { entries };
 };
 
