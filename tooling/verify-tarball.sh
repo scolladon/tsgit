@@ -698,9 +698,9 @@ done
 # Raised 1659 -> 1663 KiB for the message bytes of cherry-pick: the measured pack is 1700665 bytes,
 # 1849 over the former cap, attributable to the trailer grammar, the stored cleanup mode and the
 # config refusals — runtime code in every distribution form.
-# Raised 1663 -> 1670 KiB for the submodule commands that follow the .git of each submodule: the
-# measured pack is 1707545 bytes, 1667.5 KiB; the cap leaves about 2.5 KiB.
-SIZE_CAP=$((1670 * 1024))
+# Raised 1663 -> 1678 KiB for the submodule commands that follow the .git of each submodule and
+# refuse what git refuses: the measured pack is 1712337 bytes, 1672.2 KiB.
+SIZE_CAP=$((1678 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
