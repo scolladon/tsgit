@@ -1429,3 +1429,28 @@ describe('Given a superproject whose .gitignore names .gitmodules', () => {
     });
   });
 });
+
+describe('submodule add over a locked .gitmodules', () => {
+  describe('Given .gitmodules.lock held and no wait allowed', () => {
+    describe('When add runs', () => {
+      it('Then it refuses with the url registered, the gitlink staged and .gitmodules as it was', async () => {
+        // Arrange
+        const { ctx, remote } = await seedSuper();
+        const lock = inWork(ctx, '.gitmodules.lock');
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tconfigLockTimeout = 0\n');
+        await ctx.fs.writeUtf8(inWork(ctx, '.gitmodules'), '# kept\n');
+        await ctx.fs.writeUtf8(lock, '');
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: TARGET }));
+
+        // Assert
+        expect(result).toEqual({ code: 'RESOURCE_LOCKED', resource: 'config', path: lock });
+        expect(await gitlinkOf(ctx, TARGET)).toBe(remote.commits.get('main'));
+        expect(await textIfThere(ctx, inWork(ctx, '.gitmodules'))).toBe('# kept\n');
+        expect((await readConfig(ctx)).submodule?.get(TARGET)?.url).toBe(SUB_URL);
+      });
+    });
+  });
+});

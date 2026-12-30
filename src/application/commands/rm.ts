@@ -29,6 +29,7 @@ import {
   isLossy,
   keyOfPath,
 } from '../../domain/git-index/index-path-key.js';
+import { NO_PARSER_OFFSET } from '../../domain/git-index/path-validator.js';
 import {
   type ResolveUndoRecord,
   resolveUndoRecordOf,
@@ -47,9 +48,11 @@ import {
   compareWorkingTreeDelta,
   isWorkingTreeModified,
 } from '../primitives/compare-working-tree-entry.js';
-import { writeEscapedText } from '../primitives/internal/escaped-text-file.js';
+import { warnPastConfigFault } from '../primitives/internal/config-fault.js';
+import { editConfigFile } from '../primitives/internal/config-lock.js';
 import { lstatIfPresent } from '../primitives/internal/fs-probes.js';
 import { indexEntryFromStat } from '../primitives/internal/index-entry-from-stat.js';
+import { indexPathRulesOf } from '../primitives/internal/index-path-rules.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
 import { pruneEmptiedDirectories } from '../primitives/internal/prune-emptied-directories.js';
 import type { AttributeProvider } from '../primitives/internal/read-gitattributes.js';
@@ -89,6 +92,7 @@ import { removeDirectory, removeFile } from './internal/working-tree.js';
 import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
 
 const GITMODULES_FILE = '.gitmodules' as FilePath;
+const GITMODULES_EDIT_SKIPPED = '.gitmodules could not be edited and is left as it stands';
 
 export interface RmOptions {
   readonly cached?: boolean;
@@ -325,14 +329,27 @@ const dropGitmodulesSections = async (
   const sections = gitlinks.flatMap(({ path }) => gitmodulesRowAt(rows, path) ?? []);
   if (text === undefined || sections.length === 0) return undefined;
   const file = joinPath(workDir, GITMODULES_FILE);
-  const edited = sections.reduce(removeSection, text);
-  await writeEscapedText(ctx, file, edited);
+  const edit = await warnPastConfigFault(ctx, GITMODULES_EDIT_SKIPPED, () =>
+    editConfigFile(ctx, file, (current) => sections.reduce(removeSection, current)),
+  );
+  const edited = edit?.after;
+  if (edited === undefined) return undefined;
+  await assertNotLinked(ctx, file);
   const id = (await writeObject(ctx, {
     type: 'blob',
     id: '' as ObjectId,
     content: encodeEscaped(edited),
   })) as ObjectId;
   return indexEntryFromStat(await ctx.fs.lstat(file), FILE_MODE.REGULAR, id, GITMODULES_FILE);
+};
+
+/**
+ * The edit followed the link, so what would be staged is a regular file. git refuses the
+ * path instead, its index untouched.
+ */
+const assertNotLinked = async (ctx: Context, file: string): Promise<void> => {
+  if (!(await ctx.fs.lstat(file)).isSymbolicLink) return;
+  indexPathRulesOf(ctx).validateIndexPath(GITMODULES_FILE, NO_PARSER_OFFSET, FILE_MODE.SYMLINK);
 };
 
 const removeSection = (text: string, row: GitmodulesRow): string =>

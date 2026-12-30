@@ -3268,3 +3268,204 @@ describe('Given two names at the path of the submodule in the staged .gitmodules
     });
   });
 });
+
+/** The staged submodule fixture, `.gitmodules.lock` held and `timeout` as the lock wait. */
+const withHeldGitmodulesLock = async (timeout: string): Promise<{ ctx: Context; lock: string }> => {
+  const { ctx } = await withStagedGitmodules(GITMODULES_SUB);
+  const config = `${ctx.layout.gitDir}/config`;
+  const text = await ctx.fs.readUtf8(config);
+  await ctx.fs.writeUtf8(config, `${text}[core]\n\tconfigLockTimeout = ${timeout}\n`);
+  invalidateConfigCache(ctx);
+  const lock = work(ctx, '.gitmodules.lock');
+  await ctx.fs.writeUtf8(lock, '');
+  return { ctx, lock };
+};
+
+const EDIT_SKIPPED = '.gitmodules could not be edited and is left as it stands';
+
+describe('Given a submodule to remove and .gitmodules.lock held', () => {
+  describe('When rm names the submodule with a logger', () => {
+    it('Then it removes the submodule, warns once and leaves .gitmodules unstaged', async () => {
+      // Arrange
+      const { ctx, lock } = await withHeldGitmodulesLock('0');
+      const before = await indexIdOf(ctx, '.gitmodules');
+      const warnings: Array<readonly [string, unknown]> = [];
+      const logged: Context = {
+        ...ctx,
+        logger: { warn: (message, context) => void warnings.push([message, context]) },
+      };
+      const sut = rm;
+
+      // Act
+      const result = await sut(logged, ['sub']);
+
+      // Assert
+      expect(result.removed).toEqual(['sub']);
+      expect(warnings).toEqual([
+        [
+          EDIT_SKIPPED,
+          {
+            error: expect.objectContaining({
+              data: { code: 'RESOURCE_LOCKED', resource: 'config', path: lock },
+            }),
+          },
+        ],
+      ]);
+      expect(await ctx.fs.readUtf8(work(ctx, '.gitmodules'))).toBe(GITMODULES_SUB);
+      expect(await indexIdOf(ctx, '.gitmodules')).toBe(before);
+      expect(await ctx.fs.exists(work(ctx, 'sub'))).toBe(false);
+      expect(await indexIdOf(ctx, 'sub')).toBeUndefined();
+    });
+  });
+
+  describe('When rm names the submodule without a logger', () => {
+    it('Then it still removes the submodule', async () => {
+      // Arrange
+      const { ctx } = await withHeldGitmodulesLock('0');
+      const sut = rm;
+
+      // Act
+      const result = await sut(ctx, ['sub']);
+
+      // Assert
+      expect(result.removed).toEqual(['sub']);
+    });
+  });
+});
+
+/** What `rm` of the submodule throws, `undefined` when it returns. */
+const rmFault = async (ctx: Context): Promise<unknown> => {
+  try {
+    await rm(ctx, ['sub']);
+  } catch (err) {
+    return err;
+  }
+  return undefined;
+};
+
+describe('Given a submodule to remove and a lock timeout git refuses', () => {
+  describe('When rm names the submodule', () => {
+    it('Then it refuses with the bad number', async () => {
+      // Arrange
+      const { ctx } = await withHeldGitmodulesLock('abc');
+      const sut = rmFault;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect((result as TsgitError).data).toMatchObject({
+        code: 'CONFIG_BAD_NUMERIC_VALUE',
+        key: 'core.configlocktimeout',
+        value: 'abc',
+      });
+    });
+  });
+});
+
+describe('Given a submodule to remove and a signal aborted while .gitmodules.lock is awaited', () => {
+  describe('When rm names the submodule', () => {
+    it('Then it refuses as aborted', async () => {
+      // Arrange
+      const { ctx, lock } = await withHeldGitmodulesLock('-1');
+      const controller = new AbortController();
+      const aborting: Context = {
+        ...ctx,
+        signal: controller.signal,
+        fs: {
+          ...ctx.fs,
+          writeExclusive: async (path, content) => {
+            if (path === lock) controller.abort();
+            await ctx.fs.writeExclusive(path, content);
+          },
+        },
+      };
+      const sut = rmFault;
+
+      // Act
+      const result = await sut(aborting);
+
+      // Assert
+      expect((result as TsgitError).data).toEqual({ code: 'OPERATION_ABORTED' });
+    });
+  });
+});
+
+describe('Given a submodule to remove and a file system fault outside git on .gitmodules.lock', () => {
+  describe('When rm names the submodule', () => {
+    it('Then the fault is thrown as it is', async () => {
+      // Arrange
+      const { ctx } = await withStagedGitmodules(GITMODULES_SUB);
+      const fault = new RangeError('boom');
+      const failing: Context = {
+        ...ctx,
+        fs: {
+          ...ctx.fs,
+          writeExclusive: async (path, content) => {
+            if (path === work(ctx, '.gitmodules.lock')) throw fault;
+            await ctx.fs.writeExclusive(path, content);
+          },
+        },
+      };
+      const sut = rmFault;
+
+      // Act
+      const result = await sut(failing);
+
+      // Assert
+      expect(result).toBe(fault);
+    });
+  });
+});
+
+describe('Given a section added to .gitmodules while the submodule directory goes', () => {
+  describe('When rm names the submodule', () => {
+    it('Then the added section stays in the file and in the staged blob', async () => {
+      // Arrange
+      const { ctx } = await withStagedGitmodules(GITMODULES_SUB);
+      const writing: Context = {
+        ...ctx,
+        fs: {
+          ...ctx.fs,
+          rmRecursive: async (path) => {
+            await ctx.fs.writeUtf8(work(ctx, '.gitmodules'), GITMODULES_SUB + GITMODULES_SUB2);
+            await ctx.fs.rmRecursive(path);
+          },
+        },
+      };
+      const sut = rm;
+
+      // Act
+      await sut(writing, ['sub']);
+
+      // Assert
+      expect(await ctx.fs.readUtf8(work(ctx, '.gitmodules'))).toBe(GITMODULES_SUB2);
+      expect(await indexIdOf(ctx, '.gitmodules')).toBe(await blobIdOf(ctx, GITMODULES_SUB2));
+    });
+  });
+});
+
+describe('Given a submodule named in an untracked .gitmodules that is a link', () => {
+  describe('When rm names the submodule', () => {
+    it('Then it refuses with the target edited, the directory gone and the index untouched', async () => {
+      // Arrange
+      const { ctx } = await withCommittedSubmodule();
+      await ctx.fs.writeUtf8(work(ctx, 'modules.txt'), GITMODULES_SUB + GITMODULES_SUB2);
+      await ctx.fs.symlink('modules.txt', work(ctx, '.gitmodules'));
+      const before = await ctx.fs.read(`${ctx.layout.gitDir}/index`);
+      const sut = rmFault;
+
+      // Act
+      const result = await sut(ctx);
+
+      // Assert
+      expect((result as TsgitError).data).toMatchObject({
+        code: 'INVALID_INDEX_ENTRY',
+        reason: "'.gitmodules' must not be a symlink",
+      });
+      expect(await ctx.fs.readUtf8(work(ctx, 'modules.txt'))).toBe(GITMODULES_SUB2);
+      expect(await ctx.fs.exists(work(ctx, 'sub'))).toBe(false);
+      expect(await ctx.fs.read(`${ctx.layout.gitDir}/index`)).toEqual(before);
+    });
+  });
+});

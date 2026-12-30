@@ -17,11 +17,14 @@ import {
   appendFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -219,6 +222,87 @@ const SYNC_ROWS: ReadonlyArray<{
   },
 ];
 
+const gitmodulesOf = (dir: string): string => path.join(dir, '.gitmodules');
+
+/** `.gitmodules` recorded nowhere, and a link to `modules.txt` in the work tree. */
+const linkGitmodules = (dir: string): void => {
+  git(dir, 'rm', '-q', '--cached', '.gitmodules');
+  git(dir, 'commit', '-qm', 'untrack');
+  renameSync(gitmodulesOf(dir), path.join(dir, 'modules.txt'));
+  symlinkSync('modules.txt', gitmodulesOf(dir));
+};
+
+const GITMODULES_FAULTS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/could not lock config file/, 'lock'],
+  [/invalid path '\.gitmodules'/, 'invalid path'],
+];
+
+const TSGIT_GITMODULES_FAULTS: Readonly<Record<string, string>> = {
+  RESOURCE_LOCKED: 'lock',
+  INVALID_INDEX_ENTRY: 'invalid path',
+};
+
+interface GitmodulesVerb {
+  readonly label: string;
+  readonly args: ReadonlyArray<string>;
+  readonly ours: (ctx: Context) => Promise<unknown>;
+}
+
+const ADD_PLAIN: GitmodulesVerb = {
+  label: 'add',
+  args: ['submodule', 'add', '-q', PEER_URL, 'plain'],
+  ours: (ctx) =>
+    submoduleAdd({ ...ctx, transport: backendTransport(base) }, { url: PEER_URL, path: 'plain' }),
+};
+
+const RM_SUB: GitmodulesVerb = {
+  label: 'rm',
+  args: ['rm', '-q', 'libs/sub'],
+  ours: (ctx) => rmPaths(ctx, ['libs/sub']),
+};
+
+const gitVerdict = (dir: string, { args }: GitmodulesVerb): string => {
+  const rewrite = `url.${path.join(base, 'sub')}.insteadOf=${PEER_URL}`;
+  const { exitCode, stderr } = tryRunGitWithExit(
+    ['-c', rewrite, '-c', 'protocol.file.allow=always', '-C', dir, ...args],
+    { env: ENV },
+  );
+  if (exitCode === 0) return 'done';
+  return (
+    GITMODULES_FAULTS.find(([fault]) => fault.test(stderr))?.[1] ?? `git ${exitCode} ${stderr}`
+  );
+};
+
+const tsgitVerdict = async (dir: string, { ours }: GitmodulesVerb): Promise<string> => {
+  try {
+    await ours(createTrackedNodeContext({ workDir: dir }));
+  } catch (err) {
+    if (!(err instanceof TsgitError)) throw err;
+    return TSGIT_GITMODULES_FAULTS[err.data.code] ?? err.data.code;
+  }
+  return 'done';
+};
+
+/** What `add` and `rm` leave of `.gitmodules`, the index and the two submodules. */
+const gitmodulesStateOf = (dir: string) => ({
+  isLink: lstatSync(gitmodulesOf(dir)).isSymbolicLink(),
+  gitmodules: readFileSync(gitmodulesOf(dir), 'utf8'),
+  index: git(dir, 'ls-files', '--stage'),
+  config: submoduleSections(dir),
+  present: ['libs/sub', 'plain', '.git/modules/plain', '.gitmodules.lock'].map((name) =>
+    existsSync(path.join(dir, name)),
+  ),
+});
+
+const GITMODULES_ROWS: ReadonlyArray<{
+  readonly state: string;
+  readonly verb: GitmodulesVerb;
+  readonly prepare: (dir: string) => void;
+}> = [ADD_PLAIN, RM_SUB].flatMap((verb) => [
+  { state: '.gitmodules.lock held', verb, prepare: (dir) => holdLockOf(gitmodulesOf(dir)) },
+  { state: 'an untracked .gitmodules that is a link', verb, prepare: linkGitmodules },
+]);
+
 let base: string;
 let superDir: string;
 let cloneCounter = 0;
@@ -391,6 +475,32 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
           // Assert
           expect(result).toBe(theirs);
           expect(syncStateOf(seeded)).toEqual(syncStateOf(peer));
+        },
+      );
+    });
+  });
+
+  describe('Given a submodule to add or remove and a .gitmodules not to be written over', () => {
+    describe('When git and tsgit each run the verb', () => {
+      it.each(GITMODULES_ROWS)(
+        'Then $verb.label over $state ends alike and leaves the same state',
+        async ({ verb, prepare }) => {
+          // Arrange
+          const seeded = freshClone();
+          git(seeded, 'submodule', '-q', 'update', '--init');
+          appendFileSync(superConfigOf(seeded), NO_WAIT);
+          prepare(seeded);
+          const peer = `${seeded}-peer`;
+          cpSync(seeded, peer, { recursive: true, verbatimSymlinks: true });
+          const theirs = gitVerdict(peer, verb);
+          const sut = tsgitVerdict;
+
+          // Act
+          const result = await sut(seeded, verb);
+
+          // Assert
+          expect(result).toBe(theirs);
+          expect(gitmodulesStateOf(seeded)).toEqual(gitmodulesStateOf(peer));
         },
       );
     });

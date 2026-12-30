@@ -30,7 +30,7 @@ import { submodulePathExists } from '../../../domain/submodule/error.js';
 import { isUnsafeSubmoduleName } from '../../../domain/submodule/name.js';
 import type { Context } from '../../../ports/context.js';
 import { readConfig } from '../../primitives/config-read.js';
-import { readEscapedText, writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
+import { editConfigFile } from '../../primitives/internal/config-lock.js';
 import { lstatIfReachable } from '../../primitives/internal/fs-probes.js';
 import { indexEntryFromStat } from '../../primitives/internal/index-entry-from-stat.js';
 import { acquireIndexLock } from '../../primitives/internal/index-lock.js';
@@ -201,12 +201,9 @@ const writeGitmodulesEntry = async (
   { name, path, rawUrl, branch }: GitmodulesEntry,
 ): Promise<void> => {
   const file = joinPath(workDir, GITMODULES_FILE);
-  const existing = (await ctx.fs.exists(file)) ? await readEscapedText(ctx, file) : '';
   const ordered = [setSubmoduleOp(name, 'path', path), setSubmoduleOp(name, 'url', rawUrl)];
   if (branch !== undefined) ordered.push(setSubmoduleOp(name, 'branch', branch));
-  let text = existing;
-  for (const op of ordered) text = applyConfigOpInText(text, op);
-  await writeEscapedText(ctx, file, text);
+  await editConfigFile(ctx, file, (text) => ordered.reduce(applyConfigOpInText, text));
 };
 
 /** The entries once `entry` is among them: it takes its path, and that of a file it now stands below. */
