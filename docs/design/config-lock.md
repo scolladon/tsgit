@@ -229,6 +229,27 @@ git branch -d tr       section gone                     tsgit branch.delete    [
 
 Both write after the ref moved (`branchDelete`, `branchRename` in `src/application/commands/branch.ts`), through `removeSection` and `renameSection` operations.
 
+### Push keys of a remote
+
+`remote.remove` and `remote.rename` never touch `branch.<name>.pushRemote` nor `remote.pushDefault`, so a later `push` names a remote that is gone. Both functions are edited here, so both keys follow the remote as in git. git also writes the values of a rename after it has prepared the ref moves and before it commits them; tsgit moves the refs first. The preparation and the move split, with the write between them.
+
+### Rows found while planning
+
+Pinned on git 2.56.1; where a table above says less, these rows stand.
+
+| Row | git |
+|---|---|
+| bad `core.configLockTimeout` in a command that goes on past a held lock | exit 128 all the same |
+| `submodule.update`, `core.worktree` recorded and right | rewritten, so refused under a held lock or over a doubled key |
+| `rm` of a submodule, `.gitmodules` an untracked link | exit 128, index untouched |
+| `submodule.sync`, superproject's url doubled | stops there; no later module is touched |
+| `branch.create`, `branch.n.rebase` doubled | exit 0, a warning, both kept |
+| `remote.remove`, `branch.main.remote` or `.merge` doubled | exit 0, a warning, both kept |
+| `remote.rename`, `branch.main.remote` or `.pushRemote` doubled | exit 128; section renamed, fetch rewritten, refs not moved |
+| `init` over `core.bare` twice | the keys before it are written, then exit 128 |
+
+The mode of the new file comes from the path given, through its links, not from the file resolved.
+
 ### Error
 
 ```ts

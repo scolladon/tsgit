@@ -1,6 +1,6 @@
 # Plan — config writes take the lock
 
-> Source: design doc `docs/design/config-lock.md` · Rulings R-1640 to R-1653
+> Source: design doc `docs/design/config-lock.md` · Rulings R-1640 to R-1655
 > The plan is the implementation script AND the knowledge handoff. Part agents start
 > with zero context: whatever a part block omits is paid later as agent rediscovery.
 > `plan-lint.sh` enforces the schema below — the plan phase cannot close without it.
@@ -8,6 +8,7 @@
 ```
 1 lock + turn ─> 2 wait ─> 3 the file ─> 4 fixtures ─> 5 the seven sites ─> 6 counts under the lock ─> 7 doubled keys
       ─> 8 remote ─> 9 submodule.sync ─> 10 .gitmodules ─> 11 add, init, deinit ─> 12 update ─> 13 branch sections, ledger, api
+      ─> 14 push keys of a remote
 ```
 
 Parts run in this order, on one working tree. Read the design section each part names before the first test.
@@ -16,7 +17,7 @@ Parts run in this order, on one working tree. Read the design section each part 
 |---|---|
 | 1 no reported write lost | 1, 5 (concurrency rows), 6, 7, 13 |
 | 2 held lock waited for, then refused | 2, 5 |
-| 3 a refused command leaves what git leaves | 5, 7, 8, 9, 10, 11, 12, 13 |
+| 3 a refused command leaves what git leaves | 5, 7, 8, 9, 10, 11, 12, 13, 14 |
 | 4 no lock of ours outlives a call | 1, 3 |
 | 5 `Promise.all` on one object | 1, 5 |
 | 6 `.gitmodules` through `.gitmodules.lock` | 10 |
@@ -702,3 +703,59 @@ Then, once: `nice -n 19 npx vitest run --project unit`. Suites at risk: branch-d
 ### Commit
 
 `fix(branch)!: move or drop the config section of a branch renamed or deleted`
+
+## Part 14 — A renamed or removed remote takes the push keys with it
+
+### Context
+
+Read "Rules for every part" and "Facts shared by the parts" at the top of this plan first. The three that turn gates red: RED first, one at a time; Given / When / Then titles at their own `describe` level, with `sut` the function under test and never its result; no ruling, part or backlog id in source or tests.
+
+Files:
+- `src/application/commands/remote.ts`: `remoteRemove`, `removeConfigOperations`, `remoteRename`, `renameValueOperations`, `renameTrackingRefs`
+- `test/unit/application/commands/remote.test.ts`
+- `test/integration/config-lock-interop.test.ts`
+
+Today no command touches `branch.<name>.pushRemote` or `remote.pushDefault`, so `push` then aims at a remote that is gone. `ParsedConfig` already holds both: `config.branch.get(b).pushRemote` and `config.remotePushDefault`. And `remoteRename` moves the refs before it writes the values, where git writes the values between the preparation of the ref transaction and its commit.
+
+git's order, pinned on 2.56.1:
+
+~~~
+remove  branch keys (remote + merge where remote matches, pushRemote where it matches) -> refs -> section -> remote.pushDefault
+rename  section -> refs prepared (a name conflict refuses here) -> fetch -> per branch: remote, pushRemote -> refs moved -> remote.pushDefault
+~~~
+
+| Row | git leaves |
+|---|---|
+| remove, `branch.main.pushRemote = o` alone | key gone, and the section with it |
+| the same, lock held | refused, nothing changed: refs and section stay |
+| remove, `remote.pushDefault = o` | key gone |
+| rename, `branch.b.pushRemote = o`, `branch.a.remote` and `.pushRemote = o` | all name the new remote |
+| rename, `remote.pushDefault = o` | names the new remote |
+| remove or rename, `remote.pushDefault` doubled | exit 0, a warning, both kept |
+| remove, `pushRemote` doubled, last one `o` | exit 0, a warning, both kept, refs and section gone |
+| rename, `branch.main.remote` or `.pushRemote` doubled, last one `o` | exit 128, both kept; section renamed, fetch rewritten, refs NOT moved, `pushDefault` not rewritten |
+| rename, `pushRemote` doubled, last one another remote | exit 0, both kept as they are |
+| rename onto a name whose ref exists | exit 128, section renamed, fetch, branch keys and `pushDefault` untouched |
+| `remote.pushDefault` set in `config.worktree` | not touched by a remove; pin the rename before you write its row |
+
+- The key matches by its last value, as `ParsedConfig` reads it. The case of the key in the file does not matter.
+- `clearedBranches` and `rewrittenBranches` keep their meaning: the branches that TRACK the remote (`branch.<b>.remote`). A branch that only pushes there is not in them. `listBranchReferrers` has another caller, `remoteShow`: do not change what it answers.
+- `renameTrackingRefs` splits in two: a preparation (read, splice, `assertRenamedNamesFree`, `assertStorable`) that answers what to move, and the move. The values are written between them. The comments that say the values wait for the refs are wrong: rewrite them.
+- The value of `remote.pushDefault` counts only when it stands in the local file (`getAllConfigValues({ ctx, key, scope: 'local' })`).
+- `whenDoubled: 'keep'` on `set` and `removeEntry` exists since part 7.
+
+### TDD steps
+
+1. RED `remoteRemove`, `pushRemote` alone: key gone. RED lock held: refused, refs there. → GREEN.
+2. RED `remoteRemove`, `remote.pushDefault`: gone, written after the section; doubled: both kept, a warning. → GREEN.
+3. RED `remoteRename`, `branch.main.remote` doubled: refused, refs not moved. Today they are. → GREEN by the split. GUARD a ref name conflict: values untouched.
+4. RED `remoteRename`, `pushRemote` on a branch that tracks and on one that does not. RED `remote.pushDefault`, single and doubled. → GREEN.
+5. RED interop, every row of the table, refs and config compared; then `push` without a remote after a rename goes to the renamed one (GUARD when green).
+
+### Gate
+
+`npx vitest run test/unit/application/commands/remote.test.ts test/integration/config-lock-interop.test.ts && npm run check:types && ./node_modules/.bin/biome check <touched-files> && npm run check:spelling`
+
+### Commit
+
+`fix(remote): rename and drop the push keys that name a remote, as git does`
