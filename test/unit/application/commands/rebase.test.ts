@@ -8368,6 +8368,25 @@ describe('rebaseRun (flat pick commit hooks)', () => {
     });
   });
 
+  describe('Given commit.cleanup strip, core.commentChar `;` and a hook that appends comments', () => {
+    describe('When the rebase runs', () => {
+      it('Then only the lines opening with `;` are dropped', async () => {
+        // Arrange
+        const { ctx } = await seedFlatPicks(
+          { 'prepare-commit-msg': { rewrite: 'NEW t2\n\n# h\n; semi\n' } },
+          '\n[core]\n\tcommentChar = ";"\n[commit]\n\tcleanup = strip\n',
+        );
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe('NEW t2\n\n# h\n');
+      });
+    });
+  });
+
   describe('Given commit.cleanup whitespace and a hook that appends a comment', () => {
     describe('When the rebase runs', () => {
       it('Then only the whitespace is cleaned', async () => {
@@ -9051,6 +9070,34 @@ describe('rebaseRun (meld commit hooks)', () => {
       });
     });
 
+    describe('When a longer group melds under core.commentChar `;`', () => {
+      it.each([
+        ['fixup', 't1\n', 't1\n'],
+        ['squash', 't1\n\nt2\n', 't1\n\nt2\n\nt3\n'],
+      ] as const)(
+        'Then the first %s leaves no line of the template',
+        async (action, intermediate, final) => {
+          // Arrange
+          const seed = await seedMeldOntoBase(
+            {},
+            '\n[core]\n\tcommentChar = ";"\n[commit]\n\tcleanup = strip\n',
+          );
+          const { ctx, base } = seed;
+          const sut = rebaseRun;
+
+          // Act
+          await sut(ctx, { upstream: base, interactive: meldTodo(seed, action, action) });
+
+          // Assert
+          const entries = await readReflog(ctx, 'HEAD' as RefName);
+          const meld = await readCommit(ctx, entries[entries.length - 3]?.newId as ObjectId);
+          expect(meld.message).toBe(intermediate);
+          expect((await reflogMessages(ctx, 'HEAD'))[2]).toBe(`rebase (${action}): t1`);
+          expect(await headMessage(ctx)).toBe(final);
+        },
+      );
+    });
+
     describe('When a fixup-only group melds', () => {
       it('Then the last meld is cleaned by commit.cleanup', async () => {
         // Arrange
@@ -9066,6 +9113,28 @@ describe('rebaseRun (meld commit hooks)', () => {
 
         // Assert
         expect(await headMessage(ctx)).toBe('t1\n\nadded\n');
+      });
+    });
+
+    describe('When a fixup-only group melds under core.commentChar `;`', () => {
+      it('Then the last meld drops the `;` lines of the hook and keeps its `#` lines', async () => {
+        // Arrange
+        const appending: HookScript = {
+          effect: async (ctx) =>
+            ctx.fs.append(`${ctx.layout.gitDir}/COMMIT_EDITMSG`, encode('\n# h\n; semi\n')),
+        };
+        const seed = await seedMeldOntoBase(
+          { 'prepare-commit-msg': appending },
+          '\n[core]\n\tcommentChar = ";"\n[commit]\n\tcleanup = strip\n',
+        );
+        const { ctx, base } = seed;
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: base, interactive: meldTodo(seed, 'fixup') });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe('t1\n\n# h\n');
       });
     });
   });
@@ -9646,4 +9715,345 @@ describe('rebaseRun — a pick abbreviated before an earlier pick wrote its riva
       });
     },
   );
+});
+
+describe('rebase conflict stop under commit.cleanup scissors', () => {
+  const BLOCK = [
+    't2',
+    '',
+    '# ------------------------ >8 ------------------------',
+    '# Do not modify or remove the line above.',
+    '# Everything below it will be ignored.',
+    '#',
+    '# Conflicts:',
+    '#\tf.txt',
+    '',
+  ].join('\n');
+
+  /** The history of `seedConflict`, back on `topic`, with `scissors` configured. */
+  const seedScissors = async (): Promise<{ ctx: Context; t2: ObjectId }> => {
+    const ctx = await seedConflict();
+    await rebaseAbort(ctx);
+    await appendConfig(ctx, '\n[commit]\n\tcleanup = scissors\n');
+    invalidateConfigCache(ctx);
+    return { ctx, t2: await resolveRef(ctx, 'refs/heads/topic' as RefName) };
+  };
+
+  const stopTexts = async (ctx: Context) => ({
+    mergeMsg: await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`),
+    message: await readMerge(ctx, 'message'),
+  });
+
+  describe('Given a rebase that conflicts', () => {
+    describe('When run', () => {
+      it('Then both messages open the conflict block with the cut line', async () => {
+        // Arrange
+        const { ctx } = await seedScissors();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main' });
+
+        // Assert
+        const result = await stopTexts(ctx);
+        expect(result).toEqual({ mergeMsg: BLOCK, message: BLOCK });
+      });
+    });
+
+    describe('When run interactively', () => {
+      it('Then both messages open the conflict block with the cut line', async () => {
+        // Arrange
+        const { ctx, t2 } = await seedScissors();
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main', interactive: [{ action: 'pick', oid: t2 }] });
+
+        // Assert
+        const result = await stopTexts(ctx);
+        expect(result).toEqual({ mergeMsg: BLOCK, message: BLOCK });
+      });
+    });
+
+    describe('When the stop is resolved and continued', () => {
+      it('Then the commit holds the message alone', async () => {
+        // Arrange
+        const { ctx } = await seedScissors();
+        await rebaseRun(ctx, { upstream: 'main' });
+        await ctx.fs.writeUtf8(work(ctx, 'f.txt'), 'l1\nRESOLVED\n');
+        await add(ctx, ['f.txt']);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        const tip = await resolveRef(ctx, 'refs/heads/topic' as RefName);
+        const result = await readCommit(ctx, tip);
+        expect(result.message).toBe('t2\n');
+      });
+    });
+  });
+});
+
+describe('rebase (the message of a squash group under commit.cleanup)', () => {
+  type GroupLine = readonly [action: 'pick' | 'squash' | 'fixup', message: string, file: string];
+
+  const CUT = '# ------------------------ >8 ------------------------\n';
+  const CLASH = 'f.txt';
+  const ISSUE: ReadonlyArray<GroupLine> = [
+    ['pick', '#12 fix', 'a.txt'],
+    ['squash', 'squash! #12 fix', 'b.txt'],
+  ];
+  const HEADING = '# This is a combination of 2 commits.\n# This is the 1st commit message:\n\n';
+  const ISSUE_TEMPLATE = `${HEADING}#12 fix\n\n# This is the commit message #2:\n\n# squash! #12 fix\n`;
+  const TITLE = '# This is a combination of 2 commits.';
+
+  /** One commit per line on `topic`, `main` one commit ahead; `f.txt` is what both sides change. */
+  const seedGroup = async (cleanup: string | undefined, lines: ReadonlyArray<GroupLine>) => {
+    const ctx = createMemoryContext();
+    await init(ctx);
+    await setUser(ctx);
+    await writeAddCommit(ctx, CLASH, 'L\n', 'base');
+    await branchCreate(ctx, { name: 'topic' });
+    await checkout(ctx, { rev: 'topic' });
+    const interactive: Array<{ action: GroupLine[0]; oid: ObjectId }> = [];
+    for (const [action, message, file] of lines) {
+      interactive.push({ action, oid: await writeAddCommit(ctx, file, `${message}\n`, message) });
+    }
+    await checkout(ctx, { rev: 'main' });
+    await writeAddCommit(ctx, CLASH, 'MAIN\n', 'm1');
+    await checkout(ctx, { rev: 'topic' });
+    if (cleanup !== undefined) await appendConfig(ctx, `\n[commit]\n\tcleanup = ${cleanup}\n`);
+    invalidateConfigCache(ctx);
+    return { ctx, interactive };
+  };
+
+  const resolveClash = async (ctx: Context): Promise<void> => {
+    await ctx.fs.writeUtf8(work(ctx, CLASH), 'RESOLVED\n');
+    await add(ctx, [CLASH]);
+  };
+
+  /** Start the group, resolving nothing: a clash stops it. */
+  const startGroup = async (cleanup: string | undefined, lines: ReadonlyArray<GroupLine>) => {
+    const { ctx, interactive } = await seedGroup(cleanup, lines);
+    await rebaseRun(ctx, { upstream: 'main', interactive });
+    return ctx;
+  };
+
+  describe('Given a base and a `squash!` that both read as comments', () => {
+    describe('When the group runs under a mode that keeps comment lines', () => {
+      it.each(['whitespace', 'verbatim', 'scissors'])(
+        'Then %s commits the template and logs its first line',
+        async (cleanup) => {
+          // Arrange
+          const { ctx, interactive } = await seedGroup(cleanup, ISSUE);
+          const sut = rebaseRun;
+
+          // Act
+          const result = await sut(ctx, { upstream: 'main', interactive });
+
+          // Assert
+          expect(result.kind).toBe('rebased');
+          expect(await headMessage(ctx)).toBe(ISSUE_TEMPLATE);
+          expect((await reflogMessages(ctx, 'HEAD'))[1]).toBe(`rebase (squash): ${TITLE}`);
+        },
+      );
+    });
+
+    describe('When the group runs under a mode that drops them', () => {
+      it.each([
+        [undefined, ISSUE_TEMPLATE],
+        ['strip', ISSUE_TEMPLATE.replace('#12 fix', '')],
+      ])(
+        'Then %s refuses the empty message and keeps the group open',
+        async (cleanup, template) => {
+          // Arrange
+          const { ctx, interactive } = await seedGroup(cleanup, ISSUE);
+          const sut = rebaseRun;
+
+          // Act
+          const error = await dataOfError(() => sut(ctx, { upstream: 'main', interactive }));
+
+          // Assert
+          expect(error).toEqual({ code: 'EMPTY_COMMIT_MESSAGE' });
+          expect(await readMerge(ctx, 'current-fixups')).toBe(`squash ${interactive[1]?.oid}`);
+          expect(await readMerge(ctx, 'message-squash')).toBe(template);
+        },
+      );
+    });
+  });
+
+  describe('Given a last squash with its own message', () => {
+    const OWN = `\nmine  \n# c\n\n\nend\n${CUT}below\n`;
+
+    describe('When the group runs', () => {
+      it.each([
+        [undefined, 'mine\n\nend\nbelow\n'],
+        ['strip', 'mine\n\nend\nbelow\n'],
+        ['whitespace', `mine\n# c\n\nend\n${CUT}below\n`],
+        ['verbatim', OWN],
+        ['scissors', 'mine\n# c\n\nend\n'],
+      ])('Then %s cleans that message', async (cleanup, expected) => {
+        // Arrange
+        const { ctx, interactive } = await seedGroup(cleanup, [
+          ['pick', 'one', 'a.txt'],
+          ['squash', 'two', 'b.txt'],
+        ]);
+        const own = interactive.map((line) =>
+          line.action === 'squash' ? { ...line, message: OWN } : line,
+        );
+        const sut = rebaseRun;
+
+        // Act
+        await sut(ctx, { upstream: 'main', interactive: own });
+
+        // Assert
+        expect(await headMessage(ctx)).toBe(expected);
+      });
+    });
+  });
+
+  describe('Given a last squash whose clash is resolved', () => {
+    const CLASHING: ReadonlyArray<GroupLine> = [
+      ['pick', '#12 fix', 'a.txt'],
+      ['squash', 'squash! #12 fix', CLASH],
+    ];
+
+    describe('When continued under a mode that keeps comment lines', () => {
+      it.each(['whitespace', 'verbatim', 'scissors'])(
+        'Then %s commits the template and logs its first line',
+        async (cleanup) => {
+          // Arrange
+          const ctx = await startGroup(cleanup, CLASHING);
+          await resolveClash(ctx);
+          const sut = rebaseContinue;
+
+          // Act
+          const result = await sut(ctx);
+
+          // Assert
+          expect(result.kind).toBe('rebased');
+          expect(await headMessage(ctx)).toBe(ISSUE_TEMPLATE);
+          expect((await reflogMessages(ctx, 'HEAD'))[1]).toBe(`rebase (continue): ${TITLE}`);
+        },
+      );
+    });
+
+    describe('When continued under a mode that drops them', () => {
+      it.each([
+        [undefined, ISSUE_TEMPLATE],
+        ['strip', ISSUE_TEMPLATE.replace('#12 fix', '')],
+      ])(
+        'Then %s refuses the empty message and keeps the group open',
+        async (cleanup, template) => {
+          // Arrange
+          const ctx = await startGroup(cleanup, CLASHING);
+          await resolveClash(ctx);
+          const sut = rebaseContinue;
+
+          // Act
+          const error = await dataOfError(() => sut(ctx));
+
+          // Assert
+          expect(error).toEqual({ code: 'EMPTY_COMMIT_MESSAGE' });
+          expect(await readMerge(ctx, 'message-squash')).toBe(template);
+        },
+      );
+    });
+  });
+
+  describe('Given a squash whose clash is resolved before another squash', () => {
+    describe('When continued under whitespace', () => {
+      it('Then the last squash keeps the template of the first', async () => {
+        // Arrange
+        const ctx = await startGroup('whitespace', [
+          ['pick', '#12 fix', 'a.txt'],
+          ['squash', 'squash! #12 fix', CLASH],
+          ['squash', 'three', 'c.txt'],
+        ]);
+        await resolveClash(ctx);
+        const sut = rebaseContinue;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await headMessage(ctx)).toBe(
+          `${HEADING}${ISSUE_TEMPLATE}\n# This is the commit message #2:\n\nthree\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given a last member that is skipped', () => {
+    describe('When a squash stays in the group', () => {
+      it.each([
+        [undefined, 'one\n\ntwo\nbelow\n'],
+        ['strip', 'one\n\ntwo\nbelow\n'],
+        ['whitespace', `${HEADING}one\n\n# This is the commit message #2:\n\ntwo\n${CUT}below\n`],
+        ['verbatim', `${HEADING}one\n\n# This is the commit message #2:\n\ntwo\n${CUT}below\n`],
+        ['scissors', `${HEADING}one\n\n# This is the commit message #2:\n\ntwo\n`],
+      ])(
+        'Then %s cleans the message the group is committed with again',
+        async (cleanup, expected) => {
+          // Arrange
+          const ctx = await startGroup(cleanup, [
+            ['pick', 'one', 'a.txt'],
+            ['squash', `two\n${CUT}below`, 'b.txt'],
+            ['fixup', 'three', CLASH],
+          ]);
+          const sut = rebaseSkip;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await headMessage(ctx)).toBe(expected);
+        },
+      );
+    });
+
+    describe('When a squash and a fixup stay in the group', () => {
+      it('Then whitespace keeps the comment lines of the template', async () => {
+        // Arrange
+        const ctx = await startGroup('whitespace', [
+          ['pick', 'one', 'a.txt'],
+          ['squash', 'two', 'b.txt'],
+          ['fixup', 'three', 'c.txt'],
+          ['squash', 'four', CLASH],
+        ]);
+        const sut = rebaseSkip;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(await headMessage(ctx)).toBe(
+          `${HEADING.replace('2 commits', '3 commits')}one\n\n# This is the commit message #2:\n\ntwo\n\n# The commit message #3 will be skipped:\n\n# three\n`,
+        );
+      });
+    });
+
+    describe('When only fixups stay in the group', () => {
+      it.each(['whitespace', 'verbatim', 'scissors'])(
+        'Then the comment lines go under %s too',
+        async (cleanup) => {
+          // Arrange
+          const ctx = await startGroup(cleanup, [
+            ['pick', 'one', 'a.txt'],
+            ['fixup', 'two', 'b.txt'],
+            ['squash', 'three', CLASH],
+          ]);
+          const sut = rebaseSkip;
+
+          // Act
+          await sut(ctx);
+
+          // Assert
+          expect(await headMessage(ctx)).toBe('one\n');
+        },
+      );
+    });
+  });
 });

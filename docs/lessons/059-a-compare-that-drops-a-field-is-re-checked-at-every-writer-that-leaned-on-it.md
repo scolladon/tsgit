@@ -13,7 +13,7 @@ evidence:
 source: { run: whole-second-stat-match, phase: review, date: 2026-11-25 }
 status: active
 supersedes: []
-last-verified: 2026-12-27
+last-verified: 2026-12-29
 ---
 # 059 — A compare that drops a field is re-checked at every writer that leaned on it
 

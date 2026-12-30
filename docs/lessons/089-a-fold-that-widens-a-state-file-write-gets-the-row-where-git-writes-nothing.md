@@ -11,7 +11,7 @@ evidence:
 source: { run: merge-conflict-over-ignored-directory, phase: review, date: 2026-12-21 }
 status: active
 supersedes: []
-last-verified: 2026-12-27
+last-verified: 2026-12-29
 ---
 # 089 — A fold that widens a state-file write gets the row where git writes nothing
 

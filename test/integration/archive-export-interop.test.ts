@@ -28,7 +28,16 @@
  *   interopSurface: archive, verifyBuffer
  */
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -900,6 +909,358 @@ describe.skipIf(!GIT_AVAILABLE)('archive export-subst interop', () => {
 
         // Act / Assert
         await expectSameExpansion(dir, 'HEAD', { minus: 'x', space: '[|]' });
+      });
+    });
+  });
+
+  describe.each([
+    {
+      context: 'a last paragraph made of one URL',
+      slug: 'url',
+      message: 's\n\nhttps://x.y/z\n',
+      expected: { full: '[]', only: '[]', unfold: '[]', valueonly: '[]' },
+    },
+    {
+      context: 'a URL above a trailer line',
+      slug: 'url-trailer',
+      message: 's\n\nhttps://x.y/z\nZed: 1\n',
+      expected: { full: '[]', only: '[]', unfold: '[]', valueonly: '[]' },
+    },
+    {
+      context: 'whitespace between a token and ://',
+      slug: 'spaced-url',
+      message: 's\n\nFoo ://x\n',
+      expected: {
+        full: '[Foo ://x\n]',
+        only: '[Foo: //x\n]',
+        unfold: '[Foo: //x\n]',
+        valueonly: '[//x\n]',
+      },
+    },
+    {
+      context: 'a form feed line above a trailer line',
+      slug: 'feed-line',
+      message: 's\n\n\f\nFoo: a\n',
+      expected: { full: '[]', only: '[]', unfold: '[]', valueonly: '[]' },
+    },
+    {
+      context: 'a form feed line between a body and a trailer line',
+      slug: 'feed-after-body',
+      message: 's\n\nb\n\f\nFoo: a\n',
+      expected: { full: '[]', only: '[]', unfold: '[]', valueonly: '[]' },
+    },
+    {
+      context: 'a line opening with a form feed under a trailer line',
+      slug: 'feed-under-trailer',
+      message: 's\n\nFoo: a\n\fbar\n',
+      expected: { full: '[]', only: '[]', unfold: '[]', valueonly: '[]' },
+    },
+    {
+      context: 'a line opening with a form feed under a sign-off',
+      slug: 'feed-under-signoff',
+      message: 's\n\nSigned-off-by: a\n\fbar\n',
+      expected: {
+        full: '[Signed-off-by: a\n\fbar\n]',
+        only: '[Signed-off-by: a\n]',
+        unfold: '[Signed-off-by: a\n\fbar\n]',
+        valueonly: '[a\n\fbar\n]',
+      },
+    },
+  ])('Given a commit message holding $context', ({ slug, message, expected }) => {
+    describe('When the trailers placeholders are expanded', () => {
+      it('Then each form expands to the bytes git writes', async () => {
+        // Arrange
+        const dir = await makeSubstRepo(slug, {});
+        writeLayout(dir, {
+          full: '[$Format:%(trailers)$]',
+          only: '[$Format:%(trailers:only)$]',
+          unfold: '[$Format:%(trailers:unfold)$]',
+          valueonly: '[$Format:%(trailers:valueonly)$]',
+        });
+        commitAll(dir, message);
+
+        // Act / Assert
+        await expectSameExpansion(dir, 'HEAD', expected);
+      });
+    });
+  });
+
+  const PLAIN_MESSAGE = 's\n\nAcked: b\nplain\n';
+  const NO_BLOCK = { full: '[]', only: '[]', valueonly: '[]' };
+  const PLAIN_BLOCK = {
+    full: '[Acked: b\nplain\n]',
+    only: '[Acked: b\n]',
+    valueonly: '[b\nplain\n]',
+  };
+
+  describe.each([
+    {
+      context: 'a token named ahead of a keyed token it starts like',
+      slug: 'name-first',
+      config: [
+        ['trailer.acked-by.where', 'end'],
+        ['trailer.acked.key', 'X'],
+      ],
+      message: 's\n\nacked: b\n',
+      expected: { full: '[acked: b\n]', only: '[acked: b\n]', valueonly: '[b\n]' },
+    },
+    {
+      context: 'a keyed token named ahead of a token starting like it',
+      slug: 'key-first',
+      config: [
+        ['trailer.acked.key', 'X'],
+        ['trailer.acked-by.where', 'end'],
+      ],
+      message: 's\n\nacked: b\n',
+      expected: { full: '[acked: b\n]', only: '[X: b\n]', valueonly: '[b\n]' },
+    },
+    {
+      context: 'no trailer config',
+      slug: 'unconfigured',
+      config: [],
+      message: PLAIN_MESSAGE,
+      expected: NO_BLOCK,
+    },
+    {
+      context: 'a token section holding an unknown key',
+      slug: 'unknown-key',
+      config: [['trailer.Acked.foo', 'x']],
+      message: PLAIN_MESSAGE,
+      expected: NO_BLOCK,
+    },
+    {
+      context: 'a token named by where alone',
+      slug: 'where-only',
+      config: [['trailer.Acked.where', 'end']],
+      message: PLAIN_MESSAGE,
+      expected: PLAIN_BLOCK,
+    },
+    {
+      context: 'a token named by ifexists alone',
+      slug: 'ifexists-only',
+      config: [['trailer.Acked.ifexists', 'replace']],
+      message: PLAIN_MESSAGE,
+      expected: PLAIN_BLOCK,
+    },
+    {
+      context: 'a token named by ifmissing alone',
+      slug: 'ifmissing-only',
+      config: [['trailer.Acked.ifmissing', 'add']],
+      message: PLAIN_MESSAGE,
+      expected: PLAIN_BLOCK,
+    },
+    {
+      context: 'a token named by command alone',
+      slug: 'command-only',
+      config: [['trailer.Acked.command', 'x']],
+      message: PLAIN_MESSAGE,
+      expected: PLAIN_BLOCK,
+    },
+    {
+      context: 'a token named by cmd alone',
+      slug: 'cmd-only',
+      config: [['trailer.Acked.cmd', 'x']],
+      message: PLAIN_MESSAGE,
+      expected: PLAIN_BLOCK,
+    },
+    {
+      context: 'another token whose key is the trailer',
+      slug: 'key-names',
+      config: [['trailer.q.key', 'Acked']],
+      message: PLAIN_MESSAGE,
+      expected: PLAIN_BLOCK,
+    },
+    {
+      context: 'a key holding a non-ASCII character',
+      slug: 'utf8-key',
+      config: [['trailer.ack.key', 'R\u00e9']],
+      message: 's\n\nack: a\n',
+      expected: { full: '[ack: a\n]', only: '[R\u00c3\u00a9: a\n]', valueonly: '[a\n]' },
+    },
+  ])('Given $context', ({ slug, config, message, expected }) => {
+    describe('When the trailers placeholders are expanded', () => {
+      it('Then each form expands to the bytes git writes', async () => {
+        // Arrange
+        const dir = await makeSubstRepo(slug, {});
+        for (const [key, value] of config) git(dir, 'config', key as string, value as string);
+        writeLayout(dir, {
+          full: '[$Format:%(trailers)$]',
+          only: '[$Format:%(trailers:only)$]',
+          valueonly: '[$Format:%(trailers:valueonly)$]',
+        });
+        commitAll(dir, message);
+
+        // Act / Assert
+        await expectSameExpansion(dir, 'HEAD', expected);
+      });
+    });
+  });
+
+  /** Appends hand-written lines, the only way to spell a key with no value; gives the line count before. */
+  const appendConfig = (dir: string, text: string): number => {
+    const config = path.join(dir, '.git', 'config');
+    const lines = readFileSync(config, 'utf8').split('\n').length - 1;
+    appendFileSync(config, text);
+    return lines;
+  };
+
+  const TRAILERS_FILE = '[$Format:%(trailers)$]';
+
+  describe.each([
+    {
+      context: 'a valueless trailer.separators',
+      slug: 'null-separators',
+      text: '[trailer]\n\tseparators\n',
+      key: 'trailer.separators',
+      offset: 2,
+    },
+    {
+      context: 'a valueless trailer.t.key',
+      slug: 'null-key',
+      text: '[trailer "t"]\n\tkey\n',
+      key: 'trailer.t.key',
+      offset: 2,
+    },
+    {
+      context: 'a valueless trailer.t.command',
+      slug: 'null-command',
+      text: '[trailer "t"]\n\tcommand\n',
+      key: 'trailer.t.command',
+      offset: 2,
+    },
+    {
+      context: 'a valueless trailer.t.cmd',
+      slug: 'null-cmd',
+      text: '[trailer "t"]\n\tcmd\n',
+      key: 'trailer.t.cmd',
+      offset: 2,
+    },
+    {
+      context: 'a valueless token key above a valueless separators',
+      slug: 'null-order',
+      text: '[trailer "t"]\n\tkey\n[trailer]\n\tseparators\n',
+      key: 'trailer.separators',
+      offset: 4,
+    },
+  ])('Given $context', ({ slug, text, key, offset }) => {
+    describe('When a file that prints trailers is archived', () => {
+      it('Then both tools refuse and name the key', async () => {
+        // Arrange
+        const dir = await makeSubstRepo(slug, { f: TRAILERS_FILE });
+        const before = appendConfig(dir, text);
+
+        // Act
+        const error = await tsgitRefusal(dir, 'HEAD');
+
+        // Assert
+        const fromGit = gitRefusal(dir, 'HEAD');
+        expect(fromGit.exitCode).toBe(128);
+        expect(fromGit.stderr).toContain(`missing value for '${key}'`);
+        expect(error.data).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key,
+          source: path.join(realpathSync(dir), '.git', 'config'),
+          line: before + offset,
+        });
+      });
+    });
+  });
+
+  describe.each(['where', 'ifexists', 'ifmissing'])(
+    'Given a valueless trailer.Acked.%s',
+    (name) => {
+      describe('When a file that prints trailers is archived', () => {
+        it('Then both tools expand the block', async () => {
+          // Arrange
+          const dir = await makeSubstRepo(`null-${name}`, {});
+          writeLayout(dir, { f: TRAILERS_FILE });
+          commitAll(dir, PLAIN_MESSAGE);
+          appendConfig(dir, `[trailer "Acked"]\n\t${name}\n`);
+
+          // Act / Assert
+          await expectSameExpansion(dir, 'HEAD', { f: PLAIN_BLOCK.full });
+        });
+      });
+    },
+  );
+
+  describe.each([
+    { context: 'no trailers placeholder', slug: 'unasked', placeholder: '%s', expanded: 'seed' },
+    {
+      context: 'a declined trailers placeholder',
+      slug: 'declined',
+      placeholder: '%(trailers:nope)',
+      expanded: '%(trailers:nope)',
+    },
+  ])('Given a valueless trailer.separators and $context', ({ slug, placeholder, expanded }) => {
+    describe('When the commit is archived', () => {
+      it('Then both tools expand the file', async () => {
+        // Arrange
+        const dir = await makeSubstRepo(slug, {});
+        writeLayout(dir, { f: `[$Format:${placeholder}$]` });
+        commitAll(dir, 'seed\n');
+        appendConfig(dir, '[trailer]\n\tseparators\n');
+
+        // Act / Assert
+        await expectSameExpansion(dir, 'HEAD', { f: `[${expanded}]` });
+      });
+    });
+  });
+
+  describe.each([
+    {
+      context: 'a ; line and core.commentChar ;',
+      slug: 'semicolon-set',
+      config: [['core.commentChar', ';']],
+      mark: ';',
+      full: '[Foo: a\n]',
+    },
+    {
+      context: 'a ; line and no comment config',
+      slug: 'semicolon-unset',
+      config: [],
+      mark: ';',
+      full: '[]',
+    },
+    {
+      context: 'a # line and core.commentChar ;',
+      slug: 'hash-set',
+      config: [['core.commentChar', ';']],
+      mark: '#',
+      full: '[]',
+    },
+    {
+      context: 'a # line and no comment config',
+      slug: 'hash-unset',
+      config: [],
+      mark: '#',
+      full: '[Foo: a\n]',
+    },
+    {
+      context: 'a \u00a7 line and core.commentString \u00a7',
+      slug: 'section-set',
+      config: [['core.commentString', '\u00a7']],
+      mark: '\u00a7',
+      full: '[Foo: a\n]',
+    },
+    {
+      context: 'a \u00a7 line and no comment config',
+      slug: 'section-unset',
+      config: [],
+      mark: '\u00a7',
+      full: '[]',
+    },
+  ])('Given $context', ({ slug, config, mark, full }) => {
+    describe('When the trailers placeholders are expanded', () => {
+      it('Then the block is the one git finds', async () => {
+        // Arrange
+        const dir = await makeSubstRepo(slug, {});
+        writeLayout(dir, { f: TRAILERS_FILE, o: '[$Format:%(trailers:only)$]' });
+        commitAll(dir, `s\n\nbody\n\nFoo: a\n${mark} note\n`);
+        for (const [key, value] of config) git(dir, 'config', key as string, value as string);
+
+        // Act / Assert
+        await expectSameExpansion(dir, 'HEAD', { f: full, o: full });
       });
     });
   });

@@ -11,10 +11,15 @@
  * which is Unicode-aware and would diverge from canonical git.
  */
 
-// Trailing ASCII whitespace per git's `isspace`. `\n` is the line separator
-// (split out before this runs), so only space / tab / vertical-tab / form-feed
-// / carriage-return can appear trailing — the last covers CRLF endings.
-const TRAILING_ASCII_WHITESPACE = /[ \t\v\f\r]+$/;
+import { isAsciiSpace, isGitSpace } from '../pretty/ascii.js';
+
+/** The line without its trailing ASCII whitespace. Walks back from the end: `/[ \t]+$/` takes
+ *  quadratic time on a long run that is not at the end. */
+const trimLineEnd = (line: string): string => {
+  let end = line.length;
+  while (isAsciiSpace(line.charCodeAt(end - 1))) end -= 1;
+  return line.slice(0, end);
+};
 
 /**
  * A commit's subject: the first line of its message — everything before the
@@ -26,9 +31,6 @@ export const subjectLine = (message: string): string => {
   return newline === -1 ? message : message.slice(0, newline);
 };
 
-/** git's `isspace`: a vertical tab and a form feed are text. */
-const GIT_WHITESPACE = ' \t\r\n';
-
 /**
  * The message from its first line that holds more than whitespace: git's
  * `skip_blank_lines`. A scan, since a regex over millions of blank lines
@@ -38,7 +40,7 @@ export const skipLeadingBlankLines = (message: string): string => {
   let lineStart = 0;
   for (let at = 0; at < message.length; at++) {
     const char = message.charAt(at);
-    if (!GIT_WHITESPACE.includes(char)) return message.slice(lineStart);
+    if (!isGitSpace(char.charCodeAt(0))) return message.slice(lineStart);
     if (char === '\n') lineStart = at + 1;
   }
   return '';
@@ -60,7 +62,7 @@ export const replaySubject = (message: string): string =>
 export const foldSubject = (message: string): string => {
   const lines: string[] = [];
   for (const raw of message.split('\n')) {
-    const line = raw.replace(TRAILING_ASCII_WHITESPACE, '');
+    const line = trimLineEnd(raw);
     if (line === '') {
       if (lines.length > 0) break;
       continue;
@@ -73,7 +75,7 @@ export const foldSubject = (message: string): string => {
 export const stripspace = (message: string): string => {
   const lines: string[] = [];
   for (const raw of message.split('\n')) {
-    const line = raw.replace(TRAILING_ASCII_WHITESPACE, '');
+    const line = trimLineEnd(raw);
     const previous = lines[lines.length - 1];
     // Drop leading blanks (nothing emitted yet) and collapse a run of blanks to
     // one; a blank only survives as a single separator between content lines.

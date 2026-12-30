@@ -13,7 +13,7 @@ evidence:
 source: { run: wildmatch-bracket-class, phase: review, date: 2026-11-24 }
 status: active
 supersedes: []
-last-verified: 2026-12-27
+last-verified: 2026-12-29
 ---
 # 054 — A cache of the last input is sized against the caller that alternates
 

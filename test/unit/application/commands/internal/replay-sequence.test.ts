@@ -4,6 +4,7 @@ import { createMemoryContext } from '../../../../../src/adapters/memory/memory-a
 import { add } from '../../../../../src/application/commands/add.js';
 import { commit } from '../../../../../src/application/commands/commit.js';
 import { init } from '../../../../../src/application/commands/init.js';
+import { readCommitData } from '../../../../../src/application/commands/internal/history-rewrite.js';
 import {
   advanceAbortSafety,
   openReplayResume,
@@ -22,11 +23,13 @@ import {
   writeAbortSafety,
   writeSequencerTodo,
 } from '../../../../../src/application/commands/internal/sequencer-state.js';
+import { createCommit } from '../../../../../src/application/primitives/create-commit.js';
 import { acquireIndexLock } from '../../../../../src/application/primitives/internal/index-lock.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { resolveRef } from '../../../../../src/application/primitives/resolve-ref.js';
+import { configMissingValue } from '../../../../../src/domain/commands/error.js';
 import { TsgitError } from '../../../../../src/domain/error.js';
-import type { MergeConflict } from '../../../../../src/domain/merge/index.js';
+import { type MergeConflict, replayLabels } from '../../../../../src/domain/merge/index.js';
 import type {
   AuthorIdentity,
   CommitData,
@@ -190,6 +193,130 @@ describe('resumeNoCommitReplay', () => {
         expect(result).toEqual({ kind: 'no-commit', sources: [] });
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a draft the config refuses', () => {
+    describe('When the no-commit sequence resumes', () => {
+      it('Then the draft refusal comes out and the todo keeps both commits', async () => {
+        // Arrange
+        const { ctx, first, second } = await twoCommitRepo();
+        const command = {
+          todoCommand: 'pick',
+          draft: () => Promise.reject(configMissingValue('a.key', '.git/config', 7)),
+        } as unknown as ReplayCommand;
+        const resume = {
+          seq: {
+            multiPick: true,
+            sequenceHead: undefined,
+            known: new Map(),
+            todoOnDisk: undefined,
+          },
+          opts: { recordOrigin: false, allowEmpty: false, noCommit: true },
+          currentHead: second,
+        };
+        const sut = resumeNoCommitReplay;
+
+        // Act
+        const error = await sut(ctx, command, [first, second], resume).catch((e: unknown) => e);
+
+        // Assert
+        expect((error as TsgitError).data).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'a.key',
+          source: '.git/config',
+          line: 7,
+        });
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/sequencer/todo`)).toMatch(
+          /^pick [0-9a-f]+ a\npick [0-9a-f]+ b\n$/,
+        );
+      });
+    });
+  });
+
+  describe('Given a commit left to replay', () => {
+    describe('When the no-commit sequence resumes', () => {
+      it('Then the markers are written with the draft the command built', async () => {
+        // Arrange
+        const { ctx, first, second } = await twoCommitRepo();
+        const writeNoCommitMarkers = vi.fn(() => Promise.resolve());
+        const command = {
+          draft: () => Promise.resolve('drafted'),
+          mergeSides: async () => ({
+            baseTree: (await readCommitData(ctx, first)).tree,
+            theirsTree: (await readCommitData(ctx, second)).tree,
+          }),
+          labels: replayLabels,
+          writeNoCommitMarkers,
+        } as unknown as ReplayCommand;
+        const resume = {
+          seq: {
+            multiPick: false,
+            sequenceHead: undefined,
+            known: new Map(),
+            todoOnDisk: undefined,
+          },
+          opts: { recordOrigin: false, allowEmpty: false, noCommit: true },
+          currentHead: second,
+        };
+        const sut = resumeNoCommitReplay;
+
+        // Act
+        await sut(ctx, command, [second], resume);
+
+        // Assert
+        expect(writeNoCommitMarkers).toHaveBeenCalledWith(
+          ctx,
+          expect.objectContaining({ source: second, draft: 'drafted' }),
+          undefined,
+          resume.opts,
+        );
+      });
+    });
+  });
+
+  describe('Given a merge commit left to replay', () => {
+    describe('When the no-commit sequence resumes', () => {
+      it('Then the merge refusal comes out, not the one of the draft', async () => {
+        // Arrange
+        const { ctx, first, second } = await twoCommitRepo();
+        const author: AuthorIdentity = {
+          name: 'Ada',
+          email: 'ada@example.com',
+          timestamp: 1_700_000_000,
+          timezoneOffset: '+0000',
+        };
+        const merge = await createCommit(ctx, {
+          tree: (await readCommitData(ctx, second)).tree,
+          parents: [first, second],
+          author,
+          committer: author,
+          message: 'merge',
+        });
+        const refusal = new Error('refused merge');
+        const command = {
+          todoCommand: 'pick',
+          refuseMerge: () => refusal,
+          draft: () => Promise.reject(new Error('the draft ran')),
+        } as unknown as ReplayCommand;
+        const resume = {
+          seq: {
+            multiPick: false,
+            sequenceHead: undefined,
+            known: new Map(),
+            todoOnDisk: undefined,
+          },
+          opts: { recordOrigin: false, allowEmpty: false, noCommit: true },
+          currentHead: second,
+        };
+        const sut = resumeNoCommitReplay;
+
+        // Act
+        const error = await sut(ctx, command, [merge], resume).catch((e: unknown) => e);
+
+        // Assert
+        expect(error).toBe(refusal);
       });
     });
   });
@@ -553,10 +680,14 @@ describe('replaySequence', () => {
         // Arrange
         const { ctx, first, second } = await twoCommitRepo();
         const applyOne = vi.fn(() => Promise.resolve({ kind: 'empty' as const }));
+        const command = {
+          todoCommand: 'pick',
+          draft: () => Promise.resolve('drafted'),
+        } as unknown as ReplayCommand;
         const sut = replaySequence;
 
         // Act
-        const result = await sut(ctx, { todoCommand: 'pick' } as ReplayCommand, {
+        const result = await sut(ctx, command, {
           todo: [second],
           startOurId: first,
           seq: {
@@ -571,11 +702,104 @@ describe('replaySequence', () => {
 
         // Assert
         expect(applyOne).toHaveBeenCalledWith(
-          expect.objectContaining({ source: second, abbrev: 'abcd' }),
+          expect.objectContaining({ source: second, abbrev: 'abcd', draft: 'drafted' }),
           first,
         );
         expect(result).toMatchObject({ kind: 'stopped', outcome: { kind: 'empty' } });
         expect(await ctx.fs.exists(`${ctx.layout.gitDir}/sequencer`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a run recording the origin', () => {
+    const draftOf: ReplayCommand['draft'] = (_ctx, source, _cData, opts) =>
+      Promise.resolve(`${source} ${opts.recordOrigin}`);
+    const runOf = async () => {
+      const { ctx, first, second } = await twoCommitRepo();
+      const applyOne = vi.fn(() => Promise.resolve({ kind: 'empty' as const }));
+      const run = {
+        todo: [second],
+        startOurId: first,
+        seq: { multiPick: false, sequenceHead: first, known: new Map(), todoOnDisk: undefined },
+        opts: { recordOrigin: true, allowEmpty: false, noCommit: false },
+        applyOne,
+      };
+      return { ctx, second, applyOne, run };
+    };
+
+    describe('When the commit is applied', () => {
+      it('Then it is applied with the draft the command built from the options', async () => {
+        // Arrange
+        const { ctx, second, applyOne, run } = await runOf();
+        const command = { todoCommand: 'pick', draft: draftOf } as unknown as ReplayCommand;
+        const sut = replaySequence;
+
+        // Act
+        await sut(ctx, command, run);
+
+        // Assert
+        expect(applyOne).toHaveBeenCalledWith(
+          expect.objectContaining({ draft: `${second} true` }),
+          expect.any(String),
+        );
+      });
+    });
+
+    describe('When the run stops on that commit', () => {
+      it('Then the stop gives the draft back', async () => {
+        // Arrange
+        const { ctx, second, run } = await runOf();
+        const command = { todoCommand: 'pick', draft: draftOf } as unknown as ReplayCommand;
+        const sut = replaySequence;
+
+        // Act
+        const result = await sut(ctx, command, run);
+
+        // Assert
+        expect(result).toMatchObject({ kind: 'stopped', stop: { draft: `${second} true` } });
+      });
+    });
+  });
+
+  describe('Given a draft the config refuses', () => {
+    describe('When a multi-pick run reaches its first commit', () => {
+      it('Then the draft refusal comes out and the sequencer holds the whole todo', async () => {
+        // Arrange
+        const { ctx, first, second } = await twoCommitRepo();
+        const command = {
+          todoCommand: 'pick',
+          draft: () => Promise.reject(configMissingValue('a.key', '.git/config', 7)),
+        } as unknown as ReplayCommand;
+        const applyOne = () => Promise.reject(new Error('the merge ran'));
+        const sut = replaySequence;
+
+        // Act
+        const error = await sut(ctx, command, {
+          todo: [first, second],
+          startOurId: second,
+          seq: {
+            multiPick: true,
+            sequenceHead: second,
+            known: new Map(),
+            todoOnDisk: undefined,
+          },
+          opts: { recordOrigin: false, allowEmpty: false, noCommit: false },
+          applyOne,
+        }).catch((e: unknown) => e);
+
+        // Assert
+        expect((error as TsgitError).data).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'a.key',
+          source: '.git/config',
+          line: 7,
+        });
+        const sequencer = `${ctx.layout.gitDir}/sequencer`;
+        expect(await ctx.fs.readUtf8(`${sequencer}/todo`)).toMatch(
+          /^pick [0-9a-f]+ a\npick [0-9a-f]+ b\n$/,
+        );
+        expect(await ctx.fs.readUtf8(`${sequencer}/head`)).toBe(`${second}\n`);
+        expect(await readAbortSafety(ctx)).toBe(second);
       });
     });
   });

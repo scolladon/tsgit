@@ -37,6 +37,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TsgitError } from '../../src/domain/error.js';
 import { errorDataCode } from '../../src/domain/error-data-code.js';
+import type { ObjectId } from '../../src/domain/objects/index.js';
 import { openRepository } from '../../src/index.node.js';
 import {
   findObjectWithPrefix,
@@ -80,6 +81,7 @@ import {
   setHookFlag,
   truncateHookLog,
 } from './rebase-hook-log.js';
+import { trackedRepositories } from './repository-lifecycle.js';
 
 const FIXED_DATE = '1700000000 +0000';
 
@@ -221,6 +223,207 @@ describe.skipIf(!GIT_AVAILABLE)('rebase interop', () => {
       expect(subjects(pair.ours)).toBe(subjects(pair.peer));
       expect(writeTreeOf(pair.ours)).toBe(writeTreeOf(pair.peer));
       expect(git(pair.ours, 'symbolic-ref', 'HEAD').trim()).toBe('refs/heads/topic');
+    });
+  });
+
+  describe('Given commit.cleanup scissors and a rebase that conflicts', () => {
+    const open = trackedRepositories();
+    const CUT_LINE = '# ------------------------ >8 ------------------------\n';
+
+    const buildBoth = (): void => {
+      for (const dir of [pair.peer, pair.ours]) {
+        buildConflict(dir);
+        git(dir, 'config', 'commit.cleanup', 'scissors');
+      }
+    };
+    const stopTexts = (dir: string) => ({
+      mergeMsg: readFileSync(path.join(dir, '.git', 'MERGE_MSG'), 'utf8'),
+      message: readFileSync(path.join(dir, '.git', 'rebase-merge', 'message'), 'utf8'),
+    });
+
+    describe.each([
+      { label: 'a plain rebase', flags: [], picked: [] },
+      { label: 'an interactive rebase', flags: ['-i'], picked: ['topic~1', 'topic'] },
+    ])('When both tools stop $label', ({ flags, picked }) => {
+      it('Then MERGE_MSG and rebase-merge/message are the same', async () => {
+        // Arrange
+        buildBoth();
+        const interactive = picked.map((rev) => ({
+          action: 'pick' as const,
+          oid: oidAt(pair.ours, rev) as ObjectId,
+        }));
+        const repo = await open({ cwd: pair.ours });
+        const sut = repo.rebase.run;
+
+        // Act
+        tryRunGit(['-C', pair.peer, 'rebase', ...flags, 'main'], {
+          env: { ...runGitEnv(), GIT_SEQUENCE_EDITOR: 'true' },
+        });
+        await sut(
+          interactive.length > 0 ? { upstream: 'main', interactive } : { upstream: 'main' },
+        );
+
+        // Assert
+        const expected = stopTexts(pair.peer);
+        expect(expected.mergeMsg).toContain(CUT_LINE);
+        expect(expected.message).toContain(CUT_LINE);
+        expect(stopTexts(pair.ours)).toEqual(expected);
+      });
+    });
+  });
+
+  describe('a topic whose messages hold comment lines', () => {
+    const open = trackedRepositories();
+    type GroupAction = 'pick' | 'squash' | 'fixup';
+
+    const COMMENTED = ['one\n\n# h\n; semi\n', 'two\n', 'three\n'];
+    const PLAIN = ['one\n\nbody\n', 'two\n', 'three\n'];
+    const SEMICOLON_STRIP = '[core]\n\tcommentChar = ";"\n[commit]\n\tcleanup = strip\n';
+
+    /** One commit per message on `topic`, each adding its own file; the file `clash` is main's too. */
+    const buildMessages = (
+      dir: string,
+      messages: ReadonlyArray<string>,
+      files: ReadonlyArray<string>,
+    ): void => {
+      runGit(['init', '-q', '-b', 'main', dir]);
+      configGit(dir);
+      writeWork(dir, 'base', 'base\n');
+      git(dir, 'add', '.');
+      gitCommit(dir, 'base');
+      git(dir, 'checkout', '-q', '-b', 'topic');
+      messages.forEach((message, index) => {
+        writeWork(dir, files[index] as string, 'topic\n');
+        git(dir, 'add', '.');
+        const file = path.join(dir, '.git', 'raw-message');
+        writeFileSync(file, message);
+        runGit(['-C', dir, 'commit', '-q', '--cleanup=verbatim', '-F', file], {
+          env: { ...runGitEnv(), GIT_AUTHOR_DATE: FIXED_DATE, GIT_COMMITTER_DATE: FIXED_DATE },
+        });
+      });
+      git(dir, 'checkout', '-q', 'main');
+      writeWork(dir, 'clash', 'main\n');
+      git(dir, 'add', '.');
+      gitCommit(dir, 'advance');
+      git(dir, 'checkout', '-q', 'topic');
+    };
+
+    const rebaseBoth = async (
+      config: string,
+      messages: ReadonlyArray<string>,
+      actions: ReadonlyArray<GroupAction>,
+      files: ReadonlyArray<string> = ['a', 'b', 'c'],
+    ) => {
+      for (const dir of [pair.peer, pair.ours]) {
+        buildMessages(dir, messages, files);
+        appendFileSync(path.join(dir, '.git', 'config'), config);
+      }
+      const oids = actions.map((_, index) => oidAt(pair.ours, `topic~${2 - index}`) as ObjectId);
+      const lines = actions.map((action, index) => `${action} ${oids[index]}`);
+      const todo = path.join(pair.peer, '.git', 'raw-todo');
+      writeFileSync(todo, `${lines.join('\n')}\n`);
+      const peer = tryRunGitWithExit(['-C', pair.peer, 'rebase', '-i', 'main'], {
+        env: { ...runGitEnv(), GIT_SEQUENCE_EDITOR: `cp '${todo}'`, GIT_EDITOR: 'true' },
+      });
+      const repo = await open({ cwd: pair.ours });
+      const result = await repo.rebase.run({
+        upstream: 'main',
+        interactive: actions.map((action, index) => ({ action, oid: oids[index] as ObjectId })),
+      });
+      return { peerExit: peer.exitCode, kind: result.kind };
+    };
+
+    const messageOf = (dir: string): string => {
+      const raw = git(dir, 'cat-file', 'commit', 'HEAD');
+      return raw.slice(raw.indexOf('\n\n') + 2);
+    };
+    /** Every commit HEAD went through, with the line that logged it. */
+    const headLog = (dir: string): string =>
+      git(dir, 'log', '-g', '--format=%gs%x01%B%x02', 'HEAD');
+    const GROUPS: ReadonlyArray<ReadonlyArray<GroupAction>> = [
+      ['pick', 'fixup', 'fixup'],
+      ['pick', 'squash', 'squash'],
+      ['pick', 'fixup', 'squash'],
+    ];
+
+    describe.each([
+      { words: ['strip', 'bogus'] },
+      { words: ['strip', '""'] },
+      { words: ['bogus', 'strip'] },
+    ])('Given commit.cleanup entries $words', ({ words }) => {
+      describe('When both tools rebase it as picks', () => {
+        it('Then the last mode git knows cleans every message', async () => {
+          // Arrange
+          const config = `[commit]\n${words.map((word) => `\tcleanup = ${word}\n`).join('')}`;
+          const sut = rebaseBoth;
+
+          // Act
+          const result = await sut(config, COMMENTED, ['pick', 'pick', 'pick']);
+
+          // Assert
+          expect(result).toEqual({ peerExit: 0, kind: 'rebased' });
+          expect(headLog(pair.peer)).toContain('one\n\n; semi\n');
+          expect(headLog(pair.ours)).toBe(headLog(pair.peer));
+        });
+      });
+    });
+
+    describe.each(GROUPS)(
+      'Given core.commentChar `;`, strip and the group %s %s %s',
+      (...group) => {
+        describe('When both tools rebase it', () => {
+          it('Then no line of the template stays in a commit or in the reflog', async () => {
+            // Arrange
+            const sut = rebaseBoth;
+
+            // Act
+            const result = await sut(SEMICOLON_STRIP, PLAIN, group);
+
+            // Assert
+            expect(result).toEqual({ peerExit: 0, kind: 'rebased' });
+            expect(headLog(pair.ours)).toBe(headLog(pair.peer));
+          });
+        });
+      },
+    );
+
+    describe.each([
+      ['pick', 'fixup', 'fixup'],
+      ['pick', 'squash', 'fixup'],
+    ] as const)(
+      'Given core.commentChar `;`, strip and a group %s %s whose next %s conflicts',
+      (...group) => {
+        describe('When both tools stop on it', () => {
+          it('Then HEAD holds the message git leaves there', async () => {
+            // Arrange
+            const sut = rebaseBoth;
+
+            // Act
+            const result = await sut(SEMICOLON_STRIP, PLAIN, group, ['a', 'b', 'clash']);
+
+            // Assert
+            expect(result).toEqual({ peerExit: 1, kind: 'conflict' });
+            expect(headLog(pair.ours)).toBe(headLog(pair.peer));
+          });
+        });
+      },
+    );
+
+    describe('Given core.commentChar `;`, strip and a group of fixups only', () => {
+      describe('When both tools rebase it', () => {
+        it('Then the last commit loses the `;` line and keeps the `#` line', async () => {
+          // Arrange
+          const sut = rebaseBoth;
+
+          // Act
+          const result = await sut(SEMICOLON_STRIP, COMMENTED, ['pick', 'fixup', 'fixup']);
+
+          // Assert
+          expect(result).toEqual({ peerExit: 0, kind: 'rebased' });
+          expect(messageOf(pair.peer)).toBe('one\n\n# h\n');
+          expect(messageOf(pair.ours)).toBe(messageOf(pair.peer));
+        });
+      });
     });
   });
 

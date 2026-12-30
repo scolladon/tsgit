@@ -700,8 +700,8 @@ const branchedCommit = async (
 };
 
 /** `base` holds `f`; `head`, `s1` and `s2` each branch off it with one file. */
-const octopusRepo = async (seed: OctopusSeed) => {
-  const ctx = await newRepo();
+const octopusRepo = async (seed: OctopusSeed, config = '') => {
+  const ctx = await newRepo(config);
   const base = await writeCommit(ctx, ['f', 'base\n']);
   const s1 = await branchedCommit(ctx, 's1', base, seed.first);
   const s2 = await branchedCommit(ctx, 's2', base, seed.second);
@@ -837,6 +837,29 @@ describe('recreateMerge over an octopus', () => {
           .map((e) => e.flags.stage);
         expect(stages).toEqual([1, 2, 3]);
         expect(await ctx.fs.exists(`${gitDir}/AUTO_MERGE`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given commit.cleanup scissors and an octopus whose last head conflicts', () => {
+    describe('When its merge is recreated', () => {
+      it('Then MERGE_MSG opens the conflict block with the cut line', async () => {
+        // Arrange
+        const { ctx, base, s1, s2, head, original } = await octopusRepo(
+          CONFLICT_LAST_SEED,
+          '[commit]\n\tcleanup = scissors\n',
+        );
+        await checkout(ctx, { rev: head });
+        const source = await original([base, s1, s2], (await readCommit(ctx, base)).tree);
+        const sut = recreateMerge;
+
+        // Act
+        await sut(ctx, await stepOver(ctx, source, head));
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/MERGE_MSG`)).toBe(
+          `${OCTOPUS_MESSAGE}\n\n# ------------------------ >8 ------------------------\n# Do not modify or remove the line above.\n# Everything below it will be ignored.\n#\n# Conflicts:\n#\tf\n`,
+        );
       });
     });
   });
@@ -1181,6 +1204,26 @@ describe('recreateMerge firing the commit hooks', () => {
         expect((await readCommit(ctx, result.id)).message).toBe('NEW m\n');
         const reflog = await readReflog(ctx, 'HEAD' as RefName);
         expect(reflog.at(-1)?.message).toBe('rebase (merge): NEW m');
+      });
+    });
+  });
+
+  describe('Given a hook that writes comments under commit.cleanup=strip and core.commentChar=`;`', () => {
+    describe('When a two-head merge is recreated', () => {
+      it('Then only the lines opening with `;` are dropped', async () => {
+        // Arrange
+        const { ctx, step } = await hookedTwoHead(
+          { 'prepare-commit-msg': { rewrite: 'NEW m\n\n# h\n; semi\n' } },
+          '[commit]\n\tcleanup = strip\n[core]\n\tcommentChar = ";"\n',
+        );
+        const sut = recreateMerge;
+
+        // Act
+        const result = await sut(ctx, step);
+
+        // Assert
+        if (result.kind !== 'committed') throw new Error(`expected committed, got ${result.kind}`);
+        expect((await readCommit(ctx, result.id)).message).toBe('NEW m\n\n# h\n');
       });
     });
   });

@@ -1049,6 +1049,29 @@ describe.skipIf(!GIT_AVAILABLE)('rebase --rebase-merges interop', () => {
     });
   });
 
+  describe('Given commit.cleanup scissors and an octopus merge whose last head conflicts', () => {
+    const scissors: Shape = (dir) => {
+      octopusLastHeadConflict(dir);
+      git(dir, 'config', 'commit.cleanup', 'scissors');
+    };
+
+    describe('When both tools rebase it with merges', () => {
+      it('Then both open the conflict block with the cut line', async () => {
+        // Arrange
+        const dirs = setUp('octopus-scissors', scissors);
+        const sut = rebaseBoth;
+
+        // Act
+        await sut(dirs, ['-r'], { upstream: 'main', rebaseMerges: true });
+
+        // Assert
+        expect(readGit(dirs.theirs, 'MERGE_MSG')).toContain('>8');
+        expect(readGit(dirs.ours, 'MERGE_MSG')).toBe(readGit(dirs.theirs, 'MERGE_MSG'));
+        expect(state(dirs.ours)).toEqual(state(dirs.theirs));
+      });
+    });
+  });
+
   describe('Given an octopus merge whose last head conflicts on f when recreated', () => {
     describe('When both tools rebase it with merges', () => {
       it("Then f carries git's temporary-file labels and every file matches", async () => {
@@ -2159,6 +2182,32 @@ describe.skipIf(!GIT_AVAILABLE)('Given a forked topic under logging pick hooks',
     });
   });
 
+  describe('When commit.cleanup is strip and core.commentChar names another character', () => {
+    it('Then the commit bytes agree', async () => {
+      // Arrange
+      const withBothCommentLines: Shape = (dir) => {
+        forked()(dir);
+        writeFileSync(path.join(dir, 'c4'), 'c4\n');
+        dated(dir, 'add', 'c4');
+        dated(dir, 'commit', '-q', '--cleanup=verbatim', '-m', 's\n\n# h\n; semi\n');
+      };
+      const dirs = setUp('pick-hooks-comment-char', withBothCommentLines);
+      setBoth(dirs, (dir) => {
+        dated(dir, 'config', 'commit.cleanup', 'strip');
+        dated(dir, 'config', 'core.commentChar', ';');
+      });
+      const sut = rebaseSettled;
+
+      // Act
+      await sut(dirs);
+
+      // Assert
+      expect(commitBytes(dirs.ours)).toBe(commitBytes(dirs.theirs));
+      expect(commitBytes(dirs.ours)).toContain('# h');
+      expect(commitBytes(dirs.ours)).not.toContain('; semi');
+    });
+  });
+
   describe('When the hook empties the message', () => {
     it('Then the empty commits and the reflog lines agree and nothing throws', async () => {
       // Arrange
@@ -2515,6 +2564,32 @@ describe.skipIf(!GIT_AVAILABLE)(
         });
       },
     );
+
+    describe('When commit.cleanup is strip and core.commentChar names another character', () => {
+      it('Then the merge body and the commit bytes agree', async () => {
+        // Arrange
+        const dirs = hookedFork('merge-hooks-comment-char');
+        setBoth(dirs, (dir) => {
+          dated(dir, 'config', 'commit.cleanup', 'strip');
+          dated(dir, 'config', 'core.commentChar', ';');
+          writeFileSync(
+            path.join(dir, '.git', 'hooks', 'prepare-commit-msg'),
+            '#!/bin/sh\nprintf "s\\n\\n# h\\n; semi\\n" > "$1"\n',
+            { mode: 0o755 },
+          );
+        });
+        const sut = rebaseSettled;
+
+        // Act
+        await sut(dirs);
+
+        // Assert
+        expect(mergeBody(dirs.ours)).toBe(mergeBody(dirs.theirs));
+        expect(commitBytes(dirs.ours)).toBe(commitBytes(dirs.theirs));
+        expect(mergeBody(dirs.ours)).toContain('# h');
+        expect(mergeBody(dirs.ours)).not.toContain('; semi');
+      });
+    });
 
     describe('When the hook empties the message', () => {
       it('Then the empty merge and the reflog lines agree and nothing throws', async () => {

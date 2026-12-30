@@ -7,12 +7,12 @@
  * dedicated `CHERRY_PICK_HEAD` state (distinct from the merge machine).
  */
 import { cherryPickMergeNoMainline } from '../../domain/commands/error.js';
-import { sortedRecordedPaths } from '../../domain/diff/index.js';
 import { type ConflictType, type MergeConflict, replayLabels } from '../../domain/merge/index.js';
-import type { CommitData } from '../../domain/objects/commit.js';
 import { skipLeadingBlankLines, subjectLine } from '../../domain/objects/commit-message.js';
 import type { FilePath, ObjectId, RefName } from '../../domain/objects/index.js';
+import { hasTrailerBlock, type TrailerConfig } from '../../domain/pretty/trailers.js';
 import { cherryPickReflog, commitCherryPickReflog } from '../../domain/reflog/reflog-messages.js';
+import type { SequencerCleanup } from '../../domain/sequencer/index.js';
 import {
   CHERRY_PICK,
   CHERRY_PICK_ABORT,
@@ -25,15 +25,20 @@ import {
   assertDiffConfigValid,
   assertOperationalRepositoryWithDiffConfig,
 } from '../primitives/internal/diff-config-gate.js';
+import { readTrailerConfig } from '../primitives/internal/trailer-config.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { updateRef } from '../primitives/update-ref.js';
 import {
   clearCherryPickHead,
-  conflictMergeMsg,
   readCherryPickHead,
+  withConflictBlock,
   writeCherryPickHead,
 } from './internal/cherry-pick-state.js';
-import { sanitizeMessage } from './internal/commit-message.js';
+import {
+  cleanSequencerMessage,
+  configuredCleanup,
+  sequenceCleanup,
+} from './internal/commit-hooks.js';
 import { resolveCurrentIdentity } from './internal/current-identity.js';
 import { readCommitData, treeOf } from './internal/history-rewrite.js';
 import { writeMergeMsg } from './internal/merge-state.js';
@@ -88,12 +93,6 @@ export interface CherryPickRunInput {
   readonly noCommit?: boolean;
 }
 
-/** Resolved run options threaded through the per-pick helpers. */
-interface PickOptions {
-  readonly recordOrigin: boolean;
-  readonly allowEmpty: boolean;
-}
-
 export interface CherryPickedCommit {
   readonly source: ObjectId;
   readonly created: ObjectId;
@@ -129,19 +128,14 @@ const CHERRY_PICK_COMMAND: ReplayCommand = {
     return { baseTree, theirsTree: cData.tree };
   },
   labels: replayLabels,
-  writeNoCommitMarkers: (ctx, { source, cData }, conflicts, opts) =>
-    writeMergeMsg(
-      ctx,
-      withConflictBlock(messageDraft(cData.message, source, opts.recordOrigin), conflicts),
-    ),
+  draft: async (ctx, source, cData, opts) => {
+    const text = skipLeadingBlankLines(cData.message);
+    if (!opts.recordOrigin) return text;
+    return appendCherryPickOrigin(text, source, await readTrailerConfig(ctx));
+  },
+  writeNoCommitMarkers: async (ctx, { draft }, conflicts, opts) =>
+    writeMergeMsg(ctx, withConflictBlock(draft, conflicts, await sequenceCleanup(ctx, opts))),
 };
-
-/** The draft, with git's `# Conflicts:` block when the replay stopped on some. */
-const withConflictBlock = (
-  draft: string,
-  conflicts: ReadonlyArray<MergeConflict> | undefined,
-): string =>
-  conflicts !== undefined ? conflictMergeMsg(draft, sortedRecordedPaths(conflicts)) : draft;
 
 /**
  * git's `prepare_revs` for a pick: a walked range is replayed oldest first,
@@ -149,13 +143,6 @@ const withConflictBlock = (
  */
 const pickOrder = (revisions: SequencerRevisions): ReadonlyArray<ObjectId> =>
   revisions.kind === 'walked' ? [...revisions.commits].reverse() : revisions.commits;
-
-/** The resume flags a stopped pick sequence persists. */
-const sequencerOptsOf = (opts: PickOptions): SequencerOpts => ({
-  recordOrigin: opts.recordOrigin,
-  allowEmpty: opts.allowEmpty,
-  noCommit: false,
-});
 
 /**
  * Replay the picks from `startOurId`. A conflict/empty stop persists `CHERRY_PICK_HEAD` +
@@ -166,14 +153,14 @@ const runSequence = async (
   ctx: Context,
   todo: ReadonlyArray<ObjectId>,
   startOurId: ObjectId,
-  opts: PickOptions,
+  opts: SequencerOpts,
   seq: SequenceState,
 ): Promise<CherryPickResult> => {
   const run = await replaySequence(ctx, CHERRY_PICK_COMMAND, {
     todo,
     startOurId,
     seq,
-    opts: sequencerOptsOf(opts),
+    opts,
     applyOne: (replayed, ourId) => applyOnePick(ctx, replayed, ourId, opts),
   });
   return run.kind === 'completed'
@@ -186,11 +173,11 @@ const stopRun = async (
   ctx: Context,
   outcome: StopOutcome,
   stop: StopContext,
-  opts: PickOptions,
+  opts: SequencerOpts,
 ): Promise<CherryPickResult> => {
   const conflicts = outcome.kind === 'conflict' ? outcome.conflicts : undefined;
-  await persistStop(ctx, stop.source, stop.cData, conflicts, opts);
-  await finishReplayStop(ctx, CHERRY_PICK_COMMAND, outcome, stop, sequencerOptsOf(opts));
+  await persistStop(ctx, stop, conflicts, await sequenceCleanup(ctx, opts));
+  await finishReplayStop(ctx, CHERRY_PICK_COMMAND, outcome, stop, opts);
   const remaining = commitsAfterStop(stop);
   return outcome.kind === 'conflict'
     ? {
@@ -202,41 +189,47 @@ const stopRun = async (
     : { kind: 'empty', commit: stop.source, remaining };
 };
 
-/** git's `-x` footer: a blank line then the line `(cherry picked from commit <full-oid>)`. */
-const appendCherryPickOrigin = (message: string, source: ObjectId): string =>
-  // equivalent-mutant (`/\s$/`): sanitizeMessage re-runs stripspace on this draft, so the greedy
-  // `\s+$` and single-char `\s$` trailing-whitespace strips collapse to identical bytes.
-  // The same-line sibling `/\S+$/` (strip the last word) is NOT equivalent — picking -x a
-  // source message that lacks a trailing newline drops its final word — so the line stays
-  // unsuppressed (a Regex directive would also mask the killable `/\S+$/`).
-  `${message.replace(/\s+$/, '')}\n\n(cherry picked from commit ${source})\n`;
-
-/** The message a pick drafts: the source message, optionally `-x`-stamped. */
-const messageDraft = (message: string, source: ObjectId, recordOrigin: boolean): string => {
-  const text = skipLeadingBlankLines(message);
-  return recordOrigin ? appendCherryPickOrigin(text, source) : text;
+/** git's `-x` footer: it joins a trailer block, else follows a blank line; no byte above is touched. */
+const appendCherryPickOrigin = (
+  message: string,
+  source: ObjectId,
+  trailer: TrailerConfig,
+): string => {
+  const text = message === '' || message.endsWith('\n') ? message : `${message}\n`;
+  const gap = hasTrailerBlock(text, trailer) ? '' : '\n';
+  return `${text}${gap}(cherry picked from commit ${source})\n`;
 };
 
-/** Build the new commit: preserved author + message, current committer, single parent. */
+/** A draft carrying the `-x` footer gets `whitespace` when no mode is named. */
+const draftCleanupMode = async (
+  ctx: Context,
+  opts: SequencerOpts,
+): Promise<SequencerCleanup | undefined> =>
+  (await sequenceCleanup(ctx, opts)) ?? (opts.recordOrigin ? 'whitespace' : undefined);
+
+/** The draft as git's sequencer commits it; an emptied message is still committed. */
+const cleanedDraft = async (ctx: Context, draft: string, opts: SequencerOpts): Promise<string> =>
+  cleanSequencerMessage(ctx, await draftCleanupMode(ctx, opts), draft);
+
+/** Build the new commit (preserved author, current committer, single parent); returns its id and message subject (reflog). */
 const createPickCommit = async (
   ctx: Context,
-  source: ObjectId,
-  cData: CommitData,
+  { cData, draft }: Replayed,
   parentId: ObjectId,
   tree: ObjectId,
-  opts: PickOptions,
-): Promise<ObjectId> => {
+  opts: SequencerOpts,
+): Promise<{ readonly id: ObjectId; readonly subject: string }> => {
   const committer = await resolveCurrentIdentity(ctx);
-  return createCommit(ctx, {
+  const message = await cleanedDraft(ctx, draft, opts);
+  const id = await createCommit(ctx, {
     tree,
     parents: [parentId],
     author: cData.author,
     committer,
-    message: sanitizeMessage(messageDraft(cData.message, source, opts.recordOrigin), {
-      allowEmpty: false,
-    }),
+    message,
     extraHeaders: [],
   });
+  return { id, subject: subjectLine(message) };
 };
 
 /** Apply one commit's change onto `ourId`, committing it when the merge is clean. */
@@ -244,18 +237,17 @@ const applyOnePick = async (
   ctx: Context,
   replayed: Replayed,
   ourId: ObjectId,
-  opts: PickOptions,
+  opts: SequencerOpts,
 ): Promise<StepOutcome> =>
   replayOntoHead(ctx, CHERRY_PICK_COMMAND, replayed, ourId, async (res, oursTree, lock) => {
     if (res.indexTree === oursTree && !opts.allowEmpty) return { kind: 'empty' };
     await lock.commit(res.result.newIndexEntries, 'replace');
-    const { source, cData } = replayed;
-    const id = await createPickCommit(ctx, source, cData, ourId, res.indexTree, opts);
+    const { id, subject } = await createPickCommit(ctx, replayed, ourId, res.indexTree, opts);
     // Written through the literal `HEAD` — cherry-pick refuses on a
     // detached HEAD, so `HEAD` always names the branch being advanced here.
     await updateRef(ctx, HEAD, id, {
       expected: ourId,
-      reflogMessage: cherryPickReflog(subjectLine(cData.message)),
+      reflogMessage: cherryPickReflog(subject),
     });
     return { kind: 'committed', id };
   });
@@ -263,45 +255,38 @@ const applyOnePick = async (
 /** Persist single-pick stop state (`CHERRY_PICK_HEAD` + `MERGE_MSG`). */
 const persistStop = async (
   ctx: Context,
-  source: ObjectId,
-  cData: CommitData,
+  { source, draft }: StopContext,
   conflicts: ReadonlyArray<MergeConflict> | undefined,
-  opts: PickOptions,
+  cleanup: SequencerCleanup | undefined,
 ): Promise<void> => {
   await writeCherryPickHead(ctx, source);
-  const draft = messageDraft(cData.message, source, opts.recordOrigin);
   // An unclean pick with nothing unmerged (a directory rename split) still gets git's empty block.
-  await writeMergeMsg(ctx, withConflictBlock(draft, conflicts));
+  await writeMergeMsg(ctx, withConflictBlock(draft, conflicts, cleanup));
 };
 
 export const cherryPickRun = async (
   ctx: Context,
   input: CherryPickRunInput,
 ): Promise<CherryPickResult> => {
-  await assertOperationalRepositoryWithDiffConfig(ctx, { diff: 'basic', workTree: CHERRY_PICK });
+  await assertOperationalRepositoryWithDiffConfig(ctx, {
+    diff: 'sequencer',
+    workTree: CHERRY_PICK,
+  });
   const { ourId, revisions } = await openReplayRun(ctx, CHERRY_PICK_COMMAND, input.commits);
   const todo = pickOrder(revisions);
-  const noCommit = input.noCommit === true;
-  const opts: PickOptions = {
+  const opts: SequencerOpts = {
     recordOrigin: input.recordOrigin ?? false,
     allowEmpty: input.allowEmpty ?? false,
+    noCommit: input.noCommit === true,
+    cleanup: await configuredCleanup(ctx),
   };
   const seq = await openSequence(ctx, todo, {
     multiPick: isSequence(input.commits, revisions),
     sequenceHead: ourId,
   });
-  await assertIndexAcceptsRun(
-    ctx,
-    CHERRY_PICK_COMMAND,
-    { ourId, todo, seq },
-    { ...sequencerOptsOf(opts), noCommit },
-  );
-  if (noCommit)
-    return runNoCommitReplay(ctx, CHERRY_PICK_COMMAND, todo, {
-      seq,
-      opts: { ...sequencerOptsOf(opts), noCommit },
-      currentHead: ourId,
-    });
+  await assertIndexAcceptsRun(ctx, CHERRY_PICK_COMMAND, { ourId, todo, seq }, opts);
+  if (opts.noCommit)
+    return runNoCommitReplay(ctx, CHERRY_PICK_COMMAND, todo, { seq, opts, currentHead: ourId });
   return runSequence(ctx, todo, ourId, opts, seq);
 };
 
@@ -325,18 +310,15 @@ const commitResolvedPick = async (
   );
 };
 
-/** Resume options: a multi-pick sequence's persisted opts win; else the input. */
+/** The stored options, read whenever their file is there; at a lone stop `allow-empty` is the
+ *  caller's, where git still stops on an empty result. */
 const resolveResumeOpts = async (
   ctx: Context,
   input: CherryPickContinueInput,
   { todoOnDisk }: ResumeState,
 ): Promise<SequencerOpts> => {
-  if (todoOnDisk !== undefined) return readSequencerOpts(ctx);
-  // equivalent-mutant (`recordOrigin`): this is the lone-pick resume (no sequencer), where
-  // the remaining-pick runSequence is unreachable (rest is empty) and commitResolvedPick
-  // ignores recordOrigin — its value is never observed. The line stays unsuppressed (a
-  // BooleanLiteral directive would also mask the killable `allowEmpty` default).
-  return { recordOrigin: false, allowEmpty: input.allowEmpty ?? false, noCommit: false };
+  const stored = await readSequencerOpts(ctx);
+  return todoOnDisk === undefined ? { ...stored, allowEmpty: input.allowEmpty ?? false } : stored;
 };
 
 /** The picks a resume has left: committed one by one, or applied unstaged when the sequence is `--no-commit`. */
@@ -357,7 +339,7 @@ const finaliseInProgressPick = (
   ctx: Context,
   source: ObjectId,
   ourId: ObjectId,
-  opts: PickOptions,
+  opts: SequencerOpts,
 ): Promise<Finalised> =>
   finaliseResolvedReplay(ctx, CHERRY_PICK_COMMAND, ourId, {
     allowEmpty: opts.allowEmpty,
@@ -374,7 +356,7 @@ export const cherryPickContinue = async (
   input: CherryPickContinueInput = {},
 ): Promise<CherryPickResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, {
-    diff: 'basic',
+    diff: 'sequencer',
     workTree: CHERRY_PICK_CONTINUE,
   });
   const resume = await openReplayResume(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_CONTINUE);
@@ -419,7 +401,7 @@ export const cherryPickSkip = async (
   input: CherryPickContinueInput = {},
 ): Promise<CherryPickResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, {
-    diff: 'basic',
+    diff: 'sequencer',
     workTree: CHERRY_PICK_SKIP,
   });
   const { resume, ourId } = await skipStoppedReplay(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_SKIP);
@@ -446,7 +428,7 @@ export const cherryPickSkip = async (
  */
 export const cherryPickAbort = async (ctx: Context): Promise<CherryPickAbortResult> => {
   await assertOperationalRepositoryWithDiffConfig(ctx, {
-    diff: 'basic',
+    diff: 'sequencer',
     workTree: CHERRY_PICK_ABORT,
   });
   return abortReplay(ctx, CHERRY_PICK_COMMAND, CHERRY_PICK_ABORT);

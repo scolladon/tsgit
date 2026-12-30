@@ -115,6 +115,136 @@ describe('rebase squash combined-message builder', () => {
       });
     });
 
+    describe.each(['squash!', 'fixup!', 'amend!'])('When a kept member opens with %s', (word) => {
+      it.each([
+        {
+          label: 'its subject',
+          message: `${word} one\n\nmore\n`,
+          block: `# ${word} one\n\nmore\n`,
+        },
+        { label: 'a subject alone', message: `${word} one`, block: `# ${word} one\n` },
+        { label: 'the word alone', message: `${word}\n\nmore\n`, block: `# ${word}\n\nmore\n` },
+        {
+          label: 'a word no space follows',
+          message: `${word}one\n\nmore\n`,
+          block: `# ${word}one\n\nmore\n`,
+        },
+        {
+          label: 'every line of a subject over several',
+          message: `${word} one\ntwo\n\tthree\n\nmore\n`,
+          block: `# ${word} one\n# two\n#\tthree\n\nmore\n`,
+        },
+        {
+          label: 'a subject a whitespace line ends',
+          message: `${word} one\n \t\r\nmore\n`,
+          block: `# ${word} one\n \t\r\nmore\n`,
+        },
+        {
+          label: 'a subject a form feed line does not end',
+          message: `${word} one\n\f\nmore\n`,
+          block: `# ${word} one\n# \f\n# more\n`,
+        },
+        {
+          label: 'a subject under blank lines, which go',
+          message: `\n \n${word} one\n\nmore\n`,
+          block: `# ${word} one\n\nmore\n`,
+        },
+      ])('Then it comments out $label', ({ message, block }) => {
+        // Arrange
+        const sut = buildCombinedMessage;
+
+        // Act
+        const result = sut([keep('base'), keep(message)]);
+
+        // Assert
+        expect(result.split('# This is the commit message #2:\n\n')[1]).toBe(block);
+      });
+
+      it.each([
+        { label: 'after a space', message: ` ${word} one\n\nmore\n` },
+        { label: 'in capitals', message: `${word.toUpperCase()} one\n\nmore\n` },
+        { label: 'on the second line', message: `two\n${word} one\n` },
+        { label: 'in the body', message: `two\n\n${word} one\n` },
+      ])('Then a member that holds the word $label stays whole', ({ message }) => {
+        // Arrange
+        const sut = buildCombinedMessage;
+
+        // Act
+        const result = sut([keep('base'), keep(message)]);
+
+        // Assert
+        expect(result.split('# This is the commit message #2:\n\n')[1]).toBe(message);
+      });
+
+      it('Then the member after another one is commented out too', () => {
+        // Arrange
+        const sut = buildCombinedMessage;
+
+        // Act
+        const result = sut([keep('base'), skip('next'), keep(`${word} one\n\nmore`)]);
+
+        // Assert
+        expect(result.split('# This is the commit message #3:\n\n')[1]).toBe(
+          `# ${word} one\n\nmore\n`,
+        );
+      });
+
+      it('Then the first message of the group stays whole', () => {
+        // Arrange
+        const sut = buildCombinedMessage;
+
+        // Act
+        const result = sut([keep(`${word} one\n\nmore\n`)]);
+
+        // Assert
+        expect(result).toBe(
+          `# This is a combination of 1 commit.\n# This is the 1st commit message:\n\n${word} one\n\nmore\n`,
+        );
+      });
+    });
+
+    describe('When a skipped member holds a line that opens with a tab', () => {
+      it('Then no space follows the comment mark', () => {
+        // Arrange
+        const sut = buildCombinedMessage;
+
+        // Act
+        const result = sut([keep('base'), skip('one\n\ttab')]);
+
+        // Assert
+        expect(result.endsWith('will be skipped:\n\n# one\n#\ttab\n')).toBe(true);
+      });
+    });
+
+    describe('When the messages open with blank lines', () => {
+      it('Then every block drops them', () => {
+        // Arrange
+        const sut = buildCombinedMessage;
+
+        // Act
+        const result = sut([keep('\n \none'), keep('\n\ntwo'), skip('\n\nthree')]);
+
+        // Assert
+        expect(result).toBe(sut([keep('one'), keep('two'), skip('three')]));
+      });
+    });
+
+    describe('When a message holds 200 000 line feeds before its last line', () => {
+      it('Then it keeps them all within a few seconds', () => {
+        // Arrange
+        const sut = buildCombinedMessage;
+        const message = `one${'\n'.repeat(200_000)}end`;
+        const start = performance.now();
+
+        // Act
+        const result = sut([{ message }]);
+
+        // Assert
+        expect(performance.now() - start).toBeLessThan(5_000);
+        expect(result.endsWith(`${message}\n`)).toBe(true);
+      });
+    });
+
     describe('When a message carries a trailing newline', () => {
       it('Then normalises it to exactly one separating newline', () => {
         // Arrange + Act
@@ -140,6 +270,11 @@ describe('rebase squash first-commit-message reader', () => {
           base: 'base\n\nbody\n',
         },
         { label: 'the base alone', members: [keep('base')], base: 'base\n' },
+        {
+          label: 'a base that opens with fixup!',
+          members: [keep('fixup! base\n\nbody'), keep('squash! next')],
+          base: 'fixup! base\n\nbody\n',
+        },
       ])('Then it returns the base message of $label', ({ members, base }) => {
         // Arrange
         const template = buildCombinedMessage(members);

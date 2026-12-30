@@ -121,6 +121,7 @@ console.log(tagResult.commitTime); // <committer epoch>
 - `NOT_A_REPOSITORY` — `cwd` (or `gitDir`) does not point inside a git repository.
 - `CONFIG_BAD_ZLIB_LEVEL` / `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` — an invalid streaming-class `[core]` entry, reached through the eager operational gate every operational command reads (see [`errors.md`](../errors.md)).
 - `CONFIG_BAD_NUMERIC_VALUE` — a malformed `core.maxTreeDepth` or `core.deltaBaseCacheLimit`, reached at the repo-settings tier the moment `archive` touches the object store.
+- `CONFIG_MISSING_VALUE` — a valueless `trailer.separators`, `trailer.<token>.key`, `.command` or `.cmd`, where an `export-subst` file prints `%(trailers)`; raised while the entry stream is consumed (**breaking**).
 - `OBJECT_NOT_FOUND` — `treeish` is an unresolvable ref name, an unborn HEAD, or an abbreviated oid that matches no object.
 - `REVPARSE_UNRESOLVED` — `treeish` uses a reflog-selector form (`@{n}`, `@{date}`) that cannot be resolved (e.g. empty reflog).
 - `UNEXPECTED_OBJECT_TYPE` — `treeish` resolves to a blob; only tree, commit, and tag are accepted.

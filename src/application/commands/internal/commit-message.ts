@@ -54,15 +54,15 @@ export const sanitizeMessage = (raw: string, opts: { readonly allowEmpty: boolea
 };
 
 /**
- * git's editor "commit cleanup" of `#`-comment lines: drop every line that
- * begins with `#` (e.g. a cherry-pick `# Conflicts:` block, or merge summary
+ * git's editor "commit cleanup" of comment lines: drop every line that begins
+ * with the comment string, `#` by default (e.g. a cherry-pick `# Conflicts:` block, or merge summary
  * comments). Applied to the MERGE_MSG / editor default, never to an explicit
  * `-m` message.
  */
-export const stripComments = (message: string): string =>
+export const stripComments = (message: string, comment = '#'): string =>
   message
     .split('\n')
-    .filter((line) => !line.startsWith('#'))
+    .filter((line) => !line.startsWith(comment))
     .join('\n');
 
 /**

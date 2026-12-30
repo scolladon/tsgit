@@ -617,6 +617,7 @@ export interface FormatRequirements {
   readonly mailmap: boolean;
   readonly decorations: boolean;
   readonly signature: boolean;
+  readonly trailers: boolean;
   readonly describe: DescribeRequirement | undefined;
   /** git dies at the refusing placeholder, so nothing after it is ever read. */
   readonly refuses: boolean;
@@ -641,6 +642,7 @@ export const formatRequirements = (tokens: ReadonlyArray<Token>): FormatRequirem
     mailmap: specs.some((spec) => spec.kind === 'ident' && MAPPED_IDENT_PARTS.includes(spec.part)),
     decorations: specs.some((spec) => spec.kind === 'decorations'),
     signature: specs.some((spec) => spec.kind === 'signature'),
+    trailers: specs.some((spec) => spec.kind === 'trailers'),
     describe: describeRequirement(specs),
   };
 };

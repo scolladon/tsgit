@@ -695,7 +695,10 @@ done
 # Raised 1656 -> 1659 KiB for the arguments and the pattern file of sparse-checkout: the measured pack
 # is 1696836 bytes, 1092 over the former cap, attributable to the refusals, the cone file grammar and
 # its escapes — runtime code in every distribution form.
-SIZE_CAP=$((1659 * 1024))
+# Raised 1659 -> 1663 KiB for the message bytes of cherry-pick: the measured pack is 1700665 bytes,
+# 1849 over the former cap, attributable to the trailer grammar, the stored cleanup mode and the
+# config refusals — runtime code in every distribution form.
+SIZE_CAP=$((1663 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
