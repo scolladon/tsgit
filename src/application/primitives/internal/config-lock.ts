@@ -22,6 +22,7 @@ import type { Context, Session } from '../../../ports/context.js';
 import { type CreateLock, tryCreateLock, withLockFile } from '../atomic-write.js';
 import { invalidateConfigCache } from '../config-read.js';
 import { getAllConfigValues, resolveConfigScopePath } from '../config-scoped-read.js';
+import { configFileTarget } from './config-file-target.js';
 import { collectValues } from './config-key.js';
 import { readEscapedText } from './escaped-text-file.js';
 import { layoutFailsAcceptance } from './layout-verdict.js';
@@ -167,21 +168,39 @@ const waitingLock =
     return true;
   };
 
+const PERMISSION_BITS = 0o7777;
+
+/** `path` follows links, so this is the mode of the file git opened; a new file has none to keep. */
+const modeToKeep = async (ctx: Context, path: string): Promise<number | undefined> => {
+  try {
+    return (await ctx.fs.stat(path)).mode & PERMISSION_BITS;
+  } catch (err) {
+    if (err instanceof TsgitError && err.data.code === 'FILE_NOT_FOUND') return undefined;
+    throw err;
+  }
+};
+
+/** The path a caller named, and the file a write of it goes to. */
+interface LockedFile {
+  readonly given: string;
+  readonly target: string;
+}
+
 const editUnderLock = (
   ctx: Context,
-  path: string,
+  { given, target }: LockedFile,
   edit: (text: string) => string | undefined,
   createLock: CreateLock,
 ): Promise<ConfigEdit> =>
   withLockFile(
     ctx,
-    path,
+    target,
     configLocked,
     async (commit) => {
-      const before = await readConfigText(ctx, path);
+      const before = await readConfigText(ctx, target);
       const after = edit(before);
       if (after !== undefined) {
-        await commit(encodeEscaped(after));
+        await commit(encodeEscaped(after), await modeToKeep(ctx, given));
         invalidateConfigCache(ctx);
       }
       return { before, after };
@@ -199,6 +218,7 @@ export const editConfigFile = (
   const startedAt = Date.now();
   return inTurn(turnsOf(ctx.session), path, async () => {
     const createLock = waitingLock(startedAt, await lockTimeoutMs(settings, path));
-    return editUnderLock(ctx, path, edit, createLock);
+    const file = { given: path, target: await configFileTarget(ctx, path) };
+    return editUnderLock(ctx, file, edit, createLock);
   });
 };

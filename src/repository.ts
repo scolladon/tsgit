@@ -11,6 +11,7 @@ import * as commands from './application/commands/index.js';
 import * as primitives from './application/primitives/index.js';
 import { gitPathSyntaxOf } from './application/primitives/internal/git-path-syntax.js';
 import { invalidateShallowSet } from './application/primitives/internal/shallow-set.js';
+import { lockSuffix } from './application/primitives/path-layout.js';
 import { invalidateIndexCache } from './application/primitives/read-index.js';
 import { disposePackRegistry } from './application/primitives/read-object.js';
 import {
@@ -58,7 +59,7 @@ import { wrapFsValidator } from './repository/wrap-fs-validator.js';
 import { wrapTransportValidator } from './repository/wrap-transport-validator.js';
 
 /**
- * Compute the four config-scope paths that the FS validator must let escape
+ * Compute the config-scope paths and their locks that the FS validator must let escape
  * the workDir guard. Each adapter call is wrapped because the browser adapter
  * throws `UNSUPPORTED_OPERATION` on these methods — a thrown method just
  * means the scope is unavailable on this adapter, not a fatal error.
@@ -78,7 +79,8 @@ const computeConfigScopePaths = (fs: FileSystem): ReadonlyArray<string> => {
   if (home !== undefined) paths.push(`${home}/.gitconfig`);
   if (xdg !== undefined) paths.push(`${xdg}/git/config`);
   if (system !== undefined && system.length > 0) paths.push(system);
-  return paths;
+  // A write of a scope goes through its lock, which sits beside it.
+  return paths.flatMap((path) => [path, `${path}${lockSuffix}`]);
 };
 
 /**

@@ -1540,6 +1540,26 @@ describe('openRepository — config-scope allowlist', () => {
             'the system git config escapes the workDir guard and reaches the adapter (MemoryFileSystem defaults the system config to /etc/gitconfig)',
         },
         {
+          path: '/home/user/.gitconfig.lock',
+          expectedCode: 'PERMISSION_DENIED',
+          label: 'the lock of the user home git config reaches the adapter',
+        },
+        {
+          path: '/home/user/.config/git/config.lock',
+          expectedCode: 'PERMISSION_DENIED',
+          label: 'the lock of the XDG git config reaches the adapter',
+        },
+        {
+          path: '/etc/gitconfig.lock',
+          expectedCode: 'PERMISSION_DENIED',
+          label: 'the lock of the system git config reaches the adapter',
+        },
+        {
+          path: '/etc/gitconfig.bak',
+          expectedCode: 'PATHSPEC_OUTSIDE_REPO',
+          label: 'another file next to a config scope is rejected by the wrapper',
+        },
+        {
           path: '/Stryker/was/here',
           expectedCode: 'PATHSPEC_OUTSIDE_REPO',
           label:
@@ -1550,12 +1570,12 @@ describe('openRepository — config-scope allowlist', () => {
         const sut = await open();
 
         // Act — memory is never branded first-party, so the wrapper's own
-        // guard (allowlist + roots) runs first for every one of these four
-        // paths. The three real config-scope paths are IN the allowlist, so
+        // guard (allowlist + roots) runs first for every one of these
+        // paths. The config-scope paths and their locks are IN the allowlist, so
         // they still reach the adapter — whose own root ('/repo') then
-        // rejects them, unchanged from before. The fourth path is in
-        // neither the allowlist nor the roots, so the wrapper itself now
-        // refuses it before the adapter is ever consulted.
+        // rejects them, unchanged from before. The other paths are in
+        // neither the allowlist nor the roots, so the wrapper itself
+        // refuses them before the adapter is ever consulted.
         const code = await rejectionCode(() => sut.ctx.fs.read(path));
 
         // Assert

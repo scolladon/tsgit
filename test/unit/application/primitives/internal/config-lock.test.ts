@@ -852,3 +852,322 @@ describe('editConfigFile called several times at once', () => {
     });
   });
 });
+
+/** A link chain of `length` links from the config down to a plain file, the config being the first. */
+const chained = async (
+  length: number,
+): Promise<{
+  readonly ctx: Context;
+  readonly links: ReadonlyArray<string>;
+  readonly target: string;
+}> => {
+  const { ctx, path } = await seeded();
+  const target = `${ctx.layout.gitDir}/target`;
+  await ctx.fs.writeUtf8(target, 'before\n');
+  const links = Array.from({ length }, (_, index) =>
+    index === 0 ? path : `${ctx.layout.gitDir}/link-${index}`,
+  );
+  for (const [index, link] of links.entries()) {
+    await ctx.fs.symlink(links[index + 1] ?? target, link);
+  }
+  return { ctx, links, target };
+};
+
+const linkStates = (ctx: Context, links: ReadonlyArray<string>): Promise<ReadonlyArray<boolean>> =>
+  Promise.all(links.map(async (link) => (await ctx.fs.lstat(link)).isSymbolicLink));
+
+const locksTaken = (writeExclusive: {
+  readonly mock: { readonly calls: ReadonlyArray<ReadonlyArray<unknown>> };
+}): ReadonlyArray<unknown> => writeExclusive.mock.calls.map(([target]) => target);
+
+describe('editConfigFile over a linked config', () => {
+  describe.each([
+    { label: 'one link', length: 1 },
+    { label: 'a chain of five links', length: 5 },
+  ])('Given $label', ({ length }) => {
+    describe('When editConfigFile gives a new text', () => {
+      it('Then the target holds it, the links stand and the lock was next to the target', async () => {
+        // Arrange
+        const { ctx, links, target } = await chained(length);
+        const writeExclusive = vi.spyOn(ctx.fs, 'writeExclusive');
+        const sut = editConfigFile;
+
+        // Act
+        const result = await sut(ctx, links[0] as string, (text) => `${text}after\n`);
+
+        // Assert
+        expect(result.before).toBe('before\n');
+        expect(await ctx.fs.readUtf8(target)).toBe('before\nafter\n');
+        expect(await linkStates(ctx, links)).toEqual(links.map(() => true));
+        expect(locksTaken(writeExclusive)).toEqual([`${target}.lock`]);
+      });
+    });
+  });
+
+  describe('Given a relative link', () => {
+    describe('When editConfigFile gives a new text', () => {
+      it('Then it is resolved from the directory of the link', async () => {
+        // Arrange
+        const { ctx, path } = await seeded();
+        const target = `${ctx.layout.gitDir}/kept/config`;
+        await ctx.fs.writeUtf8(target, 'before\n');
+        await ctx.fs.symlink('kept/config', path);
+        const writeExclusive = vi.spyOn(ctx.fs, 'writeExclusive');
+        const sut = editConfigFile;
+
+        // Act
+        await sut(ctx, path, () => 'after\n');
+
+        // Assert
+        expect(await ctx.fs.readUtf8(target)).toBe('after\n');
+        expect(await ctx.fs.readlink(path)).toBe('kept/config');
+        expect(locksTaken(writeExclusive)).toEqual([`${target}.lock`]);
+      });
+    });
+  });
+
+  describe('Given a link that goes up out of a linked directory', () => {
+    describe('When editConfigFile gives a new text', () => {
+      it('Then the parent is that of the linked directory, not of the link', async () => {
+        // Arrange
+        const { ctx, path } = await seeded();
+        const elsewhere = `${ctx.layout.gitDir}/elsewhere`;
+        await ctx.fs.mkdir(`${elsewhere}/deep`);
+        await ctx.fs.writeUtf8(`${elsewhere}/x`, 'before\n');
+        await ctx.fs.symlink(`${elsewhere}/deep`, `${ctx.layout.gitDir}/l`);
+        await ctx.fs.symlink('l/../x', path);
+        const sut = editConfigFile;
+
+        // Act
+        await sut(ctx, path, () => 'after\n');
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${elsewhere}/x`)).toBe('after\n');
+        expect(await ctx.fs.exists(`${ctx.layout.gitDir}/x`)).toBe(false);
+        expect(await ctx.fs.readlink(path)).toBe('l/../x');
+      });
+    });
+  });
+});
+
+describe('editConfigFile over more links than git follows', () => {
+  describe('Given a chain of six links', () => {
+    describe('When editConfigFile gives a new text', () => {
+      it('Then the sixth link becomes the file and the old target is untouched', async () => {
+        // Arrange
+        const { ctx, links, target } = await chained(6);
+        const writeExclusive = vi.spyOn(ctx.fs, 'writeExclusive');
+        const sut = editConfigFile;
+
+        // Act
+        await sut(ctx, links[0] as string, (text) => `${text}after\n`);
+
+        // Assert
+        expect(await linkStates(ctx, links)).toEqual([true, true, true, true, true, false]);
+        expect(await ctx.fs.readUtf8(links[5] as string)).toBe('before\nafter\n');
+        expect(await ctx.fs.readUtf8(target)).toBe('before\n');
+        expect(locksTaken(writeExclusive)).toEqual([`${links[5]}.lock`]);
+      });
+    });
+  });
+
+  describe('Given a link that leads back to itself', () => {
+    describe('When editConfigFile gives a new text', () => {
+      it('Then it is refused and no lock is left', async () => {
+        // Arrange
+        const { ctx, path } = await seeded();
+        await ctx.fs.symlink(path, path);
+        const sut = editConfigFile;
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut(ctx, path, () => 'after\n');
+          expect.unreachable();
+        } catch (error) {
+          caught = error;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data.code).toBe('PERMISSION_DENIED');
+        expect(await ctx.fs.readlink(path)).toBe(path);
+        expect(await ctx.fs.exists(`${path}.lock`)).toBe(false);
+      });
+    });
+  });
+});
+
+const refusalOf = async (call: Promise<unknown>): Promise<unknown> => {
+  try {
+    await call;
+  } catch (error) {
+    return (error as TsgitError).data;
+  }
+  return expect.unreachable();
+};
+
+describe('editConfigFile over a config that is not there yet', () => {
+  describe('Given a dangling link into a standing directory', () => {
+    describe('When editConfigFile gives a text', () => {
+      it('Then the target is created and the link stands', async () => {
+        // Arrange
+        const { ctx, path } = await seeded();
+        const target = `${ctx.layout.gitDir}/absent`;
+        await ctx.fs.symlink(target, path);
+        const sut = editConfigFile;
+
+        // Act
+        await sut(ctx, path, () => 'new\n');
+
+        // Assert
+        expect(await ctx.fs.readUtf8(target)).toBe('new\n');
+        expect(await ctx.fs.readlink(path)).toBe(target);
+      });
+    });
+  });
+
+  describe('Given a dangling link into a missing directory', () => {
+    describe('When editConfigFile gives a text', () => {
+      it('Then it refuses the target and creates nothing', async () => {
+        // Arrange
+        const { ctx, path } = await seeded();
+        const directory = `${ctx.layout.gitDir}/absent`;
+        await ctx.fs.symlink('absent/config', path);
+        const sut = editConfigFile;
+
+        // Act
+        const result = await refusalOf(sut(ctx, path, () => 'new\n'));
+
+        // Assert
+        expect(result).toEqual({ code: 'FILE_NOT_FOUND', path: `${directory}/config` });
+        expect(await ctx.fs.exists(directory)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a path in a missing directory', () => {
+    describe('When editConfigFile gives a text', () => {
+      it('Then it refuses the directory and creates nothing', async () => {
+        // Arrange
+        const { ctx } = await seeded();
+        const directory = `${ctx.layout.gitDir}/absent`;
+        const sut = editConfigFile;
+
+        // Act
+        const result = await refusalOf(sut(ctx, `${directory}/config`, () => 'new\n'));
+
+        // Assert
+        expect(result).toEqual({ code: 'FILE_NOT_FOUND', path: `${directory}/` });
+        expect(await ctx.fs.exists(directory)).toBe(false);
+      });
+    });
+  });
+});
+
+const answeringMode = (ctx: Context, modes: Readonly<Record<string, number>>): void => {
+  const stat = ctx.fs.stat.bind(ctx.fs);
+  vi.spyOn(ctx.fs, 'stat').mockImplementation(async (target) => {
+    const answer = await stat(target);
+    return { ...answer, mode: modes[target] ?? answer.mode };
+  });
+};
+
+describe('editConfigFile and the mode of the config', () => {
+  describe('Given a config with a mode of its own', () => {
+    describe('When editConfigFile rewrites it', () => {
+      it('Then the lock is given its permission bits before it is renamed', async () => {
+        // Arrange
+        const { ctx, path } = await seeded('before\n');
+        answeringMode(ctx, { [path]: 0o100640 });
+        const chmod = vi.spyOn(ctx.fs, 'chmod');
+        const rename = vi.spyOn(ctx.fs, 'rename');
+        const sut = editConfigFile;
+
+        // Act
+        await sut(ctx, path, () => 'after\n');
+
+        // Assert
+        expect(chmod.mock.calls).toEqual([[`${path}.lock`, 0o640]]);
+        expect(chmod.mock.invocationCallOrder[0]).toBeLessThan(
+          rename.mock.invocationCallOrder[0] as number,
+        );
+      });
+    });
+  });
+
+  describe('Given no config file', () => {
+    describe('When editConfigFile creates it', () => {
+      it('Then no mode is set', async () => {
+        // Arrange
+        const { ctx, path } = await seeded();
+        const chmod = vi.spyOn(ctx.fs, 'chmod');
+        const sut = editConfigFile;
+
+        // Act
+        await sut(ctx, path, () => 'new\n');
+
+        // Assert
+        expect(chmod).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('Given more links than git follows', () => {
+    describe('When editConfigFile rewrites the config', () => {
+      it('Then the new file has the mode of the file the path opens', async () => {
+        // Arrange
+        const { ctx, links } = await chained(6);
+        answeringMode(ctx, { [links[0] as string]: 0o100600, [links[5] as string]: 0o100755 });
+        const chmod = vi.spyOn(ctx.fs, 'chmod');
+        const sut = editConfigFile;
+
+        // Act
+        await sut(ctx, links[0] as string, () => 'after\n');
+
+        // Assert
+        expect(chmod.mock.calls).toEqual([[`${links[5]}.lock`, 0o600]]);
+      });
+    });
+  });
+
+  describe('Given a file system that cannot look at the config', () => {
+    describe('When editConfigFile asks for its mode', () => {
+      it('Then that fault is thrown, the file is intact and no lock remains', async () => {
+        // Arrange
+        const { ctx, path } = await seeded('before\n');
+        const fault = new TsgitError({ code: 'PERMISSION_DENIED', path });
+        const unaccepted: Context = { ...ctx, layout: { ...ctx.layout, untrusted: true } };
+        vi.spyOn(ctx.fs, 'stat').mockRejectedValue(fault);
+        const sut = editConfigFile;
+
+        // Act
+        const result = sut(unaccepted, path, () => 'after\n');
+
+        // Assert
+        await expect(result).rejects.toBe(fault);
+        expect(await ctx.fs.readUtf8(path)).toBe('before\n');
+        expect(await ctx.fs.exists(`${path}.lock`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a lock whose mode cannot be set', () => {
+    describe('When editConfigFile rewrites the config', () => {
+      it('Then that fault is thrown, the file is intact and no lock remains', async () => {
+        // Arrange
+        const { ctx, path } = await seeded('before\n');
+        const fault = new TsgitError({ code: 'PERMISSION_DENIED', path: `${path}.lock` });
+        vi.spyOn(ctx.fs, 'chmod').mockRejectedValue(fault);
+        const sut = editConfigFile;
+
+        // Act
+        const result = sut(ctx, path, () => 'after\n');
+
+        // Assert
+        await expect(result).rejects.toBe(fault);
+        expect(await ctx.fs.readUtf8(path)).toBe('before\n');
+        expect(await ctx.fs.exists(`${path}.lock`)).toBe(false);
+      });
+    });
+  });
+});

@@ -7,7 +7,8 @@ import {
 } from './alternate-chain.js';
 import { gitPathSyntaxOf } from './git-path-syntax.js';
 
-const probeOf = (ctx: Context, absolute: string) =>
+/** The probe for `absolute`, which may look outside the repository's roots. */
+export const probeOf = (ctx: Context, absolute: string) =>
   ctx.alternatePathProbe?.(absolute) ?? narrowAlternatePathProbe(ctx.fs);
 
 /**
