@@ -1277,6 +1277,54 @@ describe('connectWorkTreeAndGitDir', () => {
   });
 });
 
+describe('connectWorkTreeAndGitDir over a config it cannot write', () => {
+  const moduleConfigOf = async (ctx: Context, config: string): Promise<string> => {
+    const moduleDir = `${ctx.layout.gitDir}/modules/sub`;
+    await ctx.fs.writeUtf8(`${moduleDir}/config`, config);
+    return moduleDir;
+  };
+
+  describe('Given a bad lock timeout in the module alone', () => {
+    describe('When it is connected', () => {
+      it('Then the work tree is recorded', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const moduleDir = await moduleConfigOf(ctx, '[core]\n\tconfigLockTimeout = abc\n');
+        const sut = connectWorkTreeAndGitDir;
+
+        // Act
+        await sut(ctx, 'sub' as FilePath, moduleDir);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${moduleDir}/config`)).toContain('worktree = ../../../sub');
+      });
+    });
+  });
+
+  describe('Given a locked module config and no option', () => {
+    describe('When it is connected', () => {
+      it('Then it refuses the locked config', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tconfigLockTimeout = 0\n');
+        const moduleDir = await moduleConfigOf(ctx, '[core]\n\tbare = false\n');
+        await ctx.fs.writeUtf8(`${moduleDir}/config.lock`, '');
+        const sut = connectWorkTreeAndGitDir;
+
+        // Act
+        const result = await refusalOf(() => sut(ctx, 'sub' as FilePath, moduleDir));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'RESOURCE_LOCKED',
+          resource: 'config',
+          path: `${moduleDir}/config.lock`,
+        });
+      });
+    });
+  });
+});
+
 describe('readableCheckout', () => {
   describe('Given a checkout leading to a repository', () => {
     describe('When it is read', () => {

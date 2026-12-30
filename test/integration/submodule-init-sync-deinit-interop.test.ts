@@ -1,5 +1,5 @@
 /**
- * Cross-tool interop — submodule `init` / `sync` / `deinit`. Builds a real
+ * Cross-tool interop — submodule `init` / `sync` / `deinit` / `update`. Builds a real
  * superproject with one submodule (relative url + an `update` mode) using
  * canonical git, then drives tsgit's write verbs against fresh clones and
  * asserts the resulting `.git/config` `[submodule …]` sections and working-tree
@@ -7,7 +7,7 @@
  * produces on an identical clone.
  *
  * @proves
- *   surface:        submodule.init, submodule.sync, submodule.deinit
+ *   surface:        submodule.init, submodule.sync, submodule.deinit, submodule.update
  *   bucket:         cross-tool-interop
  *   unique:         tsgit submodule write verbs reproduce git's .git/config + worktree state
  *   interopSurface: submodule
@@ -39,6 +39,7 @@ import {
   submoduleDeinit,
   submoduleInit,
   submoduleSync,
+  submoduleUpdate,
 } from '../../src/application/commands/submodule.js';
 import { TsgitError } from '../../src/domain/error.js';
 import type { Context } from '../../src/ports/context.js';
@@ -176,21 +177,29 @@ const TSGIT_SYNC_FAULTS: Readonly<Record<string, string>> = {
   CONFIG_MULTIPLE_VALUES: 'several',
 };
 
-const gitSync = (dir: string): string => {
-  const { exitCode, stderr } = tryRunGitWithExit(['-C', dir, 'submodule', 'sync'], { env: ENV });
+/** `done`, else the name of the config fault that ended the verb. */
+const gitOutcome = (dir: string, ...args: ReadonlyArray<string>): string => {
+  const { exitCode, stderr } = tryRunGitWithExit(['-C', dir, ...args], { env: ENV });
   if (exitCode === 0) return 'done';
   return GIT_SYNC_FAULTS.find(([fault]) => fault.test(stderr))?.[1] ?? `git ${exitCode} ${stderr}`;
 };
 
-const tsgitSync = async (dir: string): Promise<string> => {
+const tsgitOutcome = async (
+  dir: string,
+  run: (ctx: Context) => Promise<unknown>,
+): Promise<string> => {
   try {
-    await submoduleSync(createTrackedNodeContext({ workDir: dir }));
+    await run(createTrackedNodeContext({ workDir: dir }));
   } catch (err) {
     if (!(err instanceof TsgitError)) throw err;
     return TSGIT_SYNC_FAULTS[err.data.code] ?? err.data.code;
   }
   return 'done';
 };
+
+const gitSync = (dir: string): string => gitOutcome(dir, 'submodule', 'sync');
+
+const tsgitSync = (dir: string): Promise<string> => tsgitOutcome(dir, submoduleSync);
 
 const SYNC_ROWS: ReadonlyArray<{
   readonly label: string;
@@ -427,6 +436,69 @@ const registrationStateOf = (dir: string) => ({
   ),
 });
 
+const MODULE_DIR = '.git/modules/libs/sub';
+
+const holdModuleConfigLock = (dir: string): void => holdLockOf(path.join(dir, MODULE_CONFIG));
+
+const recordElsewhere = (dir: string): void => {
+  git(dir, 'config', '-f', MODULE_CONFIG, 'core.worktree', '../../../../other');
+};
+
+const emptySubmodule = (dir: string): void => {
+  rmSync(path.join(dir, 'libs/sub'), { recursive: true });
+  mkdirSync(path.join(dir, 'libs/sub'));
+};
+
+/** An emptied path whose module records no work tree, as `deinit` leaves it. */
+const deinitAndRegister = (dir: string): void => {
+  git(dir, 'submodule', '-q', 'deinit', 'libs/sub');
+  git(dir, 'submodule', '-q', 'init', 'libs/sub');
+};
+
+const UPDATE_ROWS: ReadonlyArray<{
+  readonly state: string;
+  readonly prepare: (dir: string) => void;
+}> = [
+  { state: 'the right work tree recorded and the module locked', prepare: holdModuleConfigLock },
+  {
+    state: 'another work tree recorded and the module locked',
+    prepare: (dir) => {
+      recordElsewhere(dir);
+      holdModuleConfigLock(dir);
+    },
+  },
+  {
+    state: 'an emptied path, no work tree recorded and the module locked',
+    prepare: (dir) => {
+      deinitAndRegister(dir);
+      holdModuleConfigLock(dir);
+    },
+  },
+  {
+    state: 'an emptied path, a work tree recorded and the module locked',
+    prepare: (dir) => {
+      emptySubmodule(dir);
+      holdModuleConfigLock(dir);
+    },
+  },
+  {
+    state: 'the right work tree recorded twice',
+    prepare: (dir) => {
+      git(dir, 'config', '-f', MODULE_CONFIG, '--add', 'core.worktree', '../../../../libs/sub');
+    },
+  },
+];
+
+/** What `update` leaves of the submodule's repository and of its checkout. */
+const updateStateOf = (dir: string) => ({
+  moduleConfig: moduleConfigOf(dir),
+  head: textIfThere(path.join(dir, MODULE_DIR, 'HEAD')),
+  hasModuleIndex: existsSync(path.join(dir, MODULE_DIR, 'index')),
+  gitfile: textIfThere(path.join(dir, 'libs/sub/.git')),
+  checkout: readdirSync(path.join(dir, 'libs/sub')).sort(),
+  locked: existsSync(path.join(dir, `${MODULE_CONFIG}.lock`)),
+});
+
 let base: string;
 let superDir: string;
 let cloneCounter = 0;
@@ -650,6 +722,32 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
           // Assert
           expect(result).toBe(theirs);
           expect(registrationStateOf(seeded)).toEqual(registrationStateOf(peer));
+        },
+      );
+    });
+  });
+
+  describe('Given a submodule whose repository cannot take core.worktree', () => {
+    describe('When git and tsgit each run update', () => {
+      it.each(UPDATE_ROWS)(
+        'Then over $state both end alike and leave the same state',
+        async ({ prepare }) => {
+          // Arrange
+          const seeded = freshClone();
+          checkOutSubmodule(seeded);
+          appendFileSync(superConfigOf(seeded), NO_WAIT);
+          prepare(seeded);
+          const peer = `${seeded}-peer`;
+          cpSync(seeded, peer, { recursive: true });
+          const theirs = gitOutcome(peer, 'submodule', '-q', 'update');
+          const sut = tsgitOutcome;
+
+          // Act
+          const result = await sut(seeded, submoduleUpdate);
+
+          // Assert
+          expect(result).toBe(theirs);
+          expect(updateStateOf(seeded)).toEqual(updateStateOf(peer));
         },
       );
     });

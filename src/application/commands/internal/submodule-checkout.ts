@@ -23,15 +23,22 @@ export const checkedOutRepository = async (
   path: FilePath,
 ): Promise<Context | undefined> => (await readableCheckout(ctx, path))?.context();
 
-/** git's `ensure_core_worktree`: a recorded work tree is rewritten to the submodule's path, an unset one stays unset. */
-export const recordWorkTree = async (child: Context): Promise<void> => {
+/**
+ * git's `ensure_core_worktree`: a recorded work tree is rewritten to the submodule's path, even
+ * one already right, so it takes the lock and refuses a doubled key; an unset one stays unset.
+ * The lock timeout is the one of `settings`, the superproject.
+ */
+export const recordWorkTree = async (child: Context, settings: Context): Promise<void> => {
   const recorded = await findLastEntry(child, 'core', 'worktree');
   if (recorded === undefined) return;
   const from = await realOrAsGiven(child, child.layout.gitDir);
   const to = await realOrAsGiven(child, requireWorkTree(child, 'recordWorkTree'));
   const value = relativePathBetween(from, to);
-  if (recorded.value === value) return;
-  await updateConfigOperations(child, [{ kind: 'set', section: 'core', key: 'worktree', value }]);
+  await updateConfigOperations(
+    child,
+    [{ kind: 'set', section: 'core', key: 'worktree', value }],
+    settings,
+  );
 };
 
 /** Where `chdir` to `recorded` from the git directory lands, links followed; refuses as it fails. */
