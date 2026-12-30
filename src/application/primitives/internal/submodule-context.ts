@@ -9,6 +9,7 @@ import { FILE_MODE, type FilePath } from '../../../domain/objects/index.js';
 import type { Context, RepositoryLayout } from '../../../ports/context.js';
 import type { FileSystem } from '../../../ports/file-system.js';
 import { deriveContext } from '../derive-context.js';
+import { lstatIfReachable } from './fs-probes.js';
 import { indexPathRulesOf } from './index-path-rules.js';
 import { joinPath } from './join-working-tree-path.js';
 import { inheritedAcceptanceVerdicts } from './layout-verdict.js';
@@ -159,9 +160,9 @@ export const deriveSubmoduleContext = async (
   if (visited.has(gitDir)) return undefined;
   // Verdict: discovery-tier — a presence probe (uninitialised-submodule
   // detection), not a content read; a reftable repository's HEAD file still
-  // exists as the routing stub, so `exists()` remains a valid signal.
+  // exists as the routing stub. A module that leads beneath a file has none.
   // Stryker disable next-line ConditionalExpression: equivalent — when the HEAD probe is false (uninitialised), removing the early `return undefined` lets the child Context be returned; downstream reads then surface the resulting `OBJECT_NOT_FOUND` and yield the same "no children" outcome.
-  if (!(await ctx.fs.exists(`${gitDir}/HEAD`))) return undefined;
+  if ((await lstatIfReachable(ctx.fs, `${gitDir}/HEAD`)) === undefined) return undefined;
   return buildChildContext(ctx, name, treeRelPath);
 };
 

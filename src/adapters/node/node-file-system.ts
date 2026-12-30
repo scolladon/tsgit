@@ -195,14 +195,16 @@ export function isErrnoException(err: unknown): err is NodeJS.ErrnoException {
   return err instanceof Error && 'code' in err;
 }
 
+/** Nothing stands at the path: it is missing, or lies beneath a file. */
+const isAbsence = (err: unknown): boolean =>
+  isErrnoException(err) && (err.code === 'ENOENT' || err.code === 'ENOTDIR');
+
 /** Absence is the only thing swallowed: `ENOENT`/`ENOTDIR` become `undefined`, anything else rethrows. */
 async function orMissing<T>(probe: () => Promise<T>): Promise<T | undefined> {
   try {
     return await probe();
   } catch (err) {
-    if (isErrnoException(err) && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
-      return undefined;
-    }
+    if (isAbsence(err)) return undefined;
     throw err;
   }
 }
@@ -641,7 +643,7 @@ export async function realpathNearestExisting(
       // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent — forcing the join branch (true / `>= 0`) when `remaining` is empty evaluates `policy.join(real, '')`, which returns the already-normalised `real` — identical to the `: real` arm.
       return remaining.length > 0 ? policy.join(real, remaining) : real;
     } catch (err) {
-      if (isErrnoException(err) && err.code === 'ENOENT') continue;
+      if (isAbsence(err)) continue;
       throw err;
     }
   }
@@ -1160,8 +1162,9 @@ export class NodeFileSystem implements FileSystem {
    * and re-joining the missing tail — exactly the form `realpathForCreation`
    * later produces for leaves under it, so a target beneath a symlinked
    * ancestor (macOS `/tmp` → `/private/tmp`) is admitted rather than
-   * spuriously denied. Any non-ENOENT errno rejects the whole resolution
-   * rather than being swallowed.
+   * spuriously denied. A root beneath a file is as absent as a missing one:
+   * nothing can be reached through it. Any other errno rejects the whole
+   * resolution rather than being swallowed.
    */
   private async canonicalizeRoots(): Promise<ReadonlyArray<RootPrefix>> {
     if (this.rootsArePreResolved) {
@@ -1173,7 +1176,7 @@ export class NodeFileSystem implements FileSystem {
 
   /**
    * Realpaths one root: `realpathSync.native` under a policy (raw errno kept
-   * — this method classifies `ENOENT` itself, so it must NOT go through
+   * — this method classifies an absence itself, so it must NOT go through
    * `runSync`'s `mapErrno`), else `fsOps.realpath`. The nearest-existing
    * fallback always stays async — it is a cold, one-time path.
    */
@@ -1184,7 +1187,7 @@ export class NodeFileSystem implements FileSystem {
         ? await this.fsOps.realpath(root)
         : await runWithinBudget(sync.budget, () => sync.ops.realpathSync.native(root));
     } catch (err) {
-      if (isErrnoException(err) && err.code === 'ENOENT') return this.nearestExistingRoot(root);
+      if (isAbsence(err)) return this.nearestExistingRoot(root);
       throw err;
     }
   }

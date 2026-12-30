@@ -1464,13 +1464,16 @@ describe('NodeFileSystem — Windows-mocked containment (DI)', () => {
 });
 
 describe('realpathNearestExisting — non-ENOENT rethrow (DI)', () => {
-  describe('Given the deepest realpath rejects with ENOTDIR', () => {
+  describe('Given the deepest realpath rejects with EACCES', () => {
     describe('When resolving', () => {
       it('Then the original errno propagates (not swallowed as ENOENT)', async () => {
         // Arrange
         const target = '/root/block/child/leaf.txt';
         const fsOps = fakeFsOps({
-          realpath: vi.fn().mockRejectedValue(enotdir()),
+          realpath: vi.fn().mockImplementation(async (input: string) => {
+            if (input === target) throw eacces();
+            return input;
+          }),
         });
 
         // Act
@@ -1483,7 +1486,7 @@ describe('realpathNearestExisting — non-ENOENT rethrow (DI)', () => {
 
         // Assert
         expect(caught).toBeInstanceOf(Error);
-        expect((caught as NodeJS.ErrnoException).code).toBe('ENOTDIR');
+        expect((caught as NodeJS.ErrnoException).code).toBe('EACCES');
       });
     });
   });
@@ -3840,6 +3843,69 @@ describe('NodeFileSystem — containment prefix precompute (DI)', () => {
 
         // Assert
         expect(result.isFile).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a root beneath a regular file', () => {
+    const FILE = '/linked/file';
+    /** `/linked` leads to `/real`; the file stands there, and nothing can lie below it. */
+    const beneathFile = () => {
+      const realpath = vi.fn().mockImplementation(async (input: string) => {
+        if (input === FILE) return '/real/file';
+        throw enotdir();
+      });
+      const lstat = vi.fn().mockRejectedValue(enotdir());
+      const fsOps = fakeFsOps({ realpath, lstat });
+      const sut = new NodeFileSystem(`${FILE}/z`, { pathPolicy: posixPolicy, fsOps });
+      return { sut, fsOps };
+    };
+
+    describe('When a path below the root is read', () => {
+      it('Then it refuses as beneath a file, with no raw errno', async () => {
+        // Arrange
+        const { sut } = beneathFile();
+
+        // Act
+        const result = await sut.lstat(`${FILE}/z/HEAD`).catch((error: unknown) => error);
+
+        // Assert
+        expect((result as TsgitError).data).toEqual({
+          code: 'NOT_A_DIRECTORY',
+          path: `${FILE}/z/HEAD`,
+        });
+      });
+    });
+
+    describe.each([
+      { place: 'the file itself', target: FILE },
+      { place: 'the file by its real path', target: '/real/file' },
+      { place: 'beside the root', target: `${FILE}/zz` },
+      { place: 'beside the file', target: '/real/other' },
+    ])('When $place is read', ({ target }) => {
+      it('Then it is outside the root', async () => {
+        // Arrange
+        const { sut } = beneathFile();
+
+        // Act
+        const result = await sut.lstat(target).catch((error: unknown) => error);
+
+        // Assert
+        expect((result as TsgitError).data).toEqual({ code: 'PERMISSION_DENIED', path: target });
+      });
+    });
+
+    describe('When a path below the root is written', () => {
+      it('Then it refuses and nothing is written', async () => {
+        // Arrange
+        const { sut, fsOps } = beneathFile();
+
+        // Act
+        const result = await sut.writeUtf8(`${FILE}/z/HEAD`, 'x').catch((error: unknown) => error);
+
+        // Assert
+        expect((result as TsgitError).data.code).toBe('NOT_A_DIRECTORY');
+        expect(fsOps.writeFile).not.toHaveBeenCalled();
       });
     });
   });

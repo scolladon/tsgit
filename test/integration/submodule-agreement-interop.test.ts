@@ -736,7 +736,45 @@ const dotGitBeneathFile: Seed = inDir(updatedWith(A, own('b')), (dir) => {
   symlinkSync('../k/x', path.join(dir, 'a/.git'));
 });
 
+/** `a/.git` a file that names a repository beneath the tracked file `k`. */
+const gitfileBeneathFile: Seed = inDir(updatedWith(A, own('b')), (dir) =>
+  write(dir, 'a/.git', 'gitdir: ../k/x\n'),
+);
+
+/** The module directory a link that ends beneath the tracked file `k`. */
+const moduleBeneathFile: Seed = inDir(updatedWith(A, own('b')), (dir) => {
+  renameSync(path.join(dir, '.git/modules/a'), path.join(siteOf(dir), 'moved'));
+  symlinkSync('../../k/x', path.join(dir, '.git/modules/a'));
+});
+
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule beneath a file agreement', () => {
+  for (const [when, command] of [
+    ['sync', SYNC],
+    ['list', LIST],
+    ['status', STATUS],
+    ['update', UPDATE],
+    ['deinit', deinit('a')],
+    ['rm', RM_A],
+    ['add', { args: ['add', '--', 'a'], call: (ctx: Context) => stagePaths(ctx, ['a']) }],
+  ] as const) {
+    agree(when, [
+      {
+        given: 'a .git file that names a repository beneath a file',
+        seed: gitfileBeneathFile,
+        ...command,
+        exit: FATAL,
+        refusal: { code: 'GITFILE_NOT_A_REPOSITORY', path: 'a/.git' },
+      },
+    ]);
+  }
+  agree('deinit with force', [
+    {
+      given: 'a module directory that links beneath a file',
+      seed: moduleBeneathFile,
+      ...deinit('a', { force: true }),
+      exit: DONE,
+    },
+  ]);
   for (const [when, command, exit, refusal] of [
     ['sync', SYNC, DONE],
     ['list', LIST, DONE],
@@ -1307,6 +1345,22 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule .gitmodules keys without a 
 /** `m` takes `p`, `n` takes it after, then `m` moves to `q`: git finds no name at `p`. */
 const PATH_LEFT = `${row('m', 'p')}${row('n', 'p')}${row('m', 'q')}`;
 
+/** On `side`, a commit that moves the gitlink `p` and gives `.gitmodules` other rows; `main` has dropped the file. */
+const movedWithRows =
+  (rows: string): Seed =>
+  (dir) => {
+    registered(dir, [{ name: 'z', path: 'p' }]);
+    theirs(dir, 'checkout', '-q', '-b', 'side');
+    write(dir, '.gitmodules', rows);
+    theirs(dir, 'add', '.gitmodules');
+    theirs(dir, 'update-index', '--cacheinfo', `160000,${SECOND},p`);
+    theirs(dir, 'commit', '-q', '-m', 'moved');
+    theirs(dir, 'checkout', '-q', 'main');
+    theirs(dir, 'rm', '-q', '.gitmodules');
+    theirs(dir, 'commit', '-q', '-m', 'dropped');
+    theirs(dir, 'checkout', '-q', 'side');
+  };
+
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule path a name left agreement', () => {
   const checkedOut = updatedWith({ name: 'n', path: 'p' });
   const RM_P: Command = { args: ['rm', '-q', 'p'], call: (ctx) => rm(ctx, ['p']) };
@@ -1361,6 +1415,16 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule path a name left agreement'
       seed: inDir(checkedOut, gitmodules(PATH_LEFT), committed),
       ...RM_P,
       exit: DONE,
+    },
+  ]);
+  agree('rebase', [
+    {
+      given: 'a gitlink there that a commit moves, and .gitmodules gone upstream',
+      seed: movedWithRows(PATH_LEFT),
+      args: ['rebase', 'main'],
+      call: (ctx) => rebaseRun(ctx, { upstream: 'main' }),
+      exit: 1,
+      files: ['.git/rebase-merge/patch'],
     },
   ]);
   agree('add', [
