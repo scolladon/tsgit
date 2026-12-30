@@ -130,6 +130,8 @@ Before anything is requested, `add` also refuses:
   that already stands at the path is not supported;
 - a `name` that `.gitmodules` holds for another path (`INVALID_OPTION`,
   `option: 'submodule.add.name'`). The last path of the name counts;
+- a directory at `.git/modules/<name>`, whatever it holds (`FILE_EXISTS`,
+  `path: '.git/modules/<name>'`): it is left as it is;
 - an update mode in `.gitmodules` that git has none of (`INVALID_OPTION`).
 
 A file at `path` refuses `TARGET_DIRECTORY_NOT_EMPTY`. After the clone, `add`
@@ -194,7 +196,9 @@ first.
 git does:
 
 1. Where `.git` is missing, write it over `.git/modules/<name>`, cloning first
-   when the module is not there. A directory that holds files and was never
+   when no directory stands there. One that is no repository is not cloned into:
+   the `.git` file is written over it, and the second pass refuses
+   `GITFILE_NOT_A_REPOSITORY`. A path that holds files and was never
    cloned refuses `TARGET_DIRECTORY_NOT_EMPTY`.
 2. Work in the repository `.git` leads to. A `.git` just written is checked out
    detached at the pin, whatever the mode (`mode: 'checkout'`); over a module

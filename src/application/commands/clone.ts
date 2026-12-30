@@ -23,6 +23,7 @@ import { updateShallow } from '../primitives/shallow-file.js';
 import { updateConfigEntries } from '../primitives/update-config.js';
 import { bootstrapRepository } from './internal/bootstrap.js';
 import { negotiateDiscovery, negotiatePackBytes } from './internal/fetch-negotiation.js';
+import { gitDirUndo } from './internal/git-dir-undo.js';
 import { type GitServiceSession, openGitSession } from './internal/git-service-session.js';
 import { anonymizeRemoteUrl } from './internal/remote-url.js';
 import {
@@ -106,16 +107,16 @@ export const clone = async (ctx: Context, opts: CloneOptions): Promise<CloneResu
   // canonicalises it for both the wire request and the persisted config.
   const filterSpec =
     opts.filter !== undefined ? formatObjectFilter(parseObjectFilter(opts.filter)) : undefined;
+  const undo = await gitDirUndo(ctx);
   ctx.progress.start(CLONE_DISCOVER_OP);
   try {
     return await fetchAndPropagate(ctx, opts, filterSpec);
   } catch (err) {
     // Bootstrap (now run mid-negotiation, once the peer's format is known)
     // rolls itself back on its own error path; this mirrors the semantics
-    // for failures past that point so callers always get a clean workspace
-    // on any clone failure. Harmless before bootstrap ever runs too —
-    // rmRecursive on a path that was never created is a no-op.
-    await ctx.fs.rmRecursive(ctx.layout.gitDir).catch(() => undefined);
+    // for failures past that point. Only what this call made is taken back:
+    // a git directory that held something before may hold a repository.
+    await undo().catch(() => undefined);
     throw err;
   } finally {
     ctx.progress.end(CLONE_DISCOVER_OP);

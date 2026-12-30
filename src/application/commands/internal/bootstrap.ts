@@ -3,6 +3,7 @@ import { validateRefName } from '../../../domain/refs/index.js';
 import type { Context } from '../../../ports/context.js';
 import { writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
 import { invalidateHeadSlot } from '../../primitives/internal/head-file.js';
+import { gitDirUndo } from './git-dir-undo.js';
 
 interface BootstrapOptions {
   readonly initialBranch: string;
@@ -56,8 +57,8 @@ const renderConfig = (bare: boolean, objectFormat?: 'sha1' | 'sha256'): string =
 /**
  * Create a fresh `.git` layout at `ctx.layout.gitDir`. Used by `init` and `clone`.
  *
- * On any I/O failure mid-bootstrap, the partially-created tree is removed via
- * `rmRecursive` so callers get either a complete repository or none.
+ * On any I/O failure mid-bootstrap, what was made is taken back, so callers get either a
+ * complete repository or none. A git directory that already held something is left as it is.
  *
  * `initialBranch` is validated via `validateRefName` BEFORE any filesystem
  * mutation; an invalid value throws `INVALID_REF` cleanly without polluting
@@ -69,6 +70,7 @@ export const bootstrapRepository = async (
 ): Promise<BootstrapResult> => {
   const branch = validateRefName(opts.initialBranch);
   const gitDir = ctx.layout.gitDir;
+  const undo = await gitDirUndo(ctx);
   try {
     await ctx.fs.mkdir(gitDir);
     // Deliberately a raw write, not `getRefStore(ctx).applyRefUpdates`: no
@@ -86,8 +88,8 @@ export const bootstrapRepository = async (
     await ctx.fs.writeUtf8(`${gitDir}/info/exclude`, INFO_EXCLUDE);
     await ctx.fs.writeUtf8(`${gitDir}/description`, DESCRIPTION);
   } catch (err) {
-    // Best-effort cleanup; swallow rmRecursive failures so the original error surfaces.
-    await ctx.fs.rmRecursive(gitDir).catch(() => undefined);
+    // Best-effort cleanup; its own failure is dropped so the original error surfaces.
+    await undo().catch(() => undefined);
     throw err;
   }
   return {

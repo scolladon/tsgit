@@ -144,6 +144,7 @@ A `.gitmodules` section with such a name is dropped. `submodule.add` refuses one
 The `submodule` commands also hold these:
 
 - A module directory inside another repository under `.git/modules/` is refused (`SUBMODULE_GIT_DIR_NESTED`).
+- `add` and `update` clone only where no directory stands at `.git/modules/<name>`. A clone that fails removes a git directory only when it made it, so the module of another name below stays.
 - A `path` or a `url` of `.gitmodules` that starts with `-` is passed over: it reaches neither `.git/config` nor the config of a checkout.
 - `add` stages a gitlink only at a path the index can hold.
 - A symbolic link on a submodule's path is refused (`SUBMODULE_PATH_IS_SYMLINK`).

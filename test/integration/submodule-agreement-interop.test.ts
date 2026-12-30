@@ -562,6 +562,135 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('rm of a submodule agreement', () => {
   ]);
 });
 
+/** What stands at `.git/modules/a` and is no repository. */
+const MODULE_DIRECTORIES: ReadonlyArray<{ readonly given: string; readonly at: Seed }> = [
+  { given: 'an empty directory', at: (dir) => mkdirSync(path.join(dir, '.git/modules/a')) },
+  {
+    given: 'a directory holding a config',
+    at: (dir) => write(dir, '.git/modules/a/config', '[core]\n\tbare = false\n'),
+  },
+  {
+    given: 'a link to an empty directory',
+    at: (dir) => {
+      mkdirSync(path.join(dir, '.git/modules/ax'));
+      symlinkSync('ax', path.join(dir, '.git/modules/a'));
+    },
+  },
+];
+const MODULE_FILES: ReadonlyArray<{
+  readonly given: string;
+  readonly at: Seed;
+  readonly code: string;
+}> = [
+  { given: 'a file', code: 'NOT_A_DIRECTORY', at: (dir) => write(dir, '.git/modules/a', 'mine\n') },
+  {
+    given: 'a link that leads nowhere',
+    code: 'FILE_NOT_FOUND',
+    at: (dir) => symlinkSync('nowhere', path.join(dir, '.git/modules/a')),
+  },
+];
+
+const modulesDirectory: Seed = (dir) =>
+  mkdirSync(path.join(dir, '.git/modules'), { recursive: true });
+
+/** `a/b` checked out at `1` with a commit of its own. */
+const ownWorkBelow: Seed = inDir(updatedWith({ name: 'a/b', path: '1' }), (dir) => {
+  const one = path.join(dir, '1');
+  theirs(
+    one,
+    '-c',
+    'user.name=A',
+    '-c',
+    'user.email=a@x',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'own',
+  );
+  theirs(one, 'branch', 'own');
+});
+
+/** {@link ownWorkBelow}, then a row and a gitlink for `a` at `2`. */
+const nameAboveModule: Seed = inDir(ownWorkBelow, (dir) => {
+  const id = theirs(dir, 'rev-parse', ':1').trim();
+  theirs(dir, 'update-index', '--add', '--cacheinfo', `160000,${id},2`);
+  appendFileSync(
+    path.join(dir, '.gitmodules'),
+    '[submodule "a"]\n\tpath = 2\n\turl = http://127.0.0.1:1/nothing.git\n',
+  );
+});
+const MODULE_BELOW = [
+  '.git/modules/a/b/HEAD',
+  '.git/modules/a/b/config',
+  '.git/modules/a/b/refs/heads/own',
+];
+
+const modulePresent = { code: 'FILE_EXISTS', path: '.git/modules/a' };
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule module directory agreement', () => {
+  agree('update --init', [
+    ...MODULE_DIRECTORIES.map(({ given, at }) => ({
+      given: `${given} where the module goes`,
+      seed: inDir(registeredWith(A), modulesDirectory, at),
+      ...UPDATE_INIT,
+      exit: FATAL,
+      refusal: { code: 'GITFILE_NOT_A_REPOSITORY', path: 'a/.git' },
+      files: ['.git/modules/a/config'],
+    })),
+    ...MODULE_FILES.map(({ given, at, code }) => ({
+      given: `${given} where the module goes`,
+      seed: inDir(registeredWith(A), modulesDirectory, at),
+      ...UPDATE_INIT,
+      exit: 1,
+      refusal: expect.objectContaining({ code }),
+    })),
+    {
+      given: 'a module below the name, with a commit of its own',
+      seed: nameAboveModule,
+      ...UPDATE_INIT,
+      exit: FATAL,
+      refusal: { code: 'GITFILE_NOT_A_REPOSITORY', path: '2/.git' },
+      files: ['.git/modules/a/config', ...MODULE_BELOW],
+    },
+  ]);
+  agree('add', [
+    ...MODULE_DIRECTORIES.map(({ given, at }) => ({
+      given: `${given} where the module goes`,
+      seed: inDir(based, modulesDirectory, at),
+      ...add('a'),
+      exit: FATAL,
+      refusal: modulePresent,
+    })),
+    ...MODULE_FILES.map(({ given, at, code }) => ({
+      given: `${given} where the module goes`,
+      seed: inDir(based, modulesDirectory, at),
+      ...add('a'),
+      exit: FATAL,
+      refusal: expect.objectContaining({ code }),
+    })),
+    {
+      given: 'a module that is there, its submodule at another path',
+      seed: updatedWith({ name: 'n', path: '1' }),
+      ...add('z', { name: 'n' }),
+      exit: FATAL,
+      refusal: {
+        code: 'INVALID_OPTION',
+        option: 'submodule.add.name',
+        reason: "'n' already used for path '1'",
+      },
+    },
+    {
+      given: 'a module below the name, with a commit of its own',
+      seed: ownWorkBelow,
+      ...add('z', { name: 'a' }),
+      exit: FATAL,
+      refusal: modulePresent,
+      files: MODULE_BELOW,
+    },
+  ]);
+});
+
 /** `a`, `b` and `c`, registered by git's `init` and never cloned, then `change`. */
 const trioInitialised = (change: Seed): Seed =>
   inDir(registeredWith(A, own('b'), own('c')), (dir) => theirs(dir, 'submodule', 'init'), change);

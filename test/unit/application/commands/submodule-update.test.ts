@@ -2333,3 +2333,58 @@ describe('commands/submodule — a key git refuses stops update at once', () => 
     });
   });
 });
+
+describe('commands/submodule — update where the module goes', () => {
+  describe('Given the module of a longer name there, with a commit of its own', () => {
+    describe('When update runs and the url answers nothing', () => {
+      it('Then nothing is requested and that module stands', async () => {
+        // Arrange
+        const seeded = await seedSelection({
+          gitmodules: rowText('a/b', '1'),
+          config: registration('a/b') + registration('a'),
+          gitlinks: ['1', '2'],
+        });
+        await submoduleUpdate(seeded.ctx);
+        const own = `${moduleDirOf(seeded.ctx, 'a/b')}/refs/heads/own`;
+        await seeded.ctx.fs.writeUtf8(own, `${seeded.pinned}\n`);
+        await seeded.ctx.fs.writeUtf8(
+          inWork(seeded.ctx, '.gitmodules'),
+          rowText('a/b', '1') + rowText('a', '2'),
+        );
+        const { ctx, requests } = observed(failingFor(seeded.ctx, () => new Error('no answer')));
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({ code: 'GITFILE_NOT_A_REPOSITORY', path: '2/.git' });
+        expect(requests).toEqual([]);
+        expect(await ctx.fs.readUtf8(own)).toBe(`${seeded.pinned}\n`);
+      });
+    });
+  });
+
+  describe('Given an empty directory there', () => {
+    describe('When update runs', () => {
+      it('Then .git is written over it and refused as no repository', async () => {
+        // Arrange
+        const { ctx, requests } = await seedSelection({
+          gitmodules: rowText('lib'),
+          config: registration('lib'),
+        });
+        await ctx.fs.mkdir(moduleDirOf(ctx, 'lib'));
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({ code: 'GITFILE_NOT_A_REPOSITORY', path: 'lib/.git' });
+        expect(requests).toEqual([]);
+        expect(await ctx.fs.readUtf8(gitfileOf(ctx, 'lib'))).toBe('gitdir: ../.git/modules/lib\n');
+        expect(await ctx.fs.readdir(moduleDirOf(ctx, 'lib'))).toHaveLength(1);
+      });
+    });
+  });
+});

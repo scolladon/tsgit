@@ -75,6 +75,7 @@ import { assertRepoSettingsValid } from '../primitives/internal/repo-settings-ga
 import {
   deriveSubmoduleCloneContext,
   deriveSubmoduleContext,
+  moduleGitDir,
   reachesModule,
 } from '../primitives/internal/submodule-context.js';
 import {
@@ -824,6 +825,13 @@ const assertNameFree = async (
   }
 };
 
+/** A directory where the repository of the name goes, whatever it holds, is not cloned into. */
+const assertNoModule = async (ctx: Context, name: string): Promise<void> => {
+  if (await isModuleThere(ctx, moduleGitDir(ctx, name))) {
+    throw fileExists(`.git/modules/${name}`);
+  }
+};
+
 /** git's checks on the target of `add`, in git's order, all before anything is requested. */
 const assertAddTarget = async (
   ctx: Context,
@@ -837,6 +845,7 @@ const assertAddTarget = async (
   assertPathFree(source.entries, path);
   await assertNoDirectory(ctx, workDir, path);
   await assertNameFree(ctx, source, name, path);
+  await assertNoModule(ctx, name);
 };
 
 /**
@@ -973,6 +982,10 @@ const cloneSubmoduleInto = async (
     throw targetDirectoryNotEmpty(path as FilePath);
   }
   await assertNoFileAbove(ctx, workDir, path);
+  // A file in the module's place refuses the clone, and git has made the work tree by then.
+  if ((await lstatIfReachable(ctx.fs, child.layout.gitDir)) !== undefined) {
+    await ctx.fs.mkdir(joinPath(workDir, path));
+  }
   const cloned = await clone(child, { url: resolvedUrl });
   assertSameObjectFormat(ctx, cloned);
   await connectWorkTreeAndGitDir(ctx, path as FilePath, child.layout.gitDir);
@@ -1203,6 +1216,10 @@ const reconnectModule = async (
   await connectWorkTreeAndGitDir(ctx, path, moduleDir);
 };
 
+/** git takes any directory for the module, a repository or not: it never clones into one. */
+const isModuleThere = async (ctx: Context, moduleDir: string): Promise<boolean> =>
+  (await statOrUnreachable(ctx, moduleDir))?.isDirectory === true;
+
 /** Write `.git` over the module, cloned first when it is not there; true when it was cloned. */
 const layDown = async (
   run: UpdateRun,
@@ -1211,8 +1228,7 @@ const layDown = async (
   url: string,
 ): Promise<boolean> => {
   const { name, path } = selected;
-  // Verdict: discovery-tier — a presence probe, not a content read.
-  if (await run.ctx.fs.exists(`${child.layout.gitDir}/HEAD`)) {
+  if (await isModuleThere(run.ctx, child.layout.gitDir)) {
     await reconnectModule(run, selected, child.layout.gitDir);
     return false;
   }

@@ -168,4 +168,29 @@ describe('internal/bootstrap', () => {
       });
     });
   });
+
+  describe('Given a git directory that holds a repository below, and a write that fails', () => {
+    describe('When bootstrapRepository', () => {
+      it('Then the failure goes through and that repository stays', async () => {
+        // Arrange
+        const base = createMemoryContext();
+        const below = `${base.layout.gitDir}/b/HEAD`;
+        await base.fs.writeUtf8(below, 'own\n');
+        const fault = new Error('disk full');
+        const fs = Object.assign(Object.create(base.fs) as typeof base.fs, {
+          writeUtf8: async (): Promise<void> => {
+            throw fault;
+          },
+        });
+        const sut = bootstrapRepository;
+
+        // Act
+        const result = sut({ ...base, fs }, { initialBranch: 'main', bare: false });
+
+        // Assert
+        await expect(result).rejects.toBe(fault);
+        expect(await base.fs.readUtf8(below)).toBe('own\n');
+      });
+    });
+  });
 });

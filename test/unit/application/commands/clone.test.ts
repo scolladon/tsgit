@@ -1750,3 +1750,45 @@ describe('clone — partial clone', () => {
     });
   });
 });
+
+describe('Given a git directory without a HEAD and a remote that fails', () => {
+  const failing = (base: Context): Context =>
+    withTransport(base, {
+      request: async () => {
+        throw new Error('no answer');
+      },
+    });
+
+  describe('When clone finds another repository below it', () => {
+    it('Then the failure goes through and that repository stays', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const below = `${ctx.layout.gitDir}/b/HEAD`;
+      await ctx.fs.writeUtf8(below, 'own\n');
+      const sut = clone;
+
+      // Act
+      const result = sut(failing(ctx), { url: REMOTE_URL });
+
+      // Assert
+      await expect(result).rejects.toThrow('no answer');
+      expect(await ctx.fs.readUtf8(below)).toBe('own\n');
+    });
+  });
+
+  describe('When clone finds it empty', () => {
+    it('Then the directory stays, empty', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
+      const sut = clone;
+
+      // Act
+      const result = sut(failing(ctx), { url: REMOTE_URL });
+
+      // Assert
+      await expect(result).rejects.toThrow('no answer');
+      expect(await ctx.fs.readdir(ctx.layout.gitDir)).toEqual([]);
+    });
+  });
+});

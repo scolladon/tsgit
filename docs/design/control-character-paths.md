@@ -380,6 +380,7 @@ A tracked path that is not a submodule is accepted and selects nothing. `paths` 
 ```
 name rules -> .gitmodules there? -> link on the path? -> path in the index?     D7, D2, D5
   -> directory there? -> name used elsewhere?                          D1, D3, D6
+  -> a directory at .git/modules/<name>?
   -> nested module -> something at the path? -> clone                  U13, D2
   -> write .git -> read it back                                        S9 stops here
   -> checkout in the work tree it records                              A9
@@ -400,7 +401,7 @@ pass 1, each row   unmerged or no row: skipped                       U22
                    symbolic link refused -> is <path>/.git there?
                      yes  nothing
                      no   nested module refused
-                          module there: remove its index
+                          a directory there: remove its index
                           not there: is the path free? clone          U18, U19
                           write .git and core.worktree
 pass 2, each row   symbolic link refused again -> read .git back -> recordWorkTree -> the pin is there
@@ -409,7 +410,7 @@ pass 2, each row   symbolic link refused again -> read .git back -> recordWorkTr
 ```
 
 - The url is the one of the config, else the one of `.gitmodules`, resolved (U23). With neither, `INVALID_OPTION`.
-- The clone question becomes "is `<path>/.git` there", not "is `.git/modules/<name>/HEAD` there". That alone is the fix of R-1598.
+- The clone question becomes "is `<path>/.git` there", then "is `.git/modules/<name>` a directory", not "is `.git/modules/<name>/HEAD` there". The first question alone is the fix of R-1598. A clone that fails removes only a git directory it made (`internal/git-dir-undo.ts`).
 - The checkout of pass 2 is forced, except over a repository this call has just cloned. The index was removed, so an untracked file stays (U4).
 - `materializeWorktreeFromHead` leaves this file: the checkout does the work once. It stays a public primitive.
 - A refusal git reports with exit 1 does not stop the pass (U14): a clone that fails or an occupied path in pass 1, and `CHECKOUT_OVERWRITE_DIRTY` in pass 2. The first one is thrown at the end of its pass. An abort, a wrong key and every other error stop at once.

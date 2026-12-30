@@ -1248,3 +1248,58 @@ describe('submodule add at a path with a component of .git', () => {
     });
   });
 });
+
+describe('submodule add where the module goes', () => {
+  describe.each([
+    { given: 'an empty directory', files: [] },
+    { given: 'a directory holding another module', files: ['b/HEAD', 'b/objects/own'] },
+    { given: 'a directory without a HEAD', files: ['config'] },
+  ])('Given $given there', ({ files }) => {
+    describe('When add runs', () => {
+      it('Then it refuses, nothing is requested and nothing there is touched', async () => {
+        // Arrange
+        const seeded = await seedSuper();
+        const { ctx, requests } = observed(seeded.ctx);
+        const moduleDir = `${ctx.layout.gitDir}/modules/a`;
+        await ctx.fs.mkdir(moduleDir);
+        for (const file of files) await ctx.fs.writeUtf8(`${moduleDir}/${file}`, 'own\n');
+        const before = await footprint(ctx);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: 'z', name: 'a' }));
+
+        // Assert
+        expect(result).toEqual({ code: 'FILE_EXISTS', path: '.git/modules/a' });
+        expect(requests).toEqual([]);
+        expect(await footprint(ctx)).toEqual(before);
+        for (const file of files) {
+          expect(await ctx.fs.readUtf8(`${moduleDir}/${file}`)).toBe('own\n');
+        }
+        expect(await ctx.fs.exists(inWork(ctx, 'z'))).toBe(false);
+      });
+    });
+  });
+});
+
+describe('submodule add with a file where the module goes', () => {
+  describe('Given a file there', () => {
+    describe('When add runs', () => {
+      it('Then it refuses, the file stays and an empty directory is left at the path', async () => {
+        // Arrange
+        const { ctx } = await seedSuper();
+        const moduleDir = `${ctx.layout.gitDir}/modules/a`;
+        await ctx.fs.writeUtf8(moduleDir, 'own\n');
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: 'z', name: 'a' }));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'NOT_A_DIRECTORY' });
+        expect(await ctx.fs.readUtf8(moduleDir)).toBe('own\n');
+        expect(await ctx.fs.readdir(inWork(ctx, 'z'))).toEqual([]);
+      });
+    });
+  });
+});
