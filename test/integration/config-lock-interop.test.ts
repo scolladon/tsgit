@@ -41,6 +41,7 @@ import {
   configUnsetAll,
 } from '../../src/application/commands/config.js';
 import { init } from '../../src/application/commands/init.js';
+import { push } from '../../src/application/commands/push.js';
 import {
   remoteAdd,
   remoteRemove,
@@ -54,6 +55,7 @@ import {
 } from '../../src/application/primitives/update-config.js';
 import type { TsgitError } from '../../src/domain/error.js';
 import type { Context } from '../../src/ports/context.js';
+import { backendTransport } from './http-backend-transport.js';
 import { GIT_AVAILABLE, git, gitAsync, tryRunGitWithExit } from './interop-helpers.js';
 import { trackedContexts } from './repository-lifecycle.js';
 
@@ -159,6 +161,7 @@ const GIT_FAULTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/bad config/, 'parse'],
   [/no such section/, 'no-section'],
   [/has multiple values|cannot overwrite multiple values/, 'several'],
+  [/renaming remote references failed/, 'ref-exists'],
 ];
 
 const TSGIT_FAULTS: Readonly<Record<string, string>> = {
@@ -171,6 +174,7 @@ const TSGIT_FAULTS: Readonly<Record<string, string>> = {
   CONFIG_PARSE_ERROR: 'parse',
   CONFIG_SECTION_NOT_FOUND: 'no-section',
   CONFIG_MULTIPLE_VALUES: 'several',
+  REF_UPDATE_CONFLICT: 'ref-exists',
 };
 
 const commandFault = (dir: string, args: ReadonlyArray<string>): string => {
@@ -489,7 +493,160 @@ const REMOTE_ROWS: ReadonlyArray<Row> = [
   },
 ];
 
+const renameOrigin: Pick<Row, 'args' | 'write'> = {
+  args: ['remote', 'rename', 'origin', 'upstream'],
+  write: (ctx) => remoteRename(ctx, { from: 'origin', to: 'upstream' }),
+};
+
+const PUSH_REMOTE_MAIN = '[branch "main"]\n\tpushRemote = origin\n';
+const PUSH_DEFAULT = '[remote]\n\tpushDefault = origin\n';
+const PUSH_DEFAULT_TWICE = `${PUSH_DEFAULT}\tpushDefault = origin\n`;
+const PUSHERS =
+  '[branch "b"]\n\tPUSHREMOTE = origin\n[branch "a"]\n\tremote = origin\n\tpushRemote = origin\n';
+
+/** `config.worktree` in force, naming `value` as the push default. */
+const worktreePushDefault =
+  (value: string): Prepare =>
+  async (dir) => {
+    git(dir, 'config', 'extensions.worktreeConfig', 'true');
+    git(dir, 'config', '--worktree', 'remote.pushDefault', value);
+  };
+
+const PUSH_KEY_ROWS: ReadonlyArray<Row> = [
+  {
+    label: 'remote remove with branch.main.pushRemote alone',
+    prepare: withTrackingRef(`${ORIGIN}${PUSH_REMOTE_MAIN}`),
+    ...removeOrigin,
+  },
+  {
+    label: 'remote remove under a held lock, a branch only pushing to the remote',
+    prepare: withTrackingRef(`${HELD_NO_WAIT}${ORIGIN}${PUSH_REMOTE_MAIN}`, holdLock),
+    ...removeOrigin,
+  },
+  {
+    label: 'remote remove with remote.pushDefault',
+    prepare: withTrackingRef(`${ORIGIN}${PUSH_DEFAULT}`),
+    ...removeOrigin,
+  },
+  {
+    label: 'remote rename with push remotes on a tracking and another branch',
+    prepare: withTrackingRef(`${ORIGIN}${PUSHERS}`),
+    ...renameOrigin,
+  },
+  {
+    label: 'remote rename with remote.pushDefault',
+    prepare: withTrackingRef(`${ORIGIN}${PUSH_DEFAULT}`),
+    ...renameOrigin,
+  },
+  {
+    label: 'remote remove with remote.pushDefault held twice',
+    prepare: withTrackingRef(`${ORIGIN}${PUSH_DEFAULT_TWICE}`),
+    ...removeOrigin,
+  },
+  {
+    label: 'remote rename with remote.pushDefault held twice',
+    prepare: withTrackingRef(`${ORIGIN}${PUSH_DEFAULT_TWICE}`),
+    ...renameOrigin,
+  },
+  {
+    label: 'remote remove with remote.pushDefault naming the remote before another',
+    prepare: withTrackingRef(`${ORIGIN}${PUSH_DEFAULT}\tpushDefault = other\n`),
+    ...removeOrigin,
+  },
+  {
+    label: 'remote remove with branch.main.pushRemote held twice',
+    prepare: withTrackingRef(`${ORIGIN}${PUSH_REMOTE_MAIN}\tpushRemote = origin\n`),
+    ...removeOrigin,
+  },
+  {
+    label: 'remote rename with branch.main.remote held twice and a push default',
+    prepare: withTrackingRef(`${ORIGIN}${TRACKING_MAIN}\tremote = origin\n${PUSH_DEFAULT}`),
+    ...renameOrigin,
+  },
+  {
+    label: 'remote rename with branch.main.pushRemote held twice and a push default',
+    prepare: withTrackingRef(
+      `${ORIGIN}${TRACKING_MAIN}\tpushRemote = origin\n\tpushRemote = origin\n${PUSH_DEFAULT}`,
+    ),
+    ...renameOrigin,
+  },
+  {
+    label: 'remote rename with branch.main.pushRemote held twice, the last another remote',
+    prepare: withTrackingRef(`${ORIGIN}${PUSH_REMOTE_MAIN}\tpushRemote = other\n`),
+    ...renameOrigin,
+  },
+  {
+    label: 'remote rename refused at a branch that sorts between two others',
+    prepare: withTrackingRef(
+      `${ORIGIN}[branch "z"]\n\tremote = origin\n[branch "b"]\n\tremote = origin\n\tremote = origin\n[branch "a"]\n\tpushRemote = origin\n[branch "B"]\n\tremote = origin\n`,
+    ),
+    ...renameOrigin,
+  },
+  {
+    label: 'remote rename onto a name whose ref exists',
+    prepare: withTrackingRef(`${ORIGIN}${TRACKING_MAIN}${PUSH_DEFAULT}`, async (dir) => {
+      const id = git(dir, 'hash-object', '-w', 'blob').trim();
+      git(dir, '-c', 'core.logAllRefUpdates=false', 'update-ref', 'refs/remotes/upstream/main', id);
+    }),
+    ...renameOrigin,
+  },
+  {
+    label: 'remote rename of a remote whose refspec maps no tracking ref',
+    prepare: withTrackingRef(
+      `[remote "origin"]\n\turl = /a\n\tfetch = +refs/heads/*:refs/other/*\n${PUSH_REMOTE_MAIN}${PUSH_DEFAULT}`,
+    ),
+    ...renameOrigin,
+  },
+  {
+    label: 'remote remove with remote.pushDefault in config.worktree',
+    prepare: withTrackingRef(ORIGIN, worktreePushDefault('origin')),
+    ...removeOrigin,
+  },
+  {
+    label: 'remote rename with remote.pushDefault in config.worktree',
+    prepare: withTrackingRef(ORIGIN, worktreePushDefault('origin')),
+    ...renameOrigin,
+  },
+  {
+    label: 'remote remove with another local push default under config.worktree naming it',
+    prepare: withTrackingRef(
+      `${ORIGIN}[remote]\n\tpushDefault = other\n`,
+      worktreePushDefault('origin'),
+    ),
+    ...removeOrigin,
+  },
+];
+
 const refsOf = (dir: string): string => git(dir, 'for-each-ref');
+
+const PUSHED_RENAME = { from: 'origin', to: 'upstream' };
+
+interface Pushing {
+  readonly dir: string;
+  /** The directory holding the bare `peer.git` this copy pushes to. */
+  readonly served: string;
+}
+
+/** Two copies of one committed branch, each pushing to its own empty bare repository:
+ *  git over its path, tsgit through `git http-backend`. */
+const pushingPair = async (): Promise<{ readonly peer: Pushing; readonly ours: Pushing }> => {
+  const base = await copyOfTemplate(async (dir) => {
+    await appendConfig(dir, `${USER}${TRACKING_MAIN}${PUSH_DEFAULT}`);
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'pushed');
+  });
+  const pushing = async (url?: string): Promise<Pushing> => {
+    const dir = await copyOfTemplate(async (copy) => {
+      await cp(base, copy, { recursive: true });
+    });
+    const served = `${dir}-served`;
+    const bare = path.join(served, 'peer.git');
+    git(dir, 'init', '-q', '--bare', '-b', 'main', bare);
+    git(bare, 'config', 'http.receivepack', 'true');
+    git(dir, 'remote', 'add', PUSHED_RENAME.from, url ?? bare);
+    return { dir, served };
+  };
+  return { peer: await pushing(), ours: await pushing('https://example.com/peer.git') };
+};
 
 /** Moves the config to `target`, under `.git`, and leaves a link with `text` in its place. */
 const linkedTo =
@@ -870,7 +1027,7 @@ describe.skipIf(!GIT_AVAILABLE)('config lock interop', () => {
   });
 
   describe('Given a remote with a tracking ref', () => {
-    describe.each(REMOTE_ROWS)('When both tools run $label', (row) => {
+    describe.each([...REMOTE_ROWS, ...PUSH_KEY_ROWS])('When both tools run $label', (row) => {
       it(
         'Then both report the same fault and leave the same refs and files',
         async () => {
@@ -907,6 +1064,37 @@ describe.skipIf(!GIT_AVAILABLE)('config lock interop', () => {
 
           // Assert
           expect(result.ours).toEqual(result.peer);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a branch whose push default names a remote about to be renamed', () => {
+    describe('When both tools rename it and then push naming no remote', () => {
+      it(
+        'Then both push to the renamed remote',
+        async () => {
+          // Arrange
+          const pair = await pushingPair();
+          await remoteRename(openContext({ workDir: pair.ours.dir }), PUSHED_RENAME);
+          git(pair.peer.dir, 'remote', 'rename', PUSHED_RENAME.from, PUSHED_RENAME.to);
+          __resetConfigCacheForTests();
+          const ctx = {
+            ...openContext({ workDir: pair.ours.dir }),
+            transport: backendTransport(pair.ours.served),
+          };
+          const sut = push;
+
+          // Act
+          await sut(ctx);
+          await gitAsync(pair.peer.dir, 'push', '-q');
+
+          // Assert
+          expect(refsOf(path.join(pair.ours.served, 'peer.git'))).toBe(
+            refsOf(path.join(pair.peer.served, 'peer.git')),
+          );
+          expect(refsOf(pair.ours.dir)).toBe(refsOf(pair.peer.dir));
         },
         ROW_TIMEOUT,
       );

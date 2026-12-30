@@ -51,6 +51,12 @@ const NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
 
 const TRACKING_MAIN = '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n';
 
+const PUSH_ONLY_MAIN = '[branch "main"]\n\tpushRemote = origin\n';
+
+const PUSH_DEFAULT = '[remote]\n\tpushDefault = origin\n';
+const PUSH_DEFAULT_OTHER = '[remote]\n\tpushDefault = other\n';
+const WORKTREE_CONFIG_ON = '[extensions]\n\tworktreeConfig = true\n';
+
 /** Records every `applyRefUpdates` batch the Context's store receives. */
 const recordBatches = (ctx: Context): RefUpdate[][] => {
   const store = getRefStore(ctx);
@@ -1236,6 +1242,139 @@ describe('application/commands/remote', () => {
               { key: `branch.main.${key}`, count: 2 },
             ],
           ]);
+        });
+      });
+    });
+
+    describe('Given a branch that only pushes to the removed remote', () => {
+      describe('When remoteRemove runs', () => {
+        it('Then the key goes, its section with it, and no branch is reported cleared', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${PUSH_ONLY_MAIN}`);
+          const sut = remoteRemove;
+
+          // Act
+          const result = await sut(ctx, { name: 'origin' });
+
+          // Assert
+          expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`)).not.toContain('origin');
+          expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`)).not.toContain('[branch');
+          expect(result.clearedBranches).toEqual([]);
+        });
+      });
+    });
+
+    describe('Given a held config lock and a branch that only pushes to the remote', () => {
+      describe('When remoteRemove runs', () => {
+        it('Then it refuses the lock and the tracking ref stands', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `${NO_WAIT}${ORIGIN_TRACKING_CONFIG}${PUSH_ONLY_MAIN}`);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/refs/remotes/origin/main`, `${ORIGIN_ID}\n`);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config.lock`, '');
+          const sut = remoteRemove;
+          let caught: unknown;
+
+          // Act
+          try {
+            await sut(ctx, { name: 'origin' });
+          } catch (err) {
+            caught = err;
+          }
+
+          // Assert
+          expect((caught as TsgitError).data).toEqual({
+            code: 'RESOURCE_LOCKED',
+            resource: 'config',
+            path: `${ctx.layout.gitDir}/config.lock`,
+          });
+          expect(await getRefStore(ctx).resolveDirect(ORIGIN_MAIN)).toEqual({
+            kind: 'direct',
+            id: ORIGIN_ID,
+          });
+        });
+      });
+    });
+
+    describe('Given remote.pushDefault naming the removed remote', () => {
+      describe('When remoteRemove runs', () => {
+        it('Then the key goes, with the section it emptied', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${PUSH_DEFAULT}`);
+          const sut = remoteRemove;
+
+          // Act
+          await sut(ctx, { name: 'origin' });
+
+          // Assert
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written).not.toContain('pushDefault');
+          expect(written).not.toContain('[remote]');
+        });
+      });
+    });
+
+    describe('Given remote.pushDefault naming the removed remote twice', () => {
+      describe('When remoteRemove runs', () => {
+        it('Then both values are kept, with a warning', async () => {
+          // Arrange
+          const warn = vi.fn();
+          const ctx = { ...createMemoryContext(), logger: { warn } };
+          await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${PUSH_DEFAULT}\tpushDefault = origin\n`);
+          const sut = remoteRemove;
+
+          // Act
+          await sut(ctx, { name: 'origin' });
+
+          // Assert
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written).toContain(`${PUSH_DEFAULT}\tpushDefault = origin\n`);
+          expect(warn.mock.calls).toEqual([
+            [
+              'config key holds several values and is left as it stands',
+              { key: 'remote.pushdefault', count: 2 },
+            ],
+          ]);
+        });
+      });
+    });
+
+    describe('Given config.worktree naming the removed remote and the local file another', () => {
+      describe('When remoteRemove runs', () => {
+        it('Then the local value goes, as git unsets the local file', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `${WORKTREE_CONFIG_ON}${ORIGIN_TRACKING_CONFIG}${PUSH_DEFAULT_OTHER}`);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config.worktree`, PUSH_DEFAULT);
+          const sut = remoteRemove;
+
+          // Act
+          await sut(ctx, { name: 'origin' });
+
+          // Assert
+          expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`)).not.toContain('pushDefault');
+          expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config.worktree`)).toBe(PUSH_DEFAULT);
+        });
+      });
+    });
+
+    describe('Given only the global file naming the removed remote', () => {
+      describe('When remoteRemove runs', () => {
+        it('Then the local push default stands', async () => {
+          // Arrange
+          const ctx = createMemoryContext({ home: '/repo/home' });
+          await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${PUSH_DEFAULT_OTHER}`);
+          await ctx.fs.writeUtf8('/repo/home/.gitconfig', PUSH_DEFAULT);
+          const sut = remoteRemove;
+
+          // Act
+          await sut(ctx, { name: 'origin' });
+
+          // Assert
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written).toContain(PUSH_DEFAULT_OTHER);
         });
       });
     });
@@ -2487,6 +2626,207 @@ describe('application/commands/remote', () => {
           // Assert
           expect((caught as TsgitError).data.code).toBe('REMOTE_EXISTS');
           expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`)).toBe(before);
+        });
+      });
+    });
+
+    describe('Given a tracking branch holding remote twice', () => {
+      describe('When remoteRename runs', () => {
+        it('Then it refuses the doubled key with the refs not moved', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${TRACKING_MAIN}\tremote = origin\n`);
+          await getRefStore(ctx).applyRefUpdates([
+            { kind: 'set', name: ORIGIN_MAIN, id: ORIGIN_ID },
+          ]);
+          const sut = remoteRename;
+          let caught: unknown;
+
+          // Act
+          try {
+            await sut(ctx, { from: 'origin', to: 'up2' });
+          } catch (err) {
+            caught = err;
+          }
+
+          // Assert
+          expect((caught as TsgitError).data).toEqual({
+            code: 'CONFIG_MULTIPLE_VALUES',
+            key: 'branch.main.remote',
+            count: 2,
+            requested: 'overwrite',
+          });
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written).toContain('[remote "up2"]');
+          expect(written).toContain('fetch = +refs/heads/*:refs/remotes/up2/*');
+          expect(await getRefStore(ctx).resolveDirect(ORIGIN_MAIN)).toEqual({
+            kind: 'direct',
+            id: ORIGIN_ID,
+          });
+          expect(await getRefStore(ctx).resolveDirect(UP2_MAIN)).toEqual({ kind: 'missing' });
+        });
+      });
+    });
+
+    describe('Given a renamed tracking name already taken and push keys naming the remote', () => {
+      describe('When remoteRename runs', () => {
+        it('Then the push keys still name the old remote', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${PUSH_ONLY_MAIN}${PUSH_DEFAULT}`);
+          await getRefStore(ctx).applyRefUpdates([
+            { kind: 'set', name: ORIGIN_MAIN, id: ORIGIN_ID },
+            { kind: 'set', name: UP2_MAIN, id: STALE_ID },
+          ]);
+          const sut = remoteRename;
+          let caught: unknown;
+
+          // Act
+          try {
+            await sut(ctx, { from: 'origin', to: 'up2' });
+          } catch (err) {
+            caught = err;
+          }
+
+          // Assert
+          expect((caught as TsgitError).data.code).toBe('REF_UPDATE_CONFLICT');
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written).toContain(PUSH_ONLY_MAIN);
+          expect(written).toContain(PUSH_DEFAULT);
+        });
+      });
+    });
+
+    describe('Given push remotes on a tracking branch and on one that does not track', () => {
+      describe('When remoteRename runs', () => {
+        it('Then both name the new remote and only the tracking branch is reported', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(
+            ctx,
+            `${ORIGIN_TRACKING_CONFIG}[branch "b"]\n\tpushRemote = origin\n${TRACKING_MAIN}\tpushRemote = origin\n`,
+          );
+          const sut = remoteRename;
+
+          // Act
+          const result = await sut(ctx, { from: 'origin', to: 'up2' });
+
+          // Assert
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written).toContain('[branch "b"]\n\tpushRemote = up2\n');
+          expect(written).toContain('\tremote = up2\n');
+          expect(written).not.toContain('= origin\n');
+          expect(result.rewrittenBranches).toEqual(['refs/heads/main']);
+        });
+      });
+    });
+
+    describe('Given remote.pushDefault naming the renamed remote', () => {
+      describe('When remoteRename runs', () => {
+        it('Then it names the new remote', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${PUSH_DEFAULT}`);
+          const sut = remoteRename;
+
+          // Act
+          await sut(ctx, { from: 'origin', to: 'up2' });
+
+          // Assert
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written).toContain('[remote]\n\tpushDefault = up2\n');
+        });
+      });
+    });
+
+    describe('Given remote.pushDefault naming the renamed remote twice', () => {
+      describe('When remoteRename runs', () => {
+        it('Then both values are kept, with a warning', async () => {
+          // Arrange
+          const warn = vi.fn();
+          const ctx = { ...createMemoryContext(), logger: { warn } };
+          await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${PUSH_DEFAULT}\tpushDefault = origin\n`);
+          const sut = remoteRename;
+
+          // Act
+          await sut(ctx, { from: 'origin', to: 'up2' });
+
+          // Assert
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written).toContain(`${PUSH_DEFAULT}\tpushDefault = origin\n`);
+          expect(warn.mock.calls).toEqual([
+            [
+              'config key holds several values and is left as it stands',
+              { key: 'remote.pushdefault', count: 2 },
+            ],
+          ]);
+        });
+      });
+    });
+
+    describe('Given only config.worktree naming the renamed remote', () => {
+      describe('When remoteRename runs', () => {
+        it('Then the local file gains the new push default, as git writes it', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `${WORKTREE_CONFIG_ON}${ORIGIN_TRACKING_CONFIG}`);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config.worktree`, PUSH_DEFAULT);
+          const sut = remoteRename;
+
+          // Act
+          await sut(ctx, { from: 'origin', to: 'up2' });
+
+          // Assert
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written).toContain('[remote]\n\tpushDefault = up2\n');
+          expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config.worktree`)).toBe(PUSH_DEFAULT);
+        });
+      });
+    });
+
+    describe('Given a refspec mapping no tracking ref and push keys naming the remote', () => {
+      describe('When remoteRename runs', () => {
+        it('Then the branch key follows and the push default stands, as in git', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `[remote "origin"]\n\turl = u\n${PUSH_ONLY_MAIN}${PUSH_DEFAULT}`);
+          const sut = remoteRename;
+
+          // Act
+          await sut(ctx, { from: 'origin', to: 'up2' });
+
+          // Assert
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written).toContain('pushRemote = up2');
+          expect(written).toContain(PUSH_DEFAULT);
+        });
+      });
+    });
+
+    describe('Given a doubled key on a branch that sorts between two others', () => {
+      describe('When remoteRename runs', () => {
+        it('Then the branches before it in byte order are written and those after are not', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(
+            ctx,
+            `${ORIGIN_TRACKING_CONFIG}[branch "z"]\n\tremote = origin\n[branch "b"]\n\tremote = origin\n\tremote = origin\n[branch "a"]\n\tpushRemote = origin\n`,
+          );
+          const sut = remoteRename;
+          let caught: unknown;
+
+          // Act
+          try {
+            await sut(ctx, { from: 'origin', to: 'up2' });
+          } catch (err) {
+            caught = err;
+          }
+
+          // Assert
+          expect((caught as TsgitError).data.code).toBe('CONFIG_MULTIPLE_VALUES');
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written).toContain('[branch "a"]\n\tpushRemote = up2\n');
+          expect(written).toContain('[branch "z"]\n\tremote = origin\n');
         });
       });
     });

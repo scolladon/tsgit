@@ -7,14 +7,17 @@
  *
  * Design: `docs/design/phase-20-8-crud-porcelain-nested-namespace.md`.
  */
+import type { ConfigScope } from '../../domain/commands/config-key.js';
 import { invalidOption, remoteExists, remoteNotConfigured } from '../../domain/commands/error.js';
 import type { TsgitError } from '../../domain/error.js';
 import { type ObjectId, type RefName, zeroOid } from '../../domain/objects/object-id.js';
 import { REMOTE_REMOVE_REFLOG } from '../../domain/reflog/reflog-messages.js';
 import { invalidRef, refUpdateConflict } from '../../domain/refs/error.js';
+import { compareRefNames } from '../../domain/refs/ref-name-order.js';
 import type { Context } from '../../ports/context.js';
 import type { ParsedConfig } from '../primitives/config-read.js';
 import { readConfig } from '../primitives/config-read.js';
+import { getAllConfigValues } from '../primitives/config-scoped-read.js';
 import { enumerateRefs } from '../primitives/enumerate-refs.js';
 import { transactionLogging } from '../primitives/internal/ref-transaction-logging.js';
 import { looseFileOf, resolveWriteChain } from '../primitives/internal/ref-write-chain.js';
@@ -25,7 +28,6 @@ import { deleteRefs } from '../primitives/update-ref.js';
 import { parseRefspec } from './internal/refspec.js';
 import {
   assertRemoteNameUnnested,
-  type BranchReferrer,
   fetchesInto,
   listBranchReferrers,
   mapsTrackingNamespace,
@@ -197,38 +199,72 @@ const removableTrackingRefs = (
   return candidates.filter((ref) => fetchesInto(own, ref) && !keptElsewhere(ref));
 };
 
-/** Every paired `branch.<X>.remote` / `branch.<X>.merge` key of a removal. As git
- *  does, a key held several times is warned about and the removal goes on. */
-const clearReferrerOperations = (referrers: ReadonlyArray<BranchReferrer>): ConfigOperation[] =>
-  referrers.flatMap((referrer): ConfigOperation[] => {
+/** The two branch keys whose value names a remote. */
+const BRANCH_REMOTE_KEYS = ['remote', 'pushRemote'] as const;
+
+interface BranchRemoteKey {
+  readonly branch: string;
+  readonly key: (typeof BRANCH_REMOTE_KEYS)[number];
+}
+
+/** Every `branch.<X>` key naming `name`, read by its last value, in the order git
+ *  writes them: branches by the bytes of their names, which decides what a
+ *  refused one leaves behind. */
+const branchKeysNaming = (config: ParsedConfig, name: string): ReadonlyArray<BranchRemoteKey> =>
+  [...(config.branch ?? [])]
+    .sort(([left], [right]) => compareRefNames(left, right))
+    .flatMap(([branch, entry]) =>
+      BRANCH_REMOTE_KEYS.filter((key) => entry[key] === name).map((key) => ({ branch, key })),
+    );
+
+/** `branch.<X>.merge` goes with the `remote` key it pairs with. As git does, a
+ *  key held several times is warned about and the removal goes on. */
+const clearBranchKeyOperations = (keys: ReadonlyArray<BranchRemoteKey>): ConfigOperation[] =>
+  keys.flatMap(({ branch, key }): ConfigOperation[] => {
     const at = {
       kind: 'removeEntry',
       section: 'branch',
-      subsection: referrer.branch,
+      subsection: branch,
       whenDoubled: 'keep',
     } as const;
-    return [
-      { ...at, key: 'remote' },
-      { ...at, key: 'merge' },
-    ];
+    const paired = key === 'remote' ? [key, 'merge'] : [key];
+    return paired.map((removed) => ({ ...at, key: removed }));
   });
+
+/** `remote.pushDefault` as git names it; a key held several times is warned about and kept. */
+const PUSH_DEFAULT = { section: 'remote', key: 'pushDefault', whenDoubled: 'keep' } as const;
+
+const REPOSITORY_SCOPES: ReadonlySet<ConfigScope> = new Set(['local', 'worktree']);
+
+/** git rewrites the local `remote.pushDefault` when any value in one of the
+ *  repository's own files names the remote; a value from outside them is left. */
+const namesPushDefault = async (ctx: Context, name: string): Promise<boolean> => {
+  const { values } = await getAllConfigValues({ ctx, key: 'remote.pushDefault' });
+  return values.some(({ value, scope }) => value === name && REPOSITORY_SCOPES.has(scope));
+};
 
 interface Removal {
   readonly name: string;
-  readonly referrers: ReadonlyArray<BranchReferrer>;
+  readonly branchKeys: ReadonlyArray<BranchRemoteKey>;
   readonly trackingRefs: ReadonlyArray<RefName>;
+  readonly clearsPushDefault: boolean;
 }
 
 /** git's order, which decides what a refused lock leaves: the branch keys, then
- *  the tracking refs as ONE ref transaction, then the remote's section. */
+ *  the tracking refs as ONE ref transaction, then the remote's section and the push
+ *  default. */
 const writeRemoval = async (ctx: Context, removal: Removal): Promise<void> => {
-  const { name, referrers, trackingRefs } = removal;
-  if (referrers.length > 0) {
-    await updateConfigOperations(ctx, clearReferrerOperations(referrers));
+  const { name, branchKeys, trackingRefs } = removal;
+  if (branchKeys.length > 0) {
+    await updateConfigOperations(ctx, clearBranchKeyOperations(branchKeys));
   }
   await deleteRefs(ctx, trackingRefs, { noDeref: true, reflogMessage: REMOTE_REMOVE_REFLOG });
+  const pushDefault: ConfigOperation[] = removal.clearsPushDefault
+    ? [{ kind: 'removeEntry', ...PUSH_DEFAULT }]
+    : [];
   await updateConfigOperations(ctx, [
     { kind: 'removeSection', section: 'remote', subsection: name },
+    ...pushDefault,
   ]);
 };
 
@@ -240,9 +276,10 @@ export const remoteRemove = async (
   const config = await readRemoteConfig(ctx);
   if (config.remote?.has(input.name) !== true) throw remoteNotConfigured(input.name);
   const trackingRefs = removableTrackingRefs(config, input.name, await listRemoteTrackingRefs(ctx));
-  const referrers = listBranchReferrers(config, input.name);
-  await writeRemoval(ctx, { name: input.name, referrers, trackingRefs });
-  const clearedBranches = referrers.map((referrer) => referrer.ref);
+  const branchKeys = branchKeysNaming(config, input.name);
+  const clearsPushDefault = await namesPushDefault(ctx, input.name);
+  await writeRemoval(ctx, { name: input.name, branchKeys, trackingRefs, clearsPushDefault });
+  const clearedBranches = listBranchReferrers(config, input.name).map((referrer) => referrer.ref);
   return { name: input.name, removedTrackingRefs: trackingRefs, clearedBranches };
 };
 
@@ -430,34 +467,51 @@ const symbolicCreate = (ctx: Context, renamed: RenamedSymref): RefUpdate => {
   return { kind: 'setSymbolic', name, target, reflog: { oldId: zero, newId: zero, message } };
 };
 
+/** What a rename moves, proven movable before anything is written. */
+interface PreparedRename {
+  readonly direct: readonly DirectTrackingRef[];
+  readonly symbolic: readonly RenamedSymref[];
+  readonly oldNames: readonly RefName[];
+  readonly renamedNames: readonly RefName[];
+}
+
 /**
- * Move every tracking ref from `refs/remotes/<from>/` to `refs/remotes/<to>/`:
- * every symref's two names spliced first (git splices them while it prepares
- * the rename, so a target too short to splice refuses ahead of any name conflict),
- * every renamed name proven free, the direct refs created, the symbolic refs'
- * logs carried, every old name deleted in ONE ref transaction, and the
- * symbolic `<to>/HEAD` created last, once its target already exists.
+ * Read the tracking refs under `refs/remotes/<from>/`, splice every symref's two
+ * names (git splices them while it prepares the rename, so a target too short to
+ * splice refuses ahead of any name conflict) and prove every renamed name free.
  */
-const renameTrackingRefs = async (
+const prepareTrackingRename = async (
   ctx: Context,
   rename: TrackingRename,
-): Promise<readonly RefName[]> => {
+): Promise<PreparedRename> => {
   const resolved = await readTrackingValues(ctx, await listTrackingRefs(ctx, rename.from));
   const symbolic = prepareSymrefs(resolved.filter(isSymbolicEntry), rename);
   // Every renamed name, in the ref order git queues the rename in.
   const renamedNames = resolved.map((entry) => renamedName(entry.name, rename));
   await assertRenamedNamesFree(ctx, renamedNames);
-  const oldNames = resolved.map((entry) => entry.name);
   // Refused before any log moves, so no ref is left half renamed. A rename keeps what
   // follows the remote's name, so the new names tell for the old ones.
   getRefStore(ctx).assertStorable(renamedNames);
-  await createDirectTrackingRefs(ctx, resolved.filter(isDirectEntry), rename);
-  for (const renamed of symbolic) await carrySymbolicLog(ctx, renamed);
-  await deleteRefs(ctx, oldNames, { noDeref: true });
-  for (const renamed of symbolic) {
+  const oldNames = resolved.map((entry) => entry.name);
+  return { direct: resolved.filter(isDirectEntry), symbolic, oldNames, renamedNames };
+};
+
+/**
+ * Create the direct refs, carry the symbolic refs' logs, delete every old name in
+ * ONE ref transaction, and create the symbolic `<to>/HEAD` last, once its target
+ * already exists.
+ */
+const moveTrackingRefs = async (
+  ctx: Context,
+  rename: TrackingRename,
+  prepared: PreparedRename,
+): Promise<void> => {
+  await createDirectTrackingRefs(ctx, prepared.direct, rename);
+  for (const renamed of prepared.symbolic) await carrySymbolicLog(ctx, renamed);
+  await deleteRefs(ctx, prepared.oldNames, { noDeref: true });
+  for (const renamed of prepared.symbolic) {
     await getRefStore(ctx).applyRefUpdates([symbolicCreate(ctx, renamed)]);
   }
-  return renamedNames;
 };
 
 /** The fetch refspec rewrite a rename makes on the renamed section: the
@@ -481,24 +535,51 @@ const renameSectionOperations = (rename: TrackingRename): ConfigOperation[] => [
   { kind: 'renameSection', section: 'remote', from: rename.from, to: rename.to },
 ];
 
-/** The half git commits only once every ref has moved: the fetch refspecs
- *  rewritten and every branch tracking the remote re-pointed. */
+/** The half git writes between preparing the ref move and committing it: the
+ *  fetch refspecs rewritten and every branch key naming the remote re-pointed. */
 const renameValueOperations = (
   rename: TrackingRename,
   fetch: ReadonlyArray<string>,
-  referrers: ReadonlyArray<BranchReferrer>,
+  branchKeys: ReadonlyArray<BranchRemoteKey>,
 ): ConfigOperation[] => [
   ...fetchRewriteOperations(rename, fetch),
-  ...referrers.map(
-    (referrer): ConfigOperation => ({
+  ...branchKeys.map(
+    ({ branch, key }): ConfigOperation => ({
       kind: 'set',
       section: 'branch',
-      subsection: referrer.branch,
-      key: 'remote',
+      subsection: branch,
+      key,
       value: rename.to,
     }),
   ),
 ];
+
+const renamePushDefault = async (ctx: Context, rename: TrackingRename): Promise<void> => {
+  if (!(await namesPushDefault(ctx, rename.from))) return;
+  await updateConfigOperations(ctx, [{ kind: 'set', ...PUSH_DEFAULT, value: rename.to }]);
+};
+
+/**
+ * Everything a rename writes once the section carries the new name, answering
+ * the refs it moved. git moves tracking refs only for a remote whose fetch
+ * refspecs map into `refs/remotes/<from>/`, and the push default only with them.
+ */
+const writeRename = async (
+  ctx: Context,
+  rename: TrackingRename,
+  fetch: ReadonlyArray<string>,
+  branchKeys: ReadonlyArray<BranchRemoteKey>,
+): Promise<readonly RefName[]> => {
+  const prepared = mapsTrackingNamespace(fetch, rename.from)
+    ? await prepareTrackingRename(ctx, rename)
+    : undefined;
+  // A refused value leaves every ref where it was.
+  await updateConfigOperations(ctx, renameValueOperations(rename, fetch, branchKeys));
+  if (prepared === undefined) return [];
+  await moveTrackingRefs(ctx, rename, prepared);
+  await renamePushDefault(ctx, rename);
+  return prepared.renamedNames;
+};
 
 /** A backend with no path for the old name's tracking namespace refuses before the config is written. */
 const assertRemoteStorable = (ctx: Context, name: string): void =>
@@ -525,19 +606,13 @@ export const remoteRename = async (
   const config = await readRemoteConfig(ctx);
   const fromEntry = renameSource(config, input);
   assertRemoteStorable(ctx, input.from);
-  const referrers = listBranchReferrers(config, input.from);
+  const branchKeys = branchKeysNaming(config, input.from);
   // git commits the section header before it prepares the ref move, so a
   // refused rename leaves the section renamed and its values untouched.
   await updateConfigOperations(ctx, renameSectionOperations(input));
-  // git moves tracking refs only for a remote whose fetch refspecs actually
-  // map into `refs/remotes/<from>/`; every other remote keeps its refs.
-  const fetch = fromEntry.fetch ?? [];
-  const moved = mapsTrackingNamespace(fetch, input.from)
-    ? await renameTrackingRefs(ctx, input)
-    : [];
-  await updateConfigOperations(ctx, renameValueOperations(input, fetch, referrers));
-  const rewrittenBranches = referrers.map((referrer) => referrer.ref);
-  return { from: input.from, to: input.to, movedTrackingRefs: moved, rewrittenBranches };
+  const movedTrackingRefs = await writeRename(ctx, input, fromEntry.fetch ?? [], branchKeys);
+  const rewrittenBranches = listBranchReferrers(config, input.from).map((referrer) => referrer.ref);
+  return { from: input.from, to: input.to, movedTrackingRefs, rewrittenBranches };
 };
 
 export const remoteSetUrl = async (
