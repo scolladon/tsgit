@@ -137899,11 +137899,11 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Submodule paths to register. Default: every submodule in "
+										"text": "Gitlink paths to register. Default: every gitlink of the index, narrowed by "
 									},
 									{
 										"kind": "code",
-										"text": "`.gitmodules`"
+										"text": "`submodule.active`"
 									},
 									{
 										"kind": "text",
@@ -138605,15 +138605,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "True when the checked-out submodule's own "
-									},
-									{
-										"kind": "code",
-										"text": "`remote.origin.url`"
-									},
-									{
-										"kind": "text",
-										"text": " was updated too."
+										"text": "True when the checked-out submodule's own remote url was updated too."
 									}
 								]
 							},
@@ -138684,7 +138676,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Submodule paths to sync. Default: every initialised submodule."
+										"text": "Submodule paths to sync. Default: every active submodule of the index."
 									}
 								]
 							},
@@ -138717,7 +138709,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ": descend into checked-out submodules and sync their nested ones."
+										"text": ": descend into checked-out submodules and sync all their nested ones."
 									}
 								]
 							},
@@ -139012,7 +139004,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Submodule paths to update. Default: every registered submodule."
+										"text": "Submodule paths to update. Default: every active submodule of the index."
 									}
 								]
 							},
@@ -181009,15 +181001,7 @@
 									},
 									{
 										"kind": "text",
-										"text": "). Clones the remote into the absorbed gitdir, writes\n"
-									},
-									{
-										"kind": "code",
-										"text": "`core.worktree`"
-									},
-									{
-										"kind": "text",
-										"text": " + the "
+										"text": "). Clones the remote into the absorbed gitdir, connects\nthe worktree to it, checks out in the repository the "
 									},
 									{
 										"kind": "code",
@@ -181025,7 +181009,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " gitfile, materialises the working tree on the\nremote default branch, writes "
+										"text": " file leads to and\nin the work tree that repository records, stages the gitlink, writes and stages\n"
 									},
 									{
 										"kind": "code",
@@ -181033,15 +181017,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ", stages the gitlink +\n"
-									},
-									{
-										"kind": "code",
-										"text": "`.gitmodules`"
-									},
-									{
-										"kind": "text",
-										"text": " blob, and records "
+										"text": ", and records "
 									},
 									{
 										"kind": "code",
@@ -181049,7 +181025,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " in\n"
+										"text": " in "
 									},
 									{
 										"kind": "code",
@@ -181057,7 +181033,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ". Refuses an unsafe/empty name/path/url or an already-tracked path."
+										"text": ".\nRefuses, before anything is requested, an unsafe or empty name/path/url, a\ntarget git would not write to and a name already used."
 									}
 								]
 							},
@@ -181151,15 +181127,15 @@
 									},
 									{
 										"kind": "text",
-										"text": ". Removes each submodule's "
+										"text": ", and takes the gitlinks of the index in its order. A\nrepository inside a submodule's directory moves under "
 									},
 									{
 										"kind": "code",
-										"text": "`.git/config`"
+										"text": "`.git/modules/<name>`"
 									},
 									{
 										"kind": "text",
-										"text": " section,\nclears its working-tree contents and unsets "
+										"text": ", the\ndirectory is emptied, "
 									},
 									{
 										"kind": "code",
@@ -181167,31 +181143,15 @@
 									},
 									{
 										"kind": "text",
-										"text": " in\n"
+										"text": " is unset there and the "
 									},
 									{
 										"kind": "code",
-										"text": "`.git/modules/<name>`"
+										"text": "`.git/config`"
 									},
 									{
 										"kind": "text",
-										"text": " (the empty directory, "
-									},
-									{
-										"kind": "code",
-										"text": "`.gitmodules`"
-									},
-									{
-										"kind": "text",
-										"text": ", the index gitlink\nand the rest of "
-									},
-									{
-										"kind": "code",
-										"text": "`.git/modules/<name>`"
-									},
-									{
-										"kind": "text",
-										"text": " are left intact). Refuses a\nsubmodule with local modifications unless "
+										"text": " section\ngoes. Without "
 									},
 									{
 										"kind": "code",
@@ -181199,7 +181159,15 @@
 									},
 									{
 										"kind": "text",
-										"text": "."
+										"text": ", a submodule "
+									},
+									{
+										"kind": "code",
+										"text": "`git rm`"
+									},
+									{
+										"kind": "text",
+										"text": " would refuse to remove is left as it is."
 									}
 								]
 							},
@@ -181286,15 +181254,7 @@
 									},
 									{
 										"kind": "text",
-										"text": "). For each\nun-registered submodule (no "
-									},
-									{
-										"kind": "code",
-										"text": "`submodule.<name>.url`"
-									},
-									{
-										"kind": "text",
-										"text": " in config) writes\n"
+										"text": "). Walks the\ngitlinks of the index, each written before the next is read: an inactive one\ngets "
 									},
 									{
 										"kind": "code",
@@ -181302,7 +181262,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ", the resolved "
+										"text": ", then the resolved "
 									},
 									{
 										"kind": "code",
@@ -181310,7 +181270,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ", and (when declared) a validated\n"
+										"text": " and the validated "
 									},
 									{
 										"kind": "code",
@@ -181318,7 +181278,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " mode, in git's key order. An already-registered submodule keeps its\nurl untouched ("
+										"text": " mode\nare written where the config has none. A registered url is kept\n("
 									},
 									{
 										"kind": "code",
@@ -181326,7 +181286,23 @@
 									},
 									{
 										"kind": "text",
-										"text": "). Relative "
+										"text": "). Without "
+									},
+									{
+										"kind": "code",
+										"text": "`paths`"
+									},
+									{
+										"kind": "text",
+										"text": ", a set "
+									},
+									{
+										"kind": "code",
+										"text": "`submodule.active`"
+									},
+									{
+										"kind": "text",
+										"text": " narrows the\nwalk to the active submodules. Relative "
 									},
 									{
 										"kind": "code",
@@ -181334,7 +181310,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " URLs resolve\nagainst the superproject's default-remote URL."
+										"text": " URLs resolve against\nthe superproject's default-remote URL."
 									}
 								]
 							},
@@ -181468,7 +181444,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Re-point configured submodule URLs from "
+										"text": "Re-point the submodule URLs from "
 									},
 									{
 										"kind": "code",
@@ -181484,7 +181460,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ").\nOperates only on **initialised** submodules (those already carrying\n"
+										"text": "). Acts on the active\ngitlinks of the index; a fresh clone with nothing initialised is a no-op. Writes each\nfreshly resolved URL to "
 									},
 									{
 										"kind": "code",
@@ -181492,23 +181468,15 @@
 									},
 									{
 										"kind": "text",
-										"text": " in config); a fresh clone with nothing initialised is a\nno-op. Overwrites "
+										"text": " and, when the submodule is checked out, to\nthe remote of the repository its "
 									},
 									{
 										"kind": "code",
-										"text": "`submodule.<name>.url`"
+										"text": "`.git`"
 									},
 									{
 										"kind": "text",
-										"text": " with the freshly resolved URL and,\nwhen the submodule is checked out, its own "
-									},
-									{
-										"kind": "code",
-										"text": "`remote.origin.url`"
-									},
-									{
-										"kind": "text",
-										"text": ". With\n"
+										"text": " leads to. With "
 									},
 									{
 										"kind": "code",
@@ -181516,7 +181484,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ", descends into each checked-out submodule and syncs its nested ones."
+										"text": ", descends into each\nchecked-out submodule and syncs all of its own."
 									}
 								]
 							},
@@ -181587,15 +181555,55 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Clone-if-missing + reconcile each registered, selected submodule to its pinned\ncommit ("
+										"text": "Bring each active, selected submodule to its pinned commit ("
 									},
 									{
 										"kind": "code",
-										"text": "`git submodule update`"
+										"text": "`git submodule\nupdate`"
 									},
 									{
 										"kind": "text",
-										"text": "). The pinned oid is read from the superproject\nindex gitlink; the module is cloned into "
+										"text": "), in the order of the gitlinks of the index; an unmerged one and one\nwithout a "
+									},
+									{
+										"kind": "code",
+										"text": "`.gitmodules`"
+									},
+									{
+										"kind": "text",
+										"text": " row are left out. With "
+									},
+									{
+										"kind": "code",
+										"text": "`init`"
+									},
+									{
+										"kind": "text",
+										"text": ", the whole of "
+									},
+									{
+										"kind": "code",
+										"text": "`init`"
+									},
+									{
+										"kind": "text",
+										"text": " runs\nfirst. "
+									},
+									{
+										"kind": "code",
+										"text": "`<path>/.git`"
+									},
+									{
+										"kind": "text",
+										"text": " decides, not the module directory, and the work is done in\ntwo passes. The first writes a missing "
+									},
+									{
+										"kind": "code",
+										"text": "`.git`"
+									},
+									{
+										"kind": "text",
+										"text": ", cloning into\n"
 									},
 									{
 										"kind": "code",
@@ -181603,7 +181611,23 @@
 									},
 									{
 										"kind": "text",
-										"text": " when absent,\nthen brought to the pin per its "
+										"text": " when the module is not there. The second works in the\nrepository "
+									},
+									{
+										"kind": "code",
+										"text": "`.git`"
+									},
+									{
+										"kind": "text",
+										"text": " leads to: a "
+									},
+									{
+										"kind": "code",
+										"text": "`.git`"
+									},
+									{
+										"kind": "text",
+										"text": " just written is checked out detached at\nthe pin, the others follow their "
 									},
 									{
 										"kind": "code",
@@ -181611,7 +181635,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " mode ("
+										"text": " mode\n("
 									},
 									{
 										"kind": "code",
@@ -181635,7 +181659,7 @@
 									},
 									{
 										"kind": "text",
-										"text": "/\n"
+										"text": "/"
 									},
 									{
 										"kind": "code",
@@ -181651,15 +181675,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " overrides). An unregistered submodule is skipped unless\n"
-									},
-									{
-										"kind": "code",
-										"text": "`init`"
-									},
-									{
-										"kind": "text",
-										"text": ". Refuses "
+										"text": " overrides). A submodule that\ncannot be laid down, or whose local changes are in the way, lets the others\nrun; the first refusal is thrown at the end of its pass, and nothing is checked\nout after a refusal of the first. Refuses "
 									},
 									{
 										"kind": "code",
@@ -181667,7 +181683,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " when the pin is absent after cloning (the\nremote-advanced case — tsgit has no incremental fetch)."
+										"text": " when the\nrepository does not hold the pin (the remote-advanced case — tsgit has no\nincremental fetch)."
 									}
 								]
 							},
