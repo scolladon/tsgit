@@ -10,17 +10,19 @@
  */
 import type { ConfigScope } from '../../domain/commands/config-key.js';
 import { configSectionNotFound, invalidOption } from '../../domain/commands/error.js';
-import { TsgitError } from '../../domain/error.js';
 import type { Context } from '../../ports/context.js';
 import { invalidateConfigCache, scanHeaderPrefix, skipGitSpace } from './config-read.js';
 import { invalidateScopedConfigCache, resolveConfigScopePath } from './config-scoped-read.js';
+import { readConfigText } from './internal/config-lock.js';
 import {
   rejectEmptyPlainSection,
   rejectSection,
   rejectSubsection,
   renderSectionHeader,
 } from './internal/config-write-shared.js';
-import { readEscapedText, writeEscapedText } from './internal/escaped-text-file.js';
+import { writeEscapedText } from './internal/escaped-text-file.js';
+
+export { readConfigText } from './internal/config-lock.js';
 
 /**
  * Join a section identity into the dotted name git's section ops match on:
@@ -193,20 +195,6 @@ export const parseNewSectionName = (name: string): NewSectionName => {
     return { section: sectionPart };
   }
   return { section: sectionPart, subsection: name.slice(dot + 1) };
-};
-
-/**
- * Read the raw config text; a missing file yields `''` (not an error). Other
- * failures (permission denied, disk error) propagate — matching `config-read`,
- * only `FILE_NOT_FOUND` is swallowed. Shared with the entry-write module.
- */
-export const readConfigText = async (ctx: Context, path: string): Promise<string> => {
-  try {
-    return await readEscapedText(ctx, path);
-  } catch (err) {
-    if (err instanceof TsgitError && err.data.code === 'FILE_NOT_FOUND') return '';
-    throw err;
-  }
 };
 
 /**

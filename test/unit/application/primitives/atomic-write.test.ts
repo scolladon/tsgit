@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   atomicWriteRef,
   withLockFile,
@@ -566,6 +566,115 @@ describe('withLockFile', () => {
         // Assert
         expect(caught).toBe(rmError);
         expect(await ctx.fs.exists('/repo/.git/packed-refs.lock')).toBe(true);
+      });
+    });
+  });
+});
+
+describe('withLockFile commit mode', () => {
+  const onLocked = (lockPath: string): TsgitError =>
+    new TsgitError({ code: 'RESOURCE_LOCKED', resource: 'ref', path: lockPath });
+  const path = '/repo/.git/packed-refs';
+  const content = new TextEncoder().encode('committed content');
+
+  describe('Given a commit that names a mode', () => {
+    describe('When withLockFile is called', () => {
+      it('Then the lock takes that mode between its write and its rename', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const write = vi.spyOn(ctx.fs, 'write');
+        const chmod = vi.spyOn(ctx.fs, 'chmod');
+        const rename = vi.spyOn(ctx.fs, 'rename');
+
+        // Act
+        await withLockFile(ctx, path, onLocked, async (commit) => {
+          await commit(content, 0o600);
+        });
+
+        // Assert
+        expect(chmod.mock.calls).toEqual([[`${path}.lock`, 0o600]]);
+        expect(chmod.mock.invocationCallOrder[0]).toBeGreaterThan(
+          write.mock.invocationCallOrder[0] as number,
+        );
+        expect(chmod.mock.invocationCallOrder[0]).toBeLessThan(
+          rename.mock.invocationCallOrder[0] as number,
+        );
+      });
+    });
+  });
+
+  describe('Given a commit that names no mode', () => {
+    describe('When withLockFile is called', () => {
+      it('Then no mode is set', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const chmod = vi.spyOn(ctx.fs, 'chmod');
+
+        // Act
+        await withLockFile(ctx, path, onLocked, async (commit) => {
+          await commit(content);
+        });
+
+        // Assert
+        expect(chmod).not.toHaveBeenCalled();
+      });
+    });
+  });
+});
+
+describe('withLockFile lock creation', () => {
+  const onLocked = (lockPath: string): TsgitError =>
+    new TsgitError({ code: 'RESOURCE_LOCKED', resource: 'ref', path: lockPath });
+  const path = '/repo/.git/packed-refs';
+
+  describe('Given a createLock that answers that another holder has the lock', () => {
+    describe('When withLockFile is called', () => {
+      it('Then it refuses through onLocked and never runs the body', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const body = vi.fn(async () => {});
+
+        // Act
+        let caught: unknown;
+        try {
+          await withLockFile(ctx, path, onLocked, body, async () => false);
+          expect.unreachable();
+        } catch (error) {
+          caught = error;
+        }
+
+        // Assert
+        expect((caught as TsgitError).data).toEqual({
+          code: 'RESOURCE_LOCKED',
+          resource: 'ref',
+          path: `${path}.lock`,
+        });
+        expect(body).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('Given a lock that cannot be created for another reason than a holder', () => {
+    describe('When withLockFile is called', () => {
+      it('Then that fault is thrown and the body never runs', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const fault = new TsgitError({ code: 'PERMISSION_DENIED', path: `${path}.lock` });
+        vi.spyOn(ctx.fs, 'writeExclusive').mockRejectedValue(fault);
+        const body = vi.fn(async () => {});
+
+        // Act
+        let caught: unknown;
+        try {
+          await withLockFile(ctx, path, onLocked, body);
+          expect.unreachable();
+        } catch (error) {
+          caught = error;
+        }
+
+        // Assert
+        expect(caught).toBe(fault);
+        expect(body).not.toHaveBeenCalled();
       });
     });
   });
