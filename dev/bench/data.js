@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798415252414,
+  "lastUpdate": 1798594952793,
   "repoUrl": "https://github.com/scolladon/tsgit",
   "entries": {
     "tsgit benchmarks": [
@@ -50381,6 +50381,1254 @@ window.BENCHMARK_DATA = {
           {
             "name": "test/bench/whitespace-digest.bench.ts > Given one 70,000-byte line, When digestNormalizedLine folds it under mode 'none', Then measure tsgit > tsgit",
             "value": 0.2906590000002325,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "colladonsebastien@gmail.com",
+            "name": "Sebastien",
+            "username": "scolladon"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0eb436c7126e2e9d6897d9fae327c6cd10f6978f",
+          "message": "docs(backlog): strike 32.115 in the rows that name it (#389)",
+          "timestamp": "2026-12-30T02:04:02+01:00",
+          "tree_id": "6202a146cc04d70df05fb3576e777f175674da9d",
+          "url": "https://github.com/scolladon/tsgit/commit/0eb436c7126e2e9d6897d9fae327c6cd10f6978f"
+        },
+        "date": 1798594951090,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "test/bench/adapter-inflate.bench.ts > Given a 64 KiB highly compressible zlib member, When the bundled decoder (inflateZlibMember) decodes it, Then measure tsgit > tsgit",
+            "value": 0.2140350000000808,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/adapter-inflate.bench.ts > Given a 64 KiB highly compressible zlib member, When native DecompressionStream decodes it, Then measure tsgit > tsgit",
+            "value": 0.2767714999998816,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/adapter-inflate.bench.ts > Given a 1 MiB highly compressible zlib member, When the bundled decoder (inflateZlibMember) decodes it, Then measure tsgit > tsgit",
+            "value": 3.2352599999999256,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/adapter-inflate.bench.ts > Given a 1 MiB highly compressible zlib member, When native DecompressionStream decodes it, Then measure tsgit > tsgit",
+            "value": 2.737988000000314,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/adapter-inflate.bench.ts > Given a 8 MiB highly compressible zlib member, When the bundled decoder (inflateZlibMember) decodes it, Then measure tsgit > tsgit",
+            "value": 29.893973999999616,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/adapter-inflate.bench.ts > Given a 8 MiB highly compressible zlib member, When native DecompressionStream decodes it, Then measure tsgit > tsgit",
+            "value": 30.835084999999708,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/adapter-inflate.bench.ts > Given a 64 KiB incompressible zlib member, When the bundled decoder (inflateZlibMember) decodes it, Then measure tsgit > tsgit",
+            "value": 0.3433629999999539,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/adapter-inflate.bench.ts > Given a 64 KiB incompressible zlib member, When native DecompressionStream decodes it, Then measure tsgit > tsgit",
+            "value": 0.31456299999990733,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/adapter-inflate.bench.ts > Given a 1 MiB incompressible zlib member, When the bundled decoder (inflateZlibMember) decodes it, Then measure tsgit > tsgit",
+            "value": 5.530288000000837,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/adapter-inflate.bench.ts > Given a 1 MiB incompressible zlib member, When native DecompressionStream decodes it, Then measure tsgit > tsgit",
+            "value": 2.7125489999998535,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/adapter-inflate.bench.ts > Given a 8 MiB incompressible zlib member, When the bundled decoder (inflateZlibMember) decodes it, Then measure tsgit > tsgit",
+            "value": 45.391514999999345,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/adapter-inflate.bench.ts > Given a 8 MiB incompressible zlib member, When native DecompressionStream decodes it, Then measure tsgit > tsgit",
+            "value": 30.439986999999746,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/add.bench.ts > Given a freshly built scratch repo with two unstaged files, When add() stages them all, Then measure tsgit > tsgit",
+            "value": 4.141327000000274,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/add.bench.ts > Given a freshly built scratch repo with 200 unstaged files across nested directories, When add() stages them all, Then measure tsgit > tsgit",
+            "value": 48.98276000000078,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/add.bench.ts > Given a freshly built scratch repo with 200 unstaged files across nested directories, When add() stages them by the glob \"*.txt\", Then measure tsgit > tsgit",
+            "value": 46.61993700000039,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/add.bench.ts > Given a scratch repo that never saw the object being written, When writeObject() stores a brand-new blob, Then measure tsgit > tsgit",
+            "value": 0.06138699999974051,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/add.bench.ts > Given a scratch repo that already holds the object being written, When writeObject() re-writes the present blob, Then measure tsgit > tsgit",
+            "value": 0.06697799999983545,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/add.bench.ts > Given a scratch repo whose committed file is unchanged on disk, When add() re-stages the unchanged file, Then measure tsgit > tsgit",
+            "value": 1.3465289999985544,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/add.bench.ts > Given a scratch repo with 10 000 committed files, When add() re-stages one modified tracked file, Then measure tsgit > tsgit",
+            "value": 24.822254000000612,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/add.bench.ts > Given a scratch repo with 10 000 committed files, When add() stages one new file, Then measure tsgit > tsgit",
+            "value": 24.73208599999998,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/add.bench.ts > Given a committed scratch repo with 200 tracked files across nested directories, When add() stages the 200 rewritten files by literal path, Then measure tsgit > tsgit",
+            "value": 31.237787500000195,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/alternates.bench.ts > Given a --shared borrower repository opened per call, When readBlob() reads a blob owned by the lender, Then measure tsgit > tsgit",
+            "value": 1.07114300000012,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/alternates.bench.ts > Given a --shared borrower repository opened once, When catFile() reads the HEAD commit, Then measure tsgit > tsgit",
+            "value": 0.03323900000032154,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/alternates.bench.ts > Given a --shared borrower repository opened once and every commit lent, When log() walks every commit, Then measure tsgit > tsgit",
+            "value": 0.42044499999974505,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/blame.bench.ts > Given a deep-ancestry-small deep-ancestry repo (50 commits), When blame() walks stable.txt, Then it stays O(path-depth) instead of flattening every tree > tsgit",
+            "value": 0.46939300000030926,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/blame.bench.ts > Given a deep-ancestry-medium deep-ancestry repo (500 commits), When blame() walks stable.txt, Then it stays O(path-depth) instead of flattening every tree > tsgit",
+            "value": 2.4450940000006085,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/blame.bench.ts > Given churn.txt changing across 50 commits (3 lines each) over 5000 lines, When blame() walks every hop end-to-end, Then measure tsgit > tsgit",
+            "value": 58.06462049999982,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/branch-list.bench.ts > Given a repository with 1000 loose branches, When branch.list() lists 1000 loose branches, Then measure tsgit > tsgit",
+            "value": 40.90680400000019,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/cat-file.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When catFile() reads the HEAD commit, Then measure tsgit > tsgit",
+            "value": 0.016665000000102737,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/checkout.bench.ts > Given a small repo (50 commits, 200 blobs), When checkout() alternates tip and root with force, Then measure tsgit > tsgit",
+            "value": 32.11380199999985,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/checkout.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When checkout() alternates tip and root with force, Then measure tsgit > tsgit",
+            "value": 1880.5188820000003,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/checkout.bench.ts > Given a small repo (50 commits, 200 blobs), When checkout() alternates tip and root without force, Then measure tsgit > tsgit",
+            "value": 25.147266500000114,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/checkout.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When checkout() alternates tip and root without force, Then measure tsgit > tsgit",
+            "value": 2295.459965000002,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/checkout.bench.ts > Given a small repo (50 commits, 200 blobs), When checkout() forces HEAD on a clean tree, Then measure tsgit > tsgit",
+            "value": 5.036565500005963,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/checkout.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When checkout() forces HEAD on a clean tree, Then measure tsgit > tsgit",
+            "value": 188.58760950000578,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/checkout.bench.ts > Given a small repo (50 commits, 200 blobs), When checkout() switches to the current branch without force on a clean tree, Then measure tsgit > tsgit",
+            "value": 5.192487000007532,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/checkout.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When checkout() switches to the current branch without force on a clean tree, Then measure tsgit > tsgit",
+            "value": 190.1339869999938,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/checkout.bench.ts > Given a small repo (50 commits, 200 blobs), When reset() hard-resets HEAD on a clean tree, Then measure tsgit > tsgit",
+            "value": 5.699552999998559,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/checkout.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When reset() hard-resets HEAD on a clean tree, Then measure tsgit > tsgit",
+            "value": 192.23105749999377,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/checkout.bench.ts > Given a 500-directory scratch repo at its root commit, When checkout() moves to the tip with force, Then measure tsgit > tsgit",
+            "value": 492.61836900000344,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/checkout.bench.ts > Given a 500-directory scratch repo at its tip commit, When checkout() moves to the root with force, Then measure tsgit > tsgit",
+            "value": 480.35412599999836,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/checkout.bench.ts > Given a 500-directory scratch repo whose mixed branch adds, updates and deletes files, When checkout() moves from root to mixed with force, Then measure tsgit > tsgit",
+            "value": 542.3459415000034,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/cherry-pick.bench.ts > Given a 3,000-file repository whose keep file drifted, When cherryPick.run() picks u3, Then measure tsgit alone (new work) > tsgit",
+            "value": 244.32334250000076,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/cherry-pick.bench.ts > Given a 3,000-file repository whose keep file drifted, When cherryPick.run() picks u3, Then measure tsgit alone (floor twin) > tsgit",
+            "value": 241.9440644999995,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/cherry-pick.bench.ts > Given a 3,000-file repository whose keep file drifted, When cherryPick.run() picks u3, Then measure tsgit alone (defect twin) > tsgit",
+            "value": 262.1094765000016,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/cherry-pick.bench.ts > Given a packed repository with 1,000 commits left to pick, When writeSequencerTodo() writes the todo, Then measure tsgit alone (new work) > tsgit",
+            "value": 66.84144800000286,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/cherry-pick.bench.ts > Given a packed repository with 1,000 commits left to pick, When writeSequencerTodo() writes the todo, Then measure tsgit alone (floor twin) > tsgit",
+            "value": 0.5518520000005083,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/cherry-pick.bench.ts > Given a packed repository with 1,000 commits left to pick, When writeSequencerTodo() writes the todo, Then measure tsgit alone (defect twin) > tsgit",
+            "value": 130.43331799999578,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/clone-small-repo.bench.ts > Given a local git-http-backend serving a 5-commit repo, When clone() fetches the full pack, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 25.709829000000354,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/clone-small-repo.bench.ts > Given a local git-http-backend serving a 5-commit repo, When clone() fetches the full pack, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 25.442293500000687,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/closure-wide-tree.bench.ts > Given a wide tree of 40 directories × 50 files across a 100-commit history rewriting one file per commit, When computeClosure({ objects: true, tier: 'walk' }) walks the full objects closure, Then measure tsgit > tsgit",
+            "value": 14.69079899999997,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/closure-wide-tree.bench.ts > Given a wide tree of 40 directories × 50 files across a 300-commit history rewriting one file per commit, When computeClosure({ objects: true, tier: 'walk' }) walks the full objects closure, Then measure tsgit > tsgit",
+            "value": 38.27750300000025,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/closure.bench.ts > Given a 500-commit repository with a healthy bitmap, When revList() walks the commits-only closure at its own default tier, Then measure tsgit > tsgit",
+            "value": 1.2838485000006585,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/closure.bench.ts > Given a 500-commit repository with a healthy bitmap, When packObjects() answers the objects closure from its default bitmap tier, deltifies and writes the pack, Then measure tsgit > tsgit",
+            "value": 62.4731670000001,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/closure.bench.ts > Given a 500-commit repository with a healthy bitmap, When computeClosure({ objects: true, tier: 'walk' }) walks the full objects closure, Then measure tsgit > tsgit",
+            "value": 3.6478619999998045,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/closure.bench.ts > Given a 500-commit repository with a healthy bitmap, When computeClosure({ objects: true, tier: 'bitmap' }) answers the full objects closure from the bitmap, Then measure tsgit > tsgit",
+            "value": 0.6480060000003505,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/closure.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When revList() excludes HEAD~1 from HEAD, Then measure tsgit > tsgit",
+            "value": 0.14573199999904318,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/closure.bench.ts > Given a medium-commit-graph repo (5000 commits, 20000 blobs), When revList() excludes HEAD~1 from HEAD, Then measure tsgit > tsgit",
+            "value": 0.12068799999906332,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/commit.bench.ts > Given a freshly built scratch repo with one staged file, When commit() records it, Then measure tsgit > tsgit",
+            "value": 9.354087499999878,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/commit.bench.ts > Given a committed scratch repo of 500 directories with 4 files each, When add() and commit() record one rewritten file per iteration, Then measure tsgit > tsgit",
+            "value": 44.458864000000176,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/delta-chain-read.bench.ts > Given a delta-chain repo (300 commits, deep delta chains), When readBlob() reads a deep-chain leaf from a cold pack, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 1.539455999999518,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/delta-chain-read.bench.ts > Given a delta-chain repo (300 commits, deep delta chains), When readBlob() reads a deep-chain leaf from a cold pack, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 1.3927215000003343,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/delta-chain-read.bench.ts > Given a delta-chain repo (300 commits, deep delta chains), When readBlob() reads a deep-chain leaf from a warm pack, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 0.0010800000000017462,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/delta-chain-read.bench.ts > Given a delta-chain repo (300 commits, deep delta chains), When readBlob() reads a deep-chain leaf from a warm pack, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 1.3268345000001318,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/delta-chain-read.bench.ts > Given a delta-chain repo (300 commits, deep delta chains), When readBlob() reads 8 tips sharing deep OFS ancestor levels in one registry generation, Then measure tsgit > tsgit",
+            "value": 1.4150429999999687,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/deltify.bench.ts > Given 3000 mutually-unrelated blobs (barely-deltifiable, xorshift-unique content), When deltifyEntries runs the window search, Then measure tsgit > tsgit",
+            "value": 2725.0081464999985,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/deltify.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When buildPack() assembles commits without deltas, Then measure tsgit > tsgit",
+            "value": 21.907288000002154,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/describe.bench.ts > Given a small repo (50 commits, 200 blobs), When describe() resolves a near tag, Then the walk stops at the covered path > tsgit",
+            "value": 0.5026319999997213,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/describe.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When describe() resolves a near tag, Then the walk stops at the covered path > tsgit",
+            "value": 0.4644220000000132,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-recursive.bench.ts > Given a small repo (50 commits, 200 blobs), When diff() compares HEAD~1 against HEAD recursively, Then measure tsgit > tsgit",
+            "value": 0.4378724999996848,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-recursive.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When diff() compares HEAD~1 against HEAD recursively, Then measure tsgit > tsgit",
+            "value": 0.5097320000004402,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-recursive.bench.ts > Given a small repo (50 commits, 200 blobs), When diff() compares the empty tree against HEAD recursively (the merge-join walks the whole tree), Then measure tsgit > tsgit",
+            "value": 0.3986275000002024,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-recursive.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When diff() compares the empty tree against HEAD recursively (the merge-join walks the whole tree), Then measure tsgit > tsgit",
+            "value": 15.367009999999937,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-recursive.bench.ts > Given a small repo (50 commits, 200 blobs), When diff() compares HEAD against a sibling tree with one blob modified per shard directory, Then the cursor merge-join descends every directory pair instead of expanding an added subtree > tsgit",
+            "value": 0.309664000000339,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-recursive.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When diff() compares HEAD against a sibling tree with one blob modified per shard directory, Then the cursor merge-join descends every directory pair instead of expanding an added subtree > tsgit",
+            "value": 3.0865724999998747,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-renames.bench.ts > Given a common repo (50 files, 3 renamed and edited), loose (as committed), When diff() compares HEAD~1 against HEAD recursively with detectRenames:true, Then measure tsgit > tsgit",
+            "value": 0.9243074999999408,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-renames.bench.ts > Given a common repo (50 files, 3 renamed and edited), packed via `git repack -ad`, When diff() compares HEAD~1 against HEAD recursively with detectRenames:true, Then measure tsgit > tsgit",
+            "value": 0.5816410000002179,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-renames.bench.ts > Given a wide repo (300 files, every one moved and edited), loose (as committed), When diff() compares HEAD~1 against HEAD recursively with detectRenames:true, Then measure tsgit > tsgit",
+            "value": 106.24618749999945,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-renames.bench.ts > Given a wide repo (300 files, every one moved and edited), packed via `git repack -ad`, When diff() compares HEAD~1 against HEAD recursively with detectRenames:true, Then measure tsgit > tsgit",
+            "value": 105.92941700000029,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-renames.bench.ts > Given a hostile repo (300 distinct 1 MiB deletes, one 6-byte add), loose (as committed), When diff() compares HEAD~1 against HEAD recursively with detectRenames:true, Then measure tsgit > tsgit",
+            "value": 80.21474650000073,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-renames.bench.ts > Given a hostile repo (300 distinct 1 MiB deletes, one 6-byte add), packed via `git repack -ad`, When diff() compares HEAD~1 against HEAD recursively with detectRenames:true, Then measure tsgit > tsgit",
+            "value": 69.81223449999925,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-renames.bench.ts > Given a hostile-basename repo (300 distinct 1 MiB deletes, each with a same-basename 6-byte add), loose (as committed), When diff() compares HEAD~1 against HEAD recursively with detectRenames:true, Then measure tsgit > tsgit",
+            "value": 150.7258440000005,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-renames.bench.ts > Given a hostile-basename repo (300 distinct 1 MiB deletes, each with a same-basename 6-byte add), packed via `git repack -ad`, When diff() compares HEAD~1 against HEAD recursively with detectRenames:true, Then measure tsgit > tsgit",
+            "value": 171.18754050000007,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-renames.bench.ts > Given a rewrite repo (100 × 256 KiB files rewritten in full), loose (as committed), When diff() compares HEAD~1 against HEAD recursively with detectRenames:true and breakRewrites set (-M -B), Then measure tsgit > tsgit",
+            "value": 902.6944789999998,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-renames.bench.ts > Given a rewrite repo (100 × 256 KiB files rewritten in full), packed via `git repack -ad`, When diff() compares HEAD~1 against HEAD recursively with detectRenames:true and breakRewrites set (-M -B), Then measure tsgit > tsgit",
+            "value": 892.474231500004,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-whitespace.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When diff() compares HEAD~1 against HEAD recursively with ignoreWhitespace:'all' over add-only changes (non-regression watch — never reaches the whitespace drop-pass predicate), Then measure tsgit > tsgit",
+            "value": 0.6761020000003555,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-whitespace.bench.ts > Given a scratch repo of 2,500 whitespace-only-modified file pairs, loose (as committed), When diff() compares HEAD~1 against HEAD recursively with ignoreWhitespace:'all', Then measure tsgit > tsgit",
+            "value": 114.42066250000016,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff-whitespace.bench.ts > Given a scratch repo of 2,500 whitespace-only-modified file pairs, packed via `git repack -ad`, When diff() compares HEAD~1 against HEAD recursively with ignoreWhitespace:'all', Then measure tsgit > tsgit",
+            "value": 81.62793449999936,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/diff.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When diff() compares HEAD~1 against HEAD, Then measure tsgit > tsgit",
+            "value": 0.6458890000003521,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/fetch-pack.bench.ts > Given a pack with 8 independent 200-deep OFS delta chains, When fetchPack receives and indexes it in two passes, Then measure tsgit > tsgit",
+            "value": 70.73225049999996,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/fsck-artefacts.bench.ts > Given a many-object pack (8000 objects) with no .rev and no .bitmap, When fsck() audits the repository, Then measure tsgit > tsgit",
+            "value": 196.55620950000048,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/fsck-artefacts.bench.ts > Given the same many-object pack carrying a healthy .rev and .bitmap, When fsck() audits the repository, Then measure tsgit > tsgit",
+            "value": 210.44516449999992,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/ignore-leading-directory.bench.ts > Given 20200 walked entries in 200 directories two levels deep, When the ignore session answers each in walk order, Then measure tsgit alone > tsgit",
+            "value": 34.59385999999995,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/ignore-leading-directory.bench.ts > Given 20200 walked entries in 200 directories two levels deep, When each entry and each distinct directory is matched once over the loaded rules, Then measure tsgit alone > tsgit",
+            "value": 20.69604400000003,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/ignore-match.bench.ts > Given 20000 walked paths and 40 ignore rules without bracket sets, When every path is matched, Then measure tsgit alone > tsgit",
+            "value": 21.077838499999928,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/ignore-match.bench.ts > Given 20000 walked paths and 40 ignore rules with bracket sets, When every path is matched, Then measure tsgit alone > tsgit",
+            "value": 29.44750699999986,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/ignore-match.bench.ts > Given 20000 walked paths and 40 ignore rules whose bracket sets are one-byte wildcards, When every path is matched, Then measure tsgit alone > tsgit",
+            "value": 29.561777999999777,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/line-diff.bench.ts > Given 200 lines with 3 lines edited, When diffLines compares them, Then measure tsgit > tsgit",
+            "value": 0.05046149999998306,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/line-diff.bench.ts > Given 5000 lines with 20 scattered edits, When diffLines compares them, Then measure tsgit > tsgit",
+            "value": 1.2113724999998112,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/line-diff.bench.ts > Given 5000 lines with 20 scattered edits, When computeHunks builds a 3-line-context patch from them, Then measure tsgit > tsgit",
+            "value": 3.4892110000000685,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/line-diff.bench.ts > Given 5000 lines with 20 scattered edits, pre-split, When diffPresplitLines compares blame's already-split pair, Then measure tsgit > tsgit",
+            "value": 0.6063185000000431,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/line-diff.bench.ts > Given a 300-line base with ours and theirs editing disjoint regions, When mergeContent three-way-merges them, Then measure tsgit > tsgit",
+            "value": 0.15146299999969415,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/line-diff.bench.ts > Given 50000 lines with 1% of lines rewritten, When diffLines compares them, Then measure tsgit > tsgit",
+            "value": 16.35803599999963,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/log.bench.ts > Given a small repo (50 commits, 200 blobs), When log() walks every commit, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 0.3823679999995875,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/log.bench.ts > Given a small repo (50 commits, 200 blobs), When log() walks every commit, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 7.488588500000333,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/log.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When log() walks every commit, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 15.178141999999752,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/log.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When log() walks every commit, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 465.9354304999997,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/log.bench.ts > Given a medium-commit-graph repo (5000 commits, 20000 blobs), When log() walks every commit via a written commit-graph, Then measure tsgit > tsgit",
+            "value": 16.022699000001012,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/loose-read.bench.ts > Given a fresh repository opened per call (cold LRU cache), When readBlob() reads a blob, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 0.6285960000004707,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/loose-read.bench.ts > Given a fresh repository opened per call (cold LRU cache), When readBlob() reads a blob, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 0.1372550000000956,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/loose-read.bench.ts > Given a repository handle opened once and reused across calls, When readBlob() reads a blob on the open handle, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 0.0010800000000017462,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/loose-read.bench.ts > Given a repository handle opened once and reused across calls, When readBlob() reads a blob on the open handle, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 0.12592899999981455,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/maintenance.bench.ts > Given a medium-commit-graph repo (5000 commits, 20000 blobs), When maintenance({tasks:['commit-graph']}) writes the graph, Then measure tsgit > tsgit",
+            "value": 0.6061269999995602,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/maintenance.bench.ts > Given a freshly built scratch repo with 3000 reachable loose objects, When maintenance({tasks:['gc']}) repacks them, Then measure tsgit > tsgit",
+            "value": 914.7721030000012,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/maintenance.bench.ts > Given 3000 unreachable loose objects already folded into an existing cruft pack, When maintenance({tasks:['gc']}) repeats, Then measure tsgit > tsgit",
+            "value": 9.221490000001722,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/maintenance.bench.ts > Given a delta-chain repo (300 commits, deep delta chains), When maintenance({tasks:['gc']}) repeats over an already-consolidated repository, Then measure tsgit and report the size-trade ratio > tsgit",
+            "value": 201.66522449999866,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/merge.bench.ts > Given two branches diverging by one disjoint-file commit each, When merge.run() creates a non-fast-forward merge, Then measure tsgit > tsgit",
+            "value": 46.57125799999994,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/merge.bench.ts > Given two branches that merged each other over a deep shared history, When merge.run() merges the two-base criss-cross, Then measure tsgit alone > tsgit",
+            "value": 16.326028999999835,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/merge.bench.ts > Given two branches that merged each other over a deep shared history, When merge.run() merges a single base then one every-base walk runs, Then measure tsgit alone > tsgit",
+            "value": 17.415014000000156,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/merge.bench.ts > Given two branches that merged each other over a deep shared history, When the floor runs and the virtual base is resolved a second time, Then measure tsgit alone > tsgit",
+            "value": 16.86700649999966,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/merge.bench.ts > Given two branches that merged each other over a deep shared history, When only the every-base walk runs, Then measure tsgit alone (component floor) > tsgit",
+            "value": 0.07447200000024168,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/merge.bench.ts > Given two branches that merged each other over a deep shared history, When the every-base walk and the virtual base run, Then measure tsgit alone (component new work) > tsgit",
+            "value": 0.36968200000228535,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/merge.bench.ts > Given two branches that merged each other over a deep shared history, When the walk runs and the virtual base is resolved twice, Then measure tsgit alone (component defect twin) > tsgit",
+            "value": 0.5900275000021793,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/merge.bench.ts > Given a 3,000-file repository whose keep file drifted, When merge.run() fast-forwards to ff, Then measure tsgit alone (new work) > tsgit",
+            "value": 61.97228449999966,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/merge.bench.ts > Given a 3,000-file repository whose keep file drifted, When merge.run() fast-forwards to ff, Then measure tsgit alone (floor twin) > tsgit",
+            "value": 77.21014399999694,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/merge.bench.ts > Given a 3,000-file repository whose keep file drifted, When merge.run() fast-forwards to ff, Then measure tsgit alone (defect twin) > tsgit",
+            "value": 87.13557849999779,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/merge.bench.ts > Given a merge that stops on one conflict after writing 2,000 files, When each written path is lstat-ed, Then measure tsgit alone (floor twin) > tsgit",
+            "value": 3.9798829999999725,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/merge.bench.ts > Given a merge that stops on one conflict after writing 2,000 files, When the conflict stop takes its stat data, Then measure tsgit alone (new work) > tsgit",
+            "value": 5.523384000000078,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/merge.bench.ts > Given a merge that stops on one conflict after writing 2,000 files, When the conflict stop takes its stat data twice, Then measure tsgit alone (defect twin) > tsgit",
+            "value": 13.485052500000165,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/midx-lookup.bench.ts > Given a single-pack repo (1 commits, 1 blobs), When readBlob() resolves the only pack (P = 1, no midx), Then measure tsgit > tsgit",
+            "value": 0.0011359999998603598,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/midx-lookup.bench.ts > Given a loose-only repo (1 commits, 1 blobs), When readBlob() resolves a loose object with no packs (the assertLoadable gate, isolated), Then measure tsgit > tsgit",
+            "value": 0.0010800000000017462,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/midx-lookup.bench.ts > Given a many-pack repo (48 commits, 48 blobs), When readBlob() hits the first pack with a midx present, Then measure tsgit > tsgit",
+            "value": 0.001103000000512111,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/midx-lookup.bench.ts > Given a many-pack repo (48 commits, 48 blobs), When readBlob() hits the last pack with a midx present, Then measure tsgit > tsgit",
+            "value": 0.0010800000000017462,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/midx-lookup.bench.ts > Given a many-pack-no-midx repo (48 commits, 48 blobs), When readBlob() hits the first pack with no midx, Then measure tsgit > tsgit",
+            "value": 0.0010959999999613501,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/midx-lookup.bench.ts > Given a many-pack-no-midx repo (48 commits, 48 blobs), When readBlob() hits the last pack with no midx, Then measure tsgit > tsgit",
+            "value": 0.001051999999617692,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/midx-lookup.bench.ts > Given a many-pack repo (48 commits, 48 blobs), When a cold open reads one blob with a midx present, Then measure tsgit > tsgit",
+            "value": 1.3353060000008554,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/midx-lookup.bench.ts > Given a many-pack-no-midx repo (48 commits, 48 blobs), When a cold open reads one blob with no midx, Then measure tsgit > tsgit",
+            "value": 1.4858045000009952,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/midx-lookup.bench.ts > Given a loose-only repo (1 commits, 1 blobs), When a cold open reads one loose blob with no packs, Then measure tsgit > tsgit",
+            "value": 0.5073419999998805,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/midx-lookup.bench.ts > Given a loose-only repo (1 commits, 1 blobs), When a cold open streams one loose blob with no packs, Then measure tsgit > tsgit",
+            "value": 0.6368419999998878,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/name-rev.bench.ts > Given a small repo (50 commits, 200 blobs), When name-rev() names a commit a day newer than the deep history, Then the walk stops at the date cutoff > tsgit",
+            "value": 0.45026499999994485,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/name-rev.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When name-rev() names a commit a day newer than the deep history, Then the walk stops at the date cutoff > tsgit",
+            "value": 0.43484949999947276,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/name-rev.bench.ts > Given an in-process repository with 200 commits and 200 lightweight tags spread over the history, When name-rev() names a commit under 200 tags all within the cutoff slop, Then measure tsgit > tsgit",
+            "value": 15.81255050000027,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/node-compressor.bench.ts > Given an incompressible payload below threshold (8 KiB), When NodeCompressor.deflate() dispatches, Then measure tsgit > tsgit",
+            "value": 0.06043900000008762,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/node-compressor.bench.ts > Given a deflated incompressible payload below threshold (8 KiB), When NodeCompressor.inflate() runs (always synchronous), Then measure tsgit > tsgit",
+            "value": 0.006124999999883585,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/node-compressor.bench.ts > Given an incompressible payload just above threshold (17 KiB), When NodeCompressor.deflate() dispatches, Then measure tsgit > tsgit",
+            "value": 0.25387399999999616,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/node-compressor.bench.ts > Given a deflated incompressible payload just above threshold (17 KiB), When NodeCompressor.inflate() runs (always synchronous), Then measure tsgit > tsgit",
+            "value": 0.012678999999934604,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/node-compressor.bench.ts > Given an incompressible payload well above threshold (256 KiB), When NodeCompressor.deflate() dispatches, Then measure tsgit > tsgit",
+            "value": 5.582785999999942,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/node-compressor.bench.ts > Given a deflated incompressible payload well above threshold (256 KiB), When NodeCompressor.inflate() runs (always synchronous), Then measure tsgit > tsgit",
+            "value": 0.07356800000025032,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/node-compressor.bench.ts > Given an incompressible payload far above threshold (1 MiB), When NodeCompressor.deflate() dispatches, Then measure tsgit > tsgit",
+            "value": 22.842811000000438,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/node-compressor.bench.ts > Given a deflated incompressible payload far above threshold (1 MiB), When NodeCompressor.inflate() runs (always synchronous), Then measure tsgit > tsgit",
+            "value": 0.3263989999995829,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/pack-offset-table.bench.ts > Given a many-object pack (8000 objects) with a healthy .rev present, When buildOffsetTable() runs on every registered pack, Then measure tsgit > tsgit",
+            "value": 0.5156079999997019,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/pack-offset-table.bench.ts > Given the same many-object pack with its .rev deleted, When buildOffsetTable() runs on every registered pack, Then measure tsgit > tsgit",
+            "value": 1.0890730000000985,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/pack-offset-table.bench.ts > Given many small packs (64 packs, 4 objects each) with a healthy .rev in every pack, When buildOffsetTable() runs on every registered pack, Then measure tsgit > tsgit",
+            "value": 4.542959000000337,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/pack-offset-table.bench.ts > Given the same many-small-packs repository with every .rev deleted, When buildOffsetTable() runs on every registered pack, Then measure tsgit > tsgit",
+            "value": 3.9437870000001567,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/pack-read.bench.ts > Given a small repo (50 commits, 200 blobs), When readBlob() reads from a cold pack, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 0.8684849999999642,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/pack-read.bench.ts > Given a small repo (50 commits, 200 blobs), When readBlob() reads from a cold pack, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 1.0019564999997783,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/pack-read.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When readBlob() reads from a cold pack, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 1.1085000000002765,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/pack-read.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When readBlob() reads from a cold pack, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 116.3175725000001,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/pack-read.bench.ts > Given a small repo (50 commits, 200 blobs), When readBlob() reads from a warm pack, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 0.0010990000009769574,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/pack-read.bench.ts > Given a small repo (50 commits, 200 blobs), When readBlob() reads from a warm pack, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 0.998489000000518,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/pack-read.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When readBlob() reads from a warm pack, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 0.0010760000004665926,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/pack-read.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When readBlob() reads from a warm pack, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 115.9385644999993,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/rebase-pick-hooks.bench.ts > Given 200 picks and a wired node hook runner with no hook installed, When rebase.run() replays them, Then measure tsgit alone > tsgit",
+            "value": 1557.2810625000002,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/rebase-pick-hooks.bench.ts > Given 200 picks and hooks off, When rebase.run() replays them and the two hook files are probed per pick, Then measure tsgit alone > tsgit",
+            "value": 1520.4628735000006,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/reset.bench.ts > Given a 3,000-file repository whose keep file drifted, When reset() runs mixed to HEAD, Then measure tsgit alone (new work) > tsgit",
+            "value": 53.59541999999965,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/reset.bench.ts > Given a 3,000-file repository whose keep file drifted, When reset() runs mixed to HEAD, Then measure tsgit alone (floor twin) > tsgit",
+            "value": 60.00451249999969,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/reset.bench.ts > Given a 3,000-file repository whose keep file drifted, When reset() runs mixed to HEAD, Then measure tsgit alone (defect twin) > tsgit",
+            "value": 71.53332050000245,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/rev-parse.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When revParse() resolves HEAD, Then measure tsgit > tsgit",
+            "value": 0.11999600000035571,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/rev-parse.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When revParse() resolves an abbreviated oid, Then measure tsgit > tsgit",
+            "value": 0.15679899999940972,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/show.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When show() resolves HEAD, Then measure tsgit > tsgit",
+            "value": 0.2396889999999985,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/sparse-checkout.bench.ts > Given a cone sparse checkout of 20000 skip-worktree files whose directories are removed, When reapply() runs, Then measure tsgit alone (new work) > tsgit",
+            "value": 65.77833349999992,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/sparse-checkout.bench.ts > Given a cone sparse checkout of 20000 skip-worktree files whose directories are removed, When reapply() runs, Then measure tsgit alone (floor twin) > tsgit",
+            "value": 66.25789650000024,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/sparse-checkout.bench.ts > Given a cone sparse checkout of 20000 skip-worktree files whose directories are removed, When reapply() runs, Then measure tsgit alone (defect twin) > tsgit",
+            "value": 174.75442550000116,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/stash.bench.ts > Given a scratch repo with 50 modified tracked files and 20 untracked files, When stash push with untracked and stash pop round-trip, Then measure tsgit > tsgit",
+            "value": 52.90917900000022,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status-dirty.bench.ts > Given a 50-commit working tree with 25 modified files, When status() scans it, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 1.2031959999994797,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status-dirty.bench.ts > Given a 50-commit working tree with 25 modified files, When status() scans it, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 5.134716999999,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status-racy-window.bench.ts > Given 5000 tracked files whose mtimes share the index second, When status() runs in the racy window, Then measure tsgit alone > tsgit",
+            "value": 127.59945700000026,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status-racy-window.bench.ts > Given 5000 tracked files in a settled index, When status() runs and every tracked file is read and hashed, Then measure tsgit alone > tsgit",
+            "value": 79.29972849999922,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status-racy-window.bench.ts > Given 5000 tracked files whose mtimes share the index second, When add() restages them in the racy window, Then measure tsgit alone > tsgit",
+            "value": 361.39082099999996,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status-racy-window.bench.ts > Given 5000 tracked files in a settled index, When add() runs and every tracked file is read and hashed, Then measure tsgit alone > tsgit",
+            "value": 89.81617200000073,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status-sparse.bench.ts > Given a sparse checkout of 20000 skip-worktree files whose directories are present, When status() scans it, Then measure tsgit alone > tsgit",
+            "value": 55.29029549999996,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status-sparse.bench.ts > Given a sparse checkout of 20000 skip-worktree files whose directories are removed, When status() scans it, Then measure tsgit alone > tsgit",
+            "value": 17.890755000000354,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status.bench.ts > Given a small repo (50 commits, 200 blobs), When status() scans the settled clean tree, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 2.4209150000006048,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status.bench.ts > Given a small repo (50 commits, 200 blobs), When status() scans the settled clean tree, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 9.522792000000663,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When status() scans the settled clean tree, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 124.07748749999973,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When status() scans the settled clean tree, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 948.1482169999999,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status.bench.ts > Given a small repo (50 commits, 200 blobs), When status() scans the stat-invalid clean tree without refresh, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 4.6746320000002015,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status.bench.ts > Given a small repo (50 commits, 200 blobs), When status() scans the stat-invalid clean tree without refresh, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 29.017410000000382,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When status() scans the stat-invalid clean tree without refresh, Then compare tsgit against isomorphic-git > tsgit",
+            "value": 418.30116700000144,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When status() scans the stat-invalid clean tree without refresh, Then compare tsgit against isomorphic-git > isomorphic-git",
+            "value": 3306.9944690000048,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status.bench.ts > Given a small repo (50 commits, 200 blobs), When status() reports staged exact renames with status.renames = true, Then compare tsgit against its floor twin > tsgit",
+            "value": 2.9961249999905704,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When status() reports staged exact renames with status.renames = true, Then compare tsgit against its floor twin > tsgit",
+            "value": 140.1754590000055,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status.bench.ts > Given a small repo (50 commits, 200 blobs), When status() reports staged exact renames with status.renames = false (the floor twin), Then compare tsgit against its floor twin > tsgit",
+            "value": 2.392530999990413,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/status.bench.ts > Given a medium repo (5000 commits, 20000 blobs), When status() reports staged exact renames with status.renames = false (the floor twin), Then compare tsgit against its floor twin > tsgit",
+            "value": 140.7093995000032,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/tag-list.bench.ts > Given a repository with 2000 packed tags, When tag.list() lists 2000 packed tags, Then measure tsgit > tsgit",
+            "value": 0.32778500000040367,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/tag-list.bench.ts > Given a repository with 10000 packed tags, When tag.list() lists 10000 packed tags, Then measure tsgit > tsgit",
+            "value": 1.205741499999931,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/whitespace-digest.bench.ts > Given 5000 short lines, When digestNormalizedLine folds each line under mode 'all', Then measure tsgit > tsgit",
+            "value": 1.6303429999999821,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/whitespace-digest.bench.ts > Given one 70,000-byte line, When digestNormalizedLine folds it under mode 'all', Then measure tsgit > tsgit",
+            "value": 0.19663299999990613,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/whitespace-digest.bench.ts > Given 5000 short lines, When digestNormalizedLine folds each line under mode 'change', Then measure tsgit > tsgit",
+            "value": 1.5480210000000625,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/whitespace-digest.bench.ts > Given one 70,000-byte line, When digestNormalizedLine folds it under mode 'change', Then measure tsgit > tsgit",
+            "value": 0.3919754999999441,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/whitespace-digest.bench.ts > Given 5000 short lines, When digestNormalizedLine folds each line under mode 'at-eol', Then measure tsgit > tsgit",
+            "value": 1.5377660000003743,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/whitespace-digest.bench.ts > Given one 70,000-byte line, When digestNormalizedLine folds it under mode 'at-eol', Then measure tsgit > tsgit",
+            "value": 0.39147400000001653,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/whitespace-digest.bench.ts > Given 5000 short lines, When digestNormalizedLine folds each line under mode 'none', Then measure tsgit > tsgit",
+            "value": 1.567102999999861,
+            "unit": "ms",
+            "extra": "v26.15.0"
+          },
+          {
+            "name": "test/bench/whitespace-digest.bench.ts > Given one 70,000-byte line, When digestNormalizedLine folds it under mode 'none', Then measure tsgit > tsgit",
+            "value": 0.3905400000003283,
             "unit": "ms",
             "extra": "v26.15.0"
           }
