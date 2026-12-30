@@ -1,4 +1,4 @@
-import { unsupportedOperation } from '../../domain/error.js';
+import { notADirectory, unsupportedOperation } from '../../domain/error.js';
 import { remoteAdvertisesNoRefs, targetDirectoryNotEmpty } from '../../domain/index.js';
 import { configFor } from '../../domain/objects/hash-config.js';
 import type { ObjectId, RefName } from '../../domain/objects/index.js';
@@ -17,6 +17,7 @@ import { isSafeRefName } from '../../domain/refs/ref-validation.js';
 import type { Context } from '../../ports/context.js';
 import { deriveContext } from '../primitives/derive-context.js';
 import { fetchPack } from '../primitives/fetch-pack.js';
+import { statOrUnreachable } from '../primitives/internal/gitlink-head.js';
 import { assertRefTargetValid } from '../primitives/internal/ref-target.js';
 import { getRefStore, type ReflogAppend, type RefUpdate } from '../primitives/ref-store.js';
 import { updateShallow } from '../primitives/shallow-file.js';
@@ -31,6 +32,9 @@ import {
   selectFetchCapabilities,
   uniqueRefOids,
 } from './internal/upload-pack-client.js';
+
+const CLONE_DISCOVER_OP = 'clone:discover';
+const CLONE_WRITE_OBJECTS_OP = 'clone:write-objects';
 
 export interface CloneOptions {
   readonly url: string;
@@ -79,12 +83,9 @@ export interface CloneResult {
  *
  * Working-tree materialization is out of scope here.
  *
- * Throws `TARGET_DIRECTORY_NOT_EMPTY` if `gitDir` already exists and
- * `REMOTE_ADVERTISES_NO_REFS` when discovery returns no refs.
+ * Throws `TARGET_DIRECTORY_NOT_EMPTY`, before anything is requested, if `gitDir` already holds
+ * anything, a repository or not, and `REMOTE_ADVERTISES_NO_REFS` when discovery returns no refs.
  */
-const CLONE_DISCOVER_OP = 'clone:discover';
-const CLONE_WRITE_OBJECTS_OP = 'clone:write-objects';
-
 export const clone = async (ctx: Context, opts: CloneOptions): Promise<CloneResult> => {
   // No config gate here, deliberately. Canonical git refuses a clone on an
   // invalid `core.maxTreeDepth` only when the SOURCE repository carries it —
@@ -95,12 +96,7 @@ export const clone = async (ctx: Context, opts: CloneOptions): Promise<CloneResu
   // client-only and reaches its source through a transport, so it has no
   // analogue for the source-side read; a destination-side gate would refuse
   // where git succeeds.
-  // Verdict: discovery-tier — a presence probe (target-not-empty guard), not
-  // a content read; unaffected by what HEAD's content becomes on any backend.
-  if (await ctx.fs.exists(`${ctx.layout.gitDir}/HEAD`)) {
-    // A bare clone's target IS the gitDir — there is no work tree to name.
-    throw targetDirectoryNotEmpty((ctx.layout.workDir ?? ctx.layout.gitDir) as FilePath);
-  }
+  await assertGitDirFree(ctx);
   if (opts.url === '') throw remoteAdvertisesNoRefs();
   // Validate the filter spec up front — a bad `--filter` fails fast, before
   // any filesystem mutation or network round-trip. `formatObjectFilter`
@@ -114,13 +110,23 @@ export const clone = async (ctx: Context, opts: CloneOptions): Promise<CloneResu
   } catch (err) {
     // Bootstrap (now run mid-negotiation, once the peer's format is known)
     // rolls itself back on its own error path; this mirrors the semantics
-    // for failures past that point. Only what this call made is taken back:
-    // a git directory that held something before may hold a repository.
+    // for failures past that point. Only what this call made is taken back.
     await undo().catch(() => undefined);
     throw err;
   } finally {
     ctx.progress.end(CLONE_DISCOVER_OP);
   }
+};
+
+/** git clones into a git directory that is missing or empty, and asks no other what it holds. */
+const assertGitDirFree = async (ctx: Context): Promise<void> => {
+  const { gitDir, workDir } = ctx.layout;
+  const standing = await statOrUnreachable(ctx, gitDir);
+  if (standing === undefined) return;
+  if (!standing.isDirectory) throw notADirectory(gitDir as FilePath);
+  if ((await ctx.fs.readdir(gitDir)).length === 0) return;
+  // A bare clone's target IS the gitDir — there is no work tree to name.
+  throw targetDirectoryNotEmpty((workDir ?? gitDir) as FilePath);
 };
 
 const fetchAndPropagate = async (

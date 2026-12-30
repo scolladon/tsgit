@@ -48,9 +48,17 @@ const bare = await openRepository({ cwd: '/tmp/new.git', gitDir: '/tmp/new.git',
 await bare.init({ bare: true });
 ```
 
+A gitDir that already holds something but no `HEAD` is completed, as `git init`
+completes it: the settings of its `config` stay, and `repositoryformatversion`,
+`filemode` and `bare` (with `objectformat` where it applies) are written among
+them; a `description` and an `info/exclude` that are there keep their text. A config
+that cannot be parsed, or that records a format tsgit does not know, refuses
+before anything is written.
+
 ## Throws
 
-- `ALREADY_INITIALIZED` — `.git/HEAD` already exists at the target gitDir.
+- `ALREADY_INITIALIZED` — `.git/HEAD` already exists at the target gitDir, a link
+  to a branch not born yet included.
   This also covers re-init: real git allows a plain `git init` re-run inside
   an existing repository (format preserved) and refuses
   `--object-format=sha1` inside an existing sha256 repository with a distinct

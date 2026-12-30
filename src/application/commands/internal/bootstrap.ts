@@ -1,8 +1,11 @@
 import type { FilePath, RefName } from '../../../domain/objects/object-id.js';
 import { validateRefName } from '../../../domain/refs/index.js';
 import type { Context } from '../../../ports/context.js';
+import { findLastEntry } from '../../primitives/config-read.js';
 import { writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
+import { refStorageOf } from '../../primitives/internal/gitlink-ref-storage.js';
 import { invalidateHeadSlot } from '../../primitives/internal/head-file.js';
+import { type ConfigOperation, updateConfigOperations } from '../../primitives/update-config.js';
 import { gitDirUndo } from './git-dir-undo.js';
 
 interface BootstrapOptions {
@@ -54,11 +57,54 @@ const renderConfig = (bare: boolean, objectFormat?: 'sha1' | 'sha256'): string =
     ? `${EXTENSIONS_BLOCK}${coreBlock(bare, objectFormat)}`
     : coreBlock(bare, objectFormat);
 
+const setCore = (key: string, value: string): ConfigOperation => ({
+  kind: 'set',
+  section: 'core',
+  key,
+  value,
+});
+
+const SHA256_EXTENSION: ConfigOperation = {
+  kind: 'set',
+  section: 'extensions',
+  key: 'objectformat',
+  value: 'sha256',
+};
+
+/**
+ * git writes the format keys over a config that is there, and leaves the others in it. It reads
+ * the recorded format first, and refuses one it does not know.
+ */
+const configureStanding = async (ctx: Context, opts: BootstrapOptions): Promise<void> => {
+  await refStorageOf(ctx.fs, ctx.layout.gitDir);
+  const recorded = await findLastEntry(ctx, 'extensions', 'objectformat');
+  const asked = opts.objectFormat === 'sha256';
+  await updateConfigOperations(ctx, [
+    ...(asked ? [SHA256_EXTENSION] : []),
+    setCore('repositoryformatversion', asked || recorded?.value === 'sha256' ? '1' : '0'),
+    setCore('filemode', 'true'),
+    setCore('bare', String(opts.bare)),
+  ]);
+};
+
+const writeConfig = async (ctx: Context, opts: BootstrapOptions): Promise<void> => {
+  const file = `${ctx.layout.gitDir}/config`;
+  if (await ctx.fs.exists(file)) return configureStanding(ctx, opts);
+  await ctx.fs.writeUtf8(file, renderConfig(opts.bare, opts.objectFormat));
+};
+
+/** git copies a template only where no file of its name stands. */
+const writeTemplate = async (ctx: Context, name: string, text: string): Promise<void> => {
+  const file = `${ctx.layout.gitDir}/${name}`;
+  if (!(await ctx.fs.exists(file))) await ctx.fs.writeUtf8(file, text);
+};
+
 /**
  * Create a fresh `.git` layout at `ctx.layout.gitDir`. Used by `init` and `clone`.
  *
  * On any I/O failure mid-bootstrap, what was made is taken back, so callers get either a
- * complete repository or none. A git directory that already held something is left as it is.
+ * complete repository or none. In a git directory that already held something, nothing is
+ * taken back, and the config, the description and the exclude file that stand there are kept.
  *
  * `initialBranch` is validated via `validateRefName` BEFORE any filesystem
  * mutation; an invalid value throws `INVALID_REF` cleanly without polluting
@@ -73,6 +119,8 @@ export const bootstrapRepository = async (
   const undo = await gitDirUndo(ctx);
   try {
     await ctx.fs.mkdir(gitDir);
+    // The config first: one that stands and is refused is so before anything is made.
+    await writeConfig(ctx, opts);
     // Deliberately a raw write, not `getRefStore(ctx).applyRefUpdates`: no
     // repository exists yet for a `RefStore` to route through, and this is
     // exactly what keeps `init` emitting `repositoryformatversion = 0` with
@@ -80,13 +128,12 @@ export const bootstrapRepository = async (
     // accident and trip its own backend.
     await writeEscapedText(ctx, `${gitDir}/HEAD`, `ref: refs/heads/${branch}\n`);
     invalidateHeadSlot(ctx);
-    await ctx.fs.writeUtf8(`${gitDir}/config`, renderConfig(opts.bare, opts.objectFormat));
     await ctx.fs.mkdir(`${gitDir}/refs/heads`);
     await ctx.fs.mkdir(`${gitDir}/refs/tags`);
     await ctx.fs.mkdir(`${gitDir}/objects/info`);
     await ctx.fs.mkdir(`${gitDir}/objects/pack`);
-    await ctx.fs.writeUtf8(`${gitDir}/info/exclude`, INFO_EXCLUDE);
-    await ctx.fs.writeUtf8(`${gitDir}/description`, DESCRIPTION);
+    await writeTemplate(ctx, 'info/exclude', INFO_EXCLUDE);
+    await writeTemplate(ctx, 'description', DESCRIPTION);
   } catch (err) {
     // Best-effort cleanup; its own failure is dropped so the original error surfaces.
     await undo().catch(() => undefined);

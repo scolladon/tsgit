@@ -615,30 +615,6 @@ describe('clone', () => {
     });
   });
 
-  describe('Given an empty destination alongside a config file holding an invalid core.maxTreeDepth', () => {
-    describe('When clone', () => {
-      it('Then proceeds normally (clone never reads a destination-side config)', async () => {
-        // Arrange
-        const ctx = createMemoryContext();
-        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tmaxTreeDepth = 2.5\n');
-        const { packBytes, commitId } = await buildPackFromSingleCommit(ctx, 'hello\n');
-        const transport = buildCloneRemote({
-          capabilities: ['side-band-64k', 'ofs-delta', 'symref=HEAD:refs/heads/main'],
-          refs: [{ name: 'refs/heads/main', id: commitId }],
-          head: 'refs/heads/main',
-          packBytes,
-        });
-        const networkCtx = withTransport(ctx, transport);
-
-        // Act
-        const result = await clone(networkCtx, { url: REMOTE_URL });
-
-        // Assert — no CONFIG_BAD_NUMERIC_VALUE; the clone completes.
-        expect(result.head).toBe('refs/heads/main');
-      });
-    });
-  });
-
   describe('Given empty url', () => {
     describe('When clone', () => {
       it('Then throws REMOTE_ADVERTISES_NO_REFS before any I/O', async () => {
@@ -1759,20 +1735,46 @@ describe('Given a git directory without a HEAD and a remote that fails', () => {
       },
     });
 
-  describe('When clone finds another repository below it', () => {
-    it('Then the failure goes through and that repository stays', async () => {
+  describe.each([
+    { holding: 'a config', file: 'config' },
+    { holding: 'a repository below it', file: 'b/HEAD' },
+  ])('When clone finds it holding $holding', ({ file }) => {
+    it('Then it refuses before any request and the file stays', async () => {
       // Arrange
       const ctx = createMemoryContext();
-      const below = `${ctx.layout.gitDir}/b/HEAD`;
-      await ctx.fs.writeUtf8(below, 'own\n');
+      const held = `${ctx.layout.gitDir}/${file}`;
+      await ctx.fs.writeUtf8(held, 'own\n');
       const sut = clone;
 
       // Act
-      const result = sut(failing(ctx), { url: REMOTE_URL });
+      const result = await sut(failing(ctx), { url: REMOTE_URL }).catch((error: unknown) => error);
 
       // Assert
-      await expect(result).rejects.toThrow('no answer');
-      expect(await ctx.fs.readUtf8(below)).toBe('own\n');
+      expect((result as TsgitError).data).toEqual({
+        code: 'TARGET_DIRECTORY_NOT_EMPTY',
+        path: ctx.layout.workDir,
+      });
+      expect(await ctx.fs.readdir(ctx.layout.gitDir)).toHaveLength(1);
+      expect(await ctx.fs.readUtf8(held)).toBe('own\n');
+    });
+  });
+
+  describe('When clone finds a file in its place', () => {
+    it('Then it refuses before any request and the file stays', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      await ctx.fs.writeUtf8(ctx.layout.gitDir, 'own\n');
+      const sut = clone;
+
+      // Act
+      const result = await sut(failing(ctx), { url: REMOTE_URL }).catch((error: unknown) => error);
+
+      // Assert
+      expect((result as TsgitError).data).toEqual({
+        code: 'NOT_A_DIRECTORY',
+        path: ctx.layout.gitDir,
+      });
+      expect(await ctx.fs.readUtf8(ctx.layout.gitDir)).toBe('own\n');
     });
   });
 

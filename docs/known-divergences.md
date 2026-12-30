@@ -1293,6 +1293,13 @@ A well-formed repository, but a configuration, layout or argument shape few call
   deinit of the path :x, :/x, :!x or :(top)x:         git exits 128, nothing emptied   tsgit empties and unregisters
   ```
 
+- **(init over a config without `HEAD`)** `init` accepts two standing configs that git refuses — pinned against git 2.56.1. In a git directory without `HEAD`, both tools refuse a recorded format they do not know, and nothing is written. git also exits 128 for an `--object-format` other than the recorded one, and for a format key held twice; tsgit creates the repository. Locus: `configureStanding` in `src/application/commands/internal/bootstrap.ts`. Not folded: a check of its own, for a git directory that is damaged already.
+  ```
+  .git/config alone, then init                                git init                                    tsgit init
+  sha256 recorded, sha1 asked for                             exit 128 "different hash"                   sha256 kept, repository made
+  [core] bare = true, bare = false                            exit 128 "multiple values"                  first value replaced, repository made
+  ```
+
 - **(submodule, `shallow`, `fetchRecurseSubmodules`)** A `.gitmodules` that gives `shallow` or `fetchRecurseSubmodules` a value git cannot read is accepted — pinned against git 2.56.1. git parses the whole file once the index holds a gitlink, and exits 128 whichever submodule has the key; nothing is written. tsgit reads neither key, so `init`, `list` and `status` answer, and `add` clones and stages. Without a value both tools go on. Locus: `VALUED_KEYS` and `mergeKey` in `src/application/primitives/parse-gitmodules.ts`. Not folded: tsgit has no reader for the two keys.
   ```
   submodules a and b checked out, [submodule "b"] shallow = zz   (the same with fetchRecurseSubmodules = zz)

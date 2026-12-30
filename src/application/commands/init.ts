@@ -1,6 +1,7 @@
 import { alreadyInitialized } from '../../domain/index.js';
 import type { FilePath, RefName } from '../../domain/objects/object-id.js';
 import type { Context } from '../../ports/context.js';
+import { lstatIfReachable } from '../primitives/internal/fs-probes.js';
 import { bootstrapRepository } from './internal/bootstrap.js';
 
 export interface InitOptions {
@@ -18,8 +19,9 @@ export interface InitResult {
 
 /**
  * Initialize a fresh repository at `ctx.layout.gitDir`. Throws
- * `ALREADY_INITIALIZED` when the target gitDir already exists; otherwise
- * delegates to `bootstrapRepository` for the standard layout.
+ * `ALREADY_INITIALIZED` when the target gitDir has a `HEAD`; otherwise
+ * delegates to `bootstrapRepository` for the standard layout, which keeps
+ * what a gitDir without one already holds.
  *
  * For non-bare repos, the gitDir is `<workDir>/.git`. For bare, gitDir IS the
  * working dir — callers must construct a Context with `bare: true` for that
@@ -30,7 +32,8 @@ export const init = async (ctx: Context, opts: InitOptions = {}): Promise<InitRe
   const bare = opts.bare ?? false;
   // Verdict: discovery-tier — a presence probe (already-initialised guard),
   // not a content read; unaffected by what HEAD's content becomes on any backend.
-  if (await ctx.fs.exists(`${ctx.layout.gitDir}/HEAD`)) {
+  // A HEAD that links to a branch not born yet is there too.
+  if ((await lstatIfReachable(ctx.fs, `${ctx.layout.gitDir}/HEAD`)) !== undefined) {
     throw alreadyInitialized(ctx.layout.gitDir as FilePath);
   }
   const result = await bootstrapRepository(ctx, {

@@ -140,6 +140,27 @@ describe('init', () => {
     });
   });
 
+  describe('Given a .git/HEAD that links to a branch not born yet', () => {
+    describe('When init()', () => {
+      it('Then it refuses and nothing is written through the link', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.symlink('refs/heads/unborn', `${ctx.layout.gitDir}/HEAD`);
+        const sut = init;
+
+        // Act
+        const result = await sut(ctx).catch((error: unknown) => error);
+
+        // Assert
+        expect((result as TsgitError).data).toEqual({
+          code: 'ALREADY_INITIALIZED',
+          path: ctx.layout.gitDir,
+        });
+        expect(await ctx.fs.readdir(ctx.layout.gitDir)).toHaveLength(1);
+      });
+    });
+  });
+
   describe("Given an invalid initialBranch ('with space')", () => {
     describe('When init()', () => {
       it('Then throws INVALID_REF before any I/O', async () => {
