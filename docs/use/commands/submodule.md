@@ -334,8 +334,8 @@ is left alone. For each of the others, one after the other:
   directory without a `.git`, a gitlink or `.gitmodules` with changes not
   committed or not staged, no commit yet. The files stay.
 - The directory is emptied and `core.worktree` is unset in
-  `.git/modules/<name>/config`. A directory already deleted is made again, and the
-  config is left as it is. A file at the path stays.
+  `.git/modules/<name>/config`. A directory already deleted is made again when
+  its parent is there, and the config is left as it is. A file at the path stays.
 - The `[submodule "<name>"]` section is removed from `.git/config`.
 
 `.gitmodules`, the index gitlink and the rest of `.git/modules/<name>` are left
