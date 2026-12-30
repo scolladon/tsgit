@@ -1074,6 +1074,10 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout worktree-config interop', () =>
       args: ['set', '--cone', 'b'],
       run: (repo) => repo.sparseCheckout.set({ patterns: ['b'], cone: true }),
     };
+    const setNoMode: Verb = {
+      args: ['set', 'b'],
+      run: (repo) => repo.sparseCheckout.set({ patterns: ['b'] }),
+    };
     const setNoCone: Verb = {
       args: ['set', '--no-cone', '/b/'],
       run: (repo) => repo.sparseCheckout.set({ patterns: ['/b/'], cone: false }),
@@ -1123,6 +1127,7 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout worktree-config interop', () =>
         refusal: 'RESOURCE_LOCKED',
       },
       refused('a set in the same mode with config.worktree locked', setCone),
+      goesOn('a set that names no mode with config.worktree locked', setNoMode),
       goesOn('an add with config.worktree locked', addA),
       goesOn('a reapply with config.worktree locked', reapply),
       refused('a set in the other mode with config.worktree locked', setNoCone),

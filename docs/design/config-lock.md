@@ -164,7 +164,8 @@ In the race git lost its one-second wait once in 60 and said so. One `set` goes 
 | `branch.rename` | branch renamed, section kept | refused, the same |
 | `branch.delete` | exit 0, a warning; branch gone, section kept | returns, a warning |
 | `sparseCheckout.set`, first time | config: nothing; `config.worktree`: only `extensions.worktreeConfig` written | refused, the same † |
-| `sparseCheckout.set` in the same mode, `add`, `reapply` | no config write | returns † |
+| `sparseCheckout.set` that names no mode, `add`, `reapply` | no config write | returns † |
+| `sparseCheckout.set` that names its mode, the same one | exit 1, patterns kept | refused, the same † |
 | `sparseCheckout.set` in the other mode, `disable` | patterns and mode kept | refused, the same † |
 | `submodule.init`, url to write | nothing registered | refused, the same † |
 | `submodule.init`, only `active` to write | exit 0, `active` not written | returns, a warning |
