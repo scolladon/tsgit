@@ -421,7 +421,7 @@ pass 2, each row   symbolic link refused again -> read .git back -> recordWorkTr
 - **`checkout`**, `finishSwitch`: a detached `HEAD` that stays on its commit is not written, so it logs nothing.
 
 **`submodule.sync`**: per path, `isSubmoduleActive` (V16), the link refusal, then `.git/config`, then the remote of the repository read back (V1 to V3). The remote is the one that already has the url, else `defaultRemoteName` of `internal/default-remote.ts` (V17). Its url is resolved a second time: where the remote of the superproject is a relative path, it gets one `../` per component of the submodule's path.
-It is written in the `config` of the git directory itself, not of the common one (O3). The descent of `recursive` reads `.git` too. The settings of `.git/config` are written in one go (`internal/config-batch.ts`), before a checkout is touched and before a refusal is thrown, so the file ends as git's writes path by path leave it. `init` does the same.
+It is written in the `config` of the git directory itself, not of the common one (O3). The descent of `recursive` reads `.git` too. The settings of `.git/config` are written in one go (`internal/config-batch.ts`), before a checkout that leads to that file is touched, before a submodule with submodules of its own is entered, and before a refusal is thrown, so the file ends as git's writes path by path leave it. `init` does the same.
 
 **`submodule.deinit`**: git's `rm -n` is the gate, not only the state of the files.
 

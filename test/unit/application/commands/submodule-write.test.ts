@@ -3177,7 +3177,7 @@ describe('commands/submodule — one write of the config for a run', () => {
   });
 
   describe('Given three submodules, each checked out', () => {
-    describe('When sync runs', () => {
+    describe.each([{}, { recursive: true }])('When sync runs with %j', (options) => {
       it('Then the config is written once, and that of each checkout once', async () => {
         // Arrange
         const base = await seed({ gitmodules: THREE_ROWS, config: THREE_STALE_URLS });
@@ -3186,7 +3186,7 @@ describe('commands/submodule — one write of the config for a run', () => {
         const sut = submoduleSync;
 
         // Act
-        const result = await sut(ctx);
+        const result = await sut(ctx, options);
 
         // Assert
         expect(result.entries.map((entry) => entry.syncedRemote)).toEqual([true, true, true]);

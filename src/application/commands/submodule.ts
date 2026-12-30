@@ -457,18 +457,30 @@ const syncSelected = async (
   return { name: row.name, path, url, syncedRemote };
 };
 
+/** Where a level lies in the descent, and how what the level above it has taken is written. */
+interface SyncLevel {
+  readonly depth: number;
+  readonly visited: ReadonlySet<string>;
+  readonly settleAbove: () => Promise<void>;
+}
+
+const TOP_LEVEL: SyncLevel = {
+  depth: 0,
+  visited: new Set(),
+  settleAbove: async () => undefined,
+};
+
 /** Sync every submodule of the repository checked out at `path`, unless it was already entered. */
 const descend = async (
   ctx: Context,
   path: FilePath,
-  depth: number,
-  visited: ReadonlySet<string>,
+  { depth, visited, settleAbove }: SyncLevel,
 ): Promise<void> => {
   const child = await checkedOutRepository(ctx, path);
   if (child === undefined || visited.has(child.layout.gitDir)) return;
   const entered = new Set([...visited, child.layout.gitDir]);
   // Stryker disable next-line ArithmeticOperator: equivalent — `depth` is consumed only by the `depth < MAX_SUBMODULE_DEPTH` cap, never the terminating condition below a 100-deep tree (the descent ends where no deeper checkout is left), so +1 vs -1 is inert for the realistic domain.
-  await syncLevel(child, { recursive: true }, depth + 1, entered);
+  await syncLevel(child, { recursive: true }, { depth: depth + 1, visited: entered, settleAbove });
 };
 
 /**
@@ -479,14 +491,15 @@ const descend = async (
 const syncLevel = async (
   ctx: Context,
   opts: SubmoduleSyncOptions,
-  depth: number,
-  visited: ReadonlySet<string>,
+  { depth, visited, settleAbove }: SyncLevel,
 ): Promise<SubmoduleSyncResult> => {
   await assertOperationalRepository(ctx);
   await assertRepoSettingsValid(ctx);
   const workDir = requireWorkTree(ctx, 'submodule sync');
   const index = await readIndex(ctx);
   const gitlinks = selectGitlinks(index, opts.paths);
+  // A checkout down here may lead back to the config of the level above; without one, nothing does.
+  if (gitlinks.length > 0) await settleAbove();
   const { rows } = await readSettledRows(ctx, { workDir, entries: index.entries }, gitlinks);
   const resolveUrl = createSubmoduleUrlResolver(ctx, workDir);
   // Stryker disable next-line EqualityOperator: equivalent — `<` vs `<=` differs only at depth === MAX_SUBMODULE_DEPTH (100), reachable only with 100 actually-checked-out nested submodules; the descent ends where no deeper checkout is left, well below the cap, so the boundary is inert for the realistic domain.
@@ -494,10 +507,7 @@ const syncLevel = async (
   const ownConfig = await realOrAsGiven(ctx, `${commonGitDir(ctx)}/config`);
   const entries = await inConfigBatch(ctx, (batch) => {
     const below = async (path: FilePath): Promise<void> => {
-      if (!descends) return;
-      // A checkout further down may lead back to the config of this level.
-      await batch.flush();
-      await descend(ctx, path, depth, visited);
+      if (descends) await descend(ctx, path, { depth, visited, settleAbove: batch.flush });
     };
     return syncEach({ ctx, rows, resolveUrl, batch, ownConfig }, gitlinks, below);
   });
@@ -530,7 +540,7 @@ const syncEach = async (
 export const submoduleSync = (
   ctx: Context,
   opts: SubmoduleSyncOptions = {},
-): Promise<SubmoduleSyncResult> => syncLevel(ctx, opts, 0, new Set());
+): Promise<SubmoduleSyncResult> => syncLevel(ctx, opts, TOP_LEVEL);
 
 export interface SubmoduleDeinitOptions {
   /** Submodule paths to deinitialise. Required unless `all` is set. */
