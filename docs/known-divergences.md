@@ -1059,14 +1059,14 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit fetch, remote "origin", prune true          fetch origin: fast-forward
   ```
 
-- **(submodule, `core.worktree`)** `submodule.deinit` and `rm` go on over a submodule whose repository records another directory in `core.worktree`, where git 2.56.1 refuses with exit 128 and exit 1. Locus: `src/application/commands/submodule.ts`, `src/application/commands/internal/submodule-absorb.ts`. Not folded: out of scope.
+- **(submodule, `core.worktree`)** `submodule.deinit` and `rm` go on over a submodule whose repository records another directory in `core.worktree`, where git 2.56.1 refuses with exit 128 and exit 1. Locus: `src/application/commands/internal/submodule-deinit.ts`, `src/application/commands/internal/submodule-absorb.ts`. Not folded: out of scope.
   ```
   submodule update --init; git config -f .git/modules/a/config core.worktree ../../../elsewhere (a directory that exists)
   git rm a                  exit 1              tsgit rm            removes a
   git submodule deinit a    exit 128            tsgit deinit        empties a
   ```
 
-- **(submodule add, reflog)** `submodule.add` with `branch`, over a branch that is there already, does not write git's `branch: Reset to origin/<branch>` line — pinned against git 2.56.1. The branch of the remote's `HEAD` is one, for the clone makes it. Locus: `checkoutTrackingBranch` in `src/application/commands/submodule.ts`. Not folded: out of scope.
+- **(submodule add, reflog)** `submodule.add` with `branch`, over a branch that is there already, does not write git's `branch: Reset to origin/<branch>` line — pinned against git 2.56.1. The branch of the remote's `HEAD` is one, for the clone makes it. Locus: `checkoutTrackingBranch` in `src/application/commands/internal/submodule-add.ts`. Not folded: out of scope.
   ```
   submodule add -b main <url> a; the module's reflogs
                           git                              tsgit
@@ -1287,7 +1287,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   control, core.sparseCheckout=false: sparse is empty
   ```
 
-- **(submodule deinit)** `deinit` reads a submodule name and a leading `:` literally, where git reads them as patterns — pinned against git 2.56.1. git asks for the config section with `--get-regexp submodule.<name>\.`, so a name that does not match itself as a pattern leaves the section in `.git/config`, exit 0; tsgit removes it. git asks `rm -n <path>` with the path as a pathspec, so a path that opens with `:` is read as magic and refuses. tsgit reads `*`, `?` and `[…]` there as git does, but not the magic. Locus: `unregister` in `src/application/commands/submodule.ts`, `entriesNamed` in `src/application/commands/internal/submodule-removal.ts`. Not folded: out of scope.
+- **(submodule deinit)** `deinit` reads a submodule name and a leading `:` literally, where git reads them as patterns — pinned against git 2.56.1. git asks for the config section with `--get-regexp submodule.<name>\.`, so a name that does not match itself as a pattern leaves the section in `.git/config`, exit 0; tsgit removes it. git asks `rm -n <path>` with the path as a pathspec, so a path that opens with `:` is read as magic and refuses. tsgit reads `*`, `?` and `[…]` there as git does, but not the magic. Locus: `unregister` in `src/application/commands/internal/submodule-deinit.ts`, `entriesNamed` in `src/application/commands/internal/submodule-removal.ts`. Not folded: out of scope.
   ```
   deinit p, the name is c++, x[1], (z, a*, ^t or q?:  git keeps [submodule "<name>"]   tsgit removes it
   deinit of the path :x, :/x, :!x or :(top)x:         git exits 128, nothing emptied   tsgit empties and unregisters

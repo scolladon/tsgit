@@ -666,6 +666,8 @@ The red check: with the old loop put back, every R row and H fail, and the W row
 | 9 | `C/submodule.ts`: `gitlinkFromIndex(index, path)`, `resolveUpdateMode(opts, config, gitmodulesMode, name)`, `reconcileSubmodule(child, pinned, mode)`. `domain/submodule/gitlink-path.ts`: `submoduleGitfile(name, path)`, `submoduleCoreWorktree(name, path)` | `resolveUpdateMode` and `reconcileSubmodule` stay; the three others go |
 | 10 | `C/submodule.ts`: `syncSubmoduleRemote`, `syncLevel(ctx, opts, depth, visited)`, `assertSubmoduleClean(child, path)`, `forgetWorkTree(child)`, `clearDirectory(ctx, dir)`, `clearWorktree`, `collectCheckingDiffConfig`. `C/internal/default-remote.ts`: `defaultRemoteName(config, explicit, branch)`. `C/internal/submodule-active.ts`: `isSubmoduleActive(ctx, name, path)` | `assertSubmoduleClean` goes |
 
+The `C/submodule.ts` of these tables is one file while the parts are written. Each verb has since its own module, `C/internal/submodule-<verb>.ts`, and `C/submodule.ts` only re-exports them.
+
 Fixtures: `test/unit/application/commands/submodule-fixtures.ts` (`withSubmodule`, `withNestedSubmodule`, `embedRepository`, `recordGitlink`, `unmergeEntry`, `advanceSubmodule`), `add-index-fixtures.ts` (`seedIndex`), `test/integration/raw-submodule-name-fixtures.ts`, `interop-helpers.ts`. `submodule-init-sync-deinit-interop.test.ts` stays green as it is.
 
 Commit: `fix(paths)!: accept a control character in a file name, as git does`.
