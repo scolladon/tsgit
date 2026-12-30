@@ -1,4 +1,3 @@
-import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { submoduleAdd, submoduleUpdate } from '../../../../src/application/commands/submodule.js';
 import { TsgitError } from '../../../../src/domain/error.js';
@@ -8,7 +7,6 @@ import { buildSeededContext } from '../primitives/fixtures.js';
 import { recordGitlink } from './submodule-fixtures.js';
 import { buildSubmoduleRemote } from './submodule-network-fixture.js';
 
-const RUNS = 100;
 const SUB_URL = 'https://remote.example/sub.git';
 const NAMES = ['a', 'a/b', 'a/b/c', 'a/d', 'b'] as const;
 const HEAD_TEXT = 'ref: refs/heads/own\n';
@@ -17,9 +15,12 @@ const isAnswered = (answers: boolean, transport: Context['transport']): Context[
   answers
     ? transport
     : {
-        request: async () => {
-          throw new TsgitError({ code: 'UNSUPPORTED_OPERATION', operation: 'net', reason: 'down' });
-        },
+        // A status the transport does not retry: a fault would wait for its delays.
+        request: async () => ({
+          statusCode: 404,
+          headers: {},
+          body: new ReadableStream({ start: (controller) => controller.close() }),
+        }),
       };
 
 interface Scene {
@@ -29,13 +30,18 @@ interface Scene {
   readonly verb: 'add' | 'update';
 }
 
-const arbScene = (): fc.Arbitrary<Scene> =>
-  fc.record({
-    present: fc.uniqueArray(fc.constantFrom(...NAMES), { minLength: 1, maxLength: 3 }),
-    name: fc.constantFrom(...NAMES),
-    answers: fc.boolean(),
-    verb: fc.constantFrom('add', 'update'),
-  });
+/** Every set of one to three names. */
+const PRESENT = Array.from({ length: 2 ** NAMES.length }, (_, chosen) =>
+  NAMES.filter((_name, bit) => Math.floor(chosen / 2 ** bit) % 2 === 1),
+).filter(({ length }) => length >= 1 && length <= 3);
+
+const SCENES: ReadonlyArray<Scene> = PRESENT.flatMap((present) =>
+  NAMES.flatMap((name) =>
+    [true, false].flatMap((answers) =>
+      (['add', 'update'] as const).map((verb) => ({ present, name, answers, verb })),
+    ),
+  ),
+);
 
 const moduleDirOf = (ctx: Context, name: string): string => `${ctx.layout.gitDir}/modules/${name}`;
 
@@ -92,19 +98,16 @@ describe('Given repositories under .git/modules that a command did not make', ()
     it('Then each of them is there afterwards, as it was', async () => {
       // Arrange
       const sut = run;
-      await fc.assert(
-        fc.asyncProperty(arbScene(), async (scene) => {
-          const ctx = await seedScene(scene);
-          const before = await ownFiles(ctx, scene.present);
+      for (const scene of SCENES) {
+        const ctx = await seedScene(scene);
+        const before = await ownFiles(ctx, scene.present);
 
-          // Act
-          await settled(sut(ctx, scene));
+        // Act
+        await settled(sut(ctx, scene));
 
-          // Assert
-          expect(await ownFiles(ctx, scene.present)).toEqual(before);
-        }),
-        { numRuns: RUNS },
-      );
+        // Assert
+        expect(await ownFiles(ctx, scene.present), JSON.stringify(scene)).toEqual(before);
+      }
     });
   });
 });

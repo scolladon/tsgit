@@ -12,6 +12,7 @@ import {
   appendFileSync,
   chmodSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -32,6 +33,7 @@ import {
   submoduleSync,
   submoduleUpdate,
 } from '../../src/application/commands/submodule.js';
+import { openRepository } from '../../src/index.node.js';
 import type { Context } from '../../src/ports/context.js';
 import { GIT_AVAILABLE, runGit } from './interop-helpers.js';
 import { POSIX } from './merge-twin-fixtures.js';
@@ -46,8 +48,10 @@ import {
   runBoth,
   SECOND,
   type Sub,
+  spawnGit,
   theirs,
   updated,
+  upstream,
 } from './submodule-gitfile-fixtures.js';
 
 const ROW_TIMEOUT = 60_000;
@@ -397,17 +401,34 @@ const relativeTo = (origin: string, sub: Sub = A): Seed =>
     gitmodules(`[submodule "${sub.name}"]\n\tpath = ${sub.path}\n\turl = ../a.git\n`),
   );
 
-/** `lib` holding the submodule `in`, both checked out, every url but `lib`'s own moved. */
-const nestedLib: Seed = (dir) => {
-  const lib = path.join(siteOf(dir), 'lib');
-  based(lib);
-  theirs(lib, 'submodule', '-q', 'add', PEER_URL, 'in');
-  theirs(lib, 'commit', '-q', '-m', 'in');
+/** A repository beside the superproject that has `url` for its submodule `at`. */
+const peerHolding = (dir: string, name: string, url: string, at: string): void => {
+  const peer = path.join(siteOf(dir), name);
+  based(peer);
+  theirs(peer, 'submodule', '-q', 'add', url, at);
+  theirs(peer, 'commit', '-q', '-m', at);
+};
+
+/** A superproject of `lib`, checked out all the way down. */
+const checkedOutLib: Seed = (dir) => {
   based(dir);
   theirs(dir, 'submodule', '-q', 'add', '../lib', 'lib');
   theirs(dir, 'commit', '-q', '-m', 'super');
   theirs(dir, 'submodule', '-q', 'update', '--init', '--recursive');
+};
+
+/** `lib` holding the submodule `in`, both checked out, every url but `lib`'s own moved. */
+const nestedLib: Seed = (dir) => {
+  peerHolding(dir, 'lib', PEER_URL, 'in');
+  checkedOutLib(dir);
   theirs(path.join(dir, 'lib'), 'config', '-f', '.gitmodules', 'submodule.in.url', '../n.git');
+};
+
+/** `low` in `in` in `lib`, all checked out. */
+const threeLevels: Seed = (dir) => {
+  peerHolding(dir, 'mid', PEER_URL, 'low');
+  peerHolding(dir, 'lib', '../mid', 'in');
+  checkedOutLib(dir);
 };
 const NESTED_FILES = ['.git/modules/lib/config', '.git/modules/lib/modules/in/config'];
 
@@ -418,6 +439,17 @@ const moduleLeadingBack: Seed = (dir) => {
   mkdirSync(path.join(dir, '.git/modules'));
   symlinkSync('..', path.join(dir, '.git/modules/b'));
   write(dir, 'b/.git', 'gitdir: ../.git/modules/b\n');
+};
+
+/** `main` and its worktree `linked`, where `a/.git` names the git directory of `main`. */
+const linkedSite = (): string => {
+  const site = mkdtempSync(path.join(path.dirname(upstream), 'linked-'));
+  const main = path.join(site, 'main');
+  registered(main, [A]);
+  theirs(main, 'config', 'submodule.active', 'a');
+  theirs(main, 'worktree', 'add', '-q', '--detach', '../linked');
+  write(site, 'linked/a/.git', 'gitdir: ../../main/.git\n');
+  return site;
 };
 
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule sync agreement', () => {
@@ -456,6 +488,17 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule sync agreement', () => {
     {
       given: 'a .git file that leads to the superproject',
       seed: inDir(registeredWith(A), configured('submodule.active', 'a'), leadingBack),
+      ...SYNC,
+      exit: DONE,
+    },
+    {
+      given: 'the git directory a link, and a .git file that leads there without it',
+      seed: inDir(registeredWith(A), configured('submodule.active', 'a'), (dir) => {
+        mkdirSync(path.join(dir, 'x'));
+        renameSync(path.join(dir, '.git'), path.join(dir, 'x/.git'));
+        symlinkSync('x/.git', path.join(dir, '.git'));
+        write(dir, 'a/.git', 'gitdir: ../x/.git\n');
+      }),
       ...SYNC,
       exit: DONE,
     },
@@ -1126,6 +1169,13 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule list reading .gitmodules ag
       refusal: missing('submodule.z.url'),
     },
     {
+      given: 'a url without a value two levels down',
+      seed: inDir(threeLevels, urlMissingIn('lib/in/.gitmodules')),
+      ...LIST_RECURSIVE,
+      exit: FATAL,
+      refusal: missing('submodule.z.url'),
+    },
+    {
       given: 'a url without a value one level down, where no gitlink is left',
       seed: inDir(nestedLib, unstaged('in', 'lib'), nestedMissing),
       ...LIST_RECURSIVE,
@@ -1348,6 +1398,36 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule .gitmodules keys without a 
 });
 
 /** `m` takes `p`, `n` takes it after, then `m` moves to `q`: git finds no name at `p`. */
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule sync in a linked worktree', () => {
+  describe('Given a .git file that leads to the main git directory', () => {
+    describe('When sync runs in the linked worktree', () => {
+      it(
+        'Then both tools leave the same main config',
+        async () => {
+          // Arrange
+          const [theirSite, ourSite] = [linkedSite(), linkedSite()];
+          const repo = await openRepository({ cwd: path.join(ourSite, 'linked') });
+          const sut = repo.submodule.sync;
+
+          // Act
+          const result = await sut();
+          await repo.dispose();
+
+          // Assert
+          const git = spawnGit(path.join(theirSite, 'linked'), SYNC.args);
+          const mainConfig = (site: string) =>
+            readFileSync(path.join(site, 'main/.git/config'), 'utf8');
+          expect(git.exitCode).toBe(DONE);
+          expect(result.entries.map(({ syncedRemote }) => syncedRemote)).toEqual([true]);
+          expect(mainConfig(ourSite)).toBe(mainConfig(theirSite));
+          expect(mainConfig(ourSite)).toContain(PEER_URL);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
 const PATH_LEFT = `${row('m', 'p')}${row('n', 'p')}${row('m', 'q')}`;
 
 /** On `side`, a commit that moves the gitlink `p` and gives `.gitmodules` other rows; `main` has dropped the file. */
@@ -1599,15 +1679,32 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule add under a sparse checkout
   ]);
 });
 
+const indexLocked: Seed = (dir) => write(dir, '.git/index.lock', '');
+const LOCKED = expect.objectContaining({ code: 'RESOURCE_LOCKED', resource: 'index' });
+
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule add agreement', () => {
   agree('add', DOT_GIT_PATHS);
   agree('add', [
     {
       given: 'the index locked',
-      seed: inDir(based, (dir) => write(dir, '.git/index.lock', '')),
+      seed: inDir(based, indexLocked),
       ...add('a'),
       exit: FATAL,
-      refusal: expect.objectContaining({ code: 'RESOURCE_LOCKED', resource: 'index' }),
+      refusal: LOCKED,
+    },
+    {
+      given: 'the index locked, and a path the index holds',
+      seed: inDir(based, indexLocked),
+      ...add('k'),
+      exit: FATAL,
+      refusal: { code: 'SUBMODULE_PATH_EXISTS', path: 'k' },
+    },
+    {
+      given: 'the index locked, and a directory that holds a file at the path',
+      seed: inDir(based, indexLocked, (dir) => write(dir, 'd/f', 'mine\n')),
+      ...add('d'),
+      exit: FATAL,
+      refusal: LOCKED,
     },
     {
       given: 'a path below a tracked file that is gone',

@@ -4,7 +4,7 @@
  * is refused while the first waits for its peer.
  *
  * @proves
- *   surface:        clone, init, submodule update
+ *   surface:        clone, init, submodule.update
  *   bucket:         cross-tool-interop
  *   unique:         what clone refuses and what init keeps in a git directory that has no HEAD, and who owns one that two clones want
  *   interopSurface: clone, init, submodule
@@ -113,6 +113,10 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('init over a git directory without HEA
     { given: 'a config that says bare', seed: gitDirOf({ config: '[core]\n\tbare = true\n' }) },
     { given: 'an empty config', seed: gitDirOf({ config: '' }) },
     { given: 'a config that records sha256', seed: gitDirOf({ config: SHA256 }) },
+    {
+      given: 'a config that records sha1 and version 1',
+      seed: gitDirOf({ config: SHA256.replace('sha256', 'sha1') }),
+    },
     {
       given: 'a description and an exclude file',
       seed: gitDirOf({ description: 'own\n', 'info/exclude': 'own\n' }),
