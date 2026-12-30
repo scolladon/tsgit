@@ -41,7 +41,12 @@ import {
   configUnsetAll,
 } from '../../src/application/commands/config.js';
 import { init } from '../../src/application/commands/init.js';
-import { remoteRename, remoteSetUrl } from '../../src/application/commands/remote.js';
+import {
+  remoteAdd,
+  remoteRemove,
+  remoteRename,
+  remoteSetUrl,
+} from '../../src/application/commands/remote.js';
 import { __resetConfigCacheForTests } from '../../src/application/primitives/config-read.js';
 import {
   setConfigEntry,
@@ -425,6 +430,67 @@ const SEVERAL_ROWS: ReadonlyArray<Row> = [
   },
 ];
 
+const ORIGIN = '[remote "origin"]\n\turl = /a\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n';
+const TRACKING_MAIN = '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n';
+
+/** `origin` with one tracking ref, on a blob so that both copies hold the same ids. */
+const withTrackingRef =
+  (config: string, ...after: ReadonlyArray<Prepare>): Prepare =>
+  async (dir) => {
+    await writeFile(path.join(dir, 'blob'), 'tracked\n');
+    const id = git(dir, 'hash-object', '-w', 'blob').trim();
+    git(dir, '-c', 'core.logAllRefUpdates=false', 'update-ref', 'refs/remotes/origin/main', id);
+    await appendConfig(dir, config);
+    for (const step of after) await step(dir);
+  };
+
+const removeOrigin: Pick<Row, 'args' | 'write'> = {
+  args: ['remote', 'remove', 'origin'],
+  write: (ctx) => remoteRemove(ctx, { name: 'origin' }),
+};
+
+const REMOTE_ROWS: ReadonlyArray<Row> = [
+  {
+    label: 'remote add under a held lock',
+    prepare: withTrackingRef(`${HELD_NO_WAIT}${ORIGIN}`, holdLock),
+    args: ['remote', 'add', 'other', '/x'],
+    write: (ctx) => remoteAdd(ctx, { name: 'other', url: '/x' }),
+  },
+  {
+    label: 'remote rename under a held lock',
+    prepare: withTrackingRef(`${HELD_NO_WAIT}${ORIGIN}${TRACKING_MAIN}`, holdLock),
+    args: ['remote', 'rename', 'origin', 'upstream'],
+    write: (ctx) => remoteRename(ctx, { from: 'origin', to: 'upstream' }),
+  },
+  {
+    label: 'remote set-url under a held lock',
+    prepare: withTrackingRef(`${HELD_NO_WAIT}${ORIGIN}`, holdLock),
+    ...setUrl(false),
+  },
+  {
+    label: 'remote remove under a held lock, a branch tracking the remote',
+    prepare: withTrackingRef(`${HELD_NO_WAIT}${ORIGIN}${TRACKING_MAIN}`, holdLock),
+    ...removeOrigin,
+  },
+  {
+    label: 'remote remove under a held lock, no branch tracking the remote',
+    prepare: withTrackingRef(`${HELD_NO_WAIT}${ORIGIN}`, holdLock),
+    ...removeOrigin,
+  },
+  {
+    label: 'remote remove with branch.main.merge held twice',
+    prepare: withTrackingRef(`${ORIGIN}${TRACKING_MAIN}\tmerge = refs/heads/other\n`),
+    ...removeOrigin,
+  },
+  {
+    label: 'remote remove with branch.main.remote held twice',
+    prepare: withTrackingRef(`${ORIGIN}${TRACKING_MAIN}\tremote = origin\n`),
+    ...removeOrigin,
+  },
+];
+
+const refsOf = (dir: string): string => git(dir, 'for-each-ref');
+
 /** Moves the config to `target`, under `.git`, and leaves a link with `text` in its place. */
 const linkedTo =
   (target: string, text: string = target): Prepare =>
@@ -797,6 +863,50 @@ describe.skipIf(!GIT_AVAILABLE)('config lock interop', () => {
           expect(result.ours.fault).toBe(result.peer.fault);
           expect(result.ours.tree['.git/config']).toBe(result.peer.tree['.git/config']);
           expect(result.ours.tree['.git/config.lock']).toBeUndefined();
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a remote with a tracking ref', () => {
+    describe.each(REMOTE_ROWS)('When both tools run $label', (row) => {
+      it(
+        'Then both report the same fault and leave the same refs and files',
+        async () => {
+          // Arrange
+          const pair = await pairOf(row.prepare);
+          const sut = row.write;
+
+          // Act
+          const peer = commandFault(pair.peer, row.args);
+          const ours = await tsgitFault(pair.ours, sut);
+
+          // Assert
+          expect(ours).toBe(peer);
+          expect(refsOf(pair.ours)).toBe(refsOf(pair.peer));
+          expect(await treeOf(pair.ours)).toEqual(await treeOf(pair.peer));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe('When both tools initialise over a held lock', () => {
+      it(
+        'Then both refuse and leave the same files',
+        async () => {
+          // Arrange
+          const prepare: Prepare = async (dir) => {
+            await unborn(HELD_NO_WAIT)(dir);
+            await holdLock(dir);
+          };
+          const sut = initOver.write;
+
+          // Act
+          const result = await bothCommands({ label: 'init', prepare, ...initOver, write: sut });
+
+          // Assert
+          expect(result.ours).toEqual(result.peer);
         },
         ROW_TIMEOUT,
       );

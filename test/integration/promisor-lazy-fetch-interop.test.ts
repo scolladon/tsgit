@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createNodeContext } from '../../src/adapters/node/node-adapter.js';
 import { fetchMissing } from '../../src/application/commands/fetch-missing.js';
 import { disposePackRegistry } from '../../src/application/primitives/read-object.js';
+import type { TsgitError } from '../../src/domain/error.js';
 import { ObjectId } from '../../src/domain/objects/index.js';
 import type { HttpRequest, HttpResponse, HttpTransport } from '../../src/ports/http-transport.js';
 import { GIT_AVAILABLE, runGit, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
@@ -214,6 +215,57 @@ describe.skipIf(!GIT_AVAILABLE)('promisor lazy fetch — cross-tool interop', ()
         expect(warned).toEqual(['dead']);
         expect(objectsOf(oursDir)).toEqual(objectsOf(gitDir));
         expect(recordedFilters(oursDir)).toEqual(recordedFilters(gitDir));
+      });
+    });
+  });
+
+  describe('Given partial clones with no recorded filter and a held config lock', () => {
+    /** Forgets the filter the clone recorded, then holds the lock that recording it again needs. */
+    const unrecordedAndLocked = async (dir: string): Promise<void> => {
+      runGit(['-C', dir, 'config', '--unset', 'remote.origin.partialclonefilter']);
+      runGit(['-C', dir, 'config', 'core.configLockTimeout', '0']);
+      await writeFile(path.join(dir, '.git', 'config.lock'), '');
+    };
+
+    describe('When both tools lazily fetch a missing blob', () => {
+      it('Then both refuse and add no object', async () => {
+        // Arrange
+        const gitDir = partialClone(
+          'git-locked-clone',
+          `file://${root}/dead.git`,
+          `file://${root}/server.git`,
+        );
+        const oursDir = partialClone('ours-locked-clone', DEAD_URL, SERVER_URL);
+        await unrecordedAndLocked(gitDir);
+        await unrecordedAndLocked(oursDir);
+        const before = objectsOf(oursDir);
+        const ctx = {
+          ...createNodeContext({ workDir: oursDir }),
+          transport: backendTransport(root),
+        };
+        const sut = fetchMissing;
+        let caught: unknown;
+
+        // Act
+        const git = tryRunGitWithExit(['-C', gitDir, 'cat-file', '-p', blobId], {
+          env: runGitEnv(),
+        });
+        try {
+          await sut(ctx, { oids: [ObjectId.from(blobId)] });
+        } catch (err) {
+          caught = err;
+        }
+        await disposePackRegistry(ctx);
+
+        // Assert
+        expect(git.exitCode).not.toBe(0);
+        expect(git.stderr).toContain('could not lock config file');
+        expect((caught as TsgitError).data).toMatchObject({
+          code: 'RESOURCE_LOCKED',
+          resource: 'config',
+        });
+        expect(objectsOf(oursDir)).toEqual(before);
+        expect(objectsOf(gitDir)).toEqual(before);
       });
     });
   });

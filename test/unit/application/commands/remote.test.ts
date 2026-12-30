@@ -46,6 +46,11 @@ const reflogLines = async (ctx: Context, name: RefName): Promise<readonly string
       `${oldId} ${newId} ${identity.name} <${identity.email}> ${identity.timestamp} ${identity.timezoneOffset}\t${message}`,
   );
 
+/** One attempt at a held config lock, no wait. */
+const NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
+
+const TRACKING_MAIN = '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n';
+
 /** Records every `applyRefUpdates` batch the Context's store receives. */
 const recordBatches = (ctx: Context): RefUpdate[][] => {
   const store = getRefStore(ctx);
@@ -1140,6 +1145,98 @@ describe('application/commands/remote', () => {
             id: ORIGIN_ID,
           });
         }
+      });
+    });
+
+    describe('Given a held config lock and a branch tracking the remote', () => {
+      describe('When remoteRemove runs', () => {
+        it('Then it refuses the lock and the tracking ref stands', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `${NO_WAIT}${ORIGIN_TRACKING_CONFIG}${TRACKING_MAIN}`);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/refs/remotes/origin/main`, `${ORIGIN_ID}\n`);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config.lock`, '');
+          const sut = remoteRemove;
+          let caught: unknown;
+
+          // Act
+          try {
+            await sut(ctx, { name: 'origin' });
+          } catch (err) {
+            caught = err;
+          }
+
+          // Assert
+          expect((caught as TsgitError).data).toEqual({
+            code: 'RESOURCE_LOCKED',
+            resource: 'config',
+            path: `${ctx.layout.gitDir}/config.lock`,
+          });
+          expect(await getRefStore(ctx).resolveDirect(ORIGIN_MAIN)).toEqual({
+            kind: 'direct',
+            id: ORIGIN_ID,
+          });
+        });
+      });
+    });
+
+    describe('Given a held config lock and no branch tracking the remote', () => {
+      describe('When remoteRemove runs', () => {
+        it('Then it refuses with the tracking ref gone and the section kept', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          const config = `${NO_WAIT}${ORIGIN_TRACKING_CONFIG}`;
+          await seed(ctx, config);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/refs/remotes/origin/main`, `${ORIGIN_ID}\n`);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config.lock`, '');
+          const sut = remoteRemove;
+          let caught: unknown;
+
+          // Act
+          try {
+            await sut(ctx, { name: 'origin' });
+          } catch (err) {
+            caught = err;
+          }
+
+          // Assert
+          expect((caught as TsgitError).data.code).toBe('RESOURCE_LOCKED');
+          expect(await getRefStore(ctx).resolveDirect(ORIGIN_MAIN)).toEqual({ kind: 'missing' });
+          expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`)).toBe(config);
+        });
+      });
+    });
+
+    describe.each([
+      { key: 'merge', repeated: '\tmerge = refs/heads/other\n' },
+      { key: 'remote', repeated: '\tremote = origin\n' },
+    ])('Given a tracking branch holding $key twice', ({ key, repeated }) => {
+      describe('When remoteRemove runs', () => {
+        it('Then both values are kept, with a warning, and the section and ref are gone', async () => {
+          // Arrange
+          const warn = vi.fn();
+          const ctx = { ...createMemoryContext(), logger: { warn } };
+          await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${TRACKING_MAIN}${repeated}`);
+          await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/refs/remotes/origin/main`, `${ORIGIN_ID}\n`);
+          const sut = remoteRemove;
+
+          // Act
+          await sut(ctx, { name: 'origin' });
+
+          // Assert
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written.split('\n').filter((line) => line.startsWith(`\t${key} = `))).toHaveLength(
+            2,
+          );
+          expect(written).not.toContain('[remote "origin"]');
+          expect(await getRefStore(ctx).resolveDirect(ORIGIN_MAIN)).toEqual({ kind: 'missing' });
+          expect(warn.mock.calls).toEqual([
+            [
+              'config key holds several values and is left as it stands',
+              { key: `branch.main.${key}`, count: 2 },
+            ],
+          ]);
+        });
       });
     });
   });

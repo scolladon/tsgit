@@ -197,18 +197,40 @@ const removableTrackingRefs = (
   return candidates.filter((ref) => fetchesInto(own, ref) && !keptElsewhere(ref));
 };
 
-/** A removal's config rewrite: the `[remote "<name>"]` section dropped and
- *  every paired `branch.<X>.remote` / `branch.<X>.merge` key cleared. */
-const removeConfigOperations = (
-  name: string,
-  referrers: ReadonlyArray<BranchReferrer>,
-): ConfigOperation[] => [
-  { kind: 'removeSection', section: 'remote', subsection: name },
-  ...referrers.flatMap((referrer): ConfigOperation[] => [
-    { kind: 'removeEntry', section: 'branch', subsection: referrer.branch, key: 'remote' },
-    { kind: 'removeEntry', section: 'branch', subsection: referrer.branch, key: 'merge' },
-  ]),
-];
+/** Every paired `branch.<X>.remote` / `branch.<X>.merge` key of a removal. As git
+ *  does, a key held several times is warned about and the removal goes on. */
+const clearReferrerOperations = (referrers: ReadonlyArray<BranchReferrer>): ConfigOperation[] =>
+  referrers.flatMap((referrer): ConfigOperation[] => {
+    const at = {
+      kind: 'removeEntry',
+      section: 'branch',
+      subsection: referrer.branch,
+      whenDoubled: 'keep',
+    } as const;
+    return [
+      { ...at, key: 'remote' },
+      { ...at, key: 'merge' },
+    ];
+  });
+
+interface Removal {
+  readonly name: string;
+  readonly referrers: ReadonlyArray<BranchReferrer>;
+  readonly trackingRefs: ReadonlyArray<RefName>;
+}
+
+/** git's order, which decides what a refused lock leaves: the branch keys, then
+ *  the tracking refs as ONE ref transaction, then the remote's section. */
+const writeRemoval = async (ctx: Context, removal: Removal): Promise<void> => {
+  const { name, referrers, trackingRefs } = removal;
+  if (referrers.length > 0) {
+    await updateConfigOperations(ctx, clearReferrerOperations(referrers));
+  }
+  await deleteRefs(ctx, trackingRefs, { noDeref: true, reflogMessage: REMOTE_REMOVE_REFLOG });
+  await updateConfigOperations(ctx, [
+    { kind: 'removeSection', section: 'remote', subsection: name },
+  ]);
+};
 
 export const remoteRemove = async (
   ctx: Context,
@@ -219,11 +241,7 @@ export const remoteRemove = async (
   if (config.remote?.has(input.name) !== true) throw remoteNotConfigured(input.name);
   const trackingRefs = removableTrackingRefs(config, input.name, await listRemoteTrackingRefs(ctx));
   const referrers = listBranchReferrers(config, input.name);
-  // Tracking refs go first — recoverable if we crash before the config
-  // rewrite — as ONE ref transaction, as git's `remote remove` does; each
-  // delete cleans its reflog file too.
-  await deleteRefs(ctx, trackingRefs, { noDeref: true, reflogMessage: REMOTE_REMOVE_REFLOG });
-  await updateConfigOperations(ctx, removeConfigOperations(input.name, referrers));
+  await writeRemoval(ctx, { name: input.name, referrers, trackingRefs });
   const clearedBranches = referrers.map((referrer) => referrer.ref);
   return { name: input.name, removedTrackingRefs: trackingRefs, clearedBranches };
 };
