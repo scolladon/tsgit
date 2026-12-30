@@ -211,6 +211,21 @@ A damaged object, ref, index or state file, or a file the process cannot read.
   git name-rev HEAD          -> HEAD tags/v1    tsgit nameRev  -> INVALID_REF "refs/heads/bad is broken"
   ```
 
+- **(submodule contexts, object cache)** A submodule's context shares the object cache of its superproject, so an object missing from the submodule can be answered from memory — git refusals pinned against git 2.56.1. `submodule.update` refuses in every case run, as git does; only the object or ref it names depends on what the context read before. Locus: `deriveGitlinkContext` in `src/application/primitives/internal/submodule-context.ts`, which copies `deltaCache`; `deriveContext` renews the session only. Not folded: needs its own decision, as the cache holds the memory bound of the whole context.
+  ```
+  submodule.update, then the repository of p replaced by an empty one, then submodule.update again
+                                   git         same context                           new context
+  p/.git an empty repository       exit 128    REF_NOT_FOUND refs/heads/main          OBJECT_NOT_FOUND <pinned commit>
+  .git/modules/m emptied, p empty  exit 128    OBJECT_NOT_FOUND <a blob of the pin>   OBJECT_NOT_FOUND <pinned commit>
+  ```
+
+- **(diff, bare `.gitmodules` key)** `diff` between two commits answers over a working `.gitmodules` with a key without a value, where git exits 128 — pre-existing, pinned against git 2.56.1. The changes it returns are right. Locus: `src/application/commands/diff.ts`, which does not read the file. Not folded: out of scope.
+  ```
+  [submodule "m"] with a bare "url"; p, a gitlink, added between the two commits
+  git diff --raw HEAD~2 HEAD                    exit 128 "missing value for 'submodule.m.url'"
+  tsgit diff({ from: 'HEAD~2', to: 'HEAD' })    adds .gitmodules and p
+  ```
+
 ## Message only
 
 Exit codes and data match git; only the wording or the named path differs.
@@ -284,6 +299,13 @@ Exit codes and data match git; only the wording or the named path differs.
     both commit:      "hand\n\nbody\n"
   ```
   Not folded: out of scope.
+
+- **(error messages, backslash)** On a POSIX host the message of an error shows only the part of a file name after its last backslash. The `path` field of the error holds the whole path. Messages show the last part of a path on purpose; the cut at `\` is right on Windows only. Locus: `basename` in `src/domain/error.ts`. Not folded: out of scope.
+  ```
+  path x/a\b
+  FILE_NOT_FOUND          "file not found: b"                               expected: a\b
+  PATHSPEC_OUTSIDE_REPO   "pathspec resolves outside repository: b"         expected: a\b
+  ```
 
 ## Rare configuration and edge input
 
@@ -1315,6 +1337,85 @@ A well-formed repository, but a configuration, layout or argument shape few call
   git submodule init, git submodule status, git status --porcelain, git submodule add <url> z   exit 128 each, nothing written
   tsgit submodule.init, submodule.list, status                                                  answer
   tsgit submodule.add                                                                           z cloned, checked out and staged
+  ```
+
+- **(index paths, Windows)** On a Windows host the index path rule refuses a backslash and none of the other names git for Windows refuses — read from the source of git at `v2.56.1.windows.1`, not run. `is_valid_win32_path` refuses 0x01 to 0x1F, `"*:<>?|`, the reserved device names and a final space or dot, unless `core.protectNTFS` is false. What tsgit then does on a Windows disk was not run either. Locus: `verifyWindowsPath` in `src/domain/path/verify-path.ts`. Not folded: it needs the whole function and a run on Windows.
+  ```
+  verifyWindowsPath(name, '100644')
+  a:b   aux   a?   x\x01   'x.'   'x '    undefined (accepted)
+  a\b                                     backslash
+  ```
+
+- **(clean and smudge filters)** A filter command gets `%f` and `%%` as they are written, where git puts the quoted path of the file and one `%` — pre-existing, pinned against git 2.56.1. At the filing bar (data integrity), over the net-zero cap (R-1170) of the control-character-paths run. A filter that prints its argument makes `add` store a wrong blob, and `checkout` write a wrong file, with no error. `status` then reads a file git added as modified. An unknown placeholder, `%x`, is kept by both tools. A filter that reads only its standard input is not touched. Locus: `runFilterDriver` in `src/application/primitives/run-filter-driver.ts`, which takes no path. Not folded: out of scope.
+  ```
+  .gitattributes '*.t filter=x'
+                                                  git                 tsgit
+  clean 'echo %f', add -A: blobs of a.t, b c.t    a.t | b c.t         %f | %f
+  clean 'echo %%'                                 %                   %%
+  clean 'echo x %f %x %%f', file "it's.t"         x it's.t %x %f      x %f %x %%f
+  smudge 'echo %f', checkout: a.t, b.t            a.t | b.t           %f | %f
+  clean 'echo %f', a.t added by git, then edited  status clean        status: a.t modified
+  ```
+
+- **(submodule add, ignored path)** `submodule.add` adds a submodule at a path `.gitignore` names, where git refuses without `--force` — pre-existing, pinned against git 2.56.1. At the filing bar (refusal mismatch), over the net-zero cap (R-1170) of the control-character-paths run. tsgit has no `force` option there, so the refusal alone would leave a caller no way to add at such a path. Locus: `src/application/commands/internal/submodule-add.ts`. Not folded: adds feature behaviour.
+  ```
+  .gitignore 'p'; submodule add --name m <url> p
+  git     exit 1 "The following paths are ignored by one of your .gitignore files: p"; nothing written
+  tsgit   returns the submodule; p checked out, .gitmodules and p staged, [submodule "m"] in .git/config
+  ```
+
+- **(conflict markers, CRLF)** The conflict markers of a file whose stored lines end in CRLF end in LF, where git ends them in CRLF — pre-existing, pinned against git 2.56.1 for `merge` and `cherry-pick`. At the filing bar (wrong result), over the net-zero cap (R-1170) of the control-character-paths run. The conflicted file then mixes both endings. In the cases run, git follows the line before the conflict, not the lines inside it, and writes LF when only one side has CRLF. A file stored with LF and checked out with `eol=crlf` matches. The LF added to a last line without one is also a CRLF in git. Locus: `markerLine`, `conflictHunk` and `concatEnsuringTrailingLf` in `src/domain/merge/conflict-markers.ts`. Not folded: out of scope.
+  ```
+  plain: base, ours and theirs in CRLF; merge side
+  git     a\r\n <<<<<<< HEAD\r\n main\r\n =======\r\n side\r\n >>>>>>> side\r\n z\r\n
+  tsgit   a\r\n <<<<<<< HEAD\n   main\r\n =======\n   side\r\n >>>>>>> side\n   z\r\n
+
+  other shapes                                git markers   tsgit markers
+  CRLF before the hunk, LF inside             CRLF          LF
+  LF before the hunk, CRLF inside             LF            LF
+  only ours in CRLF                           LF            LF
+  CRLF file, last line without a line end     CRLF, and CRLF added to the last line    LF, and LF added
+  LF blobs, * text eol=crlf                   CRLF          CRLF
+  ```
+
+- **(worktree remove, move)** `worktree.remove` and `worktree.move` find a linked worktree by the exact text of its path, where git resolves symbolic links first — pre-existing, pinned against git 2.56.1 (macOS). At the filing bar (refusal mismatch), over the net-zero cap (R-1170) of the control-character-paths run. git records the real path when it adds a worktree and tsgit the path as given. So a worktree git added through a link cannot be removed with the same path, and one tsgit added through a link cannot be removed by its real path. On macOS `/tmp` is such a link. Nothing is written when it throws. Locus: `resolveLinked` in `src/application/commands/worktree.ts`. Not folded: out of scope.
+  ```
+  link -> real; the worktree is real/w; git accepts every row, for remove and for move
+  added by   through   recorded   named as   tsgit
+  git        real      real/w     link/w     NOT_A_WORKTREE
+  git        link      real/w     link/w     NOT_A_WORKTREE
+  git        link      real/w     real/w     ok
+  tsgit      real      real/w     link/w     NOT_A_WORKTREE
+  tsgit      link      link/w     real/w     NOT_A_WORKTREE
+  tsgit      link      link/w     link/w     ok
+  ```
+
+- **(names that look like `..`)** On a POSIX host `checkout` and `rm` refuse a file whose name holds a `..` part under Windows rules, where git takes it — pre-existing, pinned against git 2.56.1 (macOS). The guard in front of the file system cuts a path at `\` as well as `/`, and reads dots followed by spaces as `..`, on every host. `add` with `all` stages such a file, so a caller can commit a tree it cannot check out. Nothing is written when it throws. Locus: `hasDotDotSegment` and `isDotDotSegment` in `src/repository/wrap-fs-validator.ts`. Not folded: out of scope, and the guard protects every write.
+  ```
+  a file of this name on side; checkout side from main
+  name        git       tsgit
+  ..\x        exit 0    PATHSPEC_OUTSIDE_REPO
+  a\..\b      exit 0    PATHSPEC_OUTSIDE_REPO
+  '... '      exit 0    PATHSPEC_OUTSIDE_REPO
+  a\b, ..x    exit 0    ok
+  rm '..\x'   exit 0    PATHSPEC_OUTSIDE_REPO, the file kept
+  add -A      staged    staged
+  ```
+
+- **(fsck, escaped submodule name)** `fsck` reports `gitmodulesName` for a submodule name written with an escape, where git finds nothing — pre-existing, pinned against git 2.56.1. The check reads `.gitmodules` with a small parser of its own that keeps the backslash of the escape, and a backslash is refused in a name. The shared config parser drops it. A name that really holds a backslash (`a\\b`) is reported too; there the name rule differs, not the parser. Locus: `processGitmodulesLine` in `src/domain/fsck/validate-blob.ts`. Not folded: out of scope.
+  ```
+  section header          git fsck --strict    tsgit fsck({ strict: true })
+  [submodule "t\tb"]      exit 0               exitCode 1, gitmodulesName
+  [submodule "q\"t"]      exit 0               exitCode 1, gitmodulesName
+  [submodule "a\\b"]      exit 0               exitCode 1, gitmodulesName
+  [submodule "tb"]        exit 0               exitCode 0
+  ```
+
+- **(status, `.gitmodules` update mode)** `status` answers over a `.gitmodules` that gives `update` a value git does not take — pre-existing, pinned against git 2.56.1. git exits 128. Locus: `src/application/commands/status.ts`; the check is `validateRows` in `src/application/commands/internal/submodule-rows.ts`. Not folded: out of scope.
+  ```
+  [submodule "m"] update = !x   (the same with zz)
+  git status --porcelain   exit 128 "invalid value for 'submodule.m.update'"
+  tsgit status             answers, clean
   ```
 
 ## Performance off the hot path
