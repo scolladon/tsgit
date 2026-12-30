@@ -436,6 +436,7 @@ describe('primitives/update-config', () => {
         it('Then the file is created with a [core] section', async () => {
           // Arrange — a missing file is treated as empty text.
           const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
 
           // Act
           await updateCoreConfig(ctx, { sparseCheckout: 'true' });
@@ -524,6 +525,7 @@ describe('primitives/update-config', () => {
         it('Then the error propagates', async () => {
           // Arrange — only FILE_NOT_FOUND is swallowed; other codes must propagate.
           const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
           const denied = new TsgitError({ code: 'PERMISSION_DENIED', path: '/x/config' });
           vi.spyOn(ctx.fs, 'read').mockRejectedValue(denied);
 
@@ -550,6 +552,7 @@ describe('primitives/update-config', () => {
         it('Then the error is rethrown', async () => {
           // Arrange
           const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
           const boom = new Error('disk on fire');
           vi.spyOn(ctx.fs, 'read').mockRejectedValue(boom);
 
@@ -4058,6 +4061,7 @@ describe('setConfigEntry (I/O)', () => {
     it('Then the file is created with the new entry', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
 
       // Act
       await setConfigEntry({ ctx, key: 'user.name', value: 'Ada' });
@@ -4087,6 +4091,7 @@ describe('setConfigEntry (I/O)', () => {
     it('Then the writer quotes it so it round-trips through the reader', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
 
       // Act
       await setConfigEntry({ ctx, key: 'pager.log', value: 'less -R # paginate' });
@@ -4151,6 +4156,7 @@ describe('setConfigEntry (I/O)', () => {
     ])('Then $label — setConfigEntry succeeds', async ({ value }) => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
 
       // Act + Assert (no throw)
       await expect(setConfigEntry({ ctx, key: 'user.name', value })).resolves.toBeUndefined();
@@ -4230,6 +4236,7 @@ describe('unsetConfigEntry (I/O)', () => {
     it('Then no I/O happens (idempotent)', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
       const writeSpy = vi.spyOn(ctx.fs, 'write');
 
       // Act
@@ -4309,6 +4316,7 @@ describe('unsetAllConfigEntries (I/O)', () => {
     it('Then no I/O happens', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
       const writeSpy = vi.spyOn(ctx.fs, 'write');
 
       // Act
@@ -4348,6 +4356,7 @@ describe('renameConfigSection (I/O)', () => {
     it('Then it throws CONFIG_SECTION_NOT_FOUND', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
       let caught: TsgitError | undefined;
 
       // Act
@@ -4396,6 +4405,7 @@ describe('renameConfigSection (I/O)', () => {
     it('Then it throws CONFIG_SECTION_NOT_FOUND with name "user"', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
       let caught: TsgitError | undefined;
 
       // Act
@@ -4454,6 +4464,7 @@ describe('removeConfigSection (I/O)', () => {
     it('Then it throws CONFIG_SECTION_NOT_FOUND', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
       let caught: TsgitError | undefined;
 
       // Act
@@ -4725,6 +4736,7 @@ describe('renameConfigSection — extended porcelain I/O', () => {
         async ({ seed, oldName }) => {
           // Arrange
           const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
           if (seed !== undefined) {
             await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, seed);
           }
@@ -4894,6 +4906,7 @@ describe('removeConfigSection — extended porcelain I/O', () => {
         async ({ seed, sectionName }) => {
           // Arrange
           const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
           if (seed !== undefined) {
             await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, seed);
           }
@@ -5297,6 +5310,7 @@ describe('write-path refusal on malformed config files', () => {
         ])('Then $label', async ({ seed, key, expected }) => {
           // Arrange
           const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
           const path = `${ctx.layout.gitDir}/config`;
           if (seed !== undefined) {
             await ctx.fs.writeUtf8(path, seed);
@@ -5357,6 +5371,7 @@ describe('updateScopedConfigEntries', () => {
       it('Then the text keeps the caller key casing', async () => {
         // Arrange
         const ctx = createMemoryContext();
+        await ctx.fs.mkdir(ctx.layout.gitDir);
         const sut = updateScopedConfigEntries;
 
         // Act
@@ -5422,6 +5437,7 @@ describe('updateScopedConfigEntries', () => {
         // Arrange
         const main = createMemoryContext();
         const wt = linkedContext(main);
+        await main.fs.mkdir(`${main.layout.gitDir}/worktrees/wt`);
         await seed(main, EXTENSION_ON);
         const sut = updateScopedConfigEntries;
 
@@ -5471,6 +5487,7 @@ describe('updateConfigFileEntries', () => {
       it('Then that file holds the entries with the caller casing', async () => {
         // Arrange
         const ctx = createMemoryContext();
+        await ctx.fs.mkdir(ctx.layout.gitDir);
         const path = `${ctx.layout.gitDir}/elsewhere`;
         const sut = updateConfigFileEntries;
 
@@ -5530,6 +5547,7 @@ describe('writes of a config that holds a byte outside UTF-8', () => {
       ])('Then $writer stores the byte itself', async ({ write }) => {
         // Arrange
         const ctx = createMemoryContext();
+        await ctx.fs.mkdir(ctx.layout.gitDir);
         const sut = write;
 
         // Act

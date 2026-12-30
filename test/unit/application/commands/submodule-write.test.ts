@@ -3146,6 +3146,15 @@ const countingFiles = (base: Context) => {
       written.push(path);
       return base.fs.write(path, bytes);
     },
+    writeUtf8: (path: string, text: string): Promise<void> => {
+      written.push(path);
+      return base.fs.writeUtf8(path, text);
+    },
+    // A rename onto a file writes it; the assertions leave the `.lock` paths out.
+    rename: (src: string, dst: string): Promise<void> => {
+      written.push(dst);
+      return base.fs.rename(src, dst);
+    },
   });
   return { ctx: { ...base, fs } as Context, written };
 };

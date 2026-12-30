@@ -17,15 +17,28 @@ const setting = (section: string, value: string): ConfigOperation => ({
 const configFile = (ctx: Context): string => `${ctx.layout.gitDir}/config`;
 
 /** A context whose writes of the config are noted, each refused with `fault` when there is one. */
-const noting = (fault?: Error) => {
+const noting = async (fault?: Error) => {
   const base = createMemoryContext();
+  await base.fs.mkdir(base.layout.gitDir);
   const written: string[] = [];
   const warned: unknown[] = [];
+  const note = (text: string): void => {
+    written.push(text);
+    if (fault !== undefined) throw fault;
+  };
   const fs: Context['fs'] = Object.assign(Object.create(base.fs) as Context['fs'], {
     write: async (path: string, bytes: Uint8Array): Promise<FileStat> => {
-      written.push(new TextDecoder().decode(bytes));
-      if (fault !== undefined) throw fault;
+      if (path === configFile(base)) note(new TextDecoder().decode(bytes));
       return base.fs.write(path, bytes);
+    },
+    writeUtf8: async (path: string, text: string): Promise<void> => {
+      if (path === configFile(base)) note(text);
+      return base.fs.writeUtf8(path, text);
+    },
+    // A rename onto the config writes it, with the text its source holds.
+    rename: async (src: string, dst: string): Promise<void> => {
+      if (dst === configFile(base)) note(await base.fs.readUtf8(src));
+      return base.fs.rename(src, dst);
     },
   });
   const logger = { warn: (message: string, more?: unknown) => warned.push([message, more]) };
@@ -37,7 +50,7 @@ describe('inConfigBatch', () => {
     describe('When the work is done', () => {
       it('Then they are written at once, in their order, and the answer goes through', async () => {
         // Arrange
-        const { ctx, written } = noting();
+        const { ctx, written } = await noting();
         const sut = inConfigBatch;
 
         // Act
@@ -56,7 +69,7 @@ describe('inConfigBatch', () => {
     describe('When the work writes them midway', () => {
       it('Then only those taken since are written at the end', async () => {
         // Arrange
-        const { ctx, written } = noting();
+        const { ctx, written } = await noting();
         const sut = inConfigBatch;
 
         // Act
@@ -74,7 +87,7 @@ describe('inConfigBatch', () => {
     describe('When the work refuses after the first', () => {
       it('Then the first is written and the refusal goes through', async () => {
         // Arrange
-        const { ctx } = noting();
+        const { ctx } = await noting();
         const refusal = new Error('refused');
         const sut = inConfigBatch;
 
@@ -95,7 +108,7 @@ describe('inConfigBatch', () => {
     describe('When the work is done', () => {
       it('Then nothing is written', async () => {
         // Arrange
-        const { ctx, written } = noting();
+        const { ctx, written } = await noting();
         const sut = inConfigBatch;
 
         // Act
@@ -112,7 +125,7 @@ describe('inConfigBatch', () => {
       it('Then its refusal goes through and the failed write is logged', async () => {
         // Arrange
         const fault = new Error('no space');
-        const { ctx, warned } = noting(fault);
+        const { ctx, warned } = await noting(fault);
         const refusal = new Error('refused');
         const sut = inConfigBatch;
 
@@ -134,7 +147,7 @@ describe('inConfigBatch', () => {
       it('Then the failed write goes through', async () => {
         // Arrange
         const fault = new Error('no space');
-        const { ctx, warned } = noting(fault);
+        const { ctx, warned } = await noting(fault);
         const sut = inConfigBatch;
 
         // Act
@@ -151,7 +164,7 @@ describe('inConfigBatch', () => {
     describe('When it is taken', () => {
       it('Then it refuses at once, and what came before is written', async () => {
         // Arrange
-        const { ctx } = noting();
+        const { ctx } = await noting();
         const reached: string[] = [];
         const sut = inConfigBatch;
 
