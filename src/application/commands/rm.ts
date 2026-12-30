@@ -155,7 +155,7 @@ export const rm = async (
  * git's `cmd_rm` preparations, in git's order: the `.gitmodules` staging check, then (unless
  * the index alone changes) the absorption of every embedded repository, then the safety valve.
  */
-const guardRemoval = async (
+export const guardRemoval = async (
   ctx: Context,
   workDir: string,
   index: {

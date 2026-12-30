@@ -13,6 +13,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -22,6 +23,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { fsck } from '../../src/application/commands/fsck.js';
 import { type RmOptions, rm } from '../../src/application/commands/rm.js';
 import {
+  type SubmoduleDeinitOptions,
   type SubmoduleInitResult,
   type SubmoduleListResult,
   type SubmoduleSyncOptions,
@@ -29,6 +31,7 @@ import {
   type SubmoduleUpdateOptions,
   type SubmoduleUpdateResult,
   submoduleAdd,
+  submoduleDeinit,
   submoduleInit,
   submoduleList,
   submoduleSync,
@@ -80,6 +83,22 @@ const problemsOf = async (ctx: Context) => {
   const { exitCode, findings } = await fsck(ctx, { strict: true });
   return { exitCode, problems: findings.filter((finding) => finding.type !== 'root') };
 };
+
+/** A submodule checked out from a repository beside the superproject, reached as `point` says. */
+const outside =
+  (point: (checkout: string) => void) =>
+  (dir: string): void => {
+    const checkout = path.join(dir, 'p');
+    registered(dir, [{ name: 'm', path: 'p' }]);
+    theirs(dir, 'submodule', '-q', 'init');
+    theirs(path.dirname(dir), 'clone', '-q', PEER_URL, 'outside');
+    theirs(path.join(path.dirname(dir), 'outside'), 'checkout', '-q', FIRST);
+    point(checkout);
+    theirs(checkout, 'checkout', '-q', '-f');
+  };
+
+const outsideStateBeside = (dir: string): ReadonlyArray<string> =>
+  outsideState(path.join(path.dirname(dir), 'outside'));
 
 const DEEP = ['q/f', 'x/y/s', 'd\x01r/f', 'q\r/f'];
 const SHALLOW = [...SAFE_NAMES, 'Icon\r', 'q/f\r'].filter((name) => !DEEP.includes(name));
@@ -317,22 +336,6 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule .git interop', () => {
     },
   );
 
-  /** A submodule checked out from a repository beside the superproject, reached as `point` says. */
-  const outside =
-    (point: (checkout: string) => void) =>
-    (dir: string): void => {
-      const checkout = path.join(dir, 'p');
-      registered(dir, [{ name: 'm', path: 'p' }]);
-      theirs(dir, 'submodule', '-q', 'init');
-      theirs(path.dirname(dir), 'clone', '-q', PEER_URL, 'outside');
-      theirs(path.join(path.dirname(dir), 'outside'), 'checkout', '-q', FIRST);
-      point(checkout);
-      theirs(checkout, 'checkout', '-q', '-f');
-    };
-
-  const outsideOf = (dir: string): ReadonlyArray<string> =>
-    outsideState(path.join(path.dirname(dir), 'outside'));
-
   describe('Given a submodule whose .git file names a repository outside', () => {
     describe('When rm names it', () => {
       it(
@@ -351,7 +354,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule .git interop', () => {
           expect(result.git.exitCodes).toEqual([0]);
           expect(result.ours.attempts).toEqual([{ result: { removed: ['p'] } }]);
           expect(result.ours.state).toEqual(result.git.state);
-          expect(outsideOf(result.ours.dir)).toEqual(outsideOf(result.git.dir));
+          expect(outsideStateBeside(result.ours.dir)).toEqual(outsideStateBeside(result.git.dir));
         },
         ROW_TIMEOUT,
       );
@@ -376,10 +379,10 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule .git interop', () => {
           expect(result.git.exitCodes).toEqual([0]);
           expect(result.ours.attempts).toEqual([{ result: { removed: ['p'] } }]);
           expect(result.ours.state).toEqual(result.git.state);
-          const gitLeft = outsideOf(result.git.dir);
+          const gitLeft = outsideStateBeside(result.git.dir);
           const pointer = gitLeft.filter((entry) => entry.startsWith('.git '));
           expect(pointer).toHaveLength(1);
-          expect(outsideOf(result.ours.dir)).toEqual(
+          expect(outsideStateBeside(result.ours.dir)).toEqual(
             gitLeft.filter((entry) => !pointer.includes(entry)),
           );
         },
@@ -2802,6 +2805,474 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule list interop', () => {
           // Assert
           expect(result.git.exitCodes).toEqual([0]);
           expect(listedPaths(result.ours.attempts[0])).toEqual(paths);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+const deinitCall = (options: SubmoduleDeinitOptions) => (ctx: Context) =>
+  submoduleDeinit(ctx, options);
+
+/** git's `deinit` and the same call of tsgit, over paths or over every submodule. */
+const deinitOf = (paths: ReadonlyArray<string>, { force = false } = {}) => ({
+  args: ['submodule', '-q', 'deinit', ...(force ? ['-f'] : []), '--', ...paths],
+  call: deinitCall({ paths, force }),
+});
+const DEINIT_ALL = {
+  args: ['submodule', '-q', 'deinit', '--all'],
+  call: deinitCall({ all: true }),
+};
+
+const changed =
+  (change: (dir: string) => void, subs: ReadonlyArray<Sub> = [P]) =>
+  (dir: string): void => {
+    updated(dir, subs);
+    change(dir);
+  };
+
+const atP = (dir: string, ...parts: ReadonlyArray<string>): string => path.join(dir, 'p', ...parts);
+
+const removeDotGit = (dir: string): void => rmSync(atP(dir, '.git'));
+
+const stageGitlinkOnly = (dir: string): void => {
+  theirs(dir, 'update-ref', 'HEAD', 'HEAD~1');
+};
+
+const stageNewPin = (dir: string): void => {
+  theirs(atP(dir), 'checkout', '-q', SECOND);
+  theirs(dir, 'add', 'p');
+};
+
+const editGitmodules = (dir: string): void => {
+  appendFileSync(path.join(dir, '.gitmodules'), '# edited\n');
+};
+
+const leaveWithoutCommit = (dir: string): void => {
+  theirs(dir, 'symbolic-ref', 'HEAD', 'refs/heads/unborn');
+};
+
+const UNCOMMITTED = [
+  { given: 'the gitlink staged and not committed', change: stageGitlinkOnly },
+  { given: 'a new pin staged and not committed', change: stageNewPin },
+  { given: '.gitmodules edited and not staged', change: editGitmodules },
+  { given: 'no commit yet', change: leaveWithoutCommit },
+];
+
+const dirty = { error: { code: 'SUBMODULE_HAS_MODIFICATIONS', path: 'p' } };
+
+const emptyByHand = (dir: string): void => {
+  rmSync(atP(dir), { recursive: true });
+  mkdirSync(atP(dir));
+};
+
+const repositoryBesideModule = (dir: string): void => {
+  theirs(dir, 'clone', '-q', PEER_URL, 'scratch');
+  removeDotGit(dir);
+  renameSync(path.join(dir, 'scratch/.git'), atP(dir, '.git'));
+  rmSync(path.join(dir, 'scratch'), { recursive: true });
+};
+
+const directoryAsDotGit = (dir: string): void => {
+  removeDotGit(dir);
+  mkdirSync(atP(dir, '.git'));
+};
+
+const unmergeBehindFile = (dir: string): void => {
+  const [, gitlinkId] = theirs(dir, 'ls-files', '-s', '--', 'p').split(/\s+/);
+  const [, blobId] = theirs(dir, 'ls-files', '-s', '--', 'k').split(/\s+/);
+  theirs(dir, 'update-index', '--force-remove', 'p');
+  const stages = `100644 ${blobId} 2\tp\n160000 ${gitlinkId} 3\tp\n`;
+  runGit(['-C', dir, 'update-index', '--index-info'], { input: stages });
+  write(dir, 'p/mine', 'mine\n');
+};
+
+const TWO_A: ReadonlyArray<Sub> = [own('a'), { name: 'a\r', path: 'p', pin: SECOND }];
+
+/** git registers the name with a final CR and fails to check it out. */
+const carriageReturnAlone = (dir: string): void => {
+  registered(dir, [{ name: 'a\r', path: 'p' }]);
+  expect(spawnGit(dir, ['submodule', '-q', 'update', '--init']).exitCode).toBe(128);
+};
+
+const initThree = three((dir) => theirs(dir, 'submodule', '-q', 'init'));
+const initThreeWithoutB = three((dir) => {
+  theirs(dir, 'submodule', '-q', 'init');
+  theirs(dir, 'update-index', '--force-remove', 'b');
+});
+
+interface DeinitRow {
+  readonly given: string;
+  readonly seed: (dir: string) => void;
+  readonly paths: ReadonlyArray<string>;
+  readonly force?: boolean;
+}
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule deinit interop', () => {
+  describe.each([
+    { given: '.git missing and the files there', seed: changed(removeDotGit) },
+    {
+      given: '.git missing and the module on another commit',
+      seed: changed((dir) => {
+        removeDotGit(dir);
+        theirs(dir, '--git-dir=.git/modules/p', 'update-ref', '--no-deref', 'HEAD', SECOND);
+      }),
+    },
+    ...UNCOMMITTED.map(({ given, change }) => ({ given, seed: changed(change) })),
+    {
+      given: 'an unmerged gitlink on both sides and an untracked file',
+      seed: changed((dir) => {
+        unmerge('p')(dir);
+        write(dir, 'p/mine', 'mine\n');
+      }),
+    },
+  ])('Given $given', ({ seed }) => {
+    describe('When deinit names it', () => {
+      it(
+        'Then both tools refuse and the files stay',
+        async () => {
+          // Arrange
+          const { args, call } = deinitOf(['p']);
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, args, call);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([128]);
+          expect(result.ours.attempts).toEqual([dirty]);
+          expect(result.ours.state).toEqual(result.git.state);
+          expect(lstatSync(path.join(result.ours.dir, 'p/a')).isFile()).toBe(true);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each(UNCOMMITTED)('Given $given', ({ change }) => {
+    describe('When deinit names it with force', () => {
+      it(
+        'Then the state is the one git leaves',
+        async () => {
+          // Arrange
+          const { args, call } = deinitOf(['p'], { force: true });
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(changed(change), args, call);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.attempts).toEqual([
+            { result: { entries: [{ name: 'p', path: 'p', url: PEER_URL, cleared: true }] } },
+          ]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    {
+      given: '.gitmodules edited and staged',
+      seed: changed((dir) => {
+        editGitmodules(dir);
+        theirs(dir, 'add', '.gitmodules');
+      }),
+      paths: ['p'],
+      force: false,
+    },
+    { given: 'a directory emptied by hand', seed: changed(emptyByHand), paths: ['p'] },
+    {
+      given: 'a missing directory',
+      seed: changed((dir) => rmSync(atP(dir), { recursive: true })),
+      paths: ['p'],
+    },
+    {
+      given: 'a missing directory and no parent',
+      seed: changed(
+        (dir) => rmSync(path.join(dir, 'q'), { recursive: true }),
+        [{ name: 'p', path: 'q/p' }],
+      ),
+      paths: ['q/p'],
+    },
+    {
+      given: 'a file at the path',
+      seed: (dir: string): void => {
+        registered(dir, [P]);
+        theirs(dir, 'submodule', '-q', 'init');
+        rmSync(atP(dir), { recursive: true, force: true });
+        write(dir, 'p', 'mine\n');
+      },
+      paths: ['p'],
+    },
+    {
+      given: 'a .git leading nowhere, with force',
+      seed: changed((dir) => writeFileSync(atP(dir, '.git'), 'gitdir: ../nowhere\n')),
+      paths: ['p'],
+      force: true,
+    },
+    {
+      given: 'a garbage .git, with force',
+      seed: changed((dir) => writeFileSync(atP(dir, '.git'), 'garbage\n')),
+      paths: ['p'],
+      force: true,
+    },
+    {
+      given: 'a repository of its own and no module',
+      seed: (dir: string): void => embedded(dir, [P]),
+      paths: ['p'],
+    },
+    { given: 'a and a with a final CR, at p', seed: changed(() => {}, TWO_A), paths: ['p'] },
+    {
+      given: 'a and a with a final CR, at p with force',
+      seed: changed(() => {}, TWO_A),
+      paths: ['p'],
+      force: true,
+    },
+    {
+      given: 'a alone with a final CR, never checked out, with force',
+      seed: carriageReturnAlone,
+      paths: ['p'],
+      force: true,
+    },
+    ...REGISTRABLE.map((name) => ({
+      given: `the submodule ${JSON.stringify(name)}`,
+      seed: seeded(own(name)),
+      paths: [name],
+    })),
+  ] as ReadonlyArray<DeinitRow>)('Given $given', ({ seed, paths, force }) => {
+    describe('When deinit names it', () => {
+      it(
+        'Then the state is the one git leaves',
+        async () => {
+          // Arrange
+          const { args, call } = deinitOf(paths, { force });
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, args, call);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.attempts).toEqual([{ result: expect.anything() }]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    {
+      given: 'a .git leading nowhere',
+      seed: changed((dir) => writeFileSync(atP(dir, '.git'), 'gitdir: ../nowhere\n')),
+      paths: ['p'],
+      refusal: { code: 'GITFILE_NOT_A_REPOSITORY', path: 'p/.git' },
+    },
+    {
+      given: 'a garbage .git',
+      seed: changed((dir) => writeFileSync(atP(dir, '.git'), 'garbage\n')),
+      paths: ['p'],
+      refusal: { code: 'NOT_A_REPOSITORY', path: 'p/.git' },
+    },
+    {
+      given: 'a alone with a final CR, never checked out',
+      seed: carriageReturnAlone,
+      paths: ['p'],
+      refusal: { code: 'GITFILE_NOT_A_REPOSITORY', path: 'p/.git' },
+    },
+    {
+      given: 'a and a with a final CR, at the shorter name',
+      seed: changed(() => {}, TWO_A),
+      paths: ['a'],
+      refusal: { code: 'SUBMODULE_HAS_MODIFICATIONS', path: 'a' },
+    },
+    {
+      given: 'a link at the path, with force',
+      seed: changed((dir) => {
+        mkdirSync(path.join(dir, 'elsewhere'));
+        rmSync(atP(dir), { recursive: true });
+        symlinkSync('elsewhere', atP(dir));
+      }),
+      paths: ['p'],
+      force: true,
+      refusal: { code: 'SUBMODULE_PATH_IS_SYMLINK', path: 'p' },
+    },
+  ])('Given $given', ({ seed, paths, refusal, force }) => {
+    describe('When deinit names it', () => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const { args, call } = deinitOf(paths, { force });
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, args, call);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([128]);
+          expect(result.ours.attempts).toEqual([{ error: refusal }]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    { given: 'a repository of its own beside its module', spoil: repositoryBesideModule },
+    { given: 'an empty directory as .git', spoil: directoryAsDotGit },
+  ])('Given $given', ({ spoil }) => {
+    describe.each([{ force: false }, { force: true }])(
+      'When deinit runs, force $force',
+      (options) => {
+        it(
+          'Then both tools refuse and the files stay',
+          async () => {
+            // Arrange
+            const { args, call } = deinitOf(['p'], options);
+            const sut = runBoth;
+
+            // Act
+            const result = await sut(changed(spoil), args, call);
+
+            // Assert
+            expect(result.git.exitCodes).toEqual([128]);
+            expect(result.ours.attempts).toEqual([{ error: expect.anything() }]);
+            expect(result.ours.state).toEqual(result.git.state);
+            expect(lstatSync(path.join(result.ours.dir, 'p/a')).isFile()).toBe(true);
+          },
+          ROW_TIMEOUT,
+        );
+      },
+    );
+  });
+
+  describe.each([
+    { given: 'a row without a gitlink, all', seed: initThreeWithoutB, verb: DEINIT_ALL, exit: 0 },
+    {
+      given: 'a row without a gitlink, b',
+      seed: initThreeWithoutB,
+      verb: deinitOf(['b']),
+      exit: 1,
+    },
+    {
+      given: 'a row without a gitlink, a and b',
+      seed: initThreeWithoutB,
+      verb: deinitOf(['a', 'b']),
+      exit: 1,
+    },
+    {
+      given: 'a path the index does not hold',
+      seed: initThree,
+      verb: deinitOf(['a', 'nope']),
+      exit: 1,
+    },
+    { given: 'a tracked file', seed: initThree, verb: deinitOf(['k']), exit: 0 },
+    {
+      given: 'a submodule and a tracked file',
+      seed: initThree,
+      verb: deinitOf(['a', 'k']),
+      exit: 0,
+    },
+    {
+      given: 'paths out of index order',
+      seed: initThree,
+      verb: deinitOf(['c', 'b', 'a']),
+      exit: 0,
+    },
+    {
+      given: 'a gitlink without a row',
+      seed: three((dir) => {
+        theirs(dir, 'submodule', '-q', 'init');
+        theirs(dir, 'update-index', '--add', '--cacheinfo', `160000,${FIRST},m`);
+        write(dir, 'm/mine', 'mine\n');
+      }),
+      verb: DEINIT_ALL,
+      exit: 0,
+    },
+    {
+      given: 'a file on our side and the gitlink on theirs, by name',
+      seed: changed(unmergeBehindFile),
+      verb: deinitOf(['p']),
+      exit: 0,
+    },
+    {
+      given: 'a file on our side and the gitlink on theirs, all',
+      seed: changed(unmergeBehindFile),
+      verb: DEINIT_ALL,
+      exit: 0,
+    },
+  ])('Given $given', ({ seed, verb, exit }) => {
+    describe('When deinit runs', () => {
+      it(
+        'Then the state is the one git leaves',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, verb.args, verb.call);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([exit]);
+          expect('error' in (result.ours.attempts[0] as Attempt)).toBe(exit !== 0);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    {
+      given: 'a .git file that names a repository outside',
+      point: (checkout: string) => write(checkout, '.git', 'gitdir: ../../outside/.git\n'),
+    },
+    {
+      given: 'a .git that links to a file naming a repository outside',
+      point: (checkout: string) => {
+        write(path.dirname(checkout), '../pointer', 'gitdir: ../../outside/.git\n');
+        mkdirSync(checkout, { recursive: true });
+        symlinkSync('../../pointer', path.join(checkout, '.git'));
+      },
+    },
+    {
+      given: 'a .git that links to a repository outside',
+      point: (checkout: string) => {
+        mkdirSync(checkout, { recursive: true });
+        symlinkSync('../../outside/.git', path.join(checkout, '.git'));
+      },
+    },
+  ])('Given $given', ({ point }) => {
+    describe.each([
+      { how: 'clean', edit: false, force: false, exit: 0 },
+      { how: 'edited', edit: true, force: false, exit: 128 },
+      { how: 'edited, with force', edit: true, force: true, exit: 0 },
+    ])('When deinit runs, $how', ({ edit, force, exit }) => {
+      it(
+        'Then the superproject and the outside directory are as git leaves them',
+        async () => {
+          // Arrange
+          const seed = (dir: string): void => {
+            outside(point)(dir);
+            if (edit) write(dir, 'p/a', 'edited\n');
+          };
+          const { args, call } = deinitOf(['p'], { force });
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, args, call);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([exit]);
+          expect('error' in (result.ours.attempts[0] as Attempt)).toBe(exit !== 0);
+          expect(result.ours.state).toEqual(result.git.state);
+          expect(outsideStateBeside(result.ours.dir)).toEqual(outsideStateBeside(result.git.dir));
         },
         ROW_TIMEOUT,
       );

@@ -14,7 +14,6 @@ import {
   invalidOption,
   pathspecNoMatch,
   targetDirectoryNotEmpty,
-  workingTreeFileTooLarge,
 } from '../../domain/commands/error.js';
 import {
   dirname,
@@ -71,7 +70,7 @@ import { assertValidBooleanConfigInSection } from '../primitives/internal/boolea
 import { assertDiffConfigValid } from '../primitives/internal/diff-config-gate.js';
 import { readEscapedText, writeEscapedText } from '../primitives/internal/escaped-text-file.js';
 import { lstatIfReachable } from '../primitives/internal/fs-probes.js';
-import { probeGitlinkCheckout } from '../primitives/internal/gitlink-head.js';
+import { probeGitlinkCheckout, statOrUnreachable } from '../primitives/internal/gitlink-head.js';
 import { indexEntryFromStat } from '../primitives/internal/index-entry-from-stat.js';
 import { acquireIndexLock } from '../primitives/internal/index-lock.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
@@ -86,16 +85,12 @@ import {
   type LeadingPathScanner,
 } from '../primitives/internal/symlinked-leading-path.js';
 import { leadingDirectoriesOf } from '../primitives/materialize-tree.js';
-import { type GitmodulesRow, parseGitmodules } from '../primitives/parse-gitmodules.js';
+import type { GitmodulesRow } from '../primitives/parse-gitmodules.js';
 import { readIndex } from '../primitives/read-index.js';
 import { readObject } from '../primitives/read-object.js';
 import { getRefStore } from '../primitives/ref-store.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
-import {
-  MAX_GITMODULES_BYTES,
-  MAX_SUBMODULE_DEPTH,
-  type SubmoduleEntry,
-} from '../primitives/types.js';
+import { MAX_SUBMODULE_DEPTH, type SubmoduleEntry } from '../primitives/types.js';
 import {
   applyConfigOpInText,
   type ConfigOperation,
@@ -114,6 +109,7 @@ import {
   requireWorkTree,
 } from './internal/repo-state.js';
 import {
+  absorbGitDirs,
   connectWorkTreeAndGitDir,
   isPopulated,
   readableCheckout,
@@ -133,7 +129,7 @@ import {
 } from './internal/submodule-state.js';
 import { mergeRun } from './merge.js';
 import { rebaseRun } from './rebase.js';
-import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
+import { guardRemoval } from './rm.js';
 
 export type { SubmoduleEntry };
 
@@ -154,20 +150,6 @@ interface PathedRow extends GitmodulesRow {
  */
 const isActionableRow = (row: GitmodulesRow): row is PathedRow =>
   row.path !== undefined && !isUnsafeSubmoduleName(row.path);
-
-/** Parse the working-tree `.gitmodules`; absent file ⇒ no submodules. */
-const readWorktreeGitmodules = async (
-  ctx: Context,
-  workDir: string,
-): Promise<ReadonlyArray<GitmodulesRow>> => {
-  const path = joinPath(workDir, GITMODULES_FILE);
-  if (!(await ctx.fs.exists(path))) return [];
-  const stat = await ctx.fs.stat(path);
-  if (stat.size > MAX_GITMODULES_BYTES) {
-    throw workingTreeFileTooLarge(path as FilePath, stat.size, MAX_GITMODULES_BYTES);
-  }
-  return parseGitmodules(await readEscapedText(ctx, path));
-};
 
 /**
  * Validate every declared `submodule.<name>.update` up front — git parses the
@@ -190,21 +172,6 @@ const validateUpdateModes = (
   return modes;
 };
 
-/** Select the actionable rows; with `paths`, every entry must match a submodule. */
-const selectRows = (
-  rows: ReadonlyArray<GitmodulesRow>,
-  paths: ReadonlyArray<string> | undefined,
-): ReadonlyArray<PathedRow> => {
-  const pathed = rows.filter(isActionableRow);
-  if (paths === undefined) return pathed;
-  const matched = pathed.filter((row) => paths.includes(row.path));
-  const matchedPaths = new Set(matched.map((row) => row.path));
-  for (const path of paths) {
-    if (!matchedPaths.has(path)) throw pathspecNoMatch(path);
-  }
-  return matched;
-};
-
 /** git's `module_list_compute`: the gitlinks of the index in its order, one per path. */
 const selectGitlinks = (
   { entries }: GitIndex,
@@ -212,12 +179,23 @@ const selectGitlinks = (
 ): ReadonlyArray<IndexEntry> => {
   const missing = paths?.find((path) => !entries.some((entry) => entry.path === path));
   if (missing !== undefined) throw pathspecNoMatch(missing);
+  if (paths !== undefined) return namedGitlinks(entries, paths);
   // the gitlink stages of an unmerged path sit side by side in index order
-  return entries
-    .filter((entry) => entry.mode === FILE_MODE.GITLINK)
-    .filter((entry, at, gitlinks) => entry.path !== gitlinks[at - 1]?.path)
-    .filter((entry) => paths === undefined || paths.includes(entry.path));
+  return onePerPath(entries.filter((entry) => entry.mode === FILE_MODE.GITLINK));
 };
+
+/** The first entry of each path; the stages of one path are adjacent. */
+const onePerPath = (entries: ReadonlyArray<IndexEntry>): ReadonlyArray<IndexEntry> =>
+  entries.filter((entry, at) => entry.path !== entries[at - 1]?.path);
+
+/** A path git is given by name is spent on its first stage: a gitlink behind a file is not taken. */
+const namedGitlinks = (
+  entries: ReadonlyArray<IndexEntry>,
+  paths: ReadonlyArray<string>,
+): ReadonlyArray<IndexEntry> =>
+  onePerPath(entries).filter(
+    (entry) => entry.mode === FILE_MODE.GITLINK && paths.includes(entry.path),
+  );
 
 /** The last actionable `.gitmodules` row with that path. */
 const rowAt = (rows: ReadonlyArray<GitmodulesRow>, path: FilePath): PathedRow | undefined =>
@@ -583,12 +561,6 @@ export interface SubmoduleDeinitResult {
   readonly entries: ReadonlyArray<SubmoduleDeinitEntry>;
 }
 
-/** Refuse when a checked-out submodule has local modifications (unless forced). */
-const assertSubmoduleClean = async (child: Context, path: FilePath): Promise<void> => {
-  const result = await statusForDirtyCheck(child, BEFORE_REMOVAL);
-  if (!result.clean) throw submoduleHasModifications(path);
-};
-
 /**
  * The submodule's config stops naming a working tree nothing is checked out in: git cannot run in
  * a git directory whose `core.worktree` is gone. A key held twice, or a config git cannot read, is
@@ -622,13 +594,110 @@ const clearWorktree = async (
   return cleared;
 };
 
+/** The refusals of `git rm -n` that `deinit` reports as local modifications. */
+const REMOVAL_REFUSALS: ReadonlySet<string> = new Set([
+  'RM_STAGED_AND_LOCAL_CHANGES',
+  'RM_STAGED_CHANGES',
+  'RM_LOCAL_MODIFICATIONS',
+  'GITMODULES_NOT_STAGED',
+]);
+
+/** What every path of one `deinit` run reads. */
+interface DeinitRun {
+  readonly ctx: Context;
+  readonly workDir: string;
+  readonly index: GitIndex;
+  readonly rows: ReadonlyArray<GitmodulesRow>;
+  readonly force: boolean;
+}
+
+const assertDeinitScope = ({ paths, all }: SubmoduleDeinitOptions): void => {
+  const hasPaths = paths !== undefined && paths.length > 0;
+  if (all === true && hasPaths) {
+    throw invalidOption('submodule.deinit', 'pathspec and --all are incompatible');
+  }
+  if (all !== true && !hasPaths) {
+    throw invalidOption('submodule.deinit', "use 'all: true' to deinitialise every submodule");
+  }
+};
+
+/** The gitlink `git rm` judges: the merged entry, else our side of a conflict. */
+const judgedEntries = ({ entries }: GitIndex, path: FilePath): ReadonlyArray<IndexEntry> =>
+  entries.filter(
+    (entry) =>
+      entry.path === path &&
+      entry.mode === FILE_MODE.GITLINK &&
+      (isStageZero(entry) || entry.flags.stage === 2),
+  );
+
+const wouldRefuseRemoval = (error: unknown): boolean =>
+  error instanceof TsgitError && REMOVAL_REFUSALS.has(error.data.code);
+
+/** git runs `rm -n` on the path and keeps the work tree when that refuses. */
+const assertRemovable = async (
+  { ctx, workDir, index }: DeinitRun,
+  path: FilePath,
+): Promise<void> => {
+  try {
+    await guardRemoval(ctx, workDir, index, judgedEntries(index, path), {});
+  } catch (error) {
+    if (!wouldRefuseRemoval(error)) throw error;
+    throw submoduleHasModifications(path);
+  }
+};
+
+/** A repository inside the directory, or behind a link to one, leaves it before anything goes. */
+const keepRepository = async (ctx: Context, path: FilePath, row: PathedRow): Promise<void> => {
+  const dotGit = `${joinPath(requireWorkTree(ctx, 'submodule deinit'), path)}/.git`;
+  if ((await statOrUnreachable(ctx, dotGit))?.isDirectory !== true) return;
+  await absorbGitDirs(ctx, createLeadingPathScanner(ctx), [path], [row], 'write-through');
+};
+
+/** Empty the directory at `path`, unless git's removal check refuses it. */
+const clearCheckout = async (run: DeinitRun, path: FilePath, row: PathedRow): Promise<boolean> => {
+  await keepRepository(run.ctx, path, row);
+  if (!run.force) await assertRemovable(run, path);
+  const child = await deriveSubmoduleContext(run.ctx, row.name, path);
+  return clearWorktree(run.ctx, joinPath(run.workDir, path), child);
+};
+
+/** git's `mkdir`: what stands at the path stays, and no parent is made. */
+const restoreDirectory = async (ctx: Context, absolute: string): Promise<void> => {
+  if ((await lstatIfReachable(ctx.fs, absolute)) !== undefined) return;
+  if ((await lstatIfReachable(ctx.fs, dirname(absolute)))?.isDirectory !== true) return;
+  await ctx.fs.mkdir(absolute);
+};
+
+const unregister = async (ctx: Context, name: string): Promise<void> => {
+  if ((await readConfig(ctx)).submodule?.has(name) !== true) return;
+  await updateConfigOperations(ctx, [
+    { kind: 'removeSection', section: SUBMODULE_SECTION, subsection: name },
+  ]);
+};
+
+/** One gitlink, finished before the next; `undefined` for one without a row. */
+const deinitOne = async (
+  run: DeinitRun,
+  path: FilePath,
+): Promise<SubmoduleDeinitEntry | undefined> => {
+  await validateSubmodulePath(run.ctx, createLeadingPathScanner(run.ctx), path);
+  const row = rowAt(run.rows, path);
+  if (row === undefined) return undefined;
+  await reachesModule(run.ctx, row.name, path);
+  const directory = joinPath(run.workDir, path);
+  const standing = (await lstatIfReachable(run.ctx.fs, directory))?.isDirectory === true;
+  const cleared = standing && (await clearCheckout(run, path, row));
+  await restoreDirectory(run.ctx, directory);
+  await unregister(run.ctx, row.name);
+  return { name: row.name, path, url: row.url ?? '', cleared };
+};
+
 /**
  * Unregister submodules and clear their working trees (`git submodule deinit`).
- * Requires `paths` or `all`. Removes each submodule's `.git/config` section,
- * clears its working-tree contents and unsets `core.worktree` in
- * `.git/modules/<name>` (the empty directory, `.gitmodules`, the index gitlink
- * and the rest of `.git/modules/<name>` are left intact). Refuses a
- * submodule with local modifications unless `force`.
+ * Requires `paths` or `all`, and takes the gitlinks of the index in its order. A
+ * repository inside a submodule's directory moves under `.git/modules/<name>`, the
+ * directory is emptied, `core.worktree` is unset there and the `.git/config` section
+ * goes. Without `force`, a submodule `git rm` would refuse to remove is left as it is.
  */
 export const submoduleDeinit = async (
   ctx: Context,
@@ -636,31 +705,14 @@ export const submoduleDeinit = async (
 ): Promise<SubmoduleDeinitResult> => {
   await assertOperationalRepository(ctx);
   const workDir = requireWorkTree(ctx, 'submodule deinit');
-  const hasPaths = opts.paths !== undefined && opts.paths.length > 0;
-  if (opts.all === true && hasPaths) {
-    throw invalidOption('submodule.deinit', 'pathspec and --all are incompatible');
-  }
-  if (opts.all !== true && !hasPaths) {
-    throw invalidOption('submodule.deinit', "use 'all: true' to deinitialise every submodule");
-  }
-  const rows = await readWorktreeGitmodules(ctx, workDir);
-  const selected = opts.all === true ? rows.filter(isActionableRow) : selectRows(rows, opts.paths);
-  const config = await readConfig(ctx);
+  assertDeinitScope(opts);
+  const index = await readIndex(ctx);
+  const rows = await readGitmodulesRows(ctx, { workDir, entries: index.entries });
+  const run = { ctx, workDir, index, rows, force: opts.force === true };
   const entries: SubmoduleDeinitEntry[] = [];
-  // Each submodule is fully deinit'd (worktree cleared + config section removed)
-  // before the next — git's incremental behaviour, so a later dirty submodule
-  // leaves earlier ones completely deinit'd rather than half-done.
-  for (const row of selected) {
-    const path = row.path as FilePath;
-    const child = await deriveSubmoduleContext(ctx, row.name, path);
-    if (child !== undefined && opts.force !== true) await assertSubmoduleClean(child, path);
-    const cleared = await clearWorktree(ctx, joinPath(workDir, path), child);
-    if (config.submodule?.has(row.name) === true) {
-      await updateConfigOperations(ctx, [
-        { kind: 'removeSection', section: 'submodule', subsection: row.name },
-      ]);
-    }
-    entries.push({ name: row.name, path, url: row.url ?? '', cleared });
+  for (const { path } of selectGitlinks(index, opts.all === true ? undefined : opts.paths)) {
+    const entry = await deinitOne(run, path);
+    if (entry !== undefined) entries.push(entry);
   }
   return { entries };
 };
