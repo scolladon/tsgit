@@ -1,6 +1,5 @@
 /** What a failed `init` or `clone` takes back, and how a clone holds its place. */
 import { targetDirectoryNotEmpty } from '../../../domain/commands/error.js';
-import { notADirectory } from '../../../domain/error.js';
 import { errorDataCode } from '../../../domain/error-data-code.js';
 import { encodeEscaped } from '../../../domain/objects/encoding.js';
 import type { FilePath, RefName } from '../../../domain/objects/object-id.js';
@@ -37,12 +36,10 @@ export const gitDirUndo = async (ctx: Context): Promise<Undo> => {
 const occupied = ({ layout: { gitDir, workDir } }: Context): Error =>
   targetDirectoryNotEmpty((workDir ?? gitDir) as FilePath);
 
-/** git clones into a git directory that is missing or empty, and asks no other what it holds. */
+/** git clones into a git directory that is missing or empty, and asks no other what it holds: a file there refuses to be listed. */
 const standsEmpty = async (ctx: Context): Promise<boolean> => {
   const { gitDir } = ctx.layout;
-  const standing = await statOrUnreachable(ctx, gitDir);
-  if (standing === undefined) return false;
-  if (!standing.isDirectory) throw notADirectory(gitDir as FilePath);
+  if ((await statOrUnreachable(ctx, gitDir)) === undefined) return false;
   if ((await ctx.fs.readdir(gitDir)).length > 0) throw occupied(ctx);
   return true;
 };

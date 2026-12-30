@@ -30,33 +30,6 @@ const INFO_EXCLUDE = `# git ls-files --others --exclude-from=.git/info/exclude
 
 const DESCRIPTION = "Unnamed repository; edit this file 'description' to name the repository.\n";
 
-const EXTENSIONS_BLOCK = '[extensions]\n\tobjectformat = sha256\n';
-
-// Only the format bump is format-conditional. git's own init also writes
-// `logallrefupdates`, `ignorecase` and `precomposeunicode`, but NONE of them
-// is a property of the object format — measured across all four init
-// variants on git 2.55.0: sha1 and sha256 emit the same set,
-// `logallrefupdates` is gated on NOT being bare, and the other two are
-// filesystem probes (true on a case-insensitive, decomposing volume; absent
-// elsewhere). Emitting them on the sha256 branch alone would write a config
-// git never writes — `logallrefupdates = true` beside `bare = true`, and an
-// `ignorecase = true` that is a claim about the filesystem rather than a
-// default. Adding them correctly is a separate, format-independent concern.
-const coreBlock = (bare: boolean, objectFormat?: 'sha1' | 'sha256'): string => {
-  const version = objectFormat === 'sha256' ? 1 : 0;
-  return `[core]\n\trepositoryformatversion = ${version}\n\tfilemode = true\n\tbare = ${bare ? 'true' : 'false'}\n`;
-};
-
-/**
- * `[extensions]` precedes `[core]` — measured against `git init
- * --object-format=sha256` byte-for-byte; a writer that swaps the order is
- * semantically identical but byte-different, so the order is load-bearing.
- */
-const renderConfig = (bare: boolean, objectFormat?: 'sha1' | 'sha256'): string =>
-  objectFormat === 'sha256'
-    ? `${EXTENSIONS_BLOCK}${coreBlock(bare, objectFormat)}`
-    : coreBlock(bare, objectFormat);
-
 const setCore = (key: string, value: string): ConfigOperation => ({
   kind: 'set',
   section: 'core',
@@ -74,23 +47,31 @@ const SHA256_EXTENSION: ConfigOperation = {
 /**
  * git writes the format keys over a config that is there, and leaves the others in it. It reads
  * the recorded format first, and refuses one it does not know.
+ *
+ * `[extensions]` precedes `[core]` in a new file — measured against `git init
+ * --object-format=sha256` byte-for-byte; a writer that swaps the order is
+ * semantically identical but byte-different, so the order is load-bearing.
  */
-const configureStanding = async (ctx: Context, opts: BootstrapOptions): Promise<void> => {
+const writeConfig = async (ctx: Context, opts: BootstrapOptions): Promise<void> => {
   await refStorageOf(ctx.fs, ctx.layout.gitDir);
   const recorded = await findLastEntry(ctx, 'extensions', 'objectformat');
   const asked = opts.objectFormat === 'sha256';
+  // Only the format bump is format-conditional. git's own init also writes
+  // `logallrefupdates`, `ignorecase` and `precomposeunicode`, but NONE of them
+  // is a property of the object format — measured across all four init
+  // variants on git 2.55.0: sha1 and sha256 emit the same set,
+  // `logallrefupdates` is gated on NOT being bare, and the other two are
+  // filesystem probes (true on a case-insensitive, decomposing volume; absent
+  // elsewhere). Emitting them on the sha256 branch alone would write a config
+  // git never writes — `logallrefupdates = true` beside `bare = true`, and an
+  // `ignorecase = true` that is a claim about the filesystem rather than a
+  // default. Adding them correctly is a separate, format-independent concern.
   await updateConfigOperations(ctx, [
     ...(asked ? [SHA256_EXTENSION] : []),
     setCore('repositoryformatversion', asked || recorded?.value === 'sha256' ? '1' : '0'),
     setCore('filemode', 'true'),
     setCore('bare', String(opts.bare)),
   ]);
-};
-
-const writeConfig = async (ctx: Context, opts: BootstrapOptions): Promise<void> => {
-  const file = `${ctx.layout.gitDir}/config`;
-  if (await ctx.fs.exists(file)) return configureStanding(ctx, opts);
-  await ctx.fs.writeUtf8(file, renderConfig(opts.bare, opts.objectFormat));
 };
 
 /** git copies a template only where no file of its name stands. */

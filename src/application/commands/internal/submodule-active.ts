@@ -85,8 +85,8 @@ export const isCoveredByActivePathspecs = async (
   ctx: Context,
   path: FilePath,
 ): Promise<boolean> => {
-  const patterns = (await activePathspecs(ctx)) ?? [];
-  return patterns.some((pattern) => compileRefGlob(pattern)(path));
+  const patterns = await activePathspecs(ctx);
+  return patterns?.some((pattern) => compileRefGlob(pattern)(path)) ?? false;
 };
 
 /** git reads a key by its last line, and dies when that line gives it no value. */
@@ -104,9 +104,10 @@ export const lastSubmoduleValue = async (
 const ownActive = async (ctx: Context, name: string): Promise<boolean | undefined> => {
   const last = await findLastSubsectionEntry(ctx, 'submodule', name, 'active');
   if (last === undefined) return undefined;
+  if (last.value === null) return true;
   const parsed = parseGitBoolean(last.value);
   if (parsed.ok) return parsed.value;
-  throw configBadBooleanValue(last.key, last.source, last.value ?? '');
+  throw configBadBooleanValue(last.key, last.source, last.value);
 };
 
 /**

@@ -250,6 +250,7 @@ const checkOutConnected = async (
 ): Promise<void> => {
   const own = deriveSubmoduleCloneContext(ctx, name, path).layout.gitDir;
   const force = !(cloned && child.layout.gitDir === own);
+  // Stryker disable next-line BooleanLiteral: equivalent — `id` is a raw commit oid, never a branch name, and checking one out detaches HEAD whatever `detach` says.
   await checkout(child, { rev: id, detach: true, force });
 };
 

@@ -282,9 +282,7 @@ const stageGitmodules = async (ctx: Context): Promise<void> => {
 
 /** The short branch name HEAD points at, or `''` when detached. */
 const headBranchName = (head: { kind: string; target?: string }): string =>
-  head.kind === 'symbolic' && head.target?.startsWith(HEADS_PREFIX) === true
-    ? head.target.slice(HEADS_PREFIX.length)
-    : '';
+  head.target?.startsWith(HEADS_PREFIX) === true ? head.target.slice(HEADS_PREFIX.length) : '';
 
 /**
  * Create the local tracking branch `refs/heads/<branch>` at `origin/<branch>`

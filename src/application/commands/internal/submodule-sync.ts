@@ -49,8 +49,8 @@ export interface SubmoduleSyncResult {
 
 /** The child writing its own git directory's `config`: a linked worktree's common one is left alone. */
 const atPrivateConfig = (child: Context): Context => {
-  const { commonDir, ...layout } = child.layout;
-  return commonDir === undefined ? child : deriveContext(child, { layout: Object.freeze(layout) });
+  const { commonDir: _, ...layout } = child.layout;
+  return deriveContext(child, { layout: Object.freeze(layout) });
 };
 
 /** The remote already on `url`, else the one the checkout fetches from by default. */

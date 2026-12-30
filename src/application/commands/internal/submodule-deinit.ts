@@ -95,15 +95,19 @@ const assertDeinitScope = ({ paths, all }: SubmoduleDeinitOptions): void => {
 };
 
 /** A repository inside the directory, or behind a link to one, leaves it before anything goes. */
-const keepRepository = async (ctx: Context, path: FilePath, row: PathedRow): Promise<void> => {
-  const dotGit = `${joinPath(requireWorkTree(ctx, 'submodule deinit'), path)}/.git`;
+const keepRepository = async (
+  { ctx, workDir }: DeinitRun,
+  path: FilePath,
+  row: PathedRow,
+): Promise<void> => {
+  const dotGit = `${joinPath(workDir, path)}/.git`;
   if ((await statOrUnreachable(ctx, dotGit))?.isDirectory !== true) return;
   await absorbGitDirs(ctx, createLeadingPathScanner(ctx), [path], [row], 'write-through');
 };
 
 /** Empty the directory at `path`, unless git's removal check refuses it. */
 const clearCheckout = async (run: DeinitRun, path: FilePath, row: PathedRow): Promise<boolean> => {
-  await keepRepository(run.ctx, path, row);
+  await keepRepository(run, path, row);
   await run.assertRemovable?.(path);
   const child = await deriveSubmoduleContext(run.ctx, row.name, path);
   return clearWorktree(run.ctx, joinPath(run.workDir, path), child);

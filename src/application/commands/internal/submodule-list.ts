@@ -56,6 +56,7 @@ const isEntered = async (ctx: Context, owned: OwnedSubmoduleEntry): Promise<bool
 
 /** The gitlinks git's status goes through in a repository: with none, it reads no `.gitmodules`. */
 const statusGitlinks = async (owner: Context): Promise<ReadonlySet<string>> => {
+  // Stryker disable next-line StringLiteral: equivalent — the walk starts at a context `submoduleList` has asked for its work tree, and goes on to submodules opened at their path: no owner lacks one, so the label is never shown.
   const workDir = requireWorkTree(owner, 'submodule status');
   const index = await readIndex(owner);
   const gitlinks = selectGitlinks(index, undefined);
