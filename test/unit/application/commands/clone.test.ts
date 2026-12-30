@@ -1778,6 +1778,35 @@ describe('Given a git directory without a HEAD and a remote that fails', () => {
     });
   });
 
+  describe('When what clone made cannot be taken back either', () => {
+    it('Then the first failure goes through', async () => {
+      // Arrange
+      const base = createMemoryContext();
+      await base.fs.mkdir(base.layout.gitDir);
+      const fs = Object.assign(Object.create(base.fs) as typeof base.fs, {
+        rmRecursive: async (): Promise<void> => {
+          throw new Error('undo failed');
+        },
+      });
+      const ctx = { ...base, fs } as Context;
+      const made = `${ctx.layout.gitDir}/HEAD`;
+      const leaving = withTransport(ctx, {
+        request: async () => {
+          await base.fs.writeUtf8(made, 'half\n');
+          throw new Error('no answer');
+        },
+      });
+      const sut = clone;
+
+      // Act
+      const result = sut(leaving, { url: REMOTE_URL });
+
+      // Assert
+      await expect(result).rejects.toThrow('no answer');
+      expect(await base.fs.readUtf8(made)).toBe('half\n');
+    });
+  });
+
   describe('When clone finds it empty', () => {
     it('Then the directory stays, empty', async () => {
       // Arrange

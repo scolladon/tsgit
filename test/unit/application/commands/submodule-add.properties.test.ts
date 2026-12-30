@@ -12,7 +12,6 @@ import { buildSubmoduleRemote } from './submodule-network-fixture.js';
 
 const SUB_URL = 'https://remote.example/sub.git';
 const RUNS = 60;
-const SEED = 200;
 
 const SEGMENTS = [
   '.git',
@@ -75,7 +74,7 @@ describe('Given a path made of components git takes for its own directory', () =
           const { entries } = await readIndex(ctx);
           expect(entries.every((entry) => ['.gitmodules', path].includes(entry.path))).toBe(true);
         }),
-        { numRuns: RUNS, seed: SEED },
+        { numRuns: RUNS },
       );
     });
   });

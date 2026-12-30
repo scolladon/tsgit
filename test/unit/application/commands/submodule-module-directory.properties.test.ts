@@ -9,7 +9,6 @@ import { recordGitlink } from './submodule-fixtures.js';
 import { buildSubmoduleRemote } from './submodule-network-fixture.js';
 
 const RUNS = 100;
-const SEED = 1234;
 const SUB_URL = 'https://remote.example/sub.git';
 const NAMES = ['a', 'a/b', 'a/b/c', 'a/d', 'b'] as const;
 const HEAD_TEXT = 'ref: refs/heads/own\n';
@@ -104,7 +103,7 @@ describe('Given repositories under .git/modules that a command did not make', ()
           // Assert
           expect(await ownFiles(ctx, scene.present)).toEqual(before);
         }),
-        { numRuns: RUNS, seed: SEED },
+        { numRuns: RUNS },
       );
     });
   });

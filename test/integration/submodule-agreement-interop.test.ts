@@ -269,6 +269,20 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule update agreement', () => {
       exit: DONE,
     },
     {
+      given: 'a gitlink only their side and ours hold and an update mode git refuses',
+      seed: inDir(updatedWith(A), conflicted(2, 3), gitmodules(`${ROW_A}\tupdate = !x\n`)),
+      ...UPDATE,
+      exit: DONE,
+    },
+    {
+      given: 'an update without a value and a mode that wins over it',
+      seed: inDir(updatedWith(A), configLines('[submodule "a"]\n\tupdate\n')),
+      args: submodule('update', '--checkout'),
+      call: (ctx) => submoduleUpdate(ctx, { mode: 'checkout' }),
+      exit: FATAL,
+      refusal: missing('submodule.a.update'),
+    },
+    {
       given: 'a name whose later section gives another path',
       seed: inDir(registeredWith({ name: 'a', path: 'p' }), (dir) => {
         theirs(dir, 'update-index', '--add', '--cacheinfo', `160000,${SECOND},q`);
@@ -392,6 +406,15 @@ const nestedLib: Seed = (dir) => {
 };
 const NESTED_FILES = ['.git/modules/lib/config', '.git/modules/lib/modules/in/config'];
 
+const leadingBack: Seed = (dir) => write(dir, 'a/.git', 'gitdir: ../.git\n');
+
+/** `b` checked out from a module directory that is a link to the superproject's git directory. */
+const moduleLeadingBack: Seed = (dir) => {
+  mkdirSync(path.join(dir, '.git/modules'));
+  symlinkSync('..', path.join(dir, '.git/modules/b'));
+  write(dir, 'b/.git', 'gitdir: ../.git/modules/b\n');
+};
+
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule sync agreement', () => {
   agree('sync', [
     ...[
@@ -420,6 +443,38 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule sync agreement', () => {
         nestedLib,
         configured('remote.origin.url', '../sup'),
         configured('-f', '.gitmodules', 'submodule.lib.url', '../l.git'),
+      ),
+      ...SYNC_RECURSIVE,
+      exit: DONE,
+      files: NESTED_FILES,
+    },
+    {
+      given: 'a .git file that leads to the superproject',
+      seed: inDir(registeredWith(A), configured('submodule.active', 'a'), leadingBack),
+      ...SYNC,
+      exit: DONE,
+    },
+    {
+      given: 'a .git file that leads to the superproject, nested submodules asked for',
+      seed: inDir(registeredWith(A), configured('submodule.active', 'a'), leadingBack),
+      ...SYNC_RECURSIVE,
+      exit: DONE,
+    },
+    {
+      given:
+        'two submodules, the module directory of the second a link to that of the superproject',
+      seed: inDir(
+        registeredWith(A, own('b')),
+        configured('submodule.active', '.'),
+        moduleLeadingBack,
+      ),
+      ...SYNC,
+      exit: DONE,
+    },
+    {
+      given: 'a nested submodule whose .git file leads to the superproject',
+      seed: inDir(nestedLib, configured('remote.origin.url', '../sup'), (dir) =>
+        write(dir, 'lib/in/.git', 'gitdir: ../../.git\n'),
       ),
       ...SYNC_RECURSIVE,
       exit: DONE,
@@ -484,6 +539,19 @@ const HOLDING_WORKTREES = [
   exit: FATAL,
   refusal: withWorktrees,
 }));
+/** `a/.git` a link to its module directory, which another worktree uses too. */
+const LINKED_TO_MODULE = {
+  given: 'a .git that is a link to the module directory, with a linked worktree',
+  seed: inDir(
+    updatedWith(A),
+    (dir) => {
+      rmSync(path.join(dir, 'a/.git'));
+      symlinkSync('../.git/modules/a', path.join(dir, 'a/.git'));
+    },
+    linkedWorktree,
+  ),
+  exit: DONE,
+};
 const NO_WORKTREES = {
   given: 'a repository of its own with an empty worktrees directory',
   seed: embeddedHolding(emptyWorktrees),
@@ -568,6 +636,13 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule deinit agreement', () => {
       refusal: modified('k*'),
     },
     {
+      given: 'a path that opens as an exclusion does and a tracked file with an edit',
+      seed: inDir(updatedWith({ name: 'n', path: '!k*' }), (dir) => write(dir, 'k', 'edited\n')),
+      ...deinit('!k*'),
+      args: submodule('deinit', '--', ':(literal)!k*'),
+      exit: DONE,
+    },
+    {
       given: 'an update mode git refuses',
       seed: inDir(updatedWith(A), gitmodules(`${ROW_A}\tupdate = !x\n`)),
       ...deinit('a'),
@@ -578,6 +653,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule deinit agreement', () => {
 
   agree('deinit with force', [
     ...HOLDING_WORKTREES.map((held) => ({ ...held, ...deinit('a', { force: true }) })),
+    { ...LINKED_TO_MODULE, ...deinit('a', { force: true }) },
     {
       given: 'an update mode git refuses',
       seed: inDir(updatedWith(A), gitmodules(`${ROW_A}\tupdate = !x\n`)),
@@ -600,6 +676,20 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('rm of a submodule agreement', () => {
   agree('rm', [
     ...HOLDING_WORKTREES.map((held) => ({ ...held, ...RM_A })),
     ...[NO_WORKTREES].map((held) => ({ ...held, ...RM_A })),
+    {
+      ...LINKED_TO_MODULE,
+      args: ['rm', '-q', '-f', 'a'],
+      call: (ctx) => rm(ctx, ['a'], { force: true }),
+    },
+    {
+      given: 'a committed update mode git refuses, the file gone and taken as unchanged',
+      seed: inDir(updatedWith(A), refusedMode, (dir) => {
+        theirs(dir, 'update-index', '--assume-unchanged', '.gitmodules');
+        rmSync(path.join(dir, '.gitmodules'));
+      }),
+      ...RM_A,
+      exit: DONE,
+    },
     {
       given: 'an update mode git refuses',
       seed: inDir(updatedWith(A), refusedMode),
@@ -939,6 +1029,25 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule list agreement', () => {
       refusal: badMode('a', 'zz'),
     },
     {
+      given: 'a link at the path and an update mode git refuses',
+      seed: inDir(registeredWith(A), gitmodules(`${ROW_A}\tupdate = !x\n`), (dir) => {
+        rmSync(path.join(dir, 'a'), { recursive: true, force: true });
+        symlinkSync('k', path.join(dir, 'a'));
+      }),
+      ...LIST,
+      exit: FATAL,
+      refusal: { code: 'SUBMODULE_PATH_IS_SYMLINK', path: 'a' },
+    },
+    {
+      given: 'a .git file that is none and an update mode git refuses',
+      seed: inDir(updatedWith(A), gitmodules(`${ROW_A}\tupdate = !x\n`), (dir) =>
+        write(dir, 'a/.git', 'zz\n'),
+      ),
+      ...LIST,
+      exit: FATAL,
+      refusal: badMode('a', '!x'),
+    },
+    {
       given: 'an active that is no boolean',
       seed: inDir(updatedWith(A), configured('submodule.a.active', 'zz')),
       ...LIST,
@@ -1018,7 +1127,11 @@ const DOT_GIT_PATHS = [
   { at: '.git::$INDEX_ALLOCATION/x', folded: true, exit: FATAL, refusal: invalidPath },
 ].map(({ at, folded, ...outcome }) => ({
   given: `the path ${JSON.stringify(at)} and core.ignorecase = ${folded}`,
-  seed: inDir(based, configured('core.ignorecase', String(folded))),
+  seed: inDir(
+    based,
+    configured('core.ignorecase', String(folded)),
+    configured('core.protectHFS', 'true'),
+  ),
   ...add(at, { name: 'q' }),
   ...outcome,
 }));

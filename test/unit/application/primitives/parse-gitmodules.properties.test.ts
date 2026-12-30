@@ -170,7 +170,7 @@ describe('parseGitmodules properties', () => {
               url: lastOf('url'),
             });
           }),
-          { numRuns: 200, seed: 17456 },
+          { numRuns: 200 },
         );
       });
     });

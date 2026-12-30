@@ -361,6 +361,28 @@ describe('recordWorkTree over symbolic links', () => {
       });
     });
   });
+
+  describe.skipIf(WINDOWS)('Given a superproject opened through a link', () => {
+    describe('When the work tree is recorded', () => {
+      it('Then the path between the real directories is written', async () => {
+        // Arrange
+        const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-submodule-link-')));
+        tempRoots.push(root);
+        await mkdir(`${root}/deep/super/sub`, { recursive: true });
+        await symlink(`${root}/deep/super`, `${root}/link`);
+        const ctx = createNodeContext({ workDir: `${root}/link` });
+        await init(ctx);
+        const child = await nodeChildRecording(ctx, '../../../elsewhere');
+        const sut = recordWorkTree;
+
+        // Act
+        await sut(child);
+
+        // Assert
+        expect(await configOf(ctx)).toBe(`[core]\n\tworktree = ${OWN_WORK_TREE}\n`);
+      });
+    });
+  });
 });
 
 describe('inRecordedWorkTree', () => {
