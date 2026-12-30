@@ -1,7 +1,7 @@
 # Design — control characters in file names
 
 > Brief: one file whose name holds a control character, such as the `Icon\r` that macOS writes, makes `status`, `add` and `stash.push` throw for the whole command (backlog 32.127).
-> Status: self-reviewed ×2, revised against R-1590 to R-1598, then against R-1599 and R-1620 to R-1628, then against R-1629 to R-1635
+> Status: self-reviewed ×2, revised against R-1590 to R-1598, then against R-1599 and R-1620 to R-1628, then against R-1629 to R-1635; R-1636 to R-1639 come from the review
 
 ## Context
 
@@ -42,7 +42,7 @@ tsgit   .git/modules/m/HEAD is there and at the pin -> nothing    p is empty, no
 
 R-1599 and R-1620 to R-1622 settle the rest of the submodule commands: they take their paths from the index, they follow the `.git` of a submodule wherever it leads, and they refuse an occupied directory. The change is breaking.
 
-Rulings that bind: R-1590 to R-1599 and R-1620 to R-1635 (R-1593 and R-1597 are superseded by R-1599), R-1051 (the walk admits `\` on a POSIX host), R-1074 (`rm` puts the `.git` file in place of a `.git` link),
+Rulings that bind: R-1590 to R-1599 and R-1620 to R-1639 (R-1593 and R-1597 are superseded by R-1599), R-1051 (the walk admits `\` on a POSIX host), R-1074 (`rm` puts the `.git` file in place of a `.git` link),
 R-1192 (no refusal for length), R-1004. Doctrine: D-2, D-3, D-4, D-5, D-6, D-10, D-11, D-12, D-13.
 
 ## Requirements
@@ -58,7 +58,7 @@ R-1192 (no refusal for length), R-1004. Doctrine: D-2, D-3, D-4, D-5, D-6, D-10,
 9. `init`, `sync`, `deinit` and `update` take their paths from the gitlinks of the index, in index order. A path the index does not hold refuses before anything is done.
 10. `add` and `update` clone into no directory that is occupied, as git.
 11. The file system of a submodule context reaches the superproject and the git directory its `.git` names. The checkout of `add`, and no other step of any command, also reaches the work tree that git directory records.
-12. No signature, type or error code is added or changed. Calls that returned now throw: the commit carries `!`.
+12. One error code is added, `SUBMODULE_HAS_WORKTREES`. No signature is changed. Calls that returned now throw: the commit carries `!`.
 
 ## Design
 
