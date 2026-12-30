@@ -1063,6 +1063,88 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule values that open with a das
   ]);
 });
 
+/** A pattern file, and whether the path under it is inside; the `.gitmodules` is, unless said. */
+const SPARSE_PATTERNS = [
+  { cone: true, text: '/*\n!/*/\n/in/\n', at: 'in/s', inside: true },
+  { cone: true, text: '/*\n!/*/\n/in/\n', at: 'out/s', inside: false },
+  { cone: true, text: '/*\n!/*/\n/in/\n', at: 'top', inside: false },
+  { cone: true, text: '/*\n!/*/\n/d/\n!/d/*/\n/d/s/\n', at: 'd/s', inside: true },
+  { cone: true, text: '/*\n!/*/\n/d/\n!/d/*/\n/d/s/\n', at: 'd/t', inside: false },
+  { cone: false, text: '/.gitmodules\n/s/\n', at: 's', inside: true },
+  { cone: false, text: '/.gitmodules\n/s/*\n', at: 's', inside: true },
+  { cone: false, text: '/.gitmodules\n/s/?*\n', at: 's', inside: false },
+  { cone: false, text: '/.gitmodules\n/s\n', at: 'd/s', inside: false },
+  { cone: false, text: '/.gitmodules\nd/s\n', at: 'd/s', inside: true },
+  { cone: false, text: '/*\n!/s/\n', at: 's', inside: false },
+  { cone: false, text: '/*\n!/d/*\n', at: 'd/s', inside: false },
+  { cone: false, text: '/*\n!\r\n', at: 's', inside: false },
+];
+const outsideSparse = (what: string) => ({
+  code: 'UNSUPPORTED_OPERATION',
+  operation: 'submodule.add',
+  reason: `${what} is outside the sparse checkout`,
+});
+
+const sparseBy = (text: string, { cone = false, on = true } = {}): Seed =>
+  inDir(
+    based,
+    configured('core.sparseCheckout', String(on)),
+    configured('core.sparseCheckoutCone', String(cone)),
+    (dir) => write(dir, '.git/info/sparse-checkout', text),
+  );
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule add under a sparse checkout', () => {
+  agree(
+    'add',
+    SPARSE_PATTERNS.map(({ cone, text, at, inside }) => ({
+      given: `the path ${at}, cone = ${cone} and the patterns ${JSON.stringify(text)}`,
+      seed: sparseBy(text, { cone }),
+      ...add(at),
+      ...(inside ? { exit: DONE } : { exit: FATAL, refusal: outsideSparse(at) }),
+    })),
+  );
+  agree('add', [
+    {
+      given: 'patterns that leave the path out and the sparse checkout off',
+      seed: sparseBy('/.gitmodules\n', { on: false }),
+      ...add('s'),
+      exit: DONE,
+    },
+    {
+      given: 'the sparse checkout on and no pattern file',
+      seed: inDir(sparseBy(''), (dir) => rmSync(path.join(dir, '.git/info/sparse-checkout'))),
+      ...add('s'),
+      exit: DONE,
+    },
+    {
+      given: 'patterns that hold the path in another case and core.ignorecase',
+      seed: inDir(sparseBy('/.gitmodules\n/S/\n'), configured('core.ignorecase', 'true')),
+      ...add('s'),
+      exit: DONE,
+    },
+    {
+      given: 'patterns that hold the path and leave .gitmodules out',
+      seed: sparseBy('/s/\n'),
+      ...add('s'),
+      exit: FATAL,
+      refusal: outsideSparse('.gitmodules'),
+    },
+    {
+      given: 'a path below a .git that the patterns leave out',
+      seed: sparseBy('/.gitmodules\n'),
+      ...add('s/.git/x', { name: 'q' }),
+      exit: DONE,
+    },
+    {
+      given: 'an alias of .git that the patterns leave out',
+      seed: sparseBy('/.gitmodules\n'),
+      ...add('git~1/x', { name: 'q' }),
+      exit: FATAL,
+      refusal: outsideSparse('git~1/x'),
+    },
+  ]);
+});
+
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule add agreement', () => {
   agree('add', DOT_GIT_PATHS);
   agree('add', [

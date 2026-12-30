@@ -385,7 +385,8 @@ name rules -> .gitmodules there? -> link on the path? -> path in the index?     
   -> write .git -> read it back                                        S9 stops here
   -> checkout in the work tree it records                              A9
   -> the url in .git/config                                            S10 writes none
-  -> stage the gitlink: refused at a path the index cannot hold, left out below a .git
+  -> stage the gitlink: left out below a .git, refused outside the sparse checkout,
+     then at a path the index cannot hold
   -> .gitmodules -> stage it -> active in .git/config                  S10 stops before it
 ```
 

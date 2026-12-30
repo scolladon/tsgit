@@ -1187,6 +1187,66 @@ describe('submodule add and submodule.active', () => {
   });
 });
 
+describe('submodule add under a sparse checkout', () => {
+  const sparseSuper = async (config: string, patterns: string) => {
+    const { ctx, remote } = await seedSuper();
+    const { gitDir } = ctx.layout;
+    await ctx.fs.writeUtf8(`${gitDir}/config`, `[core]\n\tsparseCheckout = ${config}\n`);
+    await ctx.fs.writeUtf8(`${gitDir}/info/sparse-checkout`, patterns);
+    return { ctx, remote };
+  };
+
+  describe.each([
+    { mode: 'cone', config: 'true\n\tsparseCheckoutCone = true', patterns: '/*\n!/*/\n/in/\n' },
+    { mode: 'non-cone', config: 'true', patterns: '/.gitmodules\n/in/\n' },
+  ])('Given $mode patterns that leave the path out', ({ config, patterns }) => {
+    describe('When add runs', () => {
+      it('Then it refuses with the clone and the url there, nothing staged and no .gitmodules', async () => {
+        // Arrange
+        const { ctx } = await sparseSuper(config, patterns);
+        const { gitDir } = ctx.layout;
+        const before = (await readIndex(ctx)).entries;
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: TARGET }));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'UNSUPPORTED_OPERATION',
+          operation: 'submodule.add',
+          reason: `${TARGET} is outside the sparse checkout`,
+        });
+        invalidateIndexCache(ctx);
+        expect((await readIndex(ctx)).entries).toEqual(before);
+        expect(await textIfThere(ctx, inWork(ctx, '.gitmodules'))).toBeUndefined();
+        expect(await ctx.fs.readUtf8(`${gitDir}/config`)).toContain(`url = ${SUB_URL}`);
+        expect(await ctx.fs.readUtf8(`${gitDir}/config`)).not.toContain('active');
+        expect(await ctx.fs.exists(`${gitDir}/modules/${TARGET}/HEAD`)).toBe(true);
+      });
+    });
+  });
+
+  describe.each([
+    { given: 'a pattern for the directory at the path', config: 'true', pattern: `/${TARGET}/` },
+    { given: 'the sparse checkout off', config: 'false', pattern: '/in/' },
+  ])('Given $given', ({ config, pattern }) => {
+    describe('When add runs', () => {
+      it('Then the gitlink is staged', async () => {
+        // Arrange
+        const { ctx, remote } = await sparseSuper(config, `/.gitmodules\n${pattern}\n`);
+        const sut = submoduleAdd;
+
+        // Act
+        await sut(ctx, { url: SUB_URL, path: TARGET });
+
+        // Assert
+        expect(await gitlinkOf(ctx, TARGET)).toBe(remote.commits.get('main'));
+      });
+    });
+  });
+});
+
 describe('submodule add over a .gitmodules it cannot stage', () => {
   describe('Given a sparse checkout that leaves .gitmodules out', () => {
     describe('When add runs', () => {

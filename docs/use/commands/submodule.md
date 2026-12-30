@@ -153,8 +153,12 @@ refuses `INVALID_INDEX_ENTRY` once the url is registered: nothing is staged, and
 `.gitmodules` is not written. A `path` with a component that is `.git` itself, its
 case folded under `core.ignoreCase`, stages `.gitmodules` and no gitlink.
 
-A `.gitmodules` that the sparse checkout leaves out refuses
-`UNSUPPORTED_OPERATION` once it is written; the gitlink is staged by then.
+A `path` that the sparse checkout leaves out refuses `UNSUPPORTED_OPERATION`
+(`operation: 'submodule.add'`) after the clone, once the url is registered: nothing
+is staged, and `.gitmodules` is not written. The patterns are asked about the
+directory, so `/libs/lib/` holds `libs/lib`, and a cone holds no submodule at the
+root unless it names it. A `.gitmodules` that the sparse checkout leaves out
+refuses the same way once it is written; the gitlink is staged by then.
 
 A submodule whose remote uses a **different hash algorithm** than the
 superproject refuses `SUBMODULE_OBJECT_FORMAT_MISMATCH` (`{ local, remote }`):
@@ -394,6 +398,7 @@ await repo.submodule.deinit({ all: true, force: true });
 | Call | Returned, now throws | What to do |
 |---|---|---|
 | `add` | an existing directory, even empty; a name another path uses; `.gitmodules` missing from the work tree | remove the directory; give another `name`; restore the file |
+| `add` | a path outside the sparse checkout | add its directory to the sparse checkout first |
 | `update` | a directory that is not empty, never cloned; a `.git` that leads nowhere; a symbolic link on the path; a name git cannot check out | empty the directory; repair or remove the `.git`; replace the link; rename the submodule |
 | `update` with `init`, `init` | a gitlink without a row or without a url | add the row, or give `paths` |
 | `init`, `sync`, `deinit`, `update` | a path in `paths` that is not in the index | stage the gitlink first |

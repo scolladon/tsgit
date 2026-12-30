@@ -86,6 +86,7 @@ import { leadingDirectoriesOf } from '../primitives/materialize-tree.js';
 import { type GitmodulesRow, gitmodulesRowAt } from '../primitives/parse-gitmodules.js';
 import { readIndex } from '../primitives/read-index.js';
 import { readObject } from '../primitives/read-object.js';
+import { loadSparseLookup } from '../primitives/read-sparse-checkout.js';
 import { getRefStore } from '../primitives/ref-store.js';
 import { resolveRef } from '../primitives/resolve-ref.js';
 import { MAX_SUBMODULE_DEPTH, type SubmoduleEntry } from '../primitives/types.js';
@@ -920,9 +921,20 @@ const runsThroughDotGit = async (ctx: Context, path: FilePath): Promise<boolean>
   return folds && components.some(isDotGitWalkEntry);
 };
 
+const outsideSparseCheckout = (path: string): TsgitError =>
+  unsupportedOperation('submodule.add', `${path} is outside the sparse checkout`);
+
+/** git looks a repository it adds up by its path and a final slash: a pattern for the directory holds it. */
+const assertInsideSparseCheckout = async (ctx: Context, path: FilePath): Promise<void> => {
+  const isInside = await loadSparseLookup(ctx);
+  if (isInside === undefined || isInside(`${path}/` as FilePath)) return;
+  throw outsideSparseCheckout(path);
+};
+
 /**
  * The gitlink of what is checked out at `path`, staged. git passes over one below a git directory,
- * and refuses, before it stages anything, a path its index cannot hold.
+ * and refuses, before it stages anything, a path outside the sparse checkout, then one its index
+ * cannot hold.
  */
 const stageGitlink = async (
   ctx: Context,
@@ -931,6 +943,7 @@ const stageGitlink = async (
   id: ObjectId,
 ): Promise<void> => {
   if (await runsThroughDotGit(ctx, path)) return;
+  await assertInsideSparseCheckout(ctx, path);
   indexPathRulesOf(ctx).validateIndexPath(path, NO_PARSER_OFFSET, FILE_MODE.GITLINK);
   const stat = await ctx.fs.lstat(joinPath(workDir, path));
   await stageEntry(ctx, indexEntryFromStat(stat, FILE_MODE.GITLINK, id, path));
@@ -939,9 +952,7 @@ const stageGitlink = async (
 /** git's `git add --force .gitmodules`: its mode and its conversion are those of any tracked file. */
 const stageGitmodules = async (ctx: Context): Promise<void> => {
   const { sparse } = await add(ctx, [GITMODULES_FILE], { force: true });
-  if (sparse.length > 0) {
-    throw unsupportedOperation('submodule.add', '.gitmodules is outside the sparse checkout');
-  }
+  if (sparse.length > 0) throw outsideSparseCheckout(GITMODULES_FILE);
 };
 
 /**
