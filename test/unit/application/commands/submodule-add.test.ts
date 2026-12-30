@@ -738,6 +738,33 @@ describe('submodule add checking its target', () => {
     });
   });
 
+  describe('Given a url without a value in .gitmodules', () => {
+    describe('When add runs', () => {
+      it('Then it refuses and nothing is requested', async () => {
+        // Arrange
+        const seeded = await seedSuper();
+        await seeded.ctx.fs.writeUtf8(
+          inWork(seeded.ctx, '.gitmodules'),
+          '[submodule "b"]\n\turl\n',
+        );
+        const { ctx, requests } = observed(seeded.ctx);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: TARGET }));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'submodule.b.url',
+          source: '.gitmodules',
+          line: 2,
+        });
+        expect(requests).toEqual([]);
+      });
+    });
+  });
+
   describe.each(USED_NAME)('Given $given', ({ arrange }) => {
     describe('When add names it', () => {
       it('Then it refuses with INVALID_OPTION and nothing is requested', async () => {

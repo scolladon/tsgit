@@ -395,7 +395,7 @@ name rules -> .gitmodules there? -> link on the path? -> path in the index?     
 
 ```
 pass 0             with --init, the whole of `init`                  U22 stops here
-pass 1             the update modes of .gitmodules, all of them
+pass 1             the update modes of .gitmodules, all of them, and a key without a value
 pass 1, each row   unmerged or no row: skipped                       U22
                    mode; none ends the row -> not active: skipped    U23
                    symbolic link refused -> is <path>/.git there?

@@ -11,7 +11,9 @@
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { rebaseRun } from '../../src/application/commands/rebase.js';
 import { rm } from '../../src/application/commands/rm.js';
+import { status } from '../../src/application/commands/status.js';
 import {
   type SubmoduleAddOptions,
   submoduleAdd,
@@ -79,6 +81,7 @@ const SYNC_RECURSIVE: Command = {
   call: (ctx) => submoduleSync(ctx, { recursive: true }),
 };
 const LIST: Command = { args: ['submodule', 'status'], call: (ctx) => submoduleList(ctx) };
+const STATUS: Command = { args: ['status', '--porcelain'], call: (ctx) => status(ctx) };
 const RM_A: Command = { args: ['rm', '-q', 'a'], call: (ctx) => rm(ctx, ['a']) };
 
 const deinit = (at: string, { force = false } = {}): Command => ({
@@ -854,6 +857,162 @@ const carriageReturnGitmodules: Seed = (dir) => {
   theirs(dir, 'config', 'core.autocrlf', 'input');
   write(dir, '.gitmodules', text.replaceAll('\n', '\r\n'));
 };
+
+const REFUSED_WITHOUT_VALUE = ['path', 'url', 'update', 'branch', 'ignore'];
+const READ_WITHOUT_VALUE = ['shallow', 'fetchRecurseSubmodules'];
+const URL_OF_B_MISSING = `${ROW_A}[submodule "b"]\n${VALUELESS_URL}`;
+
+/** `.gitmodules` recorded with `text` and gone from the work tree. */
+const onlyRecorded = (text: string): Seed =>
+  inDir(gitmodules(text), committed, (dir) => rmSync(path.join(dir, '.gitmodules')));
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule .gitmodules keys without a value', () => {
+  agree('init', [
+    ...REFUSED_WITHOUT_VALUE.map((key) => ({
+      given: `${key} without a value, then with one`,
+      seed: inDir(
+        registeredWith(A),
+        gitmodules(`[submodule "a"]\n\t${key.toUpperCase()}\n${ROW_A}`),
+      ),
+      ...INIT,
+      exit: FATAL,
+      refusal: missing(`submodule.a.${key}`),
+    })),
+    ...READ_WITHOUT_VALUE.map((key) => ({
+      given: `${key} without a value`,
+      seed: inDir(registeredWith(A), gitmodules(`${ROW_A}\t${key}\n`)),
+      ...INIT,
+      exit: DONE,
+    })),
+    {
+      given: 'a url without a value under a name git drops',
+      seed: inDir(
+        registeredWith(A),
+        gitmodules(`${ROW_A}[submodule "../x"]\n${VALUELESS_URL}[submodule]\n${VALUELESS_URL}`),
+      ),
+      ...INIT,
+      exit: DONE,
+    },
+    {
+      given: 'an update mode git refuses, then a url without a value',
+      seed: inDir(registeredWith(A), gitmodules(`${ROW_A}\tupdate = !x\n${VALUELESS_URL}`)),
+      ...INIT,
+      exit: FATAL,
+      refusal: badMode('a', '!x'),
+    },
+    {
+      given: 'a url without a value, then an update mode git refuses',
+      seed: inDir(registeredWith(A), gitmodules(`${ROW_A}${VALUELESS_URL}\tupdate = !x\n`)),
+      ...INIT,
+      exit: FATAL,
+      refusal: missing('submodule.a.url'),
+    },
+    {
+      given: 'a url without a value and no gitlink',
+      seed: inDir(based, gitmodules(URL_OF_B_MISSING)),
+      ...INIT,
+      exit: DONE,
+    },
+    {
+      given: 'a recorded url without a value after the row, the file gone',
+      seed: inDir(registeredWith(A), onlyRecorded(URL_OF_B_MISSING)),
+      ...INIT,
+      exit: DONE,
+    },
+    {
+      given: 'a recorded branch without a value before the row, the file gone',
+      seed: inDir(registeredWith(A), onlyRecorded(`[submodule "b"]\n\tbranch\n${ROW_A}`)),
+      ...INIT,
+      exit: FATAL,
+      refusal: { code: 'SUBMODULE_NAME_NOT_FOUND', path: 'a' },
+    },
+  ]);
+  for (const [when, command] of [
+    ['update', UPDATE],
+    ['sync', SYNC],
+    ['deinit', deinit('a')],
+    ['deinit with force', deinit('a', { force: true })],
+    ['list', LIST],
+    ['status', STATUS],
+  ] as const) {
+    agree(when, [
+      {
+        given: 'a url without a value in the row of another submodule',
+        seed: inDir(updatedWith(A), gitmodules(URL_OF_B_MISSING)),
+        ...command,
+        exit: FATAL,
+        refusal: missing('submodule.b.url'),
+      },
+      {
+        given: 'a recorded url without a value after the row, the file gone',
+        seed: inDir(updatedWith(A), onlyRecorded(URL_OF_B_MISSING)),
+        ...command,
+        exit: DONE,
+      },
+    ]);
+  }
+  agree('list', [
+    {
+      given: 'a recorded url without a value and a file that gives one',
+      seed: inDir(updatedWith(A), gitmodules(URL_OF_B_MISSING), committed, gitmodules(ROW_A)),
+      ...LIST,
+      exit: DONE,
+    },
+  ]);
+  agree('update', [
+    {
+      given: 'a url without a value and no gitlink',
+      seed: inDir(based, gitmodules(URL_OF_B_MISSING)),
+      ...UPDATE,
+      exit: DONE,
+    },
+  ]);
+  agree('rebase', [
+    {
+      given: 'a staged gitlink and a url without a value in the row of another submodule',
+      seed: inDir(updatedWith(A), gitmodules(URL_OF_B_MISSING), committed, (dir) =>
+        theirs(dir, 'update-index', '--cacheinfo', `160000,${SECOND},a`),
+      ),
+      args: ['rebase', '-q', 'HEAD'],
+      call: (ctx) => rebaseRun(ctx, { upstream: 'HEAD' }),
+      exit: FATAL,
+      refusal: missing('submodule.b.url'),
+    },
+  ]);
+  agree('add', [
+    {
+      given: 'a url without a value in the row of another submodule',
+      seed: inDir(updatedWith(A), gitmodules(URL_OF_B_MISSING)),
+      ...add('z'),
+      exit: FATAL,
+      refusal: missing('submodule.b.url'),
+    },
+  ]);
+  agree('rm', [
+    {
+      given: 'a url without a value in the row of another submodule',
+      seed: inDir(updatedWith(A), gitmodules(URL_OF_B_MISSING), committed),
+      ...RM_A,
+      exit: FATAL,
+      refusal: missing('submodule.b.url'),
+    },
+    {
+      given: 'a repository of its own and a url without a value elsewhere',
+      seed: inDir(embeddedA, gitmodules(URL_OF_B_MISSING), committed),
+      ...RM_A,
+      exit: FATAL,
+      refusal: missing('submodule.b.url'),
+    },
+    {
+      given: 'a recorded url without a value after the row, the file gone',
+      seed: inDir(updatedWith(A), onlyRecorded(URL_OF_B_MISSING), (dir) =>
+        theirs(dir, 'update-index', '--assume-unchanged', '.gitmodules'),
+      ),
+      ...RM_A,
+      exit: DONE,
+    },
+  ]);
+});
 
 const DASHED = '-u./payload';
 const NO_URL = {

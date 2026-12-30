@@ -3213,6 +3213,26 @@ describe('Given a staged .gitmodules with an update mode git refuses', () => {
   });
 });
 
+describe('Given a staged .gitmodules with a url without a value', () => {
+  describe('When rm names the submodule', () => {
+    it('Then the directory goes, and the index and .gitmodules stay', async () => {
+      // Arrange
+      const text = `${GITMODULES_SUB}[submodule "b"]\n\turl\n`;
+      const { ctx } = await withStagedGitmodules(text);
+      const sut = rm;
+
+      // Act
+      const err = await expectError(() => sut(ctx, ['sub']), 'CONFIG_MISSING_VALUE');
+
+      // Assert
+      expect(err.data).toMatchObject({ key: 'submodule.b.url', source: '.gitmodules' });
+      expect(await ctx.fs.exists(work(ctx, 'sub'))).toBe(false);
+      expect(await ctx.fs.readUtf8(work(ctx, '.gitmodules'))).toBe(text);
+      expect(await indexPaths(ctx)).toContain('sub@0');
+    });
+  });
+});
+
 describe('Given two names at the path of the submodule in the staged .gitmodules', () => {
   describe('When rm names the submodule', () => {
     it('Then the section of the last one goes', async () => {

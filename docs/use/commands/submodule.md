@@ -59,7 +59,8 @@ interface SubmoduleEntry {
 - **Name validation** rejects CVE-2018-17456-style attacks (empty / `.` / `..` segments, backslash, absolute, drive-prefixed, leading `-`, NUL) — this is a check on the `.gitmodules` **subsection name**, distinct from the gitlink tree-path check above. Every other control character is accepted, as git accepts it (see [`add`](#add) for a name that ends in a CR or holds a line feed).
 - **CVE-2018-11235 hardening:** `.gitmodules` is only read when the tree entry mode is `100644` / `100755` (symlink / directory / gitlink modes are ignored).
 - **A malformed `submodule.<name>.active` value throws** at the entry that asks whether it is active: the last value of the key, when git's boolean grammar refuses it, throws `CONFIG_BAD_BOOLEAN_VALUE`. The key of a name no entry has is not read. The subsectionless `[submodule] active` is a pathspec, and is never checked as a boolean.
-- **An update mode git has none of throws.** A `submodule.<name>.update` of `.gitmodules` that is `!command` or an unknown token throws `INVALID_OPTION` at the first entry, whichever name has it.
+- **An update mode git has none of throws.** A `submodule.<name>.update` of `.gitmodules` that is `!command` or an unknown token throws `INVALID_OPTION` at the first entry, whichever name has it. The mode is read where `git submodule status` reads it: in the working file, else in the staged blob, else in `HEAD:.gitmodules`.
+- **A key of the working `.gitmodules` without a value throws.** A `path`, `url`, `update`, `branch` or `ignore` that stands alone on its line throws `CONFIG_MISSING_VALUE` (`source: '.gitmodules'`) at the first entry, whichever name has it. In a recorded `.gitmodules` it ends the reading instead: the rows before it stand, as git keeps them.
 - **One row per name.** The sections of one name are read as one, the last value of each key standing. A `path` or a `url` that starts with `-` is passed over, as if its line were not there. A path belongs to the name that took it last.
 - **The diff config is read at an active, checked-out submodule.** `list` loads git's `basic` diff class (the `[diff "<driver>"]` keys, `diff.renameLimit`, `diff.suppressBlankEmpty` and `diff.indentHeuristic`: `CONFIG_MISSING_VALUE`, `CONFIG_BAD_BOOLEAN_VALUE`, `CONFIG_BAD_NUMERIC_VALUE`) once per repository, at its first active and checked-out submodule, as `git submodule status` does; with no such submodule a malformed key is ignored. Each nested repository runs the same pass in its own config before its own entries. A submodule is active when `submodule.<name>.active` says so, else when a `submodule.active` pathspec matches its path, else when it has a `submodule.<name>.url` (a last line without a value throws `CONFIG_MISSING_VALUE`). Each key is read only when those before it do not answer.
 - **`submodule.active` patterns are placed as git's `prefix_path` places them.** A relative pattern is normalised (`.` and `..` segments collapsed); an absolute one inside the work tree is judged as the relative path it names, and one outside it refuses `PATHSPEC_OUTSIDE_REPO`. An absolute one that runs through a missing directory, below a file or into a symlink loop refuses `INVALID_PATH` naming where resolution stopped, as git dies `Invalid path '<path>'` (`More than 32 nested symlinks on path '<path>'` for the loop). An empty pattern refuses `EMPTY_PATHSPEC`. A leading `!` is a literal byte, not an exclusion, and long-form `:(…)` magic is not supported. A valueless `submodule.active` falls through to the url test.
@@ -132,7 +133,9 @@ Before anything is requested, `add` also refuses:
   `option: 'submodule.add.name'`). The last path of the name counts;
 - a directory at `.git/modules/<name>`, whatever it holds (`FILE_EXISTS`,
   `path: '.git/modules/<name>'`): it is left as it is;
-- an update mode in `.gitmodules` that git has none of (`INVALID_OPTION`).
+- an update mode in `.gitmodules` that git has none of (`INVALID_OPTION`);
+- a `path`, `url`, `update`, `branch` or `ignore` in `.gitmodules` without a value
+  (`CONFIG_MISSING_VALUE`).
 
 A file at `path` refuses `TARGET_DIRECTORY_NOT_EMPTY`. After the clone, `add`
 checks out in the repository the `.git` file leads to, and in the work tree that
@@ -229,7 +232,9 @@ the module config (tsgit reads local config only).
 a last line without a value refuses `CONFIG_MISSING_VALUE`, also under a CLI
 `mode`. An unrecognised `submodule.<name>.update` value in `.git/config` refuses
 `INVALID_OPTION` at an active submodule, unless a CLI `mode` wins over it; one in
-`.gitmodules` refuses whatever the row, before anything is cloned. A malformed
+`.gitmodules` refuses whatever the row, before anything is cloned, and so does a
+key of the working `.gitmodules` without a value (`CONFIG_MISSING_VALUE`, see
+[Local write verbs](#local-write-verbs)). A malformed
 `submodule.<name>.active` value (git's boolean grammar) refuses
 `CONFIG_BAD_BOOLEAN_VALUE` when that submodule is reached. A submodule set to `none`
 is reported before its activity is asked.
@@ -253,8 +258,12 @@ exactly; one that is not in the index refuses `PATHSPEC_NO_MATCH`. Submodule
 sections whose **name** is unsafe (`..`/empty segment, absolute, drive-prefixed,
 backslash, NUL, leading `-`) are dropped (CVE-2018-17456 lineage); a
 `.gitmodules` over 1 MiB refuses. All three refuse an `update` mode of
-`.gitmodules` that git has none of (`INVALID_OPTION`), on any row, before they do
-anything; a call that selects no gitlink does not read `.gitmodules`.
+`.gitmodules` that git has none of (`INVALID_OPTION`), and a `path`, `url`,
+`update`, `branch` or `ignore` without a value in the working file
+(`CONFIG_MISSING_VALUE`), on any row, before they do anything; the first of the
+two in the file is the one refused. In the staged blob or in `HEAD:.gitmodules` a
+key without a value ends the reading, and the rows before it are used. A call that
+selects no gitlink does not read `.gitmodules`.
 
 `init` and `sync` refuse a malformed `core.maxTreeDepth` / `core.deltaBaseCacheLimit`
 with `CONFIG_BAD_NUMERIC_VALUE` (the repo-settings class), checked right after the
@@ -389,6 +398,7 @@ await repo.submodule.deinit({ all: true, force: true });
 | `update` with `init`, `init` | a gitlink without a row or without a url | add the row, or give `paths` |
 | `init`, `sync`, `deinit`, `update` | a path in `paths` that is not in the index | stage the gitlink first |
 | `sync`, `list` | a `.git` file that leads nowhere; a symbolic link on the path | repair or remove the `.git`; replace the link |
+| `add`, `update`, `init`, `sync`, `deinit`, `list` | a `path`, `url`, `update`, `branch` or `ignore` of the working `.gitmodules` without a value | give the key a value, or remove its line |
 | `deinit` without `force` | a gitlink or `.gitmodules` with changes not committed or not staged; files in the directory without a `.git` | commit or stage them, or pass `force` |
 
 What changes without a throw:

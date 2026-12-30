@@ -29,9 +29,11 @@ import {
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
 import { findTreeEntry } from '../../primitives/internal/resolve-tree-path.js';
 import {
+  assertValuesPresent,
   type GitmodulesRow,
   gitmodulesRowAt,
   parseGitmodules,
+  parseWorkingGitmodules,
 } from '../../primitives/parse-gitmodules.js';
 import { readBlob } from '../../primitives/read-blob.js';
 import { resolveRefOrMissing } from '../../primitives/resolve-ref.js';
@@ -217,7 +219,8 @@ export const readWorkingGitmodules = async (
 /**
  * The `.gitmodules` rows git's `submodule_from_path` consults: the working file, else the staged
  * blob, else HEAD's — and none at all while the index holds `.gitmodules` unmerged, as
- * `repo_read_gitmodules` skips the whole read then.
+ * `repo_read_gitmodules` skips the whole read then. A working file's rows may end at a key without
+ * a value, which the caller refuses once it looks a submodule up.
  */
 export const readGitmodulesRows = async (
   ctx: Context,
@@ -225,7 +228,7 @@ export const readGitmodulesRows = async (
 ): Promise<ReadonlyArray<GitmodulesRow>> => {
   if (isGitmodulesUnmerged(entries)) return [];
   const text = await readWorkingGitmodules(ctx, workDir);
-  return text === undefined ? readRecordedGitmodules(ctx, entries) : parseGitmodules(text);
+  return text === undefined ? readRecordedGitmodules(ctx, entries) : parseWorkingGitmodules(text);
 };
 
 /** `diff.ignoreSubmodules`, which git parses on every run whether or not a submodule exists. */
@@ -247,6 +250,7 @@ export const submoduleIgnores = async (
   if (forced !== undefined) return new Map(gitlinks.map((path) => [path, forced]));
   if (gitlinks.length === 0) return new Map();
   const rows = await readGitmodulesRows(ctx, gitmodules);
+  assertValuesPresent(rows);
   const modes = await Promise.all(
     gitlinks.map(
       async (path): Promise<readonly [FilePath, SubmoduleIgnore]> => [

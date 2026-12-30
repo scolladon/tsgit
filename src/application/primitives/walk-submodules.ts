@@ -48,8 +48,6 @@ export async function* walkSubmodules(
 export interface OwnedSubmoduleEntry {
   readonly entry: SubmoduleEntry;
   readonly owner: Context;
-  /** Every row of the `.gitmodules` the owner's tree records. */
-  readonly rows: ReadonlyArray<GitmodulesRow>;
 }
 
 /** Whether a recursive walk goes on into a yielded submodule's own gitlinks. */
@@ -96,7 +94,6 @@ async function* walkInTree(
     const owned = {
       entry: buildEntry(row, entry.path, entry.id, fullPath, depth, parent),
       owner: ctx,
-      rows,
     };
     yield owned;
     if (depth >= maxDepth) continue;

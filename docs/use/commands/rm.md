@@ -108,6 +108,7 @@ await repo.rm(['*.log']);
 - `SUBMODULE_PATH_IS_SYMLINK { path, component? }` — a populated submodule's path, or one of its leading directories (`component`), is a symbolic link. Nothing is removed.
 - `GITMODULES_UNMERGED` — the index holds `.gitmodules` unmerged while a submodule's section must leave it; the submodule's directory is already gone, the index untouched.
 - `INVALID_OPTION { option: 'submodule.<name>.update' }` — the working `.gitmodules` declares an update mode git has none of. An embedded repository is not moved; otherwise the submodule's directory is already gone, the index and `.gitmodules` untouched.
+- `CONFIG_MISSING_VALUE { key, source: '.gitmodules', line }` — the working `.gitmodules` holds a `path`, `url`, `update`, `branch` or `ignore` without a value, on any row. It leaves the state that the refused update mode leaves.
 - `WORKING_TREE_FILE_TOO_LARGE { path, size, limit }` — the working `.gitmodules` is past the size the library reads.
 - `RM_STAGED_CHANGES` / `RM_LOCAL_MODIFICATIONS` / `RM_STAGED_AND_LOCAL_CHANGES` — the safety valve refused (see above); each `data.paths` lists the refused paths.
 

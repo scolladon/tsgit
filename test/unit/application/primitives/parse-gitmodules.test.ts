@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  assertValuesPresent,
   gitmodulesRowAt,
   parseGitmodules,
+  parseWorkingGitmodules,
 } from '../../../../src/application/primitives/parse-gitmodules.js';
 import { TsgitError } from '../../../../src/domain/error.js';
 
@@ -39,18 +41,6 @@ describe('Given .gitmodules text', () => {
       const result = parseGitmodules(text);
       // Assert
       expect(result).toEqual([{ name: 's', path: 'sub', ignore: 'all' }]);
-    });
-  });
-
-  describe('When the ignore key has no value', () => {
-    it('Then the row carries no ignore mode', () => {
-      // Arrange
-      const text = '[submodule "s"]\n\tpath = sub\n\tignore\n';
-      // Act
-      const result = parseGitmodules(text);
-      // Assert
-      expect(result).toStrictEqual([{ name: 's', path: 'sub' }]);
-      expect('ignore' in (result[0] ?? {})).toBe(false);
     });
   });
 
@@ -221,6 +211,110 @@ describe('Given .gitmodules text', () => {
       expect(result).toEqual([
         { name: 'n\uDCE9', path: 'p\uFFFD', url: 'u\uDCE9', branch: 'b\uDCE9' },
       ]);
+    });
+  });
+});
+
+describe('Given a key without a value in .gitmodules', () => {
+  const [before, after] = ['[submodule "s"]\n\tpath = sub\n', '\turl = u\n[submodule "t"]\n'];
+
+  describe.each([
+    { key: 'path' },
+    { key: 'url' },
+    { key: 'update' },
+    { key: 'branch' },
+    { key: 'ignore' },
+  ])('When git needs the value of $key', ({ key }) => {
+    it('Then the rows of a working file end there and tell the key and its line', () => {
+      // Arrange
+      const sut = parseWorkingGitmodules;
+
+      // Act
+      const result = sut(`${before}\t${key.toUpperCase()}\n${after}\tpath = t\n`);
+
+      // Assert
+      expect(result).toStrictEqual([
+        { name: 's', path: 'sub', missingValue: { key: `submodule.s.${key}`, line: 3 } },
+      ]);
+    });
+
+    it('Then the rows of a recorded file end there and tell nothing', () => {
+      // Arrange
+      const sut = parseGitmodules;
+
+      // Act
+      const result = sut(`${before}\t${key}\n${after}\tpath = t\n`);
+
+      // Assert
+      expect(result).toStrictEqual([{ name: 's', path: 'sub' }]);
+    });
+  });
+
+  describe.each([{ key: 'shallow' }, { key: 'fetchRecurseSubmodules' }])(
+    'When git needs no value of $key',
+    ({ key }) => {
+      it('Then the reading goes on', () => {
+        // Arrange
+        const sut = parseWorkingGitmodules;
+
+        // Act
+        const result = sut(`${before}\t${key}\n\turl = u\n`);
+
+        // Assert
+        expect(result).toStrictEqual([{ name: 's', path: 'sub', url: 'u' }]);
+      });
+    },
+  );
+
+  describe('When its section has a name git drops', () => {
+    it('Then the reading goes on', () => {
+      // Arrange
+      const sut = parseWorkingGitmodules;
+
+      // Act
+      const result = sut(`[submodule "../x"]\n\turl\n${before}`);
+
+      // Assert
+      expect(result).toStrictEqual([{ name: 's', path: 'sub' }]);
+    });
+  });
+});
+
+describe('Given the rows of a working .gitmodules', () => {
+  describe('When a later row tells a key without a value', () => {
+    it('Then they are refused with the key and its line', () => {
+      // Arrange
+      const rows = [
+        { name: 's', path: 'sub' },
+        { name: 't', missingValue: { key: 'submodule.t.url', line: 4 } },
+      ];
+      const sut = assertValuesPresent;
+      let caught: unknown;
+
+      // Act
+      try {
+        sut(rows);
+      } catch (error) {
+        caught = error;
+      }
+
+      // Assert
+      expect((caught as TsgitError).data).toEqual({
+        code: 'CONFIG_MISSING_VALUE',
+        key: 'submodule.t.url',
+        source: '.gitmodules',
+        line: 4,
+      });
+    });
+  });
+
+  describe('When none tells one', () => {
+    it('Then they are taken', () => {
+      // Arrange
+      const sut = assertValuesPresent;
+
+      // Act + Assert
+      expect(() => sut([{ name: 's', path: 'sub' }])).not.toThrow();
     });
   });
 });

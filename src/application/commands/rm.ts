@@ -61,7 +61,7 @@ import {
 import {
   type GitmodulesRow,
   gitmodulesRowAt,
-  parseGitmodules,
+  parseWorkingGitmodules,
 } from '../primitives/parse-gitmodules.js';
 import { readExecutableBitTrust } from '../primitives/read-executable-bit-trust.js';
 import { readHeadTreeEscaped } from '../primitives/read-head-tree.js';
@@ -83,7 +83,7 @@ import {
   type GitlinkLocalModification,
   gitlinkLocalModification,
 } from './internal/submodule-absorb.js';
-import { validateUpdateModes } from './internal/submodule-rows.js';
+import { validateRows } from './internal/submodule-rows.js';
 import { readRecordedGitmodules, readWorkingGitmodules } from './internal/submodule-state.js';
 import { removeDirectory, removeFile } from './internal/working-tree.js';
 import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
@@ -228,7 +228,7 @@ const readGitmodules = async (
   }
   const text = await readWorkingGitmodules(ctx, workDir);
   const rows =
-    text === undefined ? await readRecordedGitmodules(ctx, entries) : parseGitmodules(text);
+    text === undefined ? await readRecordedGitmodules(ctx, entries) : parseWorkingGitmodules(text);
   return { text, rows, refusesEdit: false };
 };
 
@@ -265,10 +265,10 @@ const removeWorkingTree = async (
   }
 };
 
-/** git reads the working `.gitmodules` whole before it drops a section: an unmerged one, or an update mode it refuses, stops there. */
+/** git reads the working `.gitmodules` whole before it drops a section: an unmerged one, an update mode it refuses or a key without a value stops there. */
 const assertEditable = ({ text, rows, refusesEdit }: Gitmodules): void => {
   if (refusesEdit) throw gitmodulesUnmerged();
-  if (text !== undefined) validateUpdateModes(rows);
+  if (text !== undefined) validateRows(rows);
 };
 
 const removeFiles = async (

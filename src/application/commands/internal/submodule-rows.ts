@@ -5,15 +5,16 @@ import {
   type SubmoduleUpdateMode,
 } from '../../../domain/submodule/update-mode.js';
 import type { Context } from '../../../ports/context.js';
-import type { GitmodulesRow } from '../../primitives/parse-gitmodules.js';
+import { assertValuesPresent, type GitmodulesRow } from '../../primitives/parse-gitmodules.js';
 import { type GitmodulesSource, readGitmodulesRows } from './submodule-state.js';
 
 /**
- * Validate every declared `submodule.<name>.update` — git parses the whole `.gitmodules` before
- * it looks one submodule up, so a single invalid (`!command` / unknown) value refuses the command
- * that asks for any. Returns the validated mode per row name.
+ * Validate what the file declares — git parses the whole `.gitmodules` before it looks one
+ * submodule up, so a single invalid (`!command` / unknown) update mode, or a key without the value
+ * it needs, refuses the command that asks for any. The rows end at such a key, so a mode refused
+ * here stands before it. Returns the validated mode per row name.
  */
-export const validateUpdateModes = (
+export const validateRows = (
   rows: ReadonlyArray<GitmodulesRow>,
 ): ReadonlyMap<string, SubmoduleUpdateMode> => {
   const modes = new Map<string, SubmoduleUpdateMode>();
@@ -25,6 +26,7 @@ export const validateUpdateModes = (
     }
     modes.set(row.name, mode);
   }
+  assertValuesPresent(rows);
   return modes;
 };
 
@@ -41,5 +43,5 @@ export const readSettledRows = async (
   gitlinks: ReadonlyArray<unknown>,
 ): Promise<SettledRows> => {
   const rows = gitlinks.length === 0 ? [] : await readGitmodulesRows(ctx, source);
-  return { rows, updateModes: validateUpdateModes(rows) };
+  return { rows, updateModes: validateRows(rows) };
 };

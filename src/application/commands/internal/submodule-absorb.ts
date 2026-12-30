@@ -42,7 +42,7 @@ import { commonGitDir } from '../../primitives/path-layout.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { updateConfigOperations } from '../../primitives/update-config.js';
 import type { StatusResult } from '../status.js';
-import { validateUpdateModes } from './submodule-rows.js';
+import { validateRows } from './submodule-rows.js';
 import { type RepositoryCheckout, readGitmodulesRows } from './submodule-state.js';
 
 const DOT_GIT = '.git';
@@ -183,7 +183,7 @@ export const refuseNestedModuleDir = async (ctx: Context, name: string): Promise
 
 /** The `.gitmodules` name git files the path's repository under; none is git's `could not lookup name` refusal. */
 const moduleNameOf = (path: FilePath, rows: ReadonlyArray<GitmodulesRow>): string => {
-  validateUpdateModes(rows);
+  validateRows(rows);
   const row = gitmodulesRowAt(rows, path);
   if (row === undefined) throw submoduleNameNotFound(path);
   return row.name;

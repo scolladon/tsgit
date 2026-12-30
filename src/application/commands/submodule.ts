@@ -127,7 +127,7 @@ import {
   recordWorkTree,
 } from './internal/submodule-checkout.js';
 import { createRemovalCheck, type RemovalCheck } from './internal/submodule-removal.js';
-import { readSettledRows, validateUpdateModes } from './internal/submodule-rows.js';
+import { readSettledRows, validateRows } from './internal/submodule-rows.js';
 import {
   type GitmodulesSource,
   headGitmodulesBlob,
@@ -696,14 +696,27 @@ const isEntered = async (ctx: Context, owned: OwnedSubmoduleEntry): Promise<bool
   (await isActiveEntry(owned)) &&
   (await probeGitlinkCheckout(ctx, owned.entry.path)).kind === 'repository';
 
-/** What is checked out at the entry. git refuses a link along a submodule's path, an update mode of its `.gitmodules`, and a `.git` file it cannot follow. */
+/** Refuse, once per repository, the `.gitmodules` git's status would read there. */
+const createRowsCheck = (): ((owner: Context) => Promise<void>) => {
+  const checked = new Set<Context>();
+  return async (owner) => {
+    if (checked.has(owner)) return;
+    checked.add(owner);
+    const workDir = requireWorkTree(owner, 'submodule status');
+    const { entries } = await readIndex(owner);
+    validateRows(await readGitmodulesRows(owner, { workDir, entries }));
+  };
+};
+
+/** What is checked out at the entry. git refuses a link along a submodule's path, a `.gitmodules` it cannot take, and a `.git` file it cannot follow. */
 const assertListable = async (
   ctx: Context,
   scanner: LeadingPathScanner,
-  { entry, rows }: OwnedSubmoduleEntry,
+  checkRows: (owner: Context) => Promise<void>,
+  { entry, owner }: OwnedSubmoduleEntry,
 ): Promise<RepositoryCheckout | undefined> => {
   await validateSubmodulePath(ctx, scanner, entry.path);
-  validateUpdateModes(rows);
+  await checkRows(owner);
   return readableCheckout(ctx, entry.path);
 };
 
@@ -716,9 +729,10 @@ const collectCheckingDiffConfig = async (
   walk: AsyncIterable<OwnedSubmoduleEntry>,
 ): Promise<SubmoduleEntry[]> => {
   const scanner = createLeadingPathScanner(ctx);
+  const checkRows = createRowsCheck();
   const entries: SubmoduleEntry[] = [];
   for await (const owned of walk) {
-    const checkout = await assertListable(ctx, scanner, owned);
+    const checkout = await assertListable(ctx, scanner, checkRows, owned);
     const active = await isActiveEntry(owned);
     if (active && checkout !== undefined) await assertDiffConfigValid(owned.owner, 'basic');
     entries.push(owned.entry);
@@ -818,7 +832,7 @@ const assertNameFree = async (
   path: string,
 ): Promise<void> => {
   const rows = await readGitmodulesRows(ctx, source);
-  validateUpdateModes(rows);
+  validateRows(rows);
   const used = rows.find((row) => row.name === name)?.path;
   if (used !== undefined && used !== path) {
     throw invalidOption('submodule.add.name', `'${name}' already used for path '${used}'`);
@@ -1376,7 +1390,7 @@ export const submoduleUpdate = async (
   const gitlinks = selectGitlinks(index, opts.paths);
   // git reads the file for its own settings too, so one it cannot parse refuses without a gitlink.
   const rows = await readGitmodulesRows(ctx, { workDir, entries: index.entries });
-  const updateModes = validateUpdateModes(gitlinks.some(isStageZero) ? rows : []);
+  const updateModes = validateRows(gitlinks.some(isStageZero) ? rows : []);
   const resolveUrl = createSubmoduleUrlResolver(ctx, workDir);
   if (opts.init === true) await initSubmodules(ctx, opts, resolveUrl);
   const run = { ctx, workDir, opts, rows, updateModes, resolveUrl };

@@ -2848,6 +2848,62 @@ describe('commands/submodule — rows read only for a gitlink', () => {
   });
 });
 
+describe('commands/submodule — a key of .gitmodules without a value', () => {
+  describe.each([
+    { verb: 'init', run: submoduleInit },
+    { verb: 'sync', run: submoduleSync },
+    { verb: 'deinit', run: (ctx: Context) => submoduleDeinit(ctx, { all: true, force: true }) },
+  ])('Given one in the row of another submodule', ({ verb, run }) => {
+    describe(`When ${verb} runs`, () => {
+      it('Then it refuses, and the config stays', async () => {
+        // Arrange
+        const { ctx } = await seedSubmodule();
+        await ctx.fs.writeUtf8(
+          workPath(ctx, '.gitmodules'),
+          `${rowFor('sub')}[submodule "b"]\n\turl\n`,
+        );
+        const config = `${ctx.layout.gitDir}/config`;
+        const before = await ctx.fs.readUtf8(config);
+        const sut = run;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'submodule.b.url',
+          source: '.gitmodules',
+          line: 5,
+        });
+        expect(await ctx.fs.readUtf8(config)).toBe(before);
+      });
+    });
+  });
+
+  describe('Given one after an update mode git refuses', () => {
+    describe('When init runs', () => {
+      it('Then it refuses the mode', async () => {
+        // Arrange
+        const { ctx } = await seedSubmodule();
+        const rows = `${rowFor('sub')}${REFUSED_MODE}\turl\n`;
+        await ctx.fs.writeUtf8(workPath(ctx, '.gitmodules'), rows);
+        const sut = submoduleInit;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'submodule.sub.update',
+          reason: "invalid value '!x'",
+        });
+      });
+    });
+  });
+});
+
 describe('commands/submodule — sync over a relative remote of the superproject', () => {
   describe.each([
     { remote: '../sup', own: '../a', remoteUrl: '../../../a' },

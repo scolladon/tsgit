@@ -18,7 +18,7 @@ import { acquireOptionalIndexLock } from '../../primitives/internal/index-lock.j
 import { buildCheckinAttributeProvider } from '../../primitives/internal/read-gitattributes.js';
 import type { IsVerified } from '../../primitives/internal/smudge-racily-clean.js';
 import { createLeadingPathScanner } from '../../primitives/internal/symlinked-leading-path.js';
-import type { GitmodulesRow } from '../../primitives/parse-gitmodules.js';
+import { assertValuesPresent, type GitmodulesRow } from '../../primitives/parse-gitmodules.js';
 import { readExecutableBitTrust } from '../../primitives/read-executable-bit-trust.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { readStatCheck } from '../../primitives/read-stat-check.js';
@@ -127,7 +127,10 @@ export interface SubmoduleIgnoreModes {
 const currentGitmodulesRows = async (ctx: Context): Promise<ReadonlyArray<GitmodulesRow>> => {
   const { workDir } = ctx.layout;
   if (workDir === undefined) return [];
-  return readGitmodulesRows(ctx, { workDir, entries: (await readIndex(ctx)).entries });
+  const { entries } = await readIndex(ctx);
+  const rows = await readGitmodulesRows(ctx, { workDir, entries });
+  assertValuesPresent(rows);
+  return rows;
 };
 
 export const submoduleIgnoreModes = (ctx: Context): SubmoduleIgnoreModes => {

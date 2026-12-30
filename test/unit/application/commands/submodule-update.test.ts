@@ -2216,6 +2216,24 @@ describe('commands/submodule — the update modes update reads', () => {
       });
     });
 
+    describe('When a url without a value follows another row', () => {
+      it('Then it refuses before anything is requested', async () => {
+        // Arrange
+        const { ctx, requests } = await seedSelection({
+          gitmodules: `${rowText('lib')}[submodule "b"]\n\turl\n`,
+          config: registration('lib'),
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_MISSING_VALUE', key: 'submodule.b.url' });
+        expect(requests).toEqual([]);
+      });
+    });
+
     describe('When update has none to look up', () => {
       it('Then it has nothing to do', async () => {
         // Arrange

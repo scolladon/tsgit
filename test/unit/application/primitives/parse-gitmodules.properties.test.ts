@@ -101,6 +101,33 @@ describe('parseGitmodules properties', () => {
     });
   });
 
+  describe('Given a key without a value between two runs of rows', () => {
+    describe('When parsed', () => {
+      it('Then the rows before it are all there is', () => {
+        // Arrange
+        const sut = parseGitmodules;
+        const names = fc.uniqueArray(arbSafeName(), { minLength: 1, maxLength: 5 });
+        const rowsAndCut = names
+          .chain((given) => fc.tuple(...given.map((name) => arbRow(name))))
+          .chain((rows) => fc.tuple(fc.constant(rows), fc.nat({ max: rows.length - 1 })));
+        const keys = fc.constantFrom('path', 'url', 'update', 'branch', 'ignore');
+        fc.assert(
+          fc.property(rowsAndCut, keys, ([rows, cut], key) => {
+            const before = rows.slice(0, cut + 1);
+            const text = `${serialize(before)}\t${key}\n${serialize(rows.slice(cut + 1))}`;
+
+            // Act
+            const result = sut(text);
+
+            // Assert
+            expect(result).toEqual(before);
+          }),
+          { numRuns: 100 },
+        );
+      });
+    });
+  });
+
   describe('Given sections of one name that give a path and a url many times', () => {
     describe('When parsed', () => {
       it('Then the last value of each that opens with no dash stands', () => {
