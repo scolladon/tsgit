@@ -126,6 +126,45 @@ describe('walkWorkingTree', () => {
     });
   });
 
+  describe.each([
+    { host: 'a POSIX host', windowsPathSyntax: false },
+    { host: 'a Windows path-syntax host', windowsPathSyntax: true },
+  ])('Given names holding a carriage return on $host', ({ windowsPathSyntax }) => {
+    const seedNames = async (): Promise<Context> => ({
+      ...(await seedFs({ 'Icon\r': '1', 'q\r/f': '2', plain: '3' })),
+      windowsPathSyntax,
+    });
+
+    describe('When walked', () => {
+      it('Then yields them', async () => {
+        // Arrange
+        const ctx = await seedNames();
+        const sut = walkWorkingTree;
+
+        // Act
+        const result = await collect(sut(ctx));
+
+        // Assert
+        expect(result.sort()).toEqual(['Icon\r', 'plain', 'q\r/f']);
+      });
+    });
+
+    describe('When walked with a predicate that ignores them', () => {
+      it('Then skips each', async () => {
+        // Arrange
+        const ctx = await seedNames();
+        const ignore = (path: string): boolean => path === 'Icon\r' || path === 'q\r/f';
+        const sut = walkWorkingTree;
+
+        // Act
+        const result = await collect(sut(ctx, { ignore }));
+
+        // Assert
+        expect(result).toEqual(['plain']);
+      });
+    });
+  });
+
   describe('Given nested directories', () => {
     describe('When walked', () => {
       it('Then DFS yields every leaf', async () => {

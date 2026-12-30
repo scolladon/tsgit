@@ -276,6 +276,7 @@ await repo.stash.apply({ restoreIndex: true });
 - `PATHSPEC_BEYOND_SYMLINK { path }` — `push` found a tracked path whose leading directory is a symbolic link. Nothing is saved.
 - `MERGE_HAS_CONFLICTS` — `push` while the index holds conflict stages; nothing is saved.
 - `OBJECT_NOT_FOUND` — `push` (and the autostash of `merge` / `rebase`) while a blob the index names is missing from the store and a local change, staged or not, stands in the same directory or below it: git rebuilds the tree of each directory above a change and checks its blobs. Nothing is stashed and the changes stay. A skip-worktree blob of a partial clone is not checked.
+- `CONFIG_MISSING_VALUE { key, source: '.gitmodules', line }` — `push` (and the autostash of `merge` / `rebase` over a local change) while the index holds a submodule and `.gitmodules` gives a `path`, `url`, `update`, `branch` or `ignore` no value. Nothing is saved, and the local changes stay.
 - `STASH_NOT_FOUND` — the selector `index` is out of range.
 - `STASH_APPLY_WOULD_OVERWRITE { paths, localChanges, untracked, untrackedNotRestored? }`
   — `apply`/`pop` would overwrite uncommitted working-tree changes (`localChanges`)

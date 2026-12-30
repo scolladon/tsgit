@@ -42,6 +42,8 @@ const build = (dir: string): void => {
 
 const newestHeadSubject = (dir: string): string => git(dir, 'reflog', '-1', '--format=%gs').trim();
 
+const headReflog = (dir: string): string => git(dir, 'reflog', '--format=%H %gs', 'HEAD');
+
 describe.skipIf(!GIT_AVAILABLE)('prior checkout interop', () => {
   let pair: PeerPair;
 
@@ -108,6 +110,27 @@ describe.skipIf(!GIT_AVAILABLE)('prior checkout interop', () => {
       expect(leaving).toBe(git(pair.peer, 'reflog', '-1', '--format=%gs', 'HEAD@{1}').trim());
       expect(newestHeadSubject(pair.ours)).toBe(newestHeadSubject(pair.peer));
       expect(git(pair.ours, 'rev-parse', 'HEAD')).toBe(git(pair.peer, 'rev-parse', 'HEAD'));
+    });
+  });
+
+  describe('Given a detached HEAD, When its own commit is checked out again', () => {
+    it('Then the HEAD reflog has the lines git has', async () => {
+      // Arrange
+      for (const dir of [pair.peer, pair.ours]) git(dir, 'checkout', '-q', '--detach', 'side');
+      const tip = git(pair.peer, 'rev-parse', 'HEAD').trim();
+      git(pair.peer, 'checkout', '-q', '--detach');
+      git(pair.peer, 'checkout', '-q', tip);
+      git(pair.peer, 'checkout', '-q', '-f', tip);
+      const repo = await openRepository({ cwd: pair.ours });
+
+      // Act
+      await repo.checkout({ detach: true });
+      await repo.checkout({ rev: tip });
+      await repo.checkout({ rev: tip, force: true });
+      await repo.dispose();
+
+      // Assert
+      expect(headReflog(pair.ours)).toBe(headReflog(pair.peer));
     });
   });
 

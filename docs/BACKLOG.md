@@ -71,7 +71,9 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a4d6 | **sparse-checkout arguments** | ~~32.122~~ | S | data-integrity: a cone `set` that names a tracked file deletes ignored files outside the cone, where git refuses first; above the wrong-result rows; decision point: whether a caller can skip the checks, as `--skip-checks` does |
 | 4a4d7 | **add over an unreadable index** | ~~32.125~~ | S | data-integrity: `add` replaces an index of a form tsgit cannot read, and the next commit deletes every other file; `feature.manyFiles` is enough; above the wrong-result rows; own seam (`readIndexOrEmpty`) and pins |
 | 4a4d8 | **ignore files with CRLF** | ~~32.126~~ | S | data-integrity: a `.gitignore` checked out under `core.autocrlf = true` ignores nothing, so `add` with `all` commits `.env` and `stash.push` takes ignored files off the disk; above the wrong-result rows; own file (`parse-gitignore.ts`) and pins |
-| 4a4d9 | **control characters in file names** | 32.127 | S | consumer API bug: one `Icon\r` file, which macOS writes in a folder with a custom icon, makes `status`, `add` with `all` and `stash.push` with untracked files throw, and no call can stage it; above the wrong-result rows; own file (`working-tree-path.ts`) and pins |
+| 4a4d9 | **control characters in file names** | ~~32.127~~ | S | consumer API bug: one `Icon\r` file, which macOS writes in a folder with a custom icon, makes `status`, `add` with `all` and `stash.push` with untracked files throw, and no call can stage it; above the wrong-result rows; own file (`working-tree-path.ts`) and pins |
+| 4a4d10 | **config lock** | 32.128 | M | data-integrity: config writes take no `config.lock`, so of 40 `config.set` at once all report success and 1 or 2 stay, and a write of git at the same time is lost; above the wrong-result rows; own file (`update-config.ts`) and pins; decision point: how a writer waits for a held lock |
+| 4a4d11 | **mv of a submodule** | 32.129 | M | data-integrity: `mv` of a directory that holds a submodule leaves `.gitmodules`, the `.git` file and `core.worktree` on the old path, so `git status` exits 128; above the wrong-result rows; own file (`mv.ts`) and pins |
 | 4a4e | **pick message bytes** | ~~32.115~~ | S | wrong-result on the default path: a clean `cherry-pick` rewrites the message it copies, so the commit id differs from git's; the `-x` footer after a trailer block is part (b), same function and suites |
 | 4a4f | **pick and revert hooks** | 32.116 | S | wrong-result where one of the two hooks is installed: `prepare-commit-msg` and `post-commit` never run; reuses the rebase hook module |
 | 4a4g | **init file-system probes** | 32.123 | S | wrong-result on macOS: git stages both names of a case-only rename in a repository tsgit made, for `core.ignorecase` is missing; takes `core.logallrefupdates` with it, in the same config block |
@@ -82,7 +84,7 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4b | **merge command** | 32.1 rows A2, A13 · 32.9 | M | one file and one interop suite: the state gate, the octopus step and the `pre-merge-commit` / `commit-msg` hooks; the hooks are a wrong-result that sat in row 8 behind options needing new capabilities |
 | 4c | **stash** | 32.8 | M | tsgit applies a stash git refuses; own files and pins |
 | 4d | **branch tracking** | 32.1 rows A20, B17 | S | both decide a branch's upstream; A20 is note-only — pin git first and strike it if it is not a gap |
-| 4e | **small fixes** | 32.42 · 32.20 · 32.1 row C6 | S | three one-mechanism fixes (`add` result order, `submodule init` copying `update`, `rev-parse` leading `-x`): one run instead of three; 32.42 leaves the tail |
+| 4e | **small fixes** | 32.42 · ~~32.20~~ · 32.1 row C6 | S | two one-mechanism fixes (`add` result order, `rev-parse` leading `-x`): one run instead of two; 32.42 leaves the tail; ~~32.20~~ shipped with ~~32.127~~ |
 | 5a | **local perf** — Node 24 line diff | #310 | S | investigate before measuring anything that diffs lines; the benches run on Node 24 |
 | 5b | **local perf** — diff inputs | 31.5 (c) | S | the smallest levers on the commonest path: size prefilter before hydrating blobs, one `lstat` per `.gitattributes` directory |
 | 5c | **local perf** — branch switch | 31.12 | M | every non-forced switch; shares `materialize-tree.ts` with row 5d, so it runs before it, never beside it |
@@ -707,7 +709,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 - [x] **32.19** `rev-parse` and commit-ish resolution against corrupt input — pre-existing, pinned against git 2.55: · R-1141–R-1147 · design/rev-parse-corrupt-input.md
   - `resolveCommitIsh` sweeps past a corrupt candidate (a tag ref to a tag object naming a malformed id, plus a valid same-name head): git `cherry-pick x` is `fatal: bad object x` and `rev-parse x^{commit}` exits 128; tsgit returns the head;
   - an unreadable `objects/<xx>` during the abbreviation check is rethrown (`objects/ab` mode 000 plus branch `abcd`: git `rev-parse abcd` logs `error: unable to open .git/objects/ab: Permission denied` twice and prints the commit, exit 0; tsgit rethrows `PERMISSION_DENIED`).
-- [ ] **32.20** `submodule init` skips a submodule whose url is already configured — `.gitmodules` `update` is then never copied (git 2.55 writes `update = merge` into the config; tsgit leaves it unchanged). Pre-existing.
+- [x] **32.20** `submodule init` skips a submodule whose url is already configured — `.gitmodules` `update` is then never copied (git 2.55 writes `update = merge` into the config; tsgit leaves it unchanged). Pre-existing. · design/control-character-paths.md
 - [x] **32.21** Index entry paths lose a leading BOM on any tsgit index write — `index-parser.ts:117` decodes each entry path with the BOM-stripping `decode`, so an entry whose path starts with U+FEFF is renamed on the next write (pinned against git 2.55: after `git add` of a BOM-prefixed directory, `ls-files` lists `z` and `\uFEFFa/x`; after tsgit `add z` it lists `a/x` and `z`, and the next commit's tree changes); invalid UTF-8 entry names presumably map to U+FFFD the same way (not yet pinned). Decode entry paths losslessly, as the cache-tree names now are (`nameBytes`). Data-integrity. · R-968–R-989 · design/index-entry-path-bytes.md
 - [x] **32.22** `stash apply` refuses a stash that replaced a directory with a file — tsgit throws `STASH_APPLY_WOULD_OVERWRITE` ("1 local change(s) would be overwritten") on a clean tree where git 2.55 applies it and stages the file; the directory-to-file branch of the clean-apply unstage is therefore only reachable from unit tests. · R-1096–R-1105 · design/stash-apply-dir-file-replacement.md
 - [x] **32.24** `add <path>` naming a symlink that replaced a tracked directory keeps the entries beneath it — tracked `a/b` and `real/b`, `a` replaced by `a -> real`: git 2.55 `add a` leaves `a` (120000) + `real/b`; tsgit's literal fast path (`add.ts` `allLiteralsAreFiles` → `addLiteralOnly`, `removed: []`) keeps `a/b` next to `a`, an index `git write-tree` refuses ("You have both a and a/b"). `add -A`/`add .` already match git. Data-integrity. · R-990–R-1002 · design/add-dir-replaced-by-non-dir.md
@@ -1245,7 +1247,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 
 ### Open (scoped 2026-12-29 — follow-ups surfaced by the ignore-files-crlf run, triaged)
 
-- [ ] **32.127** One file whose name holds a control character makes `status`, `add` and `stash.push` with `includeUntracked` throw — pre-existing at 01ee17b4, pinned against git 2.56.1. macOS writes such a file, `Icon\r`, in each folder that has a custom icon. git lists it, stages it and ignores it like any other. tsgit throws `PATHSPEC_OUTSIDE_REPO` for the whole command, even when the file is tracked and unchanged, or named in `.gitignore`. A literal `add`, `rm` or `mv` of the file throws too, so a caller cannot stage or remove it. The refused characters are 0x01 to 0x1F and 0x7F. `checkout` writes and removes such a file, so a switch can leave a tree `status` cannot read. Nothing is written when a command throws. Locus: `rejectTraversalShape` in `src/domain/working-tree-path.ts`, called by `stepEntry` in `src/application/primitives/walk-working-tree.ts` before the ignore rules, and by the pathspec and `mv` checks. Size S. Refusal mismatch; the call cannot be expressed.
+- [x] **32.127** One file whose name holds a control character makes `status`, `add` and `stash.push` with `includeUntracked` throw — pre-existing at 01ee17b4, pinned against git 2.56.1. macOS writes such a file, `Icon\r`, in each folder that has a custom icon. git lists it, stages it and ignores it like any other. tsgit throws `PATHSPEC_OUTSIDE_REPO` for the whole command, even when the file is tracked and unchanged, or named in `.gitignore`. A literal `add`, `rm` or `mv` of the file throws too, so a caller cannot stage or remove it. The refused characters are 0x01 to 0x1F and 0x7F. `checkout` writes and removes such a file, so a switch can leave a tree `status` cannot read. Nothing is written when a command throws. Locus: `rejectTraversalShape` in `src/domain/working-tree-path.ts`, called by `stepEntry` in `src/application/primitives/walk-working-tree.ts` before the ignore rules, and by the pathspec and `mv` checks. Size S. Refusal mismatch; the call cannot be expressed.
   ```
   tracked t; an untracked Icon\r beside new
                                         git                           tsgit
@@ -1259,5 +1261,44 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
   status, Icon\r in an ignored dir      ?? .gitignore                 untracked: .gitignore
   names a<c>b, c = 01 07 09 0A 0D 1B 1F 7F: git lists each, tsgit status throws on each
   ```
-  Fix: keep the refusal of NUL and drop it for the other control characters, in the walk and in the pathspec check. R-1051 (backslash) and R-1192 (length) did the same for their rules. Decision point: whether a Windows host keeps the refusal, as it does for a backslash. To pin first: git for Windows on a tree that holds such a name; `blame` and `grep` of such a path; a merge, a cherry-pick and a `stash apply` that write or remove the file; a directory with such a name. Ten unit cases pin the refusal today, in `working-tree-path.test.ts`, `resolve-pathspec.test.ts` and `internal/working-tree.test.ts`; they change to git's result.
+  Fix: keep the refusal of NUL and drop it for the other control characters, in the walk and in the pathspec check. R-1051 (backslash) and R-1192 (length) did the same for their rules. Decision point: whether a Windows host keeps the refusal, as it does for a backslash. To pin first: git for Windows on a tree that holds such a name; `blame` and `grep` of such a path; a merge, a cherry-pick and a `stash apply` that write or remove the file; a directory with such a name. Ten unit cases pin the refusal today, in `working-tree-path.test.ts`, `resolve-pathspec.test.ts` and `internal/working-tree.test.ts`; they change to git's result. Shipped with rulings R-1590 to R-1599 and R-1620 to R-1639, with ~~32.20~~ and the submodule commands, which read `.git` as git does; the design is in [control-character-paths](design/control-character-paths.md).
   Not folded: out of scope.
+
+### Open (scoped 2026-12-30 — follow-ups surfaced by the control-character-paths run, triaged)
+
+- [ ] **32.128** Config writes take no `config.lock`, so writes made at the same time overwrite one another — pre-existing at 0eb436c7, pinned against git 2.56.1. Each writer reads the whole file, edits the text and writes it back. Two calls on one repository object are enough: every call returns as a success and most of the keys are gone. A key git wrote meanwhile is lost too. When another process holds the lock, git refuses and changes nothing; tsgit writes. `config`, `remote`, branch tracking and the submodule commands share the writer. Locus: `updateConfigOperations` and `updateConfigFileEntries` in `src/application/primitives/update-config.ts`, and the section writers in `src/application/primitives/update-config-sections.ts`. Size M. Data integrity.
+  ```
+  three rounds each                                      reported written   lost
+  40 config.set at once, one tsgit repository            40, 40, 40         38, 39, 39
+  40 git config at once                                  40, 40, 40         0, 0, 0
+  git config in a row beside tsgit config.set in a row   60, 90, 56         5, 76, 4  (5, 38, 4 of git's)
+
+  .git/config.lock held; submodule init
+    git     exit 128 "could not lock config file .git/config: File exists"; config unchanged
+    tsgit   registered; .git/config written
+  ```
+  Fix: create `<file>.lock` exclusively, read the config under it, write the new text to it and rename it over the file, in one helper every config writer calls. Decision point: whether a held lock is refused at once or waited for, and whether calls of one repository object queue instead of refusing each other. To pin first: how long git waits; `config.worktree` and the global file; a config that is a symbolic link; a lock left by a killed process; the mode of the new file; an adapter without an atomic rename; `clone` and `init`, which write several times.
+  Not folded: out of scope.
+
+- [ ] **32.129** `mv` does not move a submodule as git does: named alone it is refused, inside a directory it is moved and left broken — pre-existing at 0eb436c7, pinned against git 2.56.1. git moves the gitlink, rewrites its `path` in `.gitmodules` and stages the file, then writes the `.git` file and `core.worktree` for the new place. tsgit throws `MV_BAD_SOURCE` for the submodule itself, populated or empty. For a directory that holds one, it returns as a success and rewrites none of the three. `git status` and `git submodule status` then exit 128. When the depth changes, tsgit's own `status` throws too. Locus: `sourceExistsOnDisk` and `executePlan` in `src/application/commands/mv.ts`. Size M. Data integrity.
+  ```
+  submodule m checked out at d/m, beside d/f; what stands after the move
+
+  mv d e                        git                         tsgit
+  result                        exit 0                      moved d/f, d/m
+  .gitmodules path              e/m, staged                 d/m
+  core.worktree of the module   ../../../e/m                ../../../d/m
+  git status --porcelain        exit 0                      exit 128 "cannot chdir to '../../../d/m'"
+  git submodule status          exit 0                      exit 128 "no submodule mapping found in .gitmodules for path 'e/m'"
+
+  mv d x/y/e                    git                         tsgit
+  x/y/e/m/.git                  ../../../../.git/modules/m  ../../.git/modules/m
+  git status --porcelain        exit 0                      exit 128 "gitfile does not point to a valid repository: x/y/e/m/.git"
+  tsgit status()                                            GITFILE_NOT_A_REPOSITORY x/y/e/m/.git
+
+  mv m n, m a submodule, checked out or empty
+  git                           exit 0, "R  m -> n", .gitmodules staged
+  tsgit                         MV_BAD_SOURCE {"source":"m","destination":"n"}, nothing written
+  ```
+  Fix: take a gitlink as a source, and for each gitlink moved, alone or in a directory, rewrite its `.gitmodules` row and connect the work tree again. `connectWorkTreeAndGitDir` in `src/application/commands/internal/submodule-absorb.ts` already writes the `.git` file and `core.worktree`; `rm.ts` already edits and stages `.gitmodules`. Decision point: whether the directory case is fixed first, as the one that breaks a repository. To pin first: an unstaged or unmerged `.gitmodules`; a submodule whose `.git` is a directory; no row for the path; a `.git` that is a link; `dryRun`, `force` and `skipErrors`; a nested submodule; two submodules in one directory.
+  Not folded: adds feature behaviour.

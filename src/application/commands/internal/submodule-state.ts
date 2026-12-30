@@ -28,7 +28,13 @@ import {
 } from '../../primitives/internal/gitlink-head.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
 import { findTreeEntry } from '../../primitives/internal/resolve-tree-path.js';
-import { type GitmodulesRow, parseGitmodules } from '../../primitives/parse-gitmodules.js';
+import {
+  assertValuesPresent,
+  type GitmodulesRow,
+  gitmodulesRowAt,
+  parseGitmodules,
+  parseWorkingGitmodules,
+} from '../../primitives/parse-gitmodules.js';
 import { readBlob } from '../../primitives/read-blob.js';
 import { resolveRefOrMissing } from '../../primitives/resolve-ref.js';
 import { MAX_GITMODULES_BYTES } from '../../primitives/types.js';
@@ -153,7 +159,7 @@ export const configuredSubmoduleIgnore = async (
   path: FilePath,
   rows: ReadonlyArray<GitmodulesRow>,
 ): Promise<SubmoduleIgnore | undefined> => {
-  const row = rows.find((candidate) => candidate.path === path);
+  const row = gitmodulesRowAt(rows, path);
   if (row === undefined) return undefined;
   const own = configuredOrUndefined(
     await findLastSubsectionEntry(ctx, 'submodule', row.name, 'ignore'),
@@ -175,7 +181,7 @@ const stagedGitmodulesOf = (entries: ReadonlyArray<IndexEntry>): IndexEntry | un
   entries.find((entry) => entry.path === GITMODULES_FILE);
 
 /** The blob git's `HEAD:.gitmodules` names, when HEAD records one. */
-const headGitmodulesBlob = async (ctx: Context): Promise<ObjectId | undefined> => {
+export const headGitmodulesBlob = async (ctx: Context): Promise<ObjectId | undefined> => {
   const head = await resolveRefOrMissing(ctx, 'HEAD');
   if (head === undefined) return undefined;
   const entry = await findTreeEntry(ctx, await treeOf(ctx, head), GITMODULES_FILE);
@@ -213,7 +219,8 @@ export const readWorkingGitmodules = async (
 /**
  * The `.gitmodules` rows git's `submodule_from_path` consults: the working file, else the staged
  * blob, else HEAD's — and none at all while the index holds `.gitmodules` unmerged, as
- * `repo_read_gitmodules` skips the whole read then.
+ * `repo_read_gitmodules` skips the whole read then. A working file's rows may end at a key without
+ * a value, which the caller refuses once it looks a submodule up.
  */
 export const readGitmodulesRows = async (
   ctx: Context,
@@ -221,7 +228,7 @@ export const readGitmodulesRows = async (
 ): Promise<ReadonlyArray<GitmodulesRow>> => {
   if (isGitmodulesUnmerged(entries)) return [];
   const text = await readWorkingGitmodules(ctx, workDir);
-  return text === undefined ? readRecordedGitmodules(ctx, entries) : parseGitmodules(text);
+  return text === undefined ? readRecordedGitmodules(ctx, entries) : parseWorkingGitmodules(text);
 };
 
 /** `diff.ignoreSubmodules`, which git parses on every run whether or not a submodule exists. */
@@ -243,6 +250,7 @@ export const submoduleIgnores = async (
   if (forced !== undefined) return new Map(gitlinks.map((path) => [path, forced]));
   if (gitlinks.length === 0) return new Map();
   const rows = await readGitmodulesRows(ctx, gitmodules);
+  assertValuesPresent(rows);
   const modes = await Promise.all(
     gitlinks.map(
       async (path): Promise<readonly [FilePath, SubmoduleIgnore]> => [

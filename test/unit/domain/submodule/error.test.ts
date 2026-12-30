@@ -5,6 +5,7 @@ import {
   gitmodulesNotStaged,
   gitmodulesUnmerged,
   submoduleGitDirNested,
+  submoduleHasWorktrees,
   submoduleNameNotFound,
   submoduleObjectFormatMismatch,
   submodulePathIsSymlink,
@@ -216,6 +217,26 @@ describe('gitmodulesUnmerged', () => {
         // Assert
         expect(result).toBe(
           'GITMODULES_UNMERGED: Cannot change unmerged .gitmodules, resolve merge conflicts first',
+        );
+      });
+    });
+  });
+});
+
+describe('submoduleHasWorktrees', () => {
+  describe('Given the path of a submodule', () => {
+    describe('When the helper is called', () => {
+      it('Then the payload carries the path and the message is that of git', () => {
+        // Arrange
+        const sut = submoduleHasWorktrees;
+
+        // Act
+        const result = sut('l/a' as FilePath);
+
+        // Assert
+        expect(result.data).toStrictEqual({ code: 'SUBMODULE_HAS_WORKTREES', path: 'l/a' });
+        expect(result.message).toBe(
+          "SUBMODULE_HAS_WORKTREES: relocate_gitdir for submodule 'l/a' with more than one worktree not supported",
         );
       });
     });

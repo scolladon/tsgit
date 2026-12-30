@@ -18,7 +18,11 @@ import { acquireOptionalIndexLock } from '../../primitives/internal/index-lock.j
 import { buildCheckinAttributeProvider } from '../../primitives/internal/read-gitattributes.js';
 import type { IsVerified } from '../../primitives/internal/smudge-racily-clean.js';
 import { createLeadingPathScanner } from '../../primitives/internal/symlinked-leading-path.js';
-import type { GitmodulesRow } from '../../primitives/parse-gitmodules.js';
+import {
+  assertValuesPresent,
+  type GitmodulesRow,
+  gitmodulesRowAt,
+} from '../../primitives/parse-gitmodules.js';
 import { readExecutableBitTrust } from '../../primitives/read-executable-bit-trust.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { readStatCheck } from '../../primitives/read-stat-check.js';
@@ -124,11 +128,27 @@ export interface SubmoduleIgnoreModes {
   readonly hidesGitlink: (path: FilePath) => Promise<boolean>;
 }
 
-const currentGitmodulesRows = async (ctx: Context): Promise<ReadonlyArray<GitmodulesRow>> => {
+const gitmodulesRowsOver = async (
+  ctx: Context,
+  entries: ReadonlyArray<IndexEntry>,
+): Promise<ReadonlyArray<GitmodulesRow>> => {
   const { workDir } = ctx.layout;
   if (workDir === undefined) return [];
-  return readGitmodulesRows(ctx, { workDir, entries: (await readIndex(ctx)).entries });
+  const rows = await readGitmodulesRows(ctx, { workDir, entries });
+  assertValuesPresent(rows);
+  return rows;
 };
+
+/** git's diff over an index that holds a gitlink reads `.gitmodules`, and refuses a key without a value. */
+export const assertGitlinkRowsReadable = async (
+  ctx: Context,
+  entries: ReadonlyArray<IndexEntry>,
+): Promise<void> => {
+  if (entries.some(({ mode }) => isGitlink(mode))) await gitmodulesRowsOver(ctx, entries);
+};
+
+const currentGitmodulesRows = async (ctx: Context): Promise<ReadonlyArray<GitmodulesRow>> =>
+  gitmodulesRowsOver(ctx, (await readIndex(ctx)).entries);
 
 export const submoduleIgnoreModes = (ctx: Context): SubmoduleIgnoreModes => {
   let kept: Promise<ReadonlyArray<GitmodulesRow>> | undefined;
@@ -139,7 +159,7 @@ export const submoduleIgnoreModes = (ctx: Context): SubmoduleIgnoreModes => {
   const ignoreOf = async (path: FilePath): Promise<SubmoduleIgnore | undefined> =>
     configuredSubmoduleIgnore(ctx, path, await rows());
   const hidesGitlink = async (path: FilePath): Promise<boolean> => {
-    if (!(await rows()).some((row) => row.path === path)) return false;
+    if (gitmodulesRowAt(await rows(), path) === undefined) return false;
     const mode = await ignoreOf(path);
     if (mode !== undefined) return mode === 'all';
     return isGitmodulesUnmerged((await readIndex(ctx)).entries);

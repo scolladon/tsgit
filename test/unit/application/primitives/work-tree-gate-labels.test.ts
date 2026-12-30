@@ -12,6 +12,10 @@ import { createMemoryContext } from '../../../../src/adapters/memory/memory-adap
 import { init } from '../../../../src/application/commands/init.js';
 import { applySparseCheckout } from '../../../../src/application/commands/internal/apply-sparse-checkout.js';
 import {
+  inRecordedWorkTree,
+  recordWorkTree,
+} from '../../../../src/application/commands/internal/submodule-checkout.js';
+import {
   materializeFile,
   removeFile,
   renameInWorkingTree,
@@ -169,6 +173,25 @@ describe('Work-tree-gate labels (defensive re-checks unreachable through a comma
 
         // Assert
         assertWorkTreeRequired(caught, 'workingTree');
+      });
+    });
+
+    describe.each([
+      { name: 'recordWorkTree', run: recordWorkTree },
+      { name: 'inRecordedWorkTree', run: inRecordedWorkTree },
+    ])('When $name runs on a repository that records a work tree', ({ name, run }) => {
+      it(`Then throws WORK_TREE_REQUIRED tagged '${name}'`, async () => {
+        // Arrange
+        const ctx = await bareCtx();
+        await ctx.fs.mkdir(`${ctx.layout.gitDir}/recorded`);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tworktree = recorded\n');
+        const sut = run;
+
+        // Act
+        const caught = await catchOperation(() => sut({ ...ctx }));
+
+        // Assert
+        assertWorkTreeRequired(caught, name);
       });
     });
 

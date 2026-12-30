@@ -1495,7 +1495,7 @@ export const configSystemPathUnresolved = (): TsgitError =>
   new TsgitError({ code: 'CONFIG_SYSTEM_PATH_UNRESOLVED' });
 
 // `mv` refusal factories. `source`/`destination` are already
-// `validateWorkingTreePath`-checked (no control chars, no traversal) before any
+// `validateWorkingTreePathOn`-checked (no NUL, no traversal) before any
 // of these is constructed, so they are embedded verbatim — matching git, which
 // prints the full relative paths in `source=…, destination=…`.
 export const mvSourceNotTracked = (source: FilePath, destination: FilePath): TsgitError =>

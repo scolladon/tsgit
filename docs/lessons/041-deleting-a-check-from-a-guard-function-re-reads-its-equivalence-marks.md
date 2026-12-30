@@ -10,7 +10,7 @@ evidence:
 source: { run: long-pathspec-refusals, phase: validation, date: 2026-11-16 }
 status: active
 supersedes: []
-last-verified: 2026-11-16
+last-verified: 2026-12-30
 ---
 # 041 — Deleting a check from a guard function re-reads its equivalence marks
 

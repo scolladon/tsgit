@@ -43,11 +43,9 @@ const chopLastDir = (base: string, isRelative: boolean): Chopped => {
 const normaliseRelativeBase = (base: string): string =>
   base.startsWith(DOT_SLASH) || base.startsWith(DOT_DOT_SLASH) ? base : `${DOT_SLASH}${base}`;
 
-export const relativeUrl = (remoteUrl: string, url: string): string => {
-  if (!urlIsLocalNotSsh(url) || isAbsolutePath(url)) return url;
-  let base = remoteUrl.endsWith('/') ? remoteUrl.slice(0, -1) : remoteUrl;
-  const isRelative = urlIsLocalNotSsh(base) && !isAbsolutePath(base);
-  if (isRelative) base = normaliseRelativeBase(base);
+/** `url` with each leading `../` spent on a component of `onto`. */
+const resolveOnto = (onto: string, url: string, isRelative: boolean): string => {
+  let base = onto;
   let rest = url;
   let colonSep = false;
   // Stryker disable next-line EqualityOperator: equivalent — rest.length is never negative; when rest is '' the body breaks immediately (no './' or '../' prefix), so >0 and >=0 exit in the same state.
@@ -68,6 +66,17 @@ export const relativeUrl = (remoteUrl: string, url: string): string => {
   return trimmed.startsWith(DOT_SLASH) ? trimmed.slice(DOT_SLASH.length) : trimmed;
 };
 
+/** `upPath` leads from the reader of the result to where a relative base holds: only such a result needs it. */
+export const relativeUrl = (remoteUrl: string, url: string, upPath = ''): string => {
+  if (!urlIsLocalNotSsh(url) || isAbsolutePath(url)) return url;
+  const base = remoteUrl.endsWith('/') ? remoteUrl.slice(0, -1) : remoteUrl;
+  if (!urlIsLocalNotSsh(base) || isAbsolutePath(base)) return resolveOnto(base, url, false);
+  return `${upPath}${resolveOnto(normaliseRelativeBase(base), url, true)}`;
+};
+
+/** git's `get_up_path`: from a submodule's path up to the work tree that records it. */
+export const upPathOf = (path: string): string => DOT_DOT_SLASH.repeat(path.split('/').length);
+
 /**
  * Resolve a `.gitmodules` submodule URL against the superproject's base URL.
  * git only treats a URL as relative when it starts with `./` or `../` (the
@@ -75,8 +84,8 @@ export const relativeUrl = (remoteUrl: string, url: string): string => {
  * `relative_url`); every other form — bare `sub`, `https://…`, `git@h:…`,
  * `/abs` — is used verbatim.
  */
-export const resolveSubmoduleUrl = (base: string, url: string): string =>
-  isRelativeSubmoduleUrl(url) ? relativeUrl(base, url) : url;
+export const resolveSubmoduleUrl = (base: string, url: string, upPath = ''): string =>
+  isRelativeSubmoduleUrl(url) ? relativeUrl(base, url, upPath) : url;
 
 /** git's `starts_with_dot_slash || starts_with_dot_dot_slash`: the urls that need a base. */
 export const isRelativeSubmoduleUrl = (url: string): boolean =>

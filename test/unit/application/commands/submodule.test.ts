@@ -9,6 +9,7 @@ import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { buildSeededContext } from '../primitives/fixtures.js';
+import { seedIndex } from './add-index-fixtures.js';
 
 const FAKE_COMMIT = '1111111111111111111111111111111111111111' as ObjectId;
 const FAKE_COMMIT_NESTED = '2222222222222222222222222222222222222222' as ObjectId;
@@ -303,6 +304,330 @@ describe('commands/submodule', () => {
           expect(err).toBeInstanceOf(TsgitError);
           expect((err as TsgitError).data.code).toBe('INVALID_REF');
         }
+      });
+    });
+  });
+
+  describe.each([
+    {
+      given: 'a .git file that names a missing directory',
+      content: 'gitdir: ../nowhere\n',
+      refusal: { code: 'GITFILE_NOT_A_REPOSITORY', path: 'foo/.git' },
+    },
+    {
+      given: 'a .git file that is garbage',
+      content: 'garbage\n',
+      refusal: { code: 'NOT_A_REPOSITORY', path: 'foo/.git' },
+    },
+  ])('Given $given', ({ content, refusal }) => {
+    describe('When submodules()', () => {
+      it('Then it refuses', async () => {
+        // Arrange
+        const text = '[submodule "foo"]\n\tpath = foo\n\turl = https://e/foo.git\n';
+        const { ctx } = await seedRepoWithHead(text, [{ name: 'foo', id: FAKE_COMMIT }]);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/foo/.git`, content);
+
+        // Act
+        const result = await submoduleList(ctx).catch((error: TsgitError) => error.data);
+
+        // Assert
+        expect(result).toEqual(refusal);
+      });
+    });
+  });
+
+  describe('Given a link at the path of a submodule', () => {
+    describe('When submodules()', () => {
+      it('Then it refuses the link', async () => {
+        // Arrange
+        const text = '[submodule "foo"]\n\tpath = foo\n\turl = https://e/foo.git\n';
+        const { ctx } = await seedRepoWithHead(text, [{ name: 'foo', id: FAKE_COMMIT }]);
+        await ctx.fs.symlink('elsewhere', `${ctx.layout.workDir}/foo`);
+
+        // Act
+        const result = await submoduleList(ctx).catch((error: TsgitError) => error.data);
+
+        // Assert
+        expect(result).toEqual({ code: 'SUBMODULE_PATH_IS_SYMLINK', path: 'foo' });
+      });
+    });
+  });
+
+  describe('Given an entry whose path is not in the work tree', () => {
+    describe('When submodules()', () => {
+      it('Then it is still listed', async () => {
+        // Arrange
+        const text = '[submodule "foo"]\n\tpath = foo\n\turl = https://e/foo.git\n';
+        const { ctx } = await seedRepoWithHead(text, [{ name: 'foo', id: FAKE_COMMIT }]);
+
+        // Act
+        const result = await submoduleList(ctx);
+
+        // Assert
+        expect(result.entries.map((entry) => entry.path)).toEqual(['foo']);
+      });
+    });
+  });
+});
+
+/** `base` with each call its file system gets for `file`. */
+const watching = (base: Context, file: string) => {
+  const calls: string[] = [];
+  const fs = new Proxy(base.fs, {
+    get: (target, key) => {
+      const member: unknown = Reflect.get(target, key, target);
+      if (typeof member !== 'function') return member;
+      return (...args: ReadonlyArray<unknown>): unknown => {
+        if (args[0] === file) calls.push(String(key));
+        return Reflect.apply(member, target, args);
+      };
+    },
+  });
+  return { ctx: { ...base, fs } as Context, calls };
+};
+
+describe('commands/submodule — list beside a work tree', () => {
+  const text = '[submodule "foo"]\n\tpath = foo\n\turl = u\n';
+  const missing = `${text}[submodule "b"]\n\turl\n`;
+
+  /** The index holding a gitlink at each path. */
+  const indexed = (ctx: Context, paths: ReadonlyArray<string>): Promise<unknown> =>
+    seedIndex(
+      ctx,
+      paths.map((path) => ({ path, text: path, mode: FILE_MODE.GITLINK })),
+    );
+
+  /** A gitlink at `foo`, with one `.gitmodules` recorded and another in the work tree. */
+  const listed = async (
+    recorded: string,
+    working: string,
+    staged: ReadonlyArray<string> = ['foo'],
+  ): Promise<Context> => {
+    const { ctx } = await seedRepoWithHead(recorded, [{ name: 'foo', id: FAKE_COMMIT }]);
+    await indexed(ctx, staged);
+    await ctx.fs.writeUtf8(`${ctx.layout.workDir}/.gitmodules`, working);
+    return ctx;
+  };
+
+  describe('Given a url without a value in the working .gitmodules alone', () => {
+    describe('When submodules()', () => {
+      it('Then it refuses the key', async () => {
+        // Arrange
+        const ctx = await listed(text, missing);
+        const sut = submoduleList;
+
+        // Act
+        const result = await sut(ctx).catch((error: unknown) => error);
+
+        // Assert
+        expect((result as TsgitError).data).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'submodule.b.url',
+          source: '.gitmodules',
+          line: 5,
+        });
+      });
+    });
+  });
+
+  describe('Given a url without a value in the working .gitmodules and no gitlink in the index', () => {
+    describe('When submodules()', () => {
+      it('Then the entry of the walked tree is listed', async () => {
+        // Arrange
+        const ctx = await listed(text, missing, []);
+        const sut = submoduleList;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries.map(({ path }) => path)).toEqual(['foo']);
+      });
+    });
+  });
+
+  describe('Given a url without a value in the recorded .gitmodules alone', () => {
+    describe('When submodules()', () => {
+      it('Then the rows before it are joined', async () => {
+        // Arrange
+        const ctx = await listed(missing, text);
+        const sut = submoduleList;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([
+          { name: 'foo', path: 'foo', commit: FAKE_COMMIT, depth: 0, url: 'u' },
+        ]);
+      });
+    });
+  });
+
+  describe('Given two submodules of one repository', () => {
+    describe('When submodules()', () => {
+      it('Then the working file is read once', async () => {
+        // Arrange
+        const { ctx: base } = await seedRepoWithHead(undefined, [
+          { name: 'bar', id: FAKE_COMMIT },
+          { name: 'foo', id: FAKE_COMMIT },
+        ]);
+        const file = `${base.layout.workDir}/.gitmodules`;
+        await base.fs.writeUtf8(file, text);
+        await indexed(base, ['bar', 'foo']);
+        const { ctx, calls } = watching(base, file);
+        const sut = submoduleList;
+
+        // Act
+        await sut(ctx);
+
+        // Assert
+        expect(calls).toHaveLength(new Set(calls).size);
+        expect(calls.length).toBeGreaterThan(0);
+      });
+    });
+  });
+});
+
+/** `foo` checked out with a gitlink `inner` and a working `.gitmodules` git refuses; the index holds the paths `staged`. */
+const seedNestedMissing = async (
+  staged: ReadonlyArray<string>,
+  stagedBelow: ReadonlyArray<string>,
+): Promise<Context> => {
+  __resetConfigCacheForTests();
+  const ctx = await buildSeededContext();
+  const { gitDir, workDir } = ctx.layout;
+  const childGitDir = `${gitDir}/modules/foo`;
+  const child: Context = { ...ctx, layout: { ...ctx.layout, gitDir: childGitDir } };
+  const tree = await writeRoot(child, undefined, [{ name: 'inner', id: FAKE_COMMIT_NESTED }]);
+  const commit = await writeCommit(child, tree);
+  await ctx.fs.writeUtf8(`${childGitDir}/HEAD`, `${commit}\n`);
+  await ctx.fs.mkdir(`${childGitDir}/refs`);
+  await ctx.fs.writeUtf8(`${workDir}/foo/.git`, 'gitdir: ../.git/modules/foo\n');
+  await ctx.fs.writeUtf8(`${workDir}/foo/.gitmodules`, '[submodule "z"]\n\turl\n');
+  await ctx.fs.writeUtf8(`${gitDir}/config`, '[submodule "foo"]\n\tactive = true\n');
+  const text = '[submodule "foo"]\n\tpath = foo\n\turl = u\n';
+  const root = await writeRoot(ctx, text, [{ name: 'foo', id: commit }]);
+  await ctx.fs.writeUtf8(`${gitDir}/HEAD`, `${await writeCommit(ctx, root)}\n`);
+  const gitlinks = (paths: ReadonlyArray<string>) =>
+    paths.map((path) => ({ path, text: path, mode: FILE_MODE.GITLINK }));
+  await seedIndex(child, gitlinks(stagedBelow));
+  await seedIndex(ctx, gitlinks(staged));
+  return ctx;
+};
+
+describe('commands/submodule — list below a submodule whose .gitmodules lacks a value', () => {
+  describe.each([
+    { given: 'both gitlinks in their index', staged: ['foo'], below: ['inner'], refused: true },
+    { given: 'the outer one gone from the index', staged: [], below: ['inner'], refused: false },
+    { given: 'the inner one gone from its index', staged: ['foo'], below: [], refused: false },
+  ])('Given $given', ({ staged, below, refused }) => {
+    describe('When submodules() walks down', () => {
+      it(`Then it ${refused ? 'refuses the key' : 'lists both'}`, async () => {
+        // Arrange
+        const ctx = await seedNestedMissing(staged, below);
+        const sut = submoduleList;
+
+        // Act
+        const result = await sut(ctx, { recursive: true }).then(
+          ({ entries }) => entries.map(({ path }) => path),
+          (error: TsgitError) => error.data,
+        );
+
+        // Assert
+        expect(result).toEqual(
+          refused
+            ? {
+                code: 'CONFIG_MISSING_VALUE',
+                key: 'submodule.z.url',
+                source: '.gitmodules',
+                line: 2,
+              }
+            : ['foo', 'foo/inner'],
+        );
+      });
+    });
+  });
+});
+
+describe('commands/submodule — list over names that share a path', () => {
+  const rowOf = (name: string, path: string): string =>
+    `[submodule "${name}"]\n\tpath = ${path}\n\turl = of-${name}\n`;
+
+  describe.each([
+    {
+      given: 'two names for the path',
+      text: `${rowOf('x', 'foo')}${rowOf('y', 'foo')}`,
+      expected: { name: 'y', url: 'of-y' },
+    },
+    {
+      given: 'a first name that moves away after the second took the path',
+      text: `${rowOf('x', 'foo')}${rowOf('y', 'foo')}${rowOf('x', 'bar')}`,
+      expected: { name: 'foo' },
+    },
+  ])('Given $given', ({ text, expected }) => {
+    describe('When submodules()', () => {
+      it('Then the entry has the name git finds there, and its path where there is none', async () => {
+        // Arrange
+        const { ctx } = await seedRepoWithHead(text, [{ name: 'foo', id: FAKE_COMMIT }]);
+        const sut = submoduleList;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([
+          { ...expected, path: 'foo', commit: FAKE_COMMIT, depth: 0 },
+        ]);
+      });
+    });
+  });
+});
+
+describe('commands/submodule — list beneath a file', () => {
+  describe('Given a file at the path of a submodule', () => {
+    describe('When submodules()', () => {
+      it('Then the submodule is listed', async () => {
+        // Arrange
+        const text = '[submodule "foo"]\n\tpath = foo\n\turl = u\n';
+        const { ctx } = await seedRepoWithHead(text, [{ name: 'foo', id: FAKE_COMMIT }]);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/foo`, 'mine\n');
+        const sut = submoduleList;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries.map(({ path }) => path)).toEqual(['foo']);
+      });
+    });
+  });
+});
+
+describe('commands/submodule — list over a checked-out submodule', () => {
+  describe('Given an active submodule whose .git file leads to its module', () => {
+    describe('When submodules()', () => {
+      it('Then the .git file is looked at once', async () => {
+        // Arrange
+        const text = '[submodule "foo"]\n\tpath = foo\n\turl = https://e/foo.git\n';
+        const { ctx: base } = await seedRepoWithHead(text, [{ name: 'foo', id: FAKE_COMMIT }]);
+        const { gitDir, workDir } = base.layout;
+        await base.fs.writeUtf8(`${gitDir}/config`, '[submodule "foo"]\n\tactive = true\n');
+        await base.fs.writeUtf8(`${workDir}/foo/.git`, 'gitdir: ../.git/modules/foo\n');
+        await base.fs.writeUtf8(`${gitDir}/modules/foo/HEAD`, 'ref: refs/heads/main\n');
+        await base.fs.mkdir(`${gitDir}/modules/foo/objects`);
+        await base.fs.mkdir(`${gitDir}/modules/foo/refs`);
+        __resetConfigCacheForTests();
+        const { ctx, calls } = watching(base, `${workDir}/foo/.git`);
+        const sut = submoduleList;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries.map(({ name }) => name)).toEqual(['foo']);
+        expect(calls).toHaveLength(new Set(calls).size);
+        expect(calls.length).toBeGreaterThan(0);
       });
     });
   });

@@ -18,6 +18,8 @@ interface WalkSubmodulesOptions {
 
 Same as the [`submodule.list`](../commands/submodule.md) command — same name validation, same CVE hardening, same join with `.gitmodules` — but yields one entry at a time so the consumer can stop early. One difference: `recursive: true` descends into every locally available submodule, where `submodule.list` descends, as `git submodule status --recursive` does, only into an active, checked-out one.
 
+A name that several sections of `.gitmodules` share gives one row, and a path belongs to the name that took it last: see [`submodule.list`](../commands/submodule.md).
+
 An entry's `name`, `url` and `branch` hold a [raw byte escape](../commands/log.md#commit-text) for each byte of `.gitmodules` that is not UTF-8. `path` shows U+FFFD there.
 
 A recursive walk needs the git directory of each submodule, which is named after it. Where a file name can hold the byte (Linux and other POSIX hosts, the memory adapter), a submodule with such a name is descended into as any other. On a host whose file names cannot hold the byte (macOS, Windows, the browser), a checked-out one throws `UNSUPPORTED_OPERATION`; one that is not checked out yields its entry and no children.

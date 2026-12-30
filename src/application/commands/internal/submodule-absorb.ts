@@ -12,6 +12,7 @@ import type { FilePath } from '../../../domain/objects/object-id.js';
 import { gitfileTooLarge } from '../../../domain/repository/error.js';
 import {
   submoduleGitDirNested,
+  submoduleHasWorktrees,
   submoduleNameNotFound,
   submodulePathIsSymlink,
 } from '../../../domain/submodule/error.js';
@@ -25,6 +26,7 @@ import {
   brokenCheckoutRefusal,
   isGitDirectory,
   probeGitlinkCheckout,
+  statFollowed,
   statOrUnreachable,
 } from '../../primitives/internal/gitlink-head.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
@@ -36,11 +38,12 @@ import {
   type LeadingPathScanner,
 } from '../../primitives/internal/symlinked-leading-path.js';
 import { worktreeScopedFs } from '../../primitives/internal/worktree-context.js';
-import type { GitmodulesRow } from '../../primitives/parse-gitmodules.js';
+import { type GitmodulesRow, gitmodulesRowAt } from '../../primitives/parse-gitmodules.js';
 import { commonGitDir } from '../../primitives/path-layout.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { updateConfigOperations } from '../../primitives/update-config.js';
 import type { StatusResult } from '../status.js';
+import { validateRows } from './submodule-rows.js';
 import { type RepositoryCheckout, readGitmodulesRows } from './submodule-state.js';
 
 const DOT_GIT = '.git';
@@ -107,14 +110,14 @@ const checkoutGitlinks = async (child: Context): Promise<CheckoutGitlinks> => {
 const isDirectoryAt = async (ctx: Context, path: FilePath): Promise<boolean> =>
   (await lstatIfReachable(ctx.fs, checkoutDirOf(ctx, path)))?.isDirectory === true;
 
-/** `<path>/.git` as git's `stat` sees it, links followed: nothing usable, a regular file, or anything else (a directory, a FIFO, a socket). */
+/** `<path>/.git` as git's `stat` sees it, links followed: nothing, a regular file, or anything else (a directory, a FIFO, a socket, a link that loops). */
 type DotGitShape = 'absent' | 'file' | 'other';
 
 const dotGitShapeOf = async (ctx: Context, path: FilePath): Promise<DotGitShape> => {
-  const dotGit = dotGitOf(ctx, path);
-  const entry = await lstatIfReachable(ctx.fs, dotGit);
-  const followed = entry?.isSymbolicLink === true ? await statOrUnreachable(ctx, dotGit) : entry;
-  if (followed === undefined) return 'absent';
+  const followed = await statFollowed(ctx, dotGitOf(ctx, path));
+  if (followed === 'nothing') return 'absent';
+  // One that loops stands in the way of a gitfile: git fails to write there.
+  if (followed === 'blocked') return 'other';
   return followed.isFile ? 'file' : 'other';
 };
 
@@ -123,7 +126,7 @@ const dotGitShapeOf = async (ctx: Context, path: FilePath): Promise<DotGitShape>
  * when it is no regular file and no repository (git's non-fatal `NOT_A_FILE`), a refusal for
  * a gitfile past the size git reads or one git cannot follow.
  */
-const readableCheckout = async (
+export const readableCheckout = async (
   ctx: Context,
   path: FilePath,
 ): Promise<RepositoryCheckout | undefined> => {
@@ -147,7 +150,7 @@ const nestedUseGitfiles = async (child: Context): Promise<boolean> => {
   const { gitlinks, rows } = await checkoutGitlinks(child);
   for (const path of gitlinks) {
     if ((await symlinkRefusal(child, scanner, path)) !== undefined) return false;
-    if (!rows.some((row) => row.path === path)) return false;
+    if (gitmodulesRowAt(rows, path) === undefined) return false;
     if (!(await isDirectoryAt(child, path))) continue;
     if ((await probeGitlinkCheckout(child, path)).kind !== 'repository') continue;
     if ((await gitfileCheckoutOf(child, path)) === undefined) return false;
@@ -170,7 +173,7 @@ export const gitfileCheckoutOf = async (
 };
 
 /** git's `validate_submodule_git_dir`: no leading part of the module name may already be a repository under `modules/`. */
-const refuseNestedModuleDir = async (ctx: Context, name: string): Promise<void> => {
+export const refuseNestedModuleDir = async (ctx: Context, name: string): Promise<void> => {
   for (let slash = name.indexOf('/'); slash !== -1; slash = name.indexOf('/', slash + 1)) {
     const inside = name.slice(0, slash);
     if (await isGitDirectory(ctx.fs, `${ctx.layout.gitDir}/modules/${inside}`)) {
@@ -181,14 +184,19 @@ const refuseNestedModuleDir = async (ctx: Context, name: string): Promise<void> 
 
 /** The `.gitmodules` name git files the path's repository under; none is git's `could not lookup name` refusal. */
 const moduleNameOf = (path: FilePath, rows: ReadonlyArray<GitmodulesRow>): string => {
-  const row = rows.find((candidate) => candidate.path === path);
+  validateRows(rows);
+  const row = gitmodulesRowAt(rows, path);
   if (row === undefined) throw submoduleNameNotFound(path);
   return row.name;
 };
 
+/** The real path of `absolute`, as given when its links cannot be resolved. */
+export const realOrAsGiven = async (ctx: Context, absolute: string): Promise<string> =>
+  (await realPathOf(ctx, absolute)) ?? absolute;
+
 /** Whether a repository already lies inside the superproject's own git directory, where git leaves it: git's bare `starts_with` over the real paths, so a sibling spelled `.gitx` counts too. */
 const isInsideGitDir = async (ctx: Context, realGitDir: string): Promise<boolean> => {
-  const common = (await realPathOf(ctx, commonGitDir(ctx))) ?? commonGitDir(ctx);
+  const common = await realOrAsGiven(ctx, commonGitDir(ctx));
   return realGitDir.startsWith(common);
 };
 
@@ -203,49 +211,78 @@ const realRepositoryOf = async (
   return real;
 };
 
+/** git's `submodule_uses_worktrees`: anything among the repository's worktrees counts, a stale or locked entry too. */
+const usesWorktrees = async (reached: Context): Promise<boolean> => {
+  const worktrees = `${commonGitDir(reached)}/worktrees`;
+  if ((await statOrUnreachable(reached, worktrees))?.isDirectory !== true) return false;
+  return (await reached.fs.readdir(worktrees)).length > 0;
+};
+
+/** Writes the text of the gitfile that leads the checkout at `path` to its repository. */
+type PointerWriter = (ctx: Context, path: FilePath, pointer: string) => Promise<void>;
+
+const writeInCheckout: PointerWriter = (ctx, path, pointer) =>
+  writeEscapedText(ctx, dotGitOf(ctx, path), pointer);
+
+/**
+ * What becomes of a `.git` link whose repository just moved away. git writes the gitfile
+ * through it (`write-through`), which lands the file at the link's old target, outside the
+ * checkout; `replace` puts the file in the link's place.
+ */
+export type DotGitLink = 'replace' | 'write-through';
+
+/** Where the gitfile of a relocated repository goes, given what `.git` is after the move. */
+const pointerWriter = async (
+  ctx: Context,
+  path: FilePath,
+  realGitDir: string,
+  link: DotGitLink,
+): Promise<PointerWriter> => {
+  const dotGit = dotGitOf(ctx, path);
+  const entry = await lstatIfReachable(ctx.fs, dotGit);
+  if (entry?.isSymbolicLink !== true) return writeInCheckout;
+  if (link === 'write-through') {
+    const oldPlace = { ...ctx, fs: worktreeScopedFs(ctx, realGitDir) };
+    return (_ctx, _path, pointer) => writeEscapedText(oldPlace, realGitDir, pointer);
+  }
+  await ctx.fs.rm(dotGit);
+  return writeInCheckout;
+};
+
 /**
  * git's `connect_work_tree_and_git_dir`: the gitfile first, then `core.worktree` in the
  * module's config, both relative. A `.git` that cannot be written as a file — a directory,
  * a FIFO — fails or blocks exactly where git's `write_file` does.
  */
-const connectWorkTreeAndGitDir = async (
+export const connectWorkTreeAndGitDir = async (
   ctx: Context,
   path: FilePath,
   moduleDir: string,
+  writePointer: PointerWriter = writeInCheckout,
 ): Promise<Context> => {
   const checkoutDir = checkoutDirOf(ctx, path);
-  await writeEscapedText(
-    ctx,
-    `${checkoutDir}/${DOT_GIT}`,
-    `gitdir: ${relativePathBetween(checkoutDir, moduleDir)}\n`,
-  );
+  const from = await realOrAsGiven(ctx, checkoutDir);
+  const to = await realOrAsGiven(ctx, moduleDir);
+  const pointer = `gitdir: ${relativePathBetween(from, to)}`;
+  await writePointer(ctx, path, pointer.endsWith('\n') ? pointer : `${pointer}\n`);
   const child = deriveGitlinkContext(ctx, moduleDir, path);
   await updateConfigOperations(child, [
     {
       kind: 'set',
       section: 'core',
       key: 'worktree',
-      value: relativePathBetween(moduleDir, checkoutDir),
+      value: relativePathBetween(to, from),
     },
   ]);
   return child;
 };
 
 /**
- * A `.git` link whose repository just moved away: git writes the gitfile through it, which
- * lands the file at the link's old target, outside the checkout; the link is replaced instead.
- */
-const removeDotGitLink = async (ctx: Context, path: FilePath): Promise<void> => {
-  const dotGit = dotGitOf(ctx, path);
-  const entry = await lstatIfReachable(ctx.fs, dotGit);
-  if (entry?.isSymbolicLink === true) await ctx.fs.rm(dotGit);
-};
-
-/**
  * git's `relocate_single_git_dir_into_superproject`: the repository `.git` really reaches — the
  * directory itself, or the one a chain of links leads to — moves under `modules/<name>` unless
  * it already lies inside the superproject's git directory, and the checkout is connected back
- * to it. The move runs through a filesystem reaching the resolved repository, wherever it lies.
+ * to it. A repository with linked worktrees is refused before its name is looked up. The move
+ * runs through a filesystem reaching the resolved repository, wherever it lies.
  * Answers the checkout's context as it is reached afterwards.
  */
 const relocateGitDir = async (
@@ -253,17 +290,19 @@ const relocateGitDir = async (
   path: FilePath,
   rows: ReadonlyArray<GitmodulesRow>,
   checkout: RepositoryCheckout,
+  link: DotGitLink,
 ): Promise<Context> => {
-  const name = moduleNameOf(path, rows);
-  const moduleDir = moduleGitDir(ctx, name);
-  await refuseNestedModuleDir(ctx, name);
   const reached = await checkout.context();
   const realGitDir = await realRepositoryOf(ctx, path, reached);
   if (await isInsideGitDir(ctx, realGitDir)) return reached;
+  if (await usesWorktrees(reached)) throw submoduleHasWorktrees(path);
+  const name = moduleNameOf(path, rows);
+  const moduleDir = moduleGitDir(ctx, name);
+  await refuseNestedModuleDir(ctx, name);
   await ctx.fs.mkdir(dirname(moduleDir));
   await worktreeScopedFs(ctx, realGitDir).rename(realGitDir, moduleDir);
-  await removeDotGitLink(ctx, path);
-  return connectWorkTreeAndGitDir(ctx, path, moduleDir);
+  const writePointer = await pointerWriter(ctx, path, realGitDir, link);
+  return connectWorkTreeAndGitDir(ctx, path, moduleDir, writePointer);
 };
 
 /** git's arm for a populated path whose `.git` leads to no repository: the name is looked up, then the checkout is connected to `modules/<name>`. */
@@ -289,6 +328,7 @@ const absorbGitDir = async (
   ctx: Context,
   path: FilePath,
   rows: ReadonlyArray<GitmodulesRow>,
+  link: DotGitLink,
 ): Promise<void> => {
   if ((await dotGitShapeOf(ctx, path)) === 'absent') return;
   const checkout = await readableCheckout(ctx, path);
@@ -298,23 +338,25 @@ const absorbGitDir = async (
   }
   const child =
     checkout.via === 'directory'
-      ? await relocateGitDir(ctx, path, rows, checkout)
+      ? await relocateGitDir(ctx, path, rows, checkout, link)
       : await checkout.context();
-  await absorbNested(child);
+  // git reads `.git` back before entering the checkout, so a file it cannot follow refuses here.
+  await readableCheckout(ctx, path);
+  await absorbNested(child, link);
 };
 
 /** git's absorb-gitdirs helper run inside a checkout: every gitlink it records is validated and absorbed. */
-const absorbNested = async (child: Context): Promise<void> => {
+const absorbNested = async (child: Context, link: DotGitLink): Promise<void> => {
   const scanner = createLeadingPathScanner(child);
   const { gitlinks, rows } = await checkoutGitlinks(child);
   for (const path of gitlinks) {
     await validateSubmodulePath(child, scanner, path);
-    await absorbGitDir(child, path, rows);
+    await absorbGitDir(child, path, rows, link);
   }
 };
 
 /** git's `file_exists(path) && !is_empty_dir(path)`: something lives at the path. */
-const isPopulated = async (ctx: Context, absolute: string): Promise<boolean> =>
+export const isPopulated = async (ctx: Context, absolute: string): Promise<boolean> =>
   (await lstatIfReachable(ctx.fs, absolute)) !== undefined &&
   !(await isEmptyDirectory(ctx, absolute));
 
@@ -328,13 +370,14 @@ export const absorbGitDirs = async (
   scanner: LeadingPathScanner,
   gitlinks: ReadonlyArray<FilePath>,
   rows: ReadonlyArray<GitmodulesRow>,
+  link: DotGitLink = 'replace',
 ): Promise<void> => {
   for (const path of gitlinks) {
     if (!(await isPopulated(ctx, checkoutDirOf(ctx, path)))) continue;
     await validateSubmodulePath(ctx, scanner, path);
     if (!(await isDirectoryAt(ctx, path))) continue;
     if ((await gitfileCheckoutOf(ctx, path)) !== undefined) continue;
-    await absorbGitDir(ctx, path, rows);
+    await absorbGitDir(ctx, path, rows, link);
   }
 };
 

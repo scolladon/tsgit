@@ -100,15 +100,10 @@ describe('internal/working-tree', () => {
           },
           { path: 'foo/.git /file', label: "'foo/.git ' (trailing space, NTFS-safe)" },
           { path: 'foo/.git./file', label: "'foo/.git.' (trailing dot, NTFS-safe)" },
-          { path: 'foo/bar\x01baz', label: 'a control character (\\x01) in a component' },
           { path: '', label: 'an empty string' },
           {
             path: 'a\\b',
             label: 'a path with backslash separator (Windows-style, use POSIX separators)',
-          },
-          {
-            path: `foo/bar${String.fromCharCode(0x1f)}baz`,
-            label: 'a control character at exactly 0x1F (boundary kill for `code <= 0x1f`)',
           },
           {
             path: 'foo/.git:$DATA/x',
@@ -129,6 +124,24 @@ describe('internal/working-tree', () => {
         ])('Then $label throws PATHSPEC_OUTSIDE_REPO', async ({ path }) => {
           // Arrange + Assert
           await expectError(() => validatePath(path), 'PATHSPEC_OUTSIDE_REPO');
+        });
+      });
+    });
+
+    describe('Given a path holding a control character', () => {
+      describe('When validatePath', () => {
+        it.each([
+          { path: 'foo/bar\x01baz', label: 'a 0x01 byte' },
+          { path: 'foo/bar\x1fbaz', label: 'a 0x1F byte' },
+        ])('Then $label is returned as a FilePath', ({ path }) => {
+          // Arrange
+          const sut = validatePath;
+
+          // Act
+          const result = sut(path);
+
+          // Assert
+          expect(result).toBe(path);
         });
       });
     });
@@ -774,6 +787,49 @@ describe('internal/working-tree', () => {
 
           // Assert
           expect(err.data).toMatchObject({ path: '../x' });
+        });
+      });
+    });
+  });
+
+  describe('renameInWorkingTree with a backslash in a name', () => {
+    describe.each([
+      { end: 'the source', from: 'a\\b', to: 'z', refused: 'a\\b' },
+      { end: 'the destination', from: 'k', to: 'a\\b', refused: 'a\\b' },
+    ])('Given a backslash in $end', ({ from, to, refused }) => {
+      describe('When the host is POSIX', () => {
+        it('Then it moves', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          const root = ctx.layout.workDir;
+          await ctx.fs.writeUtf8(`${root}/${from}`, 'data');
+          const sut = renameInWorkingTree;
+
+          // Act
+          await sut(ctx, from, to);
+
+          // Assert
+          expect(await ctx.fs.readUtf8(`${root}/${to}`)).toBe('data');
+          expect(await ctx.fs.exists(`${root}/${from}`)).toBe(false);
+        });
+      });
+
+      describe('When the host reads Windows path syntax', () => {
+        it('Then it is refused naming the path and nothing moves', async () => {
+          // Arrange
+          const base = createMemoryContext();
+          const ctx: Context = { ...base, windowsPathSyntax: true };
+          const root = ctx.layout.workDir;
+          await ctx.fs.writeUtf8(`${root}/${from}`, 'data');
+          const sut = renameInWorkingTree;
+
+          // Act
+          const error = await expectError(() => sut(ctx, from, to), 'PATHSPEC_OUTSIDE_REPO');
+
+          // Assert
+          expect(error.data).toEqual({ code: 'PATHSPEC_OUTSIDE_REPO', path: refused });
+          expect(await ctx.fs.exists(`${root}/${from}`)).toBe(true);
+          expect(await ctx.fs.exists(`${root}/${to}`)).toBe(false);
         });
       });
     });

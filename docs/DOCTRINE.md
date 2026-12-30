@@ -21,7 +21,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 - **Trigger:** an in-scope refusal mismatch (git refuses, tsgit returns a default) sits in a function the change already edits, and the faithful fix turns a returning public method into a throwing one.
 - **Rule:** fold it in the same change with a ruling and mark the commit breaking (`!`); never park a pinned refusal mismatch in the divergence ledger because its fix breaks the API.
-- **Evidence:** R-1190
+- **Evidence:** R-1190, R-1599, R-1620
 - **Counter-cases:** none
 
 ## D-4 — Faithfulness binds git's data-destroying arms on skip and error paths
@@ -35,7 +35,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 - **Trigger:** review proves a git divergence whose locus is a line or function the change already edits, but whose cause predates the change and lies outside the brief's subject; the design recommends deferring it to impact triage; or the design recommends the ledger because the divergence needs a rare state, such as a corrupt store; or the design pins one consumer per family of callers and argues that the others reach the seam through the same helper and cannot fail apart.
 - **Rule:** fold it in the current change, per consumer of the seam, with a ruling and an interop pin per consumer; do not defer a proven divergence in an edited seam because it is off-subject; rarity is not a reason to leave it; a command that reaches the seam through a shared helper is still a consumer and gets its own interop row.
-- **Evidence:** R-1234, R-1359, R-1419
+- **Evidence:** R-1234, R-1359, R-1419, R-1622, R-1630
 - **Counter-cases:** none
 
 ## D-6 — A faithfulness fix that only changes verdicts or returned values is not marked breaking
@@ -77,7 +77,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 - **Trigger:** an interop row the change adds mismatches git for a cause outside the seam the change edits (another command's path), the mismatch is confirmed on main without the change, and the design recommends narrowing the row's comparison and recording the gap in the ledger; or the design shapes the row's fixture so the divergence does not show, and lists it as out of scope; or the change's probes meet again a divergence already recorded in `docs/known-divergences.md`; or the design proposes to match a file git writes for the common shapes and to record in the ledger the shapes that need a rare key or attribute; or the design converts a field in one returning command and lists the other commands that return the same field as out of scope, because the brief fenced them.
 - **Rule:** fold the fix in the current change with its own git pins and a ruling; never narrow a row's comparison or shape its fixture to step around a confirmed divergence; a file git writes is matched in every shape the pins expose, and a rare key or attribute, or the size of the fix, is not a reason to leave a shape out; a field one command starts to return converted is converted in every command that returns it; bring the tally to the user when folds start spawning new edges.
-- **Evidence:** R-1409, R-1413, R-1428, R-1494, R-1506, R-1613
+- **Evidence:** R-1409, R-1413, R-1428, R-1494, R-1506, R-1592, R-1613
 - **Counter-cases:** R-1496 — a divergence met outside the file under change, in the state a refused command leaves, whose fix has no known cost, goes to known-divergences with its proof. R-1507 — a shape that needs its own port member and codec, in a change already past the size of its row, ships as its own change (D-14). R-1521 — a ledger row met again that loses no byte, whose fix is which line each command picks, at calls in command files the change does not edit, one of them a call the next ranked item edits, stays in the ledger.
 
 ## D-12 — An invariant git holds by construction is kept by construction
@@ -91,7 +91,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 - **Trigger:** git's own behaviour is destructive or unsafe at an edge (it follows a symlink out of the work tree, or deletes more than a user may expect), and a design proposes that tsgit diverge for safety.
 - **Rule:** copy git; a destructive edge git itself has is not a reason to diverge, and the PR states the edge.
-- **Evidence:** R-1485
+- **Evidence:** R-1485, R-1596, R-1621, R-1629
 - **Counter-cases:** none
 
 ## D-14 — A second mechanism the first does not need ships as its own change when the design outgrows its row

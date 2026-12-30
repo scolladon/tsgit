@@ -272,6 +272,7 @@ export function assertExhaustiveSwitch(data: TsgitErrorData): void {
     case 'GITMODULES_NOT_STAGED':
     case 'GITMODULES_UNMERGED':
     case 'SUBMODULE_GIT_DIR_NESTED':
+    case 'SUBMODULE_HAS_WORKTREES':
     case 'WORKTREE_PATH_EXISTS':
     case 'BRANCH_CHECKED_OUT':
     case 'WORKTREE_LOCKED':

@@ -6,6 +6,7 @@ import {
   deriveSubmoduleCloneContext,
   deriveSubmoduleContext,
   moduleGitDir,
+  reachesModule,
 } from '../../../../../src/application/primitives/internal/submodule-context.js';
 import { commonGitDir } from '../../../../../src/application/primitives/path-layout.js';
 import type { TsgitError } from '../../../../../src/domain/error.js';
@@ -388,6 +389,105 @@ describe('Given a submodule name that no path spells', () => {
         operation: 'reach the git directory of a submodule',
         reason: 'the submodule name holds a byte that is not UTF-8',
       });
+    });
+  });
+});
+
+describe('Given a gitlink path that no working tree may hold', () => {
+  describe('When it is asked whether its module is reached', () => {
+    it('Then it throws INVALID_INDEX_ENTRY', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const sut = reachesModule;
+
+      // Act
+      let result: unknown;
+      try {
+        await sut(ctx, 'm', '../m' as FilePath);
+        expect.unreachable();
+      } catch (error) {
+        result = (error as TsgitError).data;
+      }
+
+      // Assert
+      expect(result).toEqual({
+        code: 'INVALID_INDEX_ENTRY',
+        offset: -1,
+        reason: "'..' segment rejected",
+      });
+    });
+  });
+});
+
+describe('Given a submodule name that has no path on this host', () => {
+  describe('When something is checked out at its gitlink', () => {
+    it('Then asking whether its module is reached is refused', async () => {
+      // Arrange
+      const ctx = withoutRawBytes(createMemoryContext());
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/m/.git`, 'gitdir: x\n');
+      const sut = reachesModule;
+
+      // Act
+      let result: unknown;
+      try {
+        await sut(ctx, 's\uDCE9', 'm' as FilePath);
+        expect.unreachable();
+      } catch (error) {
+        result = (error as TsgitError).data;
+      }
+
+      // Assert
+      expect(result).toEqual({
+        code: 'UNSUPPORTED_OPERATION',
+        operation: 'reach the git directory of a submodule',
+        reason: 'the submodule name holds a byte that is not UTF-8',
+      });
+    });
+  });
+
+  describe('When nothing is checked out at its gitlink', () => {
+    it('Then its module is not reached', async () => {
+      // Arrange
+      const ctx = withoutRawBytes(createMemoryContext());
+      const sut = reachesModule;
+
+      // Act
+      const result = await sut(ctx, 's\uDCE9', 'm' as FilePath);
+
+      // Assert
+      expect(result).toBe(false);
+    });
+  });
+});
+
+describe('Given a submodule with a plain name and nothing checked out', () => {
+  describe('When it is asked whether its module is reached', () => {
+    it('Then it is', async () => {
+      // Arrange
+      const ctx = createMemoryContext();
+      const sut = reachesModule;
+
+      // Act
+      const result = await sut(ctx, 'm', 'm' as FilePath);
+
+      // Assert
+      expect(result).toBe(true);
+    });
+  });
+});
+
+describe('Given a name with no path on this host and nothing checked out', () => {
+  describe('When the submodule context is derived', () => {
+    it('Then there is none', async () => {
+      // Arrange
+      const ctx = withoutRawBytes(createMemoryContext());
+      const sut = deriveSubmoduleContext;
+
+      // Act
+      const result = await sut(ctx, 's\uDCE9', 'm' as FilePath);
+
+      // Assert
+      expect(result).toBeUndefined();
     });
   });
 });

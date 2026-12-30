@@ -3,14 +3,15 @@ subjects:
   - src/**
 phases: [implementation, refactoring, validation]
 kind: gotcha
-trigger: a Stryker disable comment sits between two links of a method chain
+trigger: a Stryker disable comment sits between two links of a method chain, or in a callback passed to one
 evidence:
   - src/application/primitives/patch-id.ts
   - src/domain/objects/commit-text.ts
+  - src/application/commands/internal/submodule-removal.ts
 source: { run: conflict-label-abbreviation, phase: validation, date: 2026-12-23 }
 status: active
 supersedes: []
-last-verified: 2026-12-28
+last-verified: 2026-12-30
 ---
 # 091 — A Stryker directive inside a call chain is inert
 
@@ -35,3 +36,6 @@ A survivor on a line that already has a directive means the directive is misplac
 
 Refreshed 2026-12-25: `src/domain/objects/commit-text.ts`, `textsOf` — a directive above one
 element of an array literal is honoured: the next run reports that mutant as ignored.
+
+Refreshed 2026-12-30: `src/application/commands/internal/submodule-removal.ts`, `isNamed` — a callback
+that was written inside `.filter(…)` is named, so that its directive stands above a `return`.

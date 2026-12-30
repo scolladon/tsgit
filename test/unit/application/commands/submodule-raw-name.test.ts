@@ -10,6 +10,7 @@ import {
   submoduleUpdate,
 } from '../../../../src/application/commands/submodule.js';
 import { invalidateConfigCache } from '../../../../src/application/primitives/config-read.js';
+import { deriveGitlinkContext } from '../../../../src/application/primitives/internal/submodule-context.js';
 import { createLeadingPathScanner } from '../../../../src/application/primitives/internal/symlinked-leading-path.js';
 import { readBlob } from '../../../../src/application/primitives/read-blob.js';
 import { readIndex } from '../../../../src/application/primitives/read-index.js';
@@ -20,7 +21,13 @@ import type { FilePath, ObjectId } from '../../../../src/domain/objects/index.js
 import type { Context } from '../../../../src/ports/context.js';
 import { withoutRawBytes } from '../primitives/fixtures.js';
 import { seedIndex } from './add-index-fixtures.js';
-import { embedRepository, recordGitlink, withSubmodule, workPath } from './submodule-fixtures.js';
+import {
+  advanceSubmodule,
+  embedRepository,
+  recordGitlink,
+  withSubmodule,
+  workPath,
+} from './submodule-fixtures.js';
 import { buildSubmoduleRemote } from './submodule-network-fixture.js';
 
 const RAW_NAME = 'caf\uDCE9';
@@ -254,6 +261,8 @@ describe('Given a submodule named by a raw byte beside one that has the lossy na
     it('Then HEAD is detached there', async () => {
       // Arrange
       const ctx = await withRawStore();
+      const moduleDir = `${ctx.layout.gitDir}/modules/${RAW_NAME}`;
+      await advanceSubmodule(ctx, deriveGitlinkContext(ctx, moduleDir, 'sub' as FilePath));
       const sut = submoduleUpdate;
 
       // Act

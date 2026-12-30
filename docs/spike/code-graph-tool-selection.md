@@ -7,6 +7,8 @@
 
 **Verdict:** `graft`, deterministic tier only — but fix `tokensave` first.
 
+**Superseded 2026-12-30:** `graft` is removed, for want of use. See `.claude/workflow/code-navigation.md`.
+
 ---
 
 ## 0. The finding that reframes the question

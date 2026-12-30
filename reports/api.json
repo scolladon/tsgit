@@ -137899,11 +137899,11 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Submodule paths to register. Default: every submodule in "
+										"text": "Gitlink paths to register. Default: every gitlink of the index, narrowed by "
 									},
 									{
 										"kind": "code",
-										"text": "`.gitmodules`"
+										"text": "`submodule.active`"
 									},
 									{
 										"kind": "text",
@@ -138605,15 +138605,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "True when the checked-out submodule's own "
-									},
-									{
-										"kind": "code",
-										"text": "`remote.origin.url`"
-									},
-									{
-										"kind": "text",
-										"text": " was updated too."
+										"text": "True when the checked-out submodule's own remote url was updated too."
 									}
 								]
 							},
@@ -138684,7 +138676,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Submodule paths to sync. Default: every initialised submodule."
+										"text": "Submodule paths to sync. Default: every active submodule of the index."
 									}
 								]
 							},
@@ -138717,7 +138709,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ": descend into checked-out submodules and sync their nested ones."
+										"text": ": descend into checked-out submodules and sync all their nested ones."
 									}
 								]
 							},
@@ -139012,7 +139004,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Submodule paths to update. Default: every registered submodule."
+										"text": "Submodule paths to update. Default: every active submodule of the index."
 									}
 								]
 							},
@@ -164355,6 +164347,158 @@
 							"variant": "signature",
 							"kind": 4096,
 							"flags": {},
+							"comment": {
+								"summary": [
+									{
+										"kind": "text",
+										"text": "Clone a remote repository into "
+									},
+									{
+										"kind": "code",
+										"text": "`ctx.layout.workDir`"
+									},
+									{
+										"kind": "text",
+										"text": ".\n\nThe SSRF URL guard is applied by the transport wrapper "
+									},
+									{
+										"kind": "code",
+										"text": "`openRepository`"
+									},
+									{
+										"kind": "text",
+										"text": "\ninstalls ("
+									},
+									{
+										"kind": "code",
+										"text": "`wrapTransportValidator`"
+									},
+									{
+										"kind": "text",
+										"text": ", from "
+									},
+									{
+										"kind": "code",
+										"text": "`config.dnsResolver`"
+									},
+									{
+										"kind": "text",
+										"text": " /\n"
+									},
+									{
+										"kind": "code",
+										"text": "`allowInsecure`"
+									},
+									{
+										"kind": "text",
+										"text": " / "
+									},
+									{
+										"kind": "code",
+										"text": "`allowPrivateNetworks`"
+									},
+									{
+										"kind": "text",
+										"text": "), not by "
+									},
+									{
+										"kind": "code",
+										"text": "`clone`"
+									},
+									{
+										"kind": "text",
+										"text": " itself — a blocked\nURL is refused on the first transport request. Bootstraps a "
+									},
+									{
+										"kind": "code",
+										"text": "`.git`"
+									},
+									{
+										"kind": "text",
+										"text": " skeleton,\ndiscovers refs via smart-HTTP v1, fetches the pack, writes it under\n"
+									},
+									{
+										"kind": "code",
+										"text": "`.git/objects/pack/`"
+									},
+									{
+										"kind": "text",
+										"text": ", propagates remote refs into the local layout\n(HEAD-tracked branch under "
+									},
+									{
+										"kind": "code",
+										"text": "`refs/heads/<branch>`"
+									},
+									{
+										"kind": "text",
+										"text": ", all branches under\n"
+									},
+									{
+										"kind": "code",
+										"text": "`refs/remotes/origin/<branch>`"
+									},
+									{
+										"kind": "text",
+										"text": ", tags under "
+									},
+									{
+										"kind": "code",
+										"text": "`refs/tags/<tag>`"
+									},
+									{
+										"kind": "text",
+										"text": "), and\npoints "
+									},
+									{
+										"kind": "code",
+										"text": "`HEAD`"
+									},
+									{
+										"kind": "text",
+										"text": " at the remote's HEAD line.\n\nWorking-tree materialization is out of scope here.\n\nThe "
+									},
+									{
+										"kind": "code",
+										"text": "`gitDir`"
+									},
+									{
+										"kind": "text",
+										"text": " is taken before the first request, as git does, so that a second clone or "
+									},
+									{
+										"kind": "code",
+										"text": "`init`"
+									},
+									{
+										"kind": "text",
+										"text": "\nto the same place is refused while this one waits for its peer.\n\nThrows "
+									},
+									{
+										"kind": "code",
+										"text": "`TARGET_DIRECTORY_NOT_EMPTY`"
+									},
+									{
+										"kind": "text",
+										"text": ", before anything is requested, if "
+									},
+									{
+										"kind": "code",
+										"text": "`gitDir`"
+									},
+									{
+										"kind": "text",
+										"text": " already holds\nanything, a repository or not, and "
+									},
+									{
+										"kind": "code",
+										"text": "`REMOTE_ADVERTISES_NO_REFS`"
+									},
+									{
+										"kind": "text",
+										"text": " when discovery returns no refs."
+									}
+								]
+							},
 							"parameters": [
 								{
 									"id": 1355,
@@ -169411,7 +169555,15 @@
 									},
 									{
 										"kind": "text",
-										"text": " when the target gitDir already exists; otherwise\ndelegates to "
+										"text": " when the target gitDir has a "
+									},
+									{
+										"kind": "code",
+										"text": "`HEAD`"
+									},
+									{
+										"kind": "text",
+										"text": "; otherwise\ndelegates to "
 									},
 									{
 										"kind": "code",
@@ -169419,7 +169571,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " for the standard layout.\n\nFor non-bare repos, the gitDir is "
+										"text": " for the standard layout, which keeps\nwhat a gitDir without one already holds.\n\nFor non-bare repos, the gitDir is "
 									},
 									{
 										"kind": "code",
@@ -181009,15 +181161,7 @@
 									},
 									{
 										"kind": "text",
-										"text": "). Clones the remote into the absorbed gitdir, writes\n"
-									},
-									{
-										"kind": "code",
-										"text": "`core.worktree`"
-									},
-									{
-										"kind": "text",
-										"text": " + the "
+										"text": "). Clones the remote into the absorbed gitdir, connects\nthe worktree to it, checks out in the repository the "
 									},
 									{
 										"kind": "code",
@@ -181025,31 +181169,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " gitfile, materialises the working tree on the\nremote default branch, writes "
-									},
-									{
-										"kind": "code",
-										"text": "`.gitmodules`"
-									},
-									{
-										"kind": "text",
-										"text": ", stages the gitlink +\n"
-									},
-									{
-										"kind": "code",
-										"text": "`.gitmodules`"
-									},
-									{
-										"kind": "text",
-										"text": " blob, and records "
-									},
-									{
-										"kind": "code",
-										"text": "`submodule.<name>.{url,active}`"
-									},
-									{
-										"kind": "text",
-										"text": " in\n"
+										"text": " file leads to and\nin the work tree that repository records, registers the url in "
 									},
 									{
 										"kind": "code",
@@ -181057,7 +181177,31 @@
 									},
 									{
 										"kind": "text",
-										"text": ". Refuses an unsafe/empty name/path/url or an already-tracked path."
+										"text": ", stages the\ngitlink, writes and stages "
+									},
+									{
+										"kind": "code",
+										"text": "`.gitmodules`"
+									},
+									{
+										"kind": "text",
+										"text": ", and records "
+									},
+									{
+										"kind": "code",
+										"text": "`submodule.<name>.active`"
+									},
+									{
+										"kind": "text",
+										"text": " where\n"
+									},
+									{
+										"kind": "code",
+										"text": "`submodule.active`"
+									},
+									{
+										"kind": "text",
+										"text": " does not cover the path.\nRefuses, before anything is requested, an unsafe or empty name/path/url, a\ntarget git would not write to and a name already used."
 									}
 								]
 							},
@@ -181151,15 +181295,15 @@
 									},
 									{
 										"kind": "text",
-										"text": ". Removes each submodule's "
+										"text": ", and takes the gitlinks of the index in its order. A\nrepository inside a submodule's directory moves under "
 									},
 									{
 										"kind": "code",
-										"text": "`.git/config`"
+										"text": "`.git/modules/<name>`"
 									},
 									{
 										"kind": "text",
-										"text": " section,\nclears its working-tree contents and unsets "
+										"text": ", the\ndirectory is emptied, "
 									},
 									{
 										"kind": "code",
@@ -181167,31 +181311,15 @@
 									},
 									{
 										"kind": "text",
-										"text": " in\n"
+										"text": " is unset there and the "
 									},
 									{
 										"kind": "code",
-										"text": "`.git/modules/<name>`"
+										"text": "`.git/config`"
 									},
 									{
 										"kind": "text",
-										"text": " (the empty directory, "
-									},
-									{
-										"kind": "code",
-										"text": "`.gitmodules`"
-									},
-									{
-										"kind": "text",
-										"text": ", the index gitlink\nand the rest of "
-									},
-									{
-										"kind": "code",
-										"text": "`.git/modules/<name>`"
-									},
-									{
-										"kind": "text",
-										"text": " are left intact). Refuses a\nsubmodule with local modifications unless "
+										"text": " section\ngoes. Without "
 									},
 									{
 										"kind": "code",
@@ -181199,7 +181327,15 @@
 									},
 									{
 										"kind": "text",
-										"text": "."
+										"text": ", a submodule "
+									},
+									{
+										"kind": "code",
+										"text": "`git rm`"
+									},
+									{
+										"kind": "text",
+										"text": " would refuse to remove is left as it is."
 									}
 								]
 							},
@@ -181286,15 +181422,7 @@
 									},
 									{
 										"kind": "text",
-										"text": "). For each\nun-registered submodule (no "
-									},
-									{
-										"kind": "code",
-										"text": "`submodule.<name>.url`"
-									},
-									{
-										"kind": "text",
-										"text": " in config) writes\n"
+										"text": "). Walks the\ngitlinks of the index, each written before the next is read: an inactive one\ngets "
 									},
 									{
 										"kind": "code",
@@ -181302,7 +181430,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ", the resolved "
+										"text": ", then the resolved "
 									},
 									{
 										"kind": "code",
@@ -181310,7 +181438,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ", and (when declared) a validated\n"
+										"text": " and the validated "
 									},
 									{
 										"kind": "code",
@@ -181318,7 +181446,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " mode, in git's key order. An already-registered submodule keeps its\nurl untouched ("
+										"text": " mode\nare written where the config has none. A registered url is kept\n("
 									},
 									{
 										"kind": "code",
@@ -181326,7 +181454,23 @@
 									},
 									{
 										"kind": "text",
-										"text": "). Relative "
+										"text": "). Without "
+									},
+									{
+										"kind": "code",
+										"text": "`paths`"
+									},
+									{
+										"kind": "text",
+										"text": ", a set "
+									},
+									{
+										"kind": "code",
+										"text": "`submodule.active`"
+									},
+									{
+										"kind": "text",
+										"text": " narrows the\nwalk to the active submodules. Relative "
 									},
 									{
 										"kind": "code",
@@ -181334,7 +181478,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " URLs resolve\nagainst the superproject's default-remote URL."
+										"text": " URLs resolve against\nthe superproject's default-remote URL."
 									}
 								]
 							},
@@ -181468,7 +181612,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Re-point configured submodule URLs from "
+										"text": "Re-point the submodule URLs from "
 									},
 									{
 										"kind": "code",
@@ -181484,7 +181628,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ").\nOperates only on **initialised** submodules (those already carrying\n"
+										"text": "). Acts on the active\ngitlinks of the index; a fresh clone with nothing initialised is a no-op. Writes each\nfreshly resolved URL to "
 									},
 									{
 										"kind": "code",
@@ -181492,23 +181636,15 @@
 									},
 									{
 										"kind": "text",
-										"text": " in config); a fresh clone with nothing initialised is a\nno-op. Overwrites "
+										"text": " and, when the submodule is checked out, to\nthe remote of the repository its "
 									},
 									{
 										"kind": "code",
-										"text": "`submodule.<name>.url`"
+										"text": "`.git`"
 									},
 									{
 										"kind": "text",
-										"text": " with the freshly resolved URL and,\nwhen the submodule is checked out, its own "
-									},
-									{
-										"kind": "code",
-										"text": "`remote.origin.url`"
-									},
-									{
-										"kind": "text",
-										"text": ". With\n"
+										"text": " leads to. With "
 									},
 									{
 										"kind": "code",
@@ -181516,7 +181652,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ", descends into each checked-out submodule and syncs its nested ones."
+										"text": ", descends into each\nchecked-out submodule and syncs all of its own."
 									}
 								]
 							},
@@ -181587,15 +181723,55 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Clone-if-missing + reconcile each registered, selected submodule to its pinned\ncommit ("
+										"text": "Bring each active, selected submodule to its pinned commit ("
 									},
 									{
 										"kind": "code",
-										"text": "`git submodule update`"
+										"text": "`git submodule\nupdate`"
 									},
 									{
 										"kind": "text",
-										"text": "). The pinned oid is read from the superproject\nindex gitlink; the module is cloned into "
+										"text": "), in the order of the gitlinks of the index; an unmerged one and one\nwithout a "
+									},
+									{
+										"kind": "code",
+										"text": "`.gitmodules`"
+									},
+									{
+										"kind": "text",
+										"text": " row are left out. With "
+									},
+									{
+										"kind": "code",
+										"text": "`init`"
+									},
+									{
+										"kind": "text",
+										"text": ", the whole of "
+									},
+									{
+										"kind": "code",
+										"text": "`init`"
+									},
+									{
+										"kind": "text",
+										"text": " runs\nfirst. "
+									},
+									{
+										"kind": "code",
+										"text": "`<path>/.git`"
+									},
+									{
+										"kind": "text",
+										"text": " decides, not the module directory, and the work is done in\ntwo passes. The first writes a missing "
+									},
+									{
+										"kind": "code",
+										"text": "`.git`"
+									},
+									{
+										"kind": "text",
+										"text": ", cloning into\n"
 									},
 									{
 										"kind": "code",
@@ -181603,7 +181779,23 @@
 									},
 									{
 										"kind": "text",
-										"text": " when absent,\nthen brought to the pin per its "
+										"text": " when the module is not there. The second works in the\nrepository "
+									},
+									{
+										"kind": "code",
+										"text": "`.git`"
+									},
+									{
+										"kind": "text",
+										"text": " leads to: a "
+									},
+									{
+										"kind": "code",
+										"text": "`.git`"
+									},
+									{
+										"kind": "text",
+										"text": " just written is checked out detached at\nthe pin, the others follow their "
 									},
 									{
 										"kind": "code",
@@ -181611,7 +181803,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " mode ("
+										"text": " mode\n("
 									},
 									{
 										"kind": "code",
@@ -181635,7 +181827,7 @@
 									},
 									{
 										"kind": "text",
-										"text": "/\n"
+										"text": "/"
 									},
 									{
 										"kind": "code",
@@ -181651,15 +181843,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " overrides). An unregistered submodule is skipped unless\n"
-									},
-									{
-										"kind": "code",
-										"text": "`init`"
-									},
-									{
-										"kind": "text",
-										"text": ". Refuses "
+										"text": " overrides). A submodule that\ncannot be laid down, or whose local changes are in the way, lets the others\nrun; the first refusal is thrown at the end of its pass, and nothing is checked\nout after a refusal of the first. Refuses "
 									},
 									{
 										"kind": "code",
@@ -181667,7 +181851,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " when the pin is absent after cloning (the\nremote-advanced case — tsgit has no incremental fetch)."
+										"text": " when the\nrepository does not hold the pin (the remote-advanced case — tsgit has no\nincremental fetch)."
 									}
 								]
 							},
@@ -212765,117 +212949,117 @@
 		},
 		"2943": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "SubmoduleAddEntry"
 		},
 		"2944": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "SubmoduleAddEntry.name"
 		},
 		"2945": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "SubmoduleAddEntry.path"
 		},
 		"2946": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "SubmoduleAddEntry.url"
 		},
 		"2947": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "SubmoduleAddEntry.id"
 		},
 		"2948": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "SubmoduleAddEntry.branch"
 		},
 		"2949": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "SubmoduleAddOptions"
 		},
 		"2950": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "SubmoduleAddOptions.url"
 		},
 		"2951": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "SubmoduleAddOptions.path"
 		},
 		"2952": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "SubmoduleAddOptions.name"
 		},
 		"2953": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "SubmoduleAddOptions.branch"
 		},
 		"2954": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "SubmoduleAddResult"
 		},
 		"2955": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "SubmoduleDeinitEntry"
 		},
 		"2956": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "SubmoduleDeinitEntry.name"
 		},
 		"2957": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "SubmoduleDeinitEntry.path"
 		},
 		"2958": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "SubmoduleDeinitEntry.url"
 		},
 		"2959": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "SubmoduleDeinitEntry.cleared"
 		},
 		"2960": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "SubmoduleDeinitOptions"
 		},
 		"2961": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "SubmoduleDeinitOptions.paths"
 		},
 		"2962": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "SubmoduleDeinitOptions.all"
 		},
 		"2963": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "SubmoduleDeinitOptions.force"
 		},
 		"2964": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "SubmoduleDeinitResult"
 		},
 		"2965": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "SubmoduleDeinitResult.entries"
 		},
 		"2966": {
@@ -212885,317 +213069,317 @@
 		},
 		"2967": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "SubmoduleInitEntry"
 		},
 		"2968": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "SubmoduleInitEntry.name"
 		},
 		"2969": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "SubmoduleInitEntry.path"
 		},
 		"2970": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "SubmoduleInitEntry.url"
 		},
 		"2971": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "SubmoduleInitEntry.registered"
 		},
 		"2972": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "SubmoduleInitEntry.update"
 		},
 		"2973": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "SubmoduleInitOptions"
 		},
 		"2974": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "SubmoduleInitOptions.paths"
 		},
 		"2975": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "SubmoduleInitResult"
 		},
 		"2976": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "SubmoduleInitResult.entries"
 		},
 		"2977": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-list.ts",
 			"qualifiedName": "SubmoduleListOptions"
 		},
 		"2978": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-list.ts",
 			"qualifiedName": "SubmoduleListOptions.ref"
 		},
 		"2979": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-list.ts",
 			"qualifiedName": "SubmoduleListOptions.recursive"
 		},
 		"2980": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-list.ts",
 			"qualifiedName": "SubmoduleListOptions.maxDepth"
 		},
 		"2981": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-list.ts",
 			"qualifiedName": "SubmoduleListResult"
 		},
 		"2982": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-list.ts",
 			"qualifiedName": "SubmoduleListResult.entries"
 		},
 		"2983": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "SubmoduleSyncEntry"
 		},
 		"2984": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "SubmoduleSyncEntry.name"
 		},
 		"2985": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "SubmoduleSyncEntry.path"
 		},
 		"2986": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "SubmoduleSyncEntry.url"
 		},
 		"2987": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "SubmoduleSyncEntry.syncedRemote"
 		},
 		"2988": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "SubmoduleSyncOptions"
 		},
 		"2989": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "SubmoduleSyncOptions.paths"
 		},
 		"2990": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "SubmoduleSyncOptions.recursive"
 		},
 		"2991": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "SubmoduleSyncResult"
 		},
 		"2992": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "SubmoduleSyncResult.entries"
 		},
 		"2993": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "SubmoduleUpdateEntry"
 		},
 		"2994": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "SubmoduleUpdateEntry.name"
 		},
 		"2995": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "SubmoduleUpdateEntry.path"
 		},
 		"2996": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "SubmoduleUpdateEntry.id"
 		},
 		"2997": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "SubmoduleUpdateEntry.mode"
 		},
 		"2998": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "SubmoduleUpdateEntry.cloned"
 		},
 		"2999": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "SubmoduleUpdateEntry.changed"
 		},
 		"3000": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "SubmoduleUpdateOptions"
 		},
 		"3001": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "SubmoduleUpdateOptions.paths"
 		},
 		"3002": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "SubmoduleUpdateOptions.init"
 		},
 		"3003": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "SubmoduleUpdateOptions.mode"
 		},
 		"3004": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "SubmoduleUpdateResult"
 		},
 		"3005": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "SubmoduleUpdateResult.entries"
 		},
 		"3006": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "submoduleAdd"
 		},
 		"3007": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "submoduleAdd"
 		},
 		"3008": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "ctx"
 		},
 		"3009": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-add.ts",
 			"qualifiedName": "opts"
 		},
 		"3010": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "submoduleDeinit"
 		},
 		"3011": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "submoduleDeinit"
 		},
 		"3012": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "ctx"
 		},
 		"3013": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-deinit.ts",
 			"qualifiedName": "opts"
 		},
 		"3014": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "submoduleInit"
 		},
 		"3015": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "submoduleInit"
 		},
 		"3016": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "ctx"
 		},
 		"3017": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-init.ts",
 			"qualifiedName": "opts"
 		},
 		"3018": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-list.ts",
 			"qualifiedName": "submoduleList"
 		},
 		"3019": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-list.ts",
 			"qualifiedName": "submoduleList"
 		},
 		"3020": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-list.ts",
 			"qualifiedName": "ctx"
 		},
 		"3021": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-list.ts",
 			"qualifiedName": "opts"
 		},
 		"3022": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "submoduleSync"
 		},
 		"3023": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "submoduleSync"
 		},
 		"3024": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "ctx"
 		},
 		"3025": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-sync.ts",
 			"qualifiedName": "opts"
 		},
 		"3026": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "submoduleUpdate"
 		},
 		"3027": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "submoduleUpdate"
 		},
 		"3028": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "ctx"
 		},
 		"3029": {
 			"packageName": "@scolladon/tsgit",
-			"packagePath": "src/application/commands/submodule.ts",
+			"packagePath": "src/application/commands/internal/submodule-update.ts",
 			"qualifiedName": "opts"
 		},
 		"3030": {

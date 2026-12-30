@@ -15,7 +15,7 @@ import {
 import type { Context } from '../../ports/context.js';
 import { joinPathSegment } from './internal/join-path-segment.js';
 import { deriveSubmoduleContext } from './internal/submodule-context.js';
-import { type GitmodulesRow, parseGitmodules } from './parse-gitmodules.js';
+import { type GitmodulesRow, gitmodulesRowsByPath, parseGitmodules } from './parse-gitmodules.js';
 import { readBlob } from './read-blob.js';
 import { readTree } from './read-tree.js';
 import {
@@ -84,12 +84,12 @@ async function* walkInTree(
   descends: SubmoduleDescent,
   maxDepth: number,
 ): AsyncIterable<OwnedSubmoduleEntry> {
-  const rows = await readGitmodules(ctx, tree);
+  const rowAt = gitmodulesRowsByPath(await readGitmodules(ctx, tree));
   // Stryker disable next-line ObjectLiteral: equivalent — `walkTree`'s `recursive` option defaults to `true` when omitted (see `walk-tree.ts`), so `{}` and `{ recursive: true }` produce identical traversals.
   for await (const entry of walkTree(ctx, tree, { recursive: true })) {
     if (entry.mode !== FILE_MODE.GITLINK) continue;
     const fullPath = joinPathSegment(pathPrefix, entry.path) as FilePath;
-    const row = rows.get(entry.path);
+    const row = rowAt.get(entry.path);
     const owned = {
       entry: buildEntry(row, entry.path, entry.id, fullPath, depth, parent),
       owner: ctx,
@@ -134,21 +134,12 @@ const buildEntry = (
 
 const GITMODULES_NAME_BYTES = encode('.gitmodules');
 
-const readGitmodules = async (
-  ctx: Context,
-  tree: Tree,
-): Promise<ReadonlyMap<string, GitmodulesRow>> => {
+const readGitmodules = async (ctx: Context, tree: Tree): Promise<ReadonlyArray<GitmodulesRow>> => {
   const file = tree.entries.find((e) => bytesEqual(e.nameBytes, GITMODULES_NAME_BYTES));
-  if (file === undefined) return new Map();
-  if (file.mode !== FILE_MODE.REGULAR && file.mode !== FILE_MODE.EXECUTABLE) return new Map();
+  if (file === undefined) return [];
+  if (file.mode !== FILE_MODE.REGULAR && file.mode !== FILE_MODE.EXECUTABLE) return [];
   const blob = await readBlob(ctx, file.id, { maxBytes: MAX_GITMODULES_BYTES });
-  const text = decodeEscapingInvalid(blob.content);
-  const rows = new Map<string, GitmodulesRow>();
-  for (const row of parseGitmodules(text)) {
-    if (row.path === undefined) continue;
-    rows.set(row.path, row);
-  }
-  return rows;
+  return parseGitmodules(decodeEscapingInvalid(blob.content));
 };
 
 // `readTree` is invoked with an ObjectId here, so `resolveRef` is skipped and

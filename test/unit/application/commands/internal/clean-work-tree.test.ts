@@ -449,6 +449,31 @@ describe('assertCleanWorkTree', () => {
     });
   });
 
+  describe('Given a staged gitlink and a .gitmodules key without a value', () => {
+    describe('When asserted', () => {
+      it('Then it refuses the key', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await init(ctx);
+        const headTree = await gitlinkTree(ctx, A_COMMIT);
+        await writeFramedIndex(ctx, [gitlinkEntry(C_COMMIT)]);
+        await ctx.fs.writeUtf8(work(ctx, '.gitmodules'), '[submodule "b"]\n\turl\n');
+        const sut = assertCleanWorkTree;
+
+        // Act
+        const result = await sut(ctx, headTree).catch((error: unknown) => error);
+
+        // Assert
+        expect((result as TsgitError).data).toEqual({
+          code: 'CONFIG_MISSING_VALUE',
+          key: 'submodule.b.url',
+          source: '.gitmodules',
+          line: 2,
+        });
+      });
+    });
+  });
+
   describe('Given a gitlink staged at a path HEAD does not have', () => {
     describe('When asserted', () => {
       it('Then it passes', async () => {

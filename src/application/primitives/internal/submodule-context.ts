@@ -9,6 +9,7 @@ import { FILE_MODE, type FilePath } from '../../../domain/objects/index.js';
 import type { Context, RepositoryLayout } from '../../../ports/context.js';
 import type { FileSystem } from '../../../ports/file-system.js';
 import { deriveContext } from '../derive-context.js';
+import { lstatIfReachable } from './fs-probes.js';
 import { indexPathRulesOf } from './index-path-rules.js';
 import { joinPath } from './join-working-tree-path.js';
 import { inheritedAcceptanceVerdicts } from './layout-verdict.js';
@@ -107,6 +108,27 @@ export const deriveGitlinkContext = (
 };
 
 /**
+ * Whether the submodule can have a git directory: a hostile path refuses, and so does a
+ * checked-out one whose name has no path.
+ *
+ * `treeRelPath` is a gitlink entry's own name, straight off a tree walk. The object-parse
+ * layer no longer refuses a `..` or separator-bearing name — git refuses those where a path
+ * is materialised, not where a tree is read — and this path becomes the child repository's
+ * work directory. Checked here rather than where the context is built, so a hostile name is
+ * refused whether or not the submodule happens to be initialised locally.
+ */
+export const reachesModule = async (
+  ctx: Context,
+  name: string,
+  treeRelPath: FilePath,
+): Promise<boolean> => {
+  indexPathRulesOf(ctx).validateIndexPath(treeRelPath, NO_PARSER_OFFSET, FILE_MODE.GITLINK);
+  if (!hasModulePath(ctx, name) && !(await isCheckedOut(ctx, treeRelPath))) return false;
+  moduleGitDir(ctx, name);
+  return true;
+};
+
+/**
  * Derive a child `Context` for an **already-cloned** submodule, or `undefined`
  * when it is not locally available (no `name`, the gitdir's `HEAD` is absent —
  * uninitialised — or its gitdir is already `visited`, i.e. a recursion cycle).
@@ -128,14 +150,7 @@ export const deriveSubmoduleContext = async (
 ): Promise<Context | undefined> => {
   // Stryker disable next-line ConditionalExpression: equivalent — letting an `undefined` name through builds `gitDir = '…/modules/undefined'`, which fails the next `fs.exists` probe and still returns `undefined`; identical observable behaviour.
   if (name === undefined) return undefined;
-  // `treeRelPath` is a gitlink entry's own name, straight off a tree walk. The
-  // object-parse layer no longer refuses a `..` or separator-bearing name — git
-  // refuses those where a path is materialised, not where a tree is read — and
-  // this path becomes the child repository's work directory. Checked here
-  // rather than where the context is built, so a hostile name is refused
-  // whether or not the submodule happens to be initialised locally.
-  indexPathRulesOf(ctx).validateIndexPath(treeRelPath, NO_PARSER_OFFSET, FILE_MODE.GITLINK);
-  if (!hasModulePath(ctx, name) && !(await isCheckedOut(ctx, treeRelPath))) return undefined;
+  if (!(await reachesModule(ctx, name, treeRelPath))) return undefined;
   const gitDir = moduleGitDir(ctx, name);
   // Defense-in-depth: under the absorbed layout + safe-name rules, the child
   // gitDir strictly extends an ancestor (`/modules/<name>` is appended at every
@@ -145,9 +160,9 @@ export const deriveSubmoduleContext = async (
   if (visited.has(gitDir)) return undefined;
   // Verdict: discovery-tier — a presence probe (uninitialised-submodule
   // detection), not a content read; a reftable repository's HEAD file still
-  // exists as the routing stub, so `exists()` remains a valid signal.
+  // exists as the routing stub. A module that leads beneath a file has none.
   // Stryker disable next-line ConditionalExpression: equivalent — when the HEAD probe is false (uninitialised), removing the early `return undefined` lets the child Context be returned; downstream reads then surface the resulting `OBJECT_NOT_FOUND` and yield the same "no children" outcome.
-  if (!(await ctx.fs.exists(`${gitDir}/HEAD`))) return undefined;
+  if ((await lstatIfReachable(ctx.fs, `${gitDir}/HEAD`)) === undefined) return undefined;
   return buildChildContext(ctx, name, treeRelPath);
 };
 

@@ -479,6 +479,12 @@ const moveHeadForSwitch = (
   return moveHead(ctx, { attached, oid, oldOid, message });
 };
 
+/** git writes neither HEAD nor its reflog when a detached HEAD already names the commit. */
+const isAlreadyThere = (
+  { priorHead, oid, oldOid }: SwitchFinish,
+  attached: RefName | undefined,
+): boolean => priorHead.kind === 'direct' && attached === undefined && oid === oldOid;
+
 /** Moves HEAD, clears branch state and announces the switch; a bare `HEAD` moves nothing. */
 const finishSwitch = async (ctx: Context, finish: SwitchFinish): Promise<CheckoutResult> => {
   const { opts, priorHead, oid, oldOid } = finish;
@@ -486,7 +492,9 @@ const finishSwitch = async (ctx: Context, finish: SwitchFinish): Promise<Checkou
   const created = await createRequestedBranch(ctx, opts, finish.arg);
   const stays = staysOnHead(opts, finish.branchRef);
   const attached = stays ? attachedBranch(priorHead) : (created?.name ?? finish.branchRef);
-  if (!stays) await moveHeadForSwitch(ctx, finish, attached);
+  if (!stays && !isAlreadyThere(finish, attached)) {
+    await moveHeadForSwitch(ctx, finish, attached);
+  }
   await removeBranchState(ctx, 'announce');
   // post-checkout fires after the worktree + HEAD are updated; a branch checkout flags `1`.
   await runInformationalHook(ctx, 'post-checkout', { args: [oldOid, oid, BRANCH_FLAG] });

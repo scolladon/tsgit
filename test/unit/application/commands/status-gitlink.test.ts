@@ -864,6 +864,47 @@ describe('status submodule field', () => {
     });
   });
 
+  describe('Given a .gitmodules key without a value in the row of another submodule', () => {
+    const setup = { gitmodules: '[submodule "b"]\n\tignore\n' };
+
+    describe('When status runs', () => {
+      it('Then it refuses the key', async () => {
+        // Arrange
+        const ctx = await movedWith(setup);
+        const sut = status;
+
+        // Act
+        const result = await sut(ctx).catch((error: unknown) => error);
+
+        // Assert
+        expect(result).toMatchObject({
+          data: {
+            code: 'CONFIG_MISSING_VALUE',
+            key: 'submodule.b.ignore',
+            source: '.gitmodules',
+            line: 2,
+          },
+        });
+      });
+    });
+
+    describe('When status runs and only the index holds the file', () => {
+      it('Then the gitlink row is reported as moved', async () => {
+        // Arrange
+        const ctx = await movedWith(setup);
+        await add(ctx, ['.gitmodules']);
+        await ctx.fs.rm(`${ctx.layout.workDir}/.gitmodules`);
+        const sut = status;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(rowIn(result, 'sub')).toMatchObject({ unstaged: 'modified' });
+      });
+    });
+  });
+
   describe('Given submodule.sub.ignore = bogus in config and no .gitmodules row', () => {
     describe('When status runs', () => {
       it('Then nothing refuses and the gitlink row is reported as moved', async () => {

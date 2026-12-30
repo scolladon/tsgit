@@ -38,7 +38,7 @@ import type {
   TreeEntry,
 } from '../../domain/objects/index.js';
 import { FilePath as FilePathFactory } from '../../domain/objects/object-id.js';
-import { validateWorkingTreePath } from '../../domain/working-tree-path.js';
+import { validateWorkingTreePathOn } from '../../domain/working-tree-path.js';
 import type { Context } from '../../ports/context.js';
 import { detectSimilarityRenames } from '../primitives/detect-similarity-renames.js';
 import { diffTrees } from '../primitives/diff-trees.js';
@@ -266,7 +266,7 @@ const seedWorkingTree = async (
   // Worktree mode reads the file from disk, so the path is constrained to the
   // repository (rejects `..`, absolute paths, and `.git`) before any FS access —
   // committed-rev mode is unaffected (it resolves paths through the object tree).
-  validateWorkingTreePath(path);
+  validateWorkingTreePathOn(path, sb.ctx);
   const head = await resolveCommitIsh(sb.ctx, DEFAULT_REV);
   const data = await readCommitData(sb.ctx, head);
   const index = await readIndex(sb.ctx);

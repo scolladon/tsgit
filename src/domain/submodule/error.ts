@@ -20,7 +20,8 @@ export type SubmoduleError =
   | { readonly code: 'GITMODULES_NOT_STAGED' }
   | { readonly code: 'GITMODULES_UNMERGED' }
   | { readonly code: 'SUBMODULE_NAME_NOT_FOUND'; readonly path: FilePath }
-  | { readonly code: 'SUBMODULE_GIT_DIR_NESTED'; readonly name: string; readonly inside: string };
+  | { readonly code: 'SUBMODULE_GIT_DIR_NESTED'; readonly name: string; readonly inside: string }
+  | { readonly code: 'SUBMODULE_HAS_WORKTREES'; readonly path: FilePath };
 
 /**
  * A relative submodule URL cannot be resolved because the base URL has no more
@@ -97,6 +98,14 @@ export const gitmodulesUnmerged = (): TsgitError => new TsgitError({ code: 'GITM
  */
 export const submoduleGitDirNested = (name: string, inside: string): TsgitError =>
   new TsgitError({ code: 'SUBMODULE_GIT_DIR_NESTED', name, inside });
+
+/**
+ * An embedded repository whose `worktrees` directory holds anything is not migrated: its
+ * linked worktrees name it by its path — git's `fatal: relocate_gitdir for submodule '<path>'
+ * with more than one worktree not supported` (exit 128).
+ */
+export const submoduleHasWorktrees = (path: FilePath): TsgitError =>
+  new TsgitError({ code: 'SUBMODULE_HAS_WORKTREES', path });
 
 /**
  * `rm` must migrate an embedded .git directory into .git/modules/<name>, and git

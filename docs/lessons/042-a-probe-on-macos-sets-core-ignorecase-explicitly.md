@@ -9,10 +9,11 @@ evidence:
   - src/application/primitives/materialize-tree.ts
   - test/integration/checkout-file-directory-swap-interop.test.ts
   - test/integration/gitlink-removal-occupant-interop.test.ts
+  - test/integration/submodule-agreement-interop.test.ts
 source: { run: checkout-branch-on-unborn-head, phase: decisions, date: 2026-11-17 }
 status: active
 supersedes: []
-last-verified: 2026-11-25
+last-verified: 2026-12-30
 ---
 # 042 — A probe on macOS sets core.ignorecase explicitly
 
@@ -47,3 +48,7 @@ Refreshed 2026-11-18: both twins set the value, yet `stash push -u` still matche
 paths case-exactly, because no row used a directory differing only in case. Review found git
 pruning `SUB/u` beside gitlink `sub` under `true`; the row "whose directory differs from it
 only in case" in `test/integration/gitlink-removal-occupant-interop.test.ts` pins it.
+
+Refreshed 2026-12-30: git also turns `core.protectHFS` on by itself on macOS only. A row of
+`test/integration/submodule-agreement-interop.test.ts` was green there and red in a Linux container
+until it set the key, with `configured('core.protectHFS', 'true')`.

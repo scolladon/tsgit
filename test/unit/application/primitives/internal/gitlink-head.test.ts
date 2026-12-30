@@ -50,12 +50,18 @@ const layOutRepository = async (ctx: Context, gitDir: string, head: string): Pro
   await ctx.fs.writeUtf8(`${gitDir}/refs/heads/main`, `${head}\n`);
 };
 
+/** No probe that answers for `lstat`: each one is asked through it. */
+const ONLY_LSTAT = { tryLstat: undefined, lstatIfReachable: undefined };
+
 const failingLstatOf = (base: Context, leaf: string, failure: unknown): Context => {
   const lstat = async (path: string) => {
     if (path.endsWith(leaf)) throw failure;
     return base.fs.lstat(path);
   };
-  return { ...base, fs: Object.assign(Object.create(base.fs), { lstat }) } as Context;
+  return {
+    ...base,
+    fs: Object.assign(Object.create(base.fs), { ...ONLY_LSTAT, lstat }),
+  } as Context;
 };
 
 const failingLstatOfDotGit = (failure: unknown): Context =>
@@ -97,6 +103,7 @@ const reportingDotGit = (
     return ctx.fs.readUtf8(path);
   };
   const fs = Object.assign(Object.create(ctx.fs), {
+    ...ONLY_LSTAT,
     lstat: reporting('lstat', reported.lstat),
     stat: reporting('stat', reported.stat),
     readUtf8,
@@ -355,12 +362,16 @@ describe('probeGitlinkCheckout', () => {
     });
   });
 
-  describe('Given a dangling .git symlink', () => {
+  describe.each([
+    { given: 'a dangling .git symlink', target: 'nowhere' },
+    { given: 'a .git symlink that ends beneath a file', target: '../k/x' },
+  ])('Given $given', ({ target }) => {
     describe('When the checkout is probed', () => {
       it('Then it is none', async () => {
         // Arrange
         const ctx = createMemoryContext();
-        await ctx.fs.symlink('nowhere', `${ctx.layout.workDir}/sub/.git`);
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/k`, 'k\n');
+        await ctx.fs.symlink(target, `${ctx.layout.workDir}/sub/.git`);
         const sut = probeGitlinkCheckout;
 
         // Act
@@ -462,6 +473,28 @@ describe('probeGitlinkCheckout', () => {
 
         // Assert
         expect(checkout).toEqual({ kind: 'broken', via: 'directory', shown: 'sub/.git' });
+      });
+    });
+  });
+});
+
+describe('a .git beneath a file', () => {
+  describe.each([
+    { given: 'a file at the path', file: 'x/sub' },
+    { given: 'a file at the parent of the path', file: 'x' },
+  ])('Given $given', ({ file }) => {
+    describe('When the checkout is probed', () => {
+      it('Then nothing is checked out', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.writeUtf8(`${ctx.layout.workDir}/${file}`, 'mine\n');
+        const sut = probeGitlinkCheckout;
+
+        // Act
+        const result = await sut(ctx, 'x/sub' as FilePath);
+
+        // Assert
+        expect(result).toEqual({ kind: 'none' });
       });
     });
   });

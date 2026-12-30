@@ -120,7 +120,8 @@ type BlameLine = CommittedBlameLine | UncommittedBlameLine;
   path (in neither HEAD nor the index) refuses `PATH_NOT_IN_TREE`, a tracked
   path missing from disk refuses `WORKTREE_FILE_ABSENT`, an unborn HEAD refuses
   `REF_NOT_FOUND`, and a path escaping the repository (`..`, absolute, `.git`)
-  refuses `PATHSPEC_OUTSIDE_REPO`.
+  refuses `PATHSPEC_OUTSIDE_REPO`. In `worktree` mode a `\` is an ordinary byte
+  on a POSIX host, and refuses `PATHSPEC_OUTSIDE_REPO` under Windows path syntax.
 
 - `CONFIG_MISSING_VALUE` / `CONFIG_BAD_BOOLEAN_VALUE` / `CONFIG_UNKNOWN_VALUE` — a malformed `[diff "<driver>"]` key: a valueless `textconv`, `command`, `funcname`, `xfuncname`, `wordregex` or `algorithm` (`CONFIG_MISSING_VALUE`), or a `cachetextconv`, `trustexitcode` or `binary` value outside git's boolean grammar (`binary` also takes `auto`; `CONFIG_BAD_BOOLEAN_VALUE`), or a `diff.algorithm` that is valueless (`CONFIG_MISSING_VALUE`) or names no algorithm (`CONFIG_UNKNOWN_VALUE`), or a `diff.indentHeuristic` outside git's boolean grammar (`CONFIG_BAD_BOOLEAN_VALUE`). Raced by config line against the eager `core.*` keys, the lower line refused. `diff.renameLimit`, `diff.renames`, `diff.suppressBlankEmpty` and `diff.ignoreSubmodules` are not read.
 

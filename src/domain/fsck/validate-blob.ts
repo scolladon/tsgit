@@ -68,7 +68,7 @@ function parseGitmodules(text: string): {
   readonly urls: ReadonlyArray<string>;
   readonly parseError: boolean;
 } {
-  // Stryker disable next-line ArrayDeclaration: equivalent — 'Stryker was here' passes isUnsafeSubmoduleName (no leading dash/backslash/control chars/reserved segments).
+  // Stryker disable next-line ArrayDeclaration: equivalent — 'Stryker was here' passes isUnsafeSubmoduleName (no leading dash/backslash/NUL/reserved segments).
   const names: string[] = [];
   // Stryker disable next-line ArrayDeclaration: equivalent — 'Stryker was here' passes isDisallowedSubmoduleUrl (does not start with '-').
   const urls: string[] = [];

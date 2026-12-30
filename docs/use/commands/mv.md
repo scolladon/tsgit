@@ -123,7 +123,9 @@ none in a repository that has none.
 
 ## Windows paths
 
-Under a Windows host (node runtime on win32, whatever filesystem the caller passes) a path containing `\` is refused with `INVALID_INDEX_ENTRY` and reason `backslash rejected under Windows path syntax`, as git for Windows does; parsing an index, `write-tree` and `archive` do not refuse it.
+On a POSIX host `\` is an ordinary byte of a name, except where the file-system guard of `openRepository`, which reads it as a separator, takes the path for one outside the repository (`..\x`: `PATHSPEC_OUTSIDE_REPO`).
+
+Under Windows path syntax (node runtime on win32, whatever filesystem the caller passes) a source or destination containing `\` is refused `PATHSPEC_OUTSIDE_REPO`. A moved directory member whose tracked name holds `\` is refused `INVALID_INDEX_ENTRY` with reason `backslash rejected under Windows path syntax`, as git for Windows does; parsing an index, `write-tree` and `archive` do not refuse it.
 
 ## Byte-exact paths
 

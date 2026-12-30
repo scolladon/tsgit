@@ -822,6 +822,8 @@ function extractDetail(data: TsgitErrorData): string {
       return 'Cannot change unmerged .gitmodules, resolve merge conflicts first';
     case 'SUBMODULE_GIT_DIR_NESTED':
       return `submodule git dir '.git/modules/${data.name}' is inside git dir '.git/modules/${data.inside}'`;
+    case 'SUBMODULE_HAS_WORKTREES':
+      return `relocate_gitdir for submodule '${data.path}' with more than one worktree not supported`;
     case 'SUBMODULE_OBJECT_FORMAT_MISMATCH':
       return `cannot add a submodule of a different hash algorithm: local ${data.local}, remote ${data.remote}`;
     case 'WORKTREE_PATH_EXISTS':

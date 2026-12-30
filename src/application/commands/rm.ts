@@ -58,7 +58,11 @@ import {
   createLeadingPathScanner,
   type LeadingPathScanner,
 } from '../primitives/internal/symlinked-leading-path.js';
-import { type GitmodulesRow, parseGitmodules } from '../primitives/parse-gitmodules.js';
+import {
+  type GitmodulesRow,
+  gitmodulesRowAt,
+  parseWorkingGitmodules,
+} from '../primitives/parse-gitmodules.js';
 import { readExecutableBitTrust } from '../primitives/read-executable-bit-trust.js';
 import { readHeadTreeEscaped } from '../primitives/read-head-tree.js';
 import { readIndex } from '../primitives/read-index.js';
@@ -79,6 +83,7 @@ import {
   type GitlinkLocalModification,
   gitlinkLocalModification,
 } from './internal/submodule-absorb.js';
+import { validateRows } from './internal/submodule-rows.js';
 import { readRecordedGitmodules, readWorkingGitmodules } from './internal/submodule-state.js';
 import { removeDirectory, removeFile } from './internal/working-tree.js';
 import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
@@ -155,7 +160,7 @@ export const rm = async (
  * git's `cmd_rm` preparations, in git's order: the `.gitmodules` staging check, then (unless
  * the index alone changes) the absorption of every embedded repository, then the safety valve.
  */
-const guardRemoval = async (
+export const guardRemoval = async (
   ctx: Context,
   workDir: string,
   index: {
@@ -189,13 +194,7 @@ const removeFromWorkTree = async (
   const entries = removedGroups
     .map(([first]) => first as IndexEntry)
     .filter((entry) => !isLossy(entry));
-  await removeWorkingTree(ctx, workDir, entries, gitmodules.refusesEdit);
-  await pruneEmptiedDirectories(
-    ctx,
-    workDir,
-    entries.map((entry) => entry.path),
-    new Set<string>(),
-  );
+  await removeWorkingTree(ctx, workDir, entries, gitmodules);
   return dropGitmodulesSections(ctx, workDir, entries.filter(isGitlinkEntry), gitmodules);
 };
 
@@ -229,33 +228,64 @@ const readGitmodules = async (
   }
   const text = await readWorkingGitmodules(ctx, workDir);
   const rows =
-    text === undefined ? await readRecordedGitmodules(ctx, entries) : parseGitmodules(text);
+    text === undefined ? await readRecordedGitmodules(ctx, entries) : parseWorkingGitmodules(text);
   return { text, rows, refusesEdit: false };
 };
 
+/** The files met since the previous submodule, and the submodule that ends them; the last run has none. */
+interface RemovalRun {
+  readonly files: ReadonlyArray<IndexEntry>;
+  readonly submodule: IndexEntry | undefined;
+}
+
+const removalRunsOf = (entries: ReadonlyArray<IndexEntry>): ReadonlyArray<RemovalRun> => {
+  const submoduleAt = entries.flatMap((entry, at) => (isGitlinkEntry(entry) ? [at] : []));
+  return [...submoduleAt, entries.length].map((end, run, ends) => ({
+    files: entries.slice((ends[run - 1] ?? -1) + 1, end),
+    submodule: entries[end],
+  }));
+};
+
 /**
- * FILE_NOT_FOUND is the only tolerable error: the working path is already gone. A submodule
- * whose `.gitmodules` is unmerged refuses right after its directory went, as git does.
+ * git prunes the directories each file empties and never those above a submodule, so a run's
+ * files are pruned before its submodule goes. A submodule whose `.gitmodules` cannot be edited
+ * refuses right after its directory went, as git does.
  */
 const removeWorkingTree = async (
   ctx: Context,
   workDir: string,
   entries: ReadonlyArray<IndexEntry>,
-  gitmodulesRefusesEdit: boolean,
+  gitmodules: Gitmodules,
 ): Promise<void> => {
-  for (const entry of entries) {
-    await removeFromDisk(ctx, workDir, entry).catch((err: unknown) => {
-      if (err instanceof TsgitError && err.data.code === 'FILE_NOT_FOUND') return;
-      throw err;
-    });
-    if (gitmodulesRefusesEdit && entry.mode === FILE_MODE.GITLINK) throw gitmodulesUnmerged();
+  for (const { files, submodule } of removalRunsOf(entries)) {
+    await removeFiles(ctx, workDir, files);
+    if (submodule === undefined) continue;
+    await removeSubmodule(ctx, workDir, submodule.path).catch(ignoreAlreadyGone);
+    assertEditable(gitmodules);
   }
 };
 
-const removeFromDisk = (ctx: Context, workDir: string, entry: IndexEntry): Promise<void> =>
-  entry.mode === FILE_MODE.GITLINK
-    ? removeSubmodule(ctx, workDir, entry.path)
-    : removeFile(ctx, entry.path);
+/** git reads the working `.gitmodules` whole before it drops a section: an unmerged one, an update mode it refuses or a key without a value stops there. */
+const assertEditable = ({ text, rows, refusesEdit }: Gitmodules): void => {
+  if (refusesEdit) throw gitmodulesUnmerged();
+  if (text !== undefined) validateRows(rows);
+};
+
+const removeFiles = async (
+  ctx: Context,
+  workDir: string,
+  files: ReadonlyArray<IndexEntry>,
+): Promise<void> => {
+  for (const file of files) await removeFile(ctx, file.path).catch(ignoreAlreadyGone);
+  const paths = files.map((file) => file.path);
+  await pruneEmptiedDirectories(ctx, workDir, paths, new Set<string>());
+};
+
+/** FILE_NOT_FOUND is the only tolerable error: the working path is already gone. */
+const ignoreAlreadyGone = (err: unknown): void => {
+  if (err instanceof TsgitError && err.data.code === 'FILE_NOT_FOUND') return;
+  throw err;
+};
 
 /** An uninitialized submodule has no directory; git removes only its index entry. */
 const removeSubmodule = async (ctx: Context, workDir: string, path: FilePath): Promise<void> => {
@@ -292,7 +322,7 @@ const dropGitmodulesSections = async (
   gitlinks: ReadonlyArray<IndexEntry>,
   { text, rows }: Gitmodules,
 ): Promise<IndexEntry | undefined> => {
-  const sections = rows.filter((row) => gitlinks.some(({ path }) => row.path === path));
+  const sections = gitlinks.flatMap(({ path }) => gitmodulesRowAt(rows, path) ?? []);
   if (text === undefined || sections.length === 0) return undefined;
   const file = joinPath(workDir, GITMODULES_FILE);
   const edited = sections.reduce(removeSection, text);
@@ -309,7 +339,7 @@ const removeSection = (text: string, row: GitmodulesRow): string =>
   removeConfigSectionInText(text, `submodule.${row.name}`);
 
 /** Every stage of a path, in index order, so an unmerged path stays whole. */
-const groupByPath = (
+export const groupByPath = (
   entries: ReadonlyArray<IndexEntry>,
 ): Map<IndexPathKey, ReadonlyArray<IndexEntry>> => {
   const byPath = new Map<IndexPathKey, IndexEntry[]>();

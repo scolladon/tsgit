@@ -7,14 +7,14 @@ phases: [design, review, validation]
 kind: trap
 trigger: a change makes the index write do more to entries the command does not own, such as a wider racy smudge
 evidence:
-  - src/application/commands/mv.ts:248
+  - src/application/commands/mv.ts:253
   - test/integration/whole-second-stat-match-interop.test.ts:881
   - test/integration/whole-second-stat-match-interop.test.ts:909
   - docs/RULINGS.md:1276
 source: { run: whole-second-stat-match, phase: validation, date: 2026-11-25 }
 status: active
 supersedes: []
-last-verified: 2026-12-29
+last-verified: 2026-12-30
 ---
 # 063 — A write git skips stops being neutral once the index write smudges
 
@@ -45,7 +45,7 @@ Apply a reviewer-predicted static mutant by hand: Stryker's `ignoreStatic` never
 
 ## Evidence
 
-`src/application/commands/mv.ts:248` — the lock is committed only when an entry moved.
+`src/application/commands/mv.ts:253` — the lock is committed only when an entry moved.
 `test/integration/whole-second-stat-match-interop.test.ts:881` and `:909` — the two rows, under
 both `core.ignorecase` values, red before the fix.
 `R-1270` — git's source line and the

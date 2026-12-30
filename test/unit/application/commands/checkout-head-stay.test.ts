@@ -195,4 +195,107 @@ describe('checkout of a bare HEAD spelling', () => {
       expect(await ctx.fs.exists(`${ctx.layout.gitDir}/MERGE_HEAD`)).toBe(false);
     });
   });
+
+  describe.each([
+    { form: 'the object id', flags: {} },
+    { form: 'the object id with detach', flags: { detach: true } },
+    { form: 'the object id with force', flags: { force: true } },
+  ])('Given a detached HEAD, When checkout names the commit it is on by $form', ({ flags }) => {
+    it('Then no reflog entry is added and HEAD is unchanged', async () => {
+      // Arrange
+      const { ctx, tip } = await seedMain();
+      await checkout(ctx, { rev: tip, detach: true });
+      const before = await reflogMessages(ctx);
+
+      // Act
+      const sut = checkout;
+      const result = await sut(ctx, { rev: tip, ...flags });
+
+      // Assert
+      expect(result).toEqual({ branch: undefined, id: tip, detached: true, changedPaths: 0 });
+      expect(await readHeadRaw(ctx)).toEqual({ kind: 'direct', id: tip });
+      expect(await reflogMessages(ctx)).toEqual(before);
+    });
+  });
+
+  describe('Given HEAD on main, When checkout names the id of its tip', () => {
+    it('Then HEAD detaches and one reflog entry is added', async () => {
+      // Arrange
+      const { ctx, tip } = await seedMain();
+      const before = await reflogMessages(ctx);
+
+      // Act
+      const sut = checkout;
+      await sut(ctx, { rev: tip });
+
+      // Assert
+      expect(await readHeadRaw(ctx)).toEqual({ kind: 'direct', id: tip });
+      expect(await reflogMessages(ctx)).toEqual([
+        ...before,
+        `checkout: moving from main to ${tip}`,
+      ]);
+    });
+  });
+
+  describe('Given a detached HEAD, When checkout names a branch at the same commit', () => {
+    it('Then HEAD attaches and one reflog entry is added', async () => {
+      // Arrange
+      const { ctx, tip } = await seedMain();
+      await checkout(ctx, { rev: tip, detach: true });
+      const before = await reflogMessages(ctx);
+
+      // Act
+      const sut = checkout;
+      await sut(ctx, { rev: 'main' });
+
+      // Assert
+      expect(await readHeadRaw(ctx)).toEqual({ kind: 'symbolic', target: 'refs/heads/main' });
+      expect(await reflogMessages(ctx)).toEqual([
+        ...before,
+        `checkout: moving from ${tip} to main`,
+      ]);
+    });
+  });
+
+  describe('Given a detached HEAD, When checkout names another commit', () => {
+    it('Then HEAD moves and one reflog entry is added', async () => {
+      // Arrange
+      const { ctx, tip } = await seedMain();
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/a.txt`, 'b');
+      await add(ctx, ['a.txt']);
+      const second = (await commit(ctx, { message: 'second', author })).id;
+      await checkout(ctx, { rev: second, detach: true });
+      const before = await reflogMessages(ctx);
+
+      // Act
+      const sut = checkout;
+      await sut(ctx, { rev: tip });
+
+      // Assert
+      expect(await readHeadRaw(ctx)).toEqual({ kind: 'direct', id: tip });
+      expect(await reflogMessages(ctx)).toEqual([
+        ...before,
+        `checkout: moving from ${second} to ${tip}`,
+      ]);
+    });
+  });
+
+  describe('Given a detached HEAD and a post-checkout hook, When checkout names its commit', () => {
+    it('Then post-checkout fires once with the same oid twice and the branch flag', async () => {
+      // Arrange
+      const { ctx, runner, tip } = await seedMain();
+      await checkout(ctx, { rev: tip, detach: true });
+      const before = runner.calls.length;
+
+      // Act
+      const sut = checkout;
+      const result = await sut(ctx, { rev: tip });
+
+      // Assert
+      const post = runner.calls.slice(before).filter((call) => call.name === 'post-checkout');
+      expect(post.map((call) => call.args)).toEqual([[tip, tip, '1']]);
+      expect(result.detached).toBe(true);
+      expect(result.id).toBe(tip);
+    });
+  });
 });

@@ -11,7 +11,7 @@ evidence:
 source: { run: gc-size-lying-loose-blob, phase: implementation, date: 2026-10-21 }
 status: active
 supersedes: []
-last-verified: 2026-12-29
+last-verified: 2026-12-30
 ---
 # 007 — A dependency bump can ship without its platform binary
 
