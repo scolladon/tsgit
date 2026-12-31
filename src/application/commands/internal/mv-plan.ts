@@ -313,8 +313,10 @@ const isDirectoryAtFile = (stat: DiskStat, { kind, entries }: TrackedSource): bo
   stat.isDirectory && kind === 'file' && isMergedFile(entries[0]);
 
 // git finds no merged entry there, and reads the directory in its place as an empty one.
-const isUnmergedGitlink = ({ read }: MoveIndex, source: FilePath): boolean => {
+const isUnmergedGitlink = ({ read, unmerged }: MoveIndex, source: FilePath): boolean => {
   const key = keyOfPath(source);
+  // The scan is for the other stages of a conflicted path: a merged source never pays for it.
+  if (!unmerged.has(key)) return false;
   return read.some(
     (entry) =>
       !isStageZero(entry) && entry.mode === FILE_MODE.GITLINK && indexPathKey(entry) === key,

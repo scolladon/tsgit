@@ -13,10 +13,13 @@
  *   floor                            38.47 ms
  *   mv with one `lstat` per member   45.99 ms
  *
- * The figure is `mv / floor`, taken within one run: the floor alone moved by 16% between runs
- * (35.68 to 41.30 ms). It reads 0.97 (0.93 to 0.99 over six runs), and 1.07 (1.05 to 1.09 over three) with one
- * `lstat` per member in place of the listings. The limit between them is 1.02. The second
- * figure is the smaller for the floor answering those `lstat`s too, from its map.
+ * The figure is `mv / floor`, the two medians of one run: the floor alone moved by 16% between
+ * runs (35.68 to 41.30 ms). It reads 0.97 (0.93 to 0.99 over six runs), and 1.07 (1.05 to 1.09
+ * over three) with one `lstat` per member in place of the listings. The limit between them is
+ * 1.02. The second figure is the smaller for the floor answering those `lstat`s too, from its map.
+ *
+ * The limit holds for medians alone. The plain bench command prints means, and at a load average
+ * near 12 their ratio read up to 1.04 with no defect present.
  */
 import { readdirSync, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, utimes, writeFile } from 'node:fs/promises';
