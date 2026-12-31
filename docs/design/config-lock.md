@@ -119,7 +119,8 @@ caller: key and value checks
      a repository's link to a global or system file outside its roots -> PATHSPEC_OUTSIDE_REPO
   4  writeExclusive(<file>.lock); on FILE_EXISTS wait and retry, then RESOURCE_LOCKED
   5  read -> edit (parse, count, change)
-  6  write the lock -> chmod to the old mode -> rename over the file
+  6  chmod the empty lock to the old mode -> write it -> rename over the file;
+     an old mode without owner write is set with it first, and exactly after the write
   7  invalidate both config caches
   8  finally: remove a lock that was not renamed
 ```

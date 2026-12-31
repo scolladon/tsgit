@@ -4,6 +4,7 @@ import {
   withLockFile,
 } from '../../../../src/application/primitives/atomic-write.js';
 import { TsgitError } from '../../../../src/domain/error.js';
+import type { Context } from '../../../../src/ports/context.js';
 import { buildSeededContext } from './fixtures.js';
 
 describe('atomicWriteRef', () => {
@@ -577,28 +578,59 @@ describe('withLockFile commit mode', () => {
   const path = '/repo/.git/packed-refs';
   const content = new TextEncoder().encode('committed content');
 
-  describe('Given a commit that names a mode', () => {
+  /** The calls that touch the lock, in order, each with the mode it sets if any. */
+  const lockCallsOf = (ctx: Context): ReadonlyArray<readonly [string, number?]> => {
+    const calls: Array<readonly [string, number?]> = [];
+    const { chmod, write, rename } = ctx.fs;
+    vi.spyOn(ctx.fs, 'chmod').mockImplementation(async (target, mode) => {
+      calls.push(['chmod', mode]);
+      await chmod.call(ctx.fs, target, mode);
+    });
+    vi.spyOn(ctx.fs, 'write').mockImplementation(async (target, data) => {
+      calls.push(['write']);
+      return write.call(ctx.fs, target, data);
+    });
+    vi.spyOn(ctx.fs, 'rename').mockImplementation(async (from, to) => {
+      calls.push(['rename']);
+      await rename.call(ctx.fs, from, to);
+    });
+    return calls;
+  };
+
+  describe('Given a commit that names a mode its owner can write', () => {
     describe('When withLockFile is called', () => {
-      it('Then the lock takes that mode between its write and its rename', async () => {
+      it('Then the empty lock takes that mode once, before the content is written', async () => {
         // Arrange
         const ctx = await buildSeededContext();
-        const write = vi.spyOn(ctx.fs, 'write');
-        const chmod = vi.spyOn(ctx.fs, 'chmod');
-        const rename = vi.spyOn(ctx.fs, 'rename');
+        const calls = lockCallsOf(ctx);
+        const sut = withLockFile;
 
         // Act
-        await withLockFile(ctx, path, onLocked, async (commit) => {
+        await sut(ctx, path, onLocked, async (commit) => {
           await commit(content, 0o600);
         });
 
         // Assert
-        expect(chmod.mock.calls).toEqual([[`${path}.lock`, 0o600]]);
-        expect(chmod.mock.invocationCallOrder[0]).toBeGreaterThan(
-          write.mock.invocationCallOrder[0] as number,
-        );
-        expect(chmod.mock.invocationCallOrder[0]).toBeLessThan(
-          rename.mock.invocationCallOrder[0] as number,
-        );
+        expect(calls).toEqual([['chmod', 0o600], ['write'], ['rename']]);
+      });
+    });
+  });
+
+  describe('Given a commit that names a mode its owner cannot write', () => {
+    describe('When withLockFile is called', () => {
+      it('Then the lock can be written until its content stands, and then takes that mode', async () => {
+        // Arrange
+        const ctx = await buildSeededContext();
+        const calls = lockCallsOf(ctx);
+        const sut = withLockFile;
+
+        // Act
+        await sut(ctx, path, onLocked, async (commit) => {
+          await commit(content, 0o444);
+        });
+
+        // Assert
+        expect(calls).toEqual([['chmod', 0o644], ['write'], ['chmod', 0o444], ['rename']]);
       });
     });
   });
@@ -609,9 +641,10 @@ describe('withLockFile commit mode', () => {
         // Arrange
         const ctx = await buildSeededContext();
         const chmod = vi.spyOn(ctx.fs, 'chmod');
+        const sut = withLockFile;
 
         // Act
-        await withLockFile(ctx, path, onLocked, async (commit) => {
+        await sut(ctx, path, onLocked, async (commit) => {
           await commit(content);
         });
 
@@ -633,11 +666,12 @@ describe('withLockFile lock creation', () => {
         // Arrange
         const ctx = await buildSeededContext();
         const body = vi.fn(async () => {});
+        const sut = withLockFile;
 
         // Act
         let caught: unknown;
         try {
-          await withLockFile(ctx, path, onLocked, body, async () => false);
+          await sut(ctx, path, onLocked, body, async () => false);
           expect.unreachable();
         } catch (error) {
           caught = error;
@@ -662,11 +696,12 @@ describe('withLockFile lock creation', () => {
         const fault = new TsgitError({ code: 'PERMISSION_DENIED', path: `${path}.lock` });
         vi.spyOn(ctx.fs, 'writeExclusive').mockRejectedValue(fault);
         const body = vi.fn(async () => {});
+        const sut = withLockFile;
 
         // Act
         let caught: unknown;
         try {
-          await withLockFile(ctx, path, onLocked, body);
+          await sut(ctx, path, onLocked, body);
           expect.unreachable();
         } catch (error) {
           caught = error;

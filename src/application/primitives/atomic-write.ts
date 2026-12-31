@@ -70,10 +70,33 @@ export const tryCreateLock: CreateLock = async (ctx, lockPath) => {
   }
 };
 
+const OWNER_WRITE = 0o200;
+
+/**
+ * Fills the lock. A `mode` is set while the lock is still empty, so that its content is never
+ * open to more readers than `mode` allows; one the owner cannot write is completed afterwards,
+ * since the write opens the lock again by its path.
+ */
+const fillLock = async (
+  ctx: Context,
+  lockPath: string,
+  content: Uint8Array,
+  mode: number | undefined,
+): Promise<void> => {
+  if (mode === undefined) {
+    await ctx.fs.write(lockPath, content);
+    return;
+  }
+  const writable = mode | OWNER_WRITE;
+  await ctx.fs.chmod(lockPath, writable);
+  await ctx.fs.write(lockPath, content);
+  if (writable !== mode) await ctx.fs.chmod(lockPath, mode);
+};
+
 /**
  * Holds `<path>.lock` for the duration of `body`: `body` receives a
- * `commit` callback that writes the lock's real content, gives the lock
- * `mode` when one is named, and renames it onto `path` — git's own
+ * `commit` callback that gives the lock `mode` when one is named, writes its
+ * real content, and renames it onto `path` — git's own
  * lock-then-rename shape, exposed for a body that must do MORE work (under
  * the same lock) before or after the rename, unlike {@link atomicWriteFile}'s
  * single write. A held lock refuses through `onLocked`, exactly as
@@ -94,8 +117,7 @@ export async function withLockFile<T>(
   let committed = false;
   try {
     return await body(async (content, mode) => {
-      await ctx.fs.write(lockPath, content);
-      if (mode !== undefined) await ctx.fs.chmod(lockPath, mode);
+      await fillLock(ctx, lockPath, content, mode);
       await ctx.fs.rename(lockPath, path);
       committed = true;
     });
