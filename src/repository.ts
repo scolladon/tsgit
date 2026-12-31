@@ -9,6 +9,7 @@ import { createRawTreeResolver } from './adapters/snapshot-resolvers/raw-tree-re
 import { createSingleFlightIndexResolver } from './adapters/snapshot-resolvers/single-flight-index-resolver.js';
 import * as commands from './application/commands/index.js';
 import * as primitives from './application/primitives/index.js';
+import { configScopeFiles } from './application/primitives/internal/config-scope.js';
 import { gitPathSyntaxOf } from './application/primitives/internal/git-path-syntax.js';
 import { invalidateShallowSet } from './application/primitives/internal/shallow-set.js';
 import { lockSuffix } from './application/primitives/path-layout.js';
@@ -59,29 +60,11 @@ import { wrapFsValidator } from './repository/wrap-fs-validator.js';
 import { wrapTransportValidator } from './repository/wrap-transport-validator.js';
 
 /**
- * Compute the config-scope paths and their locks that the FS validator must let escape
- * the workDir guard. Each adapter call is wrapped because the browser adapter
- * throws `UNSUPPORTED_OPERATION` on these methods — a thrown method just
- * means the scope is unavailable on this adapter, not a fatal error.
+ * The config-scope files and their locks that the FS validator must let escape
+ * the workDir guard. A write of a scope goes through its lock, which sits beside it.
  */
-const computeConfigScopePaths = (fs: FileSystem): ReadonlyArray<string> => {
-  const paths: string[] = [];
-  const safe = (fn: () => string): string | undefined => {
-    try {
-      return fn();
-    } catch {
-      return undefined;
-    }
-  };
-  const home = safe(() => fs.homedir());
-  const xdg = safe(() => fs.xdgConfigHome());
-  const system = safe(() => fs.systemConfigPath());
-  if (home !== undefined) paths.push(`${home}/.gitconfig`);
-  if (xdg !== undefined) paths.push(`${xdg}/git/config`);
-  if (system !== undefined && system.length > 0) paths.push(system);
-  // A write of a scope goes through its lock, which sits beside it.
-  return paths.flatMap((path) => [path, `${path}${lockSuffix}`]);
-};
+const computeConfigScopePaths = (fs: FileSystem): ReadonlyArray<string> =>
+  configScopeFiles(fs).flatMap((path) => [path, `${path}${lockSuffix}`]);
 
 /**
  * Helper that strips the leading `Context` parameter from a function type so

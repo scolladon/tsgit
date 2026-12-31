@@ -1,6 +1,11 @@
 /** Which file a write of a config path goes to: git follows the links of the path to it. */
+import { pathspecOutsideRepo } from '../../../domain/commands/error.js';
 import { basename, dirname, fileNotFound } from '../../../domain/error.js';
+import type { FilePath } from '../../../domain/objects/index.js';
+import { isContainedIn } from '../../../domain/path/contained-path.js';
 import type { Context } from '../../../ports/context.js';
+import { commonGitDir } from '../path-layout.js';
+import { configScopeFiles } from './config-scope.js';
 import { lstatIfPresent } from './fs-probes.js';
 import { gitPathSyntaxOf } from './git-path-syntax.js';
 import { joinPath } from './join-working-tree-path.js';
@@ -32,6 +37,25 @@ const followLinks = async (ctx: Context, path: string, linksLeft: number): Promi
   return followLinks(ctx, await linkedPath(ctx, path), linksLeft - 1);
 };
 
+const isInRepository = (ctx: Context, path: string): boolean => {
+  const { workDir, gitDir } = ctx.layout;
+  const roots = [gitDir, commonGitDir(ctx), ...(workDir === undefined ? [] : [workDir])];
+  return roots.some((root) => isContainedIn(path, root));
+};
+
+/**
+ * The file system lets the user's and the system's config through for the writes that name them.
+ * A link the repository holds is no such write: it is refused, as for any other file outside.
+ */
+const assertNotLedOutside = (ctx: Context, given: string, target: string): void => {
+  const scopeFiles = configScopeFiles(ctx.fs);
+  if (!scopeFiles.includes(target) || scopeFiles.includes(given)) return;
+  if (!isInRepository(ctx, target)) throw pathspecOutsideRepo(target as FilePath);
+};
+
 /** Past {@link MAX_LINKS} the link reached is the file, which the rename then replaces. */
-export const configFileTarget = (ctx: Context, path: string): Promise<string> =>
-  followLinks(ctx, path, MAX_LINKS);
+export const configFileTarget = async (ctx: Context, path: string): Promise<string> => {
+  const target = await followLinks(ctx, path, MAX_LINKS);
+  assertNotLedOutside(ctx, path, target);
+  return target;
+};

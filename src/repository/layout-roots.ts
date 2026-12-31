@@ -1,5 +1,5 @@
+import { isContainedIn } from '../domain/path/contained-path.js';
 import type { RepositoryLayoutInput } from './layout-input.js';
-import { isContainedIn } from './wrap-fs-validator.js';
 
 /**
  * Containment-minimised FS root set for a repository layout —

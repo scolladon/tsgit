@@ -72,7 +72,7 @@ So `configSet`, `configUnset` and `configUnsetAll` (`src/application/commands/co
 |---|---|---|---|
 | lock path | `<file>.lock` next to the file written: `config`, `config.worktree`, `~/.gitconfig`, the XDG file, `.gitmodules` | none | same |
 | config is a link: relative, chained, or through `l/../x` | target rewritten, link kept; the lock stands next to the **target**, resolved as the kernel does | `PERMISSION_DENIED` | as git † |
-| link to a target outside the repository roots | followed | `PERMISSION_DENIED` | `PERMISSION_DENIED`, as every write past the roots † |
+| link to a target outside the repository roots | followed | `PERMISSION_DENIED` | `PERMISSION_DENIED`, as every write past the roots †; a file system that reaches past them: `PATHSPEC_OUTSIDE_REPO`, the global and system files included, unless the write named one of them |
 | dangling link | target created; exit 255 when its directory is missing | `PERMISSION_DENIED` | as git |
 | more than 5 links | the 6th link is replaced by a file | `PERMISSION_DENIED` | as git |
 | loop | refused, nothing changed | `PERMISSION_DENIED` | refused |
@@ -115,7 +115,8 @@ Call order:
 caller: key and value checks
   1  take a turn: calls of one session on one path run in call order
   2  timeout: last core.configLockTimeout over the merged scopes; absent -> 1000; bad -> CONFIG_BAD_NUMERIC_VALUE
-  3  file: follow at most 5 links, each directory through realPathOf; missing directory -> FILE_NOT_FOUND
+  3  file: follow at most 5 links, each directory through realPathOf; missing directory -> FILE_NOT_FOUND;
+     a repository's link to a global or system file outside its roots -> PATHSPEC_OUTSIDE_REPO
   4  writeExclusive(<file>.lock); on FILE_EXISTS wait and retry, then RESOURCE_LOCKED
   5  read -> edit (parse, count, change)
   6  write the lock -> chmod to the old mode -> rename over the file
