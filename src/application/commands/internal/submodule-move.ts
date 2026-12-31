@@ -8,7 +8,11 @@ import { lazily } from '../../primitives/internal/lazily.js';
 import { type GitmodulesRow, gitmodulesRowAt } from '../../primitives/parse-gitmodules.js';
 import { updateConfigFileEntries } from '../../primitives/update-config.js';
 import { GITMODULES_EDIT_SKIPPED, GITMODULES_FILE } from './gitmodules-file.js';
-import { readableCheckout } from './submodule-absorb.js';
+import {
+  connectWorkTreeAndGitDir,
+  readableCheckout,
+  writeThroughDotGit,
+} from './submodule-absorb.js';
 import { validateRows } from './submodule-rows.js';
 import {
   type GitmodulesSource,
@@ -52,6 +56,7 @@ export const createSubmoduleMover = (ctx: Context, source: GitmodulesSource): Su
   return {
     follow: async (move) => {
       if (await followedInGitmodules(ctx, gitmodules, move)) edited = true;
+      await followedInRepository(ctx, move);
     },
     editedGitmodules: () => edited,
   };
@@ -75,6 +80,19 @@ const followedInGitmodules = async (
   if (row !== undefined) return rewrotePath(ctx, file, row, to);
   ctx.logger?.warn?.(NO_SECTION, { path: from });
   return false;
+};
+
+/** The `.git` file, then `core.worktree`, of a checkout connected to a repository. */
+const followedInRepository = async (
+  ctx: Context,
+  { to, repository }: GitlinkMove,
+): Promise<void> => {
+  if (repository === undefined) return;
+  const reached = await repository.context();
+  await connectWorkTreeAndGitDir(ctx, to, reached.layout.gitDir, {
+    fs: reached.fs,
+    writePointer: writeThroughDotGit,
+  });
 };
 
 const checkedRows = async (

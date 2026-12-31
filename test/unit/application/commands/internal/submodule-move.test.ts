@@ -335,3 +335,134 @@ describe('createSubmoduleMover', () => {
     });
   });
 });
+
+/** A populated submodule already renamed to `to`, with the mover and the move to follow. */
+const renamedSubmodule = async (to: string, arrange: Arrange = asCommitted) => {
+  const { ctx, logged, source } = await withMover(gitmodulesRow('one', 'sub'), arrange);
+  const repository = await connectedRepository(ctx, SUB);
+  await ctx.fs.mkdir(workPath(ctx, 'e/deep'));
+  await ctx.fs.rename(workPath(ctx, 'sub'), workPath(ctx, to));
+  return {
+    ctx,
+    mover: createSubmoduleMover(logged, source),
+    move: { ...move('sub', to), repository },
+  };
+};
+
+const moduleConfig = (ctx: Context): Promise<string> => ctx.fs.readUtf8(`${moduleDir(ctx)}/config`);
+
+const pointerInside: Arrange = async (ctx) => {
+  await ctx.fs.rm(workPath(ctx, 'sub/.git'));
+  await ctx.fs.writeUtf8(workPath(ctx, 'sub/ptr'), 'gitdir: ../.git/modules/sub\n');
+  await ctx.fs.symlink('ptr', workPath(ctx, 'sub/.git'));
+};
+
+describe('createSubmoduleMover over a connected repository', () => {
+  describe('Given a populated submodule moved one level deeper', () => {
+    describe('When it follows the move', () => {
+      it('Then its .git file and core.worktree name the new place', async () => {
+        // Arrange
+        const { ctx, mover, move: moved } = await renamedSubmodule('e/sub');
+        const sut = mover.follow;
+
+        // Act
+        await sut(moved);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(workPath(ctx, 'e/sub/.git'))).toBe(
+          'gitdir: ../../.git/modules/sub\n',
+        );
+        expect(await moduleConfig(ctx)).toContain('worktree = ../../../e/sub');
+      });
+    });
+  });
+
+  describe('Given a .git that is a link to a pointer file', () => {
+    describe('When it follows the move', () => {
+      it('Then the pointer is written in the file and the link stays', async () => {
+        // Arrange
+        const { ctx, mover, move: moved } = await renamedSubmodule('e/sub', pointerInside);
+        const sut = mover.follow;
+
+        // Act
+        await sut(moved);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(workPath(ctx, 'e/sub/ptr'))).toBe(
+          'gitdir: ../../.git/modules/sub\n',
+        );
+        expect((await ctx.fs.lstat(workPath(ctx, 'e/sub/.git'))).isSymbolicLink).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a .git link whose target lies outside the superproject', () => {
+    describe('When it follows the move', () => {
+      it('Then it throws PERMISSION_DENIED and writes no core.worktree', async () => {
+        // Arrange
+        const { ctx, mover, move: moved } = await renamedSubmodule('e/sub');
+        const dotGit = workPath(ctx, 'e/sub/.git');
+        await ctx.fs.rm(dotGit);
+        await ctx.fs.symlink('../../../outside-pointer', dotGit);
+        const config = await moduleConfig(ctx);
+        const sut = mover.follow;
+
+        // Act
+        const result = await refusalData(() => sut(moved));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'PERMISSION_DENIED' });
+        expect(await moduleConfig(ctx)).toBe(config);
+      });
+    });
+  });
+
+  describe('Given a locked module config', () => {
+    describe('When it follows the move', () => {
+      it('Then it throws RESOURCE_LOCKED after .gitmodules and the .git file are written', async () => {
+        // Arrange
+        const { ctx, mover, move: moved } = await renamedSubmodule('e/sub');
+        await ctx.fs.writeUtf8(`${moduleDir(ctx)}/config.lock`, '');
+        await ctx.fs.writeUtf8(
+          `${ctx.layout.gitDir}/config`,
+          `${await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`)}[core]\n\tconfigLockTimeout = 0\n`,
+        );
+        const config = await moduleConfig(ctx);
+        const sut = mover.follow;
+
+        // Act
+        const result = await refusalData(() => sut(moved));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'RESOURCE_LOCKED',
+          resource: 'config',
+          path: `${moduleDir(ctx)}/config.lock`,
+        });
+        expect(await gitmodulesText(ctx)).toBe(gitmodulesRow('one', 'e/sub'));
+        expect(await ctx.fs.readUtf8(workPath(ctx, 'e/sub/.git'))).toBe(
+          'gitdir: ../../.git/modules/sub\n',
+        );
+        expect(await moduleConfig(ctx)).toBe(config);
+      });
+    });
+  });
+
+  describe('Given a submodule whose .git is a directory', () => {
+    describe('When it follows the move', () => {
+      it('Then neither pointer is written', async () => {
+        // Arrange
+        const { ctx, mover, move: moved } = await renamedSubmodule('e/sub', embedded);
+        const config = await ctx.fs.readUtf8(workPath(ctx, 'e/sub/.git/config'));
+        const sut = mover.follow;
+
+        // Act
+        await sut(moved);
+
+        // Assert
+        expect((await ctx.fs.lstat(workPath(ctx, 'e/sub/.git'))).isDirectory).toBe(true);
+        expect(await ctx.fs.readUtf8(workPath(ctx, 'e/sub/.git/config'))).toBe(config);
+      });
+    });
+  });
+});

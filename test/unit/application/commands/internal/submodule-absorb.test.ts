@@ -1275,6 +1275,45 @@ describe('connectWorkTreeAndGitDir', () => {
   });
 });
 
+const MUTATIONS = new Set(['write', 'writeUtf8', 'writeExclusive', 'rename', 'mkdir', 'rm']);
+
+/** A file system that refuses every write below `directory`. */
+const refusingWritesBelow = (fs: Context['fs'], directory: string): Context['fs'] =>
+  new Proxy(fs, {
+    get: (target, property) => {
+      const member = Reflect.get(target, property) as unknown;
+      if (typeof member !== 'function') return member;
+      return (...args: ReadonlyArray<unknown>): unknown => {
+        const path = String(args[0]);
+        if (MUTATIONS.has(String(property)) && path.startsWith(`${directory}/`)) {
+          return Promise.reject(permissionDenied(path));
+        }
+        return member.apply(target, args);
+      };
+    },
+  });
+
+describe('connectWorkTreeAndGitDir with a file system for the repository', () => {
+  describe('Given a file system for the repository', () => {
+    describe('When it is connected', () => {
+      it('Then core.worktree is written through it', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const moduleDir = `${ctx.layout.gitDir}/modules/sub`;
+        const confined = { ...ctx, fs: refusingWritesBelow(ctx.fs, moduleDir) };
+        await ctx.fs.writeUtf8(`${moduleDir}/config`, '[core]\n\tbare = false\n');
+        const sut = connectWorkTreeAndGitDir;
+
+        // Act
+        await sut(confined, 'sub' as FilePath, moduleDir, { fs: ctx.fs });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${moduleDir}/config`)).toContain('worktree = ../../../sub');
+      });
+    });
+  });
+});
+
 describe('connectWorkTreeAndGitDir over a config it cannot write', () => {
   const moduleConfigOf = async (ctx: Context, config: string): Promise<string> => {
     const moduleDir = `${ctx.layout.gitDir}/modules/sub`;
