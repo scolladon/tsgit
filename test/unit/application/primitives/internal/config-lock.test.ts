@@ -774,6 +774,28 @@ describe('editConfigFile with the settings of another repository', () => {
   });
 });
 
+describe('editConfigFile on a host that names no home directory', () => {
+  describe('Given a config file', () => {
+    describe('When editConfigFile gives it a new text', () => {
+      it('Then the text is written', async () => {
+        // Arrange
+        const { ctx, path } = await seeded('before\n');
+        const noHome = (): string => {
+          throw new Error('homedir refused');
+        };
+        const homeless = { ...ctx, fs: { ...ctx.fs, homedir: noHome, xdgConfigHome: noHome } };
+        const sut = editConfigFile;
+
+        // Act
+        await sut(homeless, path, (text) => `${text}after\n`);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(path)).toBe('before\nafter\n');
+      });
+    });
+  });
+});
+
 describe('editConfigFile over a layout that is not accepted', () => {
   useFixedJitter();
 
