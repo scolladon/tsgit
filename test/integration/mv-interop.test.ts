@@ -67,6 +67,29 @@ const pathExists = async (dir: string, rel: string): Promise<boolean> => {
 
 const GIT_DIE_HEAD = 200;
 
+const removedFile =
+  (rel: string) =>
+  (dir: string): Promise<void> =>
+    rm(path.join(dir, rel));
+
+const directoryAtFile =
+  (rel: string) =>
+  async (dir: string): Promise<void> => {
+    await rm(path.join(dir, rel));
+    await mkdir(path.join(dir, rel));
+    await writeFile(path.join(dir, rel, 'inside'), 'inside\n');
+  };
+
+const unmergedFile =
+  (rel: string) =>
+  async (dir: string): Promise<void> => {
+    const oid = runGit(['-C', dir, 'rev-parse', `:${rel}`]).trim();
+    const stages = [1, 2, 3].map((stage) => `100644 ${oid} ${stage}\t${rel}`);
+    const input = [`0 ${'0'.repeat(40)}\t${rel}`, ...stages, ''].join('\n');
+    const run = tryRunGitWithExit(['-C', dir, 'update-index', '--index-info'], { input });
+    expect(run.exitCode).toBe(0);
+  };
+
 describe.skipIf(!GIT_AVAILABLE)('mv porcelain interop', () => {
   let pair: PeerPair;
   let repo: Repository;
@@ -124,6 +147,135 @@ describe.skipIf(!GIT_AVAILABLE)('mv porcelain interop', () => {
         const ours = snapshot(pair.ours);
         expect(ours.stage).toBe(peer.stage);
         expect(ours.tree).toBe(peer.tree);
+      });
+    });
+  });
+
+  const seedDrifted = async (
+    files: ReadonlyArray<string>,
+    drift: (dir: string) => Promise<void>,
+  ): Promise<void> => {
+    await seed(files.map((file) => ({ path: file, content: `${file}\n` })));
+    for (const dir of [pair.peer, pair.ours]) await drift(dir);
+  };
+
+  describe.each([
+    {
+      label: 'a member of the source gone from disk (row G1)',
+      files: ['keep/x', 'keep/y'],
+      drift: removedFile('keep/x'),
+      gitArgs: ['keep', 'e'],
+      sources: ['keep'],
+      destination: 'e',
+      options: {},
+      fatal: 'bad source, source=keep/x, destination=e/x',
+      named: { source: 'keep/x', destination: 'e/x' },
+    },
+    {
+      label: 'a member of the source gone from disk, in a dry run (row G1)',
+      files: ['keep/x', 'keep/y'],
+      drift: removedFile('keep/x'),
+      gitArgs: ['-n', 'keep', 'e'],
+      sources: ['keep'],
+      destination: 'e',
+      options: { dryRun: true },
+      fatal: 'bad source, source=keep/x, destination=e/x',
+      named: { source: 'keep/x', destination: 'e/x' },
+    },
+    {
+      label: 'a directory standing at a tracked member, errors skipped (row Z1)',
+      files: ['d/f', 'd/g'],
+      drift: directoryAtFile('d/f'),
+      gitArgs: ['-k', 'd', 'e'],
+      sources: ['d'],
+      destination: 'e',
+      options: { skipErrors: true },
+      fatal: 'Directory d/f is in index and no submodule?',
+      named: { source: 'd/f', destination: 'e/f' },
+    },
+    {
+      label: 'a directory standing at the tracked source, errors skipped (row Z1)',
+      files: ['a', 'other'],
+      drift: directoryAtFile('a'),
+      gitArgs: ['-k', 'a', 'b'],
+      sources: ['a'],
+      destination: 'b',
+      options: { skipErrors: true },
+      fatal: 'Directory a is in index and no submodule?',
+      named: { source: 'a', destination: 'b' },
+    },
+    {
+      label: 'a conflicted member before an absent source (row O)',
+      files: ['d/f', 'd/g', 'keep/k'],
+      drift: unmergedFile('d/f'),
+      gitArgs: ['d', 'nosuch', 'keep'],
+      sources: ['d', 'nosuch'],
+      destination: 'keep',
+      options: {},
+      fatal: 'bad source, source=nosuch, destination=keep/nosuch',
+      named: { source: 'nosuch', destination: 'keep/nosuch' },
+    },
+  ])('Given $label', (row) => {
+    describe('When git mv and repo.mv run it', () => {
+      it('Then both refuse naming the same path and change nothing', async () => {
+        // Arrange
+        await seedDrifted(row.files, row.drift);
+        const stageBefore = lsStage(pair.ours);
+        const diskBefore = await diskEntries(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', ...row.gitArgs]);
+        const data = await outcomeOf(() => repo.mv(row.sources, row.destination, row.options));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain(`fatal: ${row.fatal}`);
+        expect(data).toMatchObject({ code: 'MV_BAD_SOURCE', ...row.named });
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        expect(lsStage(pair.peer)).toBe(stageBefore);
+        expect(await diskEntries(pair.ours)).toEqual(diskBefore);
+        expect(await diskEntries(pair.peer)).toEqual(diskBefore);
+      });
+    });
+  });
+
+  describe('Given a member of the source gone from disk, errors skipped (row G1)', () => {
+    describe('When git mv -k and repo.mv rename the directory', () => {
+      it('Then both move the rest and keep the absent member in the index', async () => {
+        // Arrange
+        await seedDrifted(['keep/x', 'keep/y'], removedFile('keep/x'));
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'keep', 'e']);
+        const result = await repo.mv(['keep'], 'e', { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([{ from: 'keep/y', to: 'e/y' }]);
+        expect(result.skipped).toEqual([{ source: 'keep/x', reason: 'bad-source' }]);
+        expect(lsStage(pair.ours)).toBe(lsStage(pair.peer));
+        expect(await diskEntries(pair.ours)).toEqual(await diskEntries(pair.peer));
+      });
+    });
+  });
+
+  describe('Given a directory at the tracked source and a destination on disk (row Z1)', () => {
+    describe('When git mv and repo.mv run it', () => {
+      it('Then both refuse it as an existing destination and change nothing', async () => {
+        // Arrange
+        await seedDrifted(['a', 'keep/x'], directoryAtFile('a'));
+        const stageBefore = lsStage(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', 'a', 'keep/x']);
+        const data = await outcomeOf(() => repo.mv(['a'], 'keep/x'));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(data).toMatchObject({ code: 'MV_DESTINATION_EXISTS', source: 'a' });
+        expect(gitRun.stderr).toContain(fatalLine('destination already exists', data));
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        expect(lsStage(pair.peer)).toBe(stageBefore);
       });
     });
   });

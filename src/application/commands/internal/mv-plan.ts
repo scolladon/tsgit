@@ -11,7 +11,7 @@ import {
   mvSourceDirectoryEmpty,
   mvSourceNotTracked,
 } from '../../../domain/commands/error.js';
-import { dirname, type TsgitError } from '../../../domain/error.js';
+import { dirname, TsgitError } from '../../../domain/error.js';
 import type { IndexEntry } from '../../../domain/git-index/index.js';
 import type { IndexPathKey } from '../../../domain/git-index/index-path-key.js';
 import {
@@ -24,7 +24,8 @@ import {
 } from '../../../domain/git-index/index-path-key.js';
 import { isStageZero, type StageZeroEntry } from '../../../domain/git-index/stage-zero-rewrite.js';
 import { emptyPathspec } from '../../../domain/index.js';
-import { encode, wellFormed } from '../../../domain/objects/encoding.js';
+import { compareBytes, encode, wellFormed } from '../../../domain/objects/encoding.js';
+import { FILE_MODE } from '../../../domain/objects/index.js';
 import type { FilePath } from '../../../domain/objects/object-id.js';
 import { asciiLower } from '../../../domain/pretty/ascii.js';
 import { validateWorkingTreePathOn } from '../../../domain/working-tree-path.js';
@@ -55,20 +56,32 @@ interface PlanItem {
   readonly retained: ReadonlyArray<IndexEntry>;
 }
 
-type Verdict =
+/** A named source that passed its own checks; its members are not looked at yet. */
+type NamedSource =
   | {
-      readonly kind: 'file' | 'directory';
-      readonly entries: ReadonlyArray<StageZeroEntry>;
-      readonly retained: ReadonlyArray<IndexEntry>;
-      /** Members that stay put because their destination lies beyond a symbolic link. */
-      readonly skippedMembers: ReadonlyArray<IndexEntry>;
+      readonly kind: 'file';
+      readonly source: FilePath;
+      readonly target: FilePath;
+      readonly entry: StageZeroEntry;
     }
   | {
-      readonly skip: PlanSkipReason;
-      /** Names the refused member when it differs from the user's source. */
-      readonly source?: FilePath;
-      readonly target?: FilePath;
+      readonly kind: 'directory';
+      readonly source: FilePath;
+      readonly target: FilePath;
+      readonly members: ReadonlyArray<IndexEntry>;
     };
+
+interface RefusedSource {
+  readonly skip: PlanSkipReason;
+  readonly source: FilePath;
+  readonly target: FilePath;
+}
+
+/** What one named source comes to: the move it plans, if any, and what it leaves behind. */
+interface SourceOutcome {
+  readonly item?: PlanItem;
+  readonly skipped: ReadonlyArray<MvSkipped>;
+}
 
 interface MvRequest {
   readonly sources: ReadonlyArray<FilePath>;
@@ -153,6 +166,7 @@ interface Plan {
   readonly skipped: ReadonlyArray<MvSkipped>;
 }
 
+// git checks every named source before it looks at a member of any directory.
 const buildPlan = async (
   ctx: Context,
   index: MoveIndex,
@@ -161,22 +175,42 @@ const buildPlan = async (
   opts: MvOptions,
   policy: DestinationPolicy,
 ): Promise<Plan> => {
-  const planned: PlanItem[] = [];
-  const skipped: MvSkipped[] = [];
+  const checked: Array<NamedSource | RefusedSource> = [];
   for (const source of sources) {
     const target = targetOf(mode, source);
-    const verdict = await validateMove(ctx, index, source, target, opts, policy);
-    if (!('skip' in verdict)) {
-      skipped.push(...skippedMembersOf(verdict));
-      const { kind, entries, retained } = verdict;
-      planned.push({ kind, source, target, entries, retained });
-    } else if (opts.skipErrors === true) {
-      skipped.push({ source, reason: verdict.skip });
-    } else {
-      throw refusal(verdict.skip, verdict.source ?? source, verdict.target ?? target);
-    }
+    const verdict = await checkNamedSource(ctx, index, source, target, opts, policy);
+    checked.push(reportRefusedSource(verdict, opts));
   }
-  return { planned, skipped };
+  const outcomes: SourceOutcome[] = [];
+  for (const verdict of checked) outcomes.push(await settleSource(ctx, verdict, opts, policy));
+  return {
+    planned: outcomes.flatMap(({ item }) => (item === undefined ? [] : [item])),
+    skipped: outcomes.flatMap(({ skipped }) => skipped),
+  };
+};
+
+const reportRefusedSource = (
+  verdict: NamedSource | RefusedSource,
+  opts: MvOptions,
+): NamedSource | RefusedSource => {
+  if ('skip' in verdict && opts.skipErrors !== true) {
+    throw refusal(verdict.skip, verdict.source, verdict.target);
+  }
+  return verdict;
+};
+
+const settleSource = async (
+  ctx: Context,
+  checked: NamedSource | RefusedSource,
+  opts: MvOptions,
+  policy: DestinationPolicy,
+): Promise<SourceOutcome> => {
+  if ('skip' in checked) {
+    return { skipped: [{ source: checked.source, reason: checked.skip }] };
+  }
+  if (checked.kind === 'directory') return planMembers(ctx, checked, opts, policy);
+  const { kind, source, target, entry } = checked;
+  return { item: { kind, source, target, entries: [entry], retained: [] }, skipped: [] };
 };
 
 // A tracked path is separated by `/` alone: a backslash is part of the name.
@@ -187,96 +221,222 @@ const targetOf = (mode: DestinationMode, source: FilePath): FilePath =>
     ? mode.target
     : (joinPathSegment(mode.destDir, leafName(source)) as FilePath);
 
-const skippedMembersOf = ({
-  skippedMembers,
-}: {
-  readonly skippedMembers: ReadonlyArray<IndexEntry>;
-}): ReadonlyArray<MvSkipped> =>
-  skippedMembers.map((member) => ({ source: member.path, reason: 'destination-beyond-symlink' }));
-
-const validateMove = async (
+const checkNamedSource = async (
   ctx: Context,
   index: MoveIndex,
   source: FilePath,
   target: FilePath,
   opts: MvOptions,
   policy: DestinationPolicy,
-): Promise<Verdict> => {
-  const classified = classifySource(index, source);
-  if (classified.kind === 'untracked') return { skip: await untrackedVerdictOf(ctx, source) };
-  if (!(await sourceExistsOnDisk(ctx, source, classified.kind))) return { skip: 'bad-source' };
-  const unmovable = unmovableMembers(classified.entries, source, target, opts);
-  if (unmovable !== undefined) return unmovable;
-  if (target === source || target.startsWith(`${source}/`)) return { skip: 'into-self' };
-  const conflicted = conflictedMember(classified, source, target, opts);
-  if (conflicted !== undefined) return conflicted;
-  const entries = classified.entries.filter(isMovable);
-  const retained = classified.entries.filter((entry) => !isMovable(entry));
-  const refused = await refuseDestination(ctx, index, {
-    source,
-    target,
-    kind: classified.kind,
-    policy,
-    first: classified.entries[0],
-    members: entries,
-    retained,
-    opts,
-  });
-  return refused ?? { kind: classified.kind, entries, retained, skippedMembers: [] };
-};
-
-const isMovable = (entry: IndexEntry): entry is StageZeroEntry =>
-  isStageZero(entry) && !isLossy(entry);
-
-// git refuses an unmerged source; for a directory it names the member, and `skipErrors`
-// leaves the unmerged members behind instead.
-const conflictedMember = (
-  { kind, entries }: Exclude<SourceClass, { readonly kind: 'untracked' }>,
-  source: FilePath,
-  target: FilePath,
-  opts: MvOptions,
-): Verdict | undefined => {
-  const member = entries.find((entry) => !isStageZero(entry));
-  if (member === undefined) return undefined;
-  if (kind === 'file') return { skip: 'conflicted' };
-  if (opts.skipErrors === true) return undefined;
-  return { skip: 'conflicted', source: member.path, target: repath(member, source, target) };
-};
-
-const unmovableMembers = (
-  members: ReadonlyArray<IndexEntry>,
-  source: FilePath,
-  target: FilePath,
-  opts: MvOptions,
-): Verdict | undefined => {
-  const lossyMember = members.find(isLossy);
-  if (lossyMember !== undefined && opts.skipErrors !== true) {
-    return memberBadSource(lossyMember, source, target);
+): Promise<NamedSource | RefusedSource> => {
+  const refused = (skip: PlanSkipReason): RefusedSource => ({ skip, source, target });
+  // git's `lstat` of the source fails before it consults the index.
+  const stat = await lstatOrUndefined(ctx, source);
+  if (stat === undefined) return refused('bad-source');
+  if (target === source || target.startsWith(`${source}/`)) return refused('into-self');
+  if (stat.isDirectory && (await lstatOrUndefined(ctx, target)) !== undefined) {
+    return refused('destination-exists');
   }
-  return members.every(isLossy) ? { skip: 'bad-source' } : undefined;
+  const named = checkTrackedSource(index, stat, source, target, opts);
+  if ('skip' in named) return named;
+  const check = { source, target, kind: named.kind, policy };
+  return (await refuseDestination(ctx, index, check)) ?? named;
 };
+
+const checkTrackedSource = (
+  index: MoveIndex,
+  stat: DiskStat,
+  source: FilePath,
+  target: FilePath,
+  opts: MvOptions,
+): NamedSource | RefusedSource => {
+  const refused = (skip: PlanSkipReason): RefusedSource => ({ skip, source, target });
+  const classified = classifySource(index, source);
+  // A plain directory without a tracked member is "empty" to git; a link or a file is just untracked.
+  if (classified.kind === 'untracked') {
+    return refused(stat.isDirectory ? 'source-directory-empty' : 'source-not-tracked');
+  }
+  if (isDirectoryAtFile(stat, classified)) throw mvBadSource(source, target);
+  if (!matchesKind(stat, classified.kind)) return refused('bad-source');
+  if (opts.skipErrors === true && classified.entries.every(isLossy)) return refused('bad-source');
+  return namedSourceOf(classified, source, target) ?? refused('conflicted');
+};
+
+const isDirectoryAtFile = (stat: DiskStat, { kind, entries }: TrackedSource): boolean =>
+  stat.isDirectory && kind === 'file' && isMergedFile(entries[0]);
+
+// git refuses an unmerged file; the unmerged members of a directory are met one by one.
+const namedSourceOf = (
+  { kind, entries }: TrackedSource,
+  source: FilePath,
+  target: FilePath,
+): NamedSource | undefined => {
+  if (kind === 'directory') return { kind, source, target, members: inIndexOrder(entries) };
+  const [entry] = entries;
+  return isStageZero(entry) ? { kind, source, target, entry } : undefined;
+};
+
+const inIndexOrder = (entries: ReadonlyArray<IndexEntry>): ReadonlyArray<IndexEntry> =>
+  [...entries].sort((a, b) => compareBytes(pathBytesOf(a), pathBytesOf(b)));
+
+type Presence = 'directory' | 'present' | 'absent';
+
+interface MemberFacts {
+  readonly presence: ReadonlyMap<FilePath, Presence>;
+  readonly beyondLink: boolean;
+}
+
+interface MemberFault {
+  readonly skip: PlanSkipReason;
+  /** Under `skipErrors`: `leave` keeps the member without a word, `throw` still refuses. */
+  readonly under: 'collect' | 'leave' | 'throw';
+}
+
+type MemberRule = (member: IndexEntry, facts: MemberFacts) => MemberFault | undefined;
+
+const notAddressable: MemberRule = (member) =>
+  isLossy(member) ? { skip: 'bad-source', under: 'leave' } : undefined;
+
+// A skip-worktree member is meant to be absent: it moves in the index alone.
+const absentFromDisk: MemberRule = (member, { presence }) =>
+  presence.get(member.path) === 'absent' && !member.flags.skipWorktree
+    ? { skip: 'bad-source', under: 'collect' }
+    : undefined;
+
+// git refuses this whatever `skipErrors` says. A gitlink is meant to be a directory.
+const isMergedFile = (entry: IndexEntry): boolean =>
+  isStageZero(entry) && entry.mode !== FILE_MODE.GITLINK;
+
+const directoryAtFile: MemberRule = (member, { presence }) =>
+  presence.get(member.path) === 'directory' && isMergedFile(member)
+    ? { skip: 'bad-source', under: 'throw' }
+    : undefined;
+
+const unmergedMember: MemberRule = (member) =>
+  isStageZero(member) ? undefined : { skip: 'conflicted', under: 'collect' };
+
+// Git renames the directory itself through the link and skips each member it
+// cannot place.
+const beyondLinkMember: MemberRule = (_member, { beyondLink }) =>
+  beyondLink ? { skip: 'destination-beyond-symlink', under: 'collect' } : undefined;
+
+// Read in order: the first rule that faults a member decides what is reported.
+const MEMBER_RULES: ReadonlyArray<MemberRule> = [
+  notAddressable,
+  absentFromDisk,
+  directoryAtFile,
+  unmergedMember,
+  beyondLinkMember,
+];
+
+const faultOf = (member: IndexEntry, facts: MemberFacts): MemberFault | undefined => {
+  for (const rule of MEMBER_RULES) {
+    const fault = rule(member, facts);
+    if (fault !== undefined) return fault;
+  }
+  return undefined;
+};
+
+type DirectorySource = Extract<NamedSource, { readonly kind: 'directory' }>;
+
+const planMembers = async (
+  ctx: Context,
+  { kind, source, target, members }: DirectorySource,
+  opts: MvOptions,
+  policy: DestinationPolicy,
+): Promise<SourceOutcome> => {
+  const facts = {
+    presence: await presenceOfMembers(ctx, members),
+    beyondLink: await destinationBeyondSymlink(ctx, policy.scanner, target),
+  };
+  const faults = new Map(members.map((member) => [member, faultOf(member, facts)]));
+  const skipped = members.flatMap((member) =>
+    reportFault(faults.get(member), member, source, target, opts),
+  );
+  // The rules fault every member that is unmerged or not addressable.
+  const isSound = (member: IndexEntry): member is StageZeroEntry =>
+    faults.get(member) === undefined;
+  const entries = members.filter(isSound);
+  const retained = members.filter((member) => !isSound(member));
+  return { item: { kind, source, target, entries, retained }, skipped };
+};
+
+const reportFault = (
+  fault: MemberFault | undefined,
+  member: IndexEntry,
+  source: FilePath,
+  target: FilePath,
+  opts: MvOptions,
+): ReadonlyArray<MvSkipped> => {
+  if (fault === undefined) return [];
+  if (fault.under === 'throw' || opts.skipErrors !== true) {
+    throw memberRefusal(fault.skip, member, source, target);
+  }
+  return fault.under === 'leave' ? [] : [{ source: member.path, reason: fault.skip }];
+};
+
+type Listing = ReadonlyMap<string, Presence>;
+
+// A directory that cannot be listed leaves each of its members to be asked for by name.
+const LISTING_REFUSALS: ReadonlySet<string> = new Set([
+  'FILE_NOT_FOUND',
+  'NOT_A_DIRECTORY',
+  'PERMISSION_DENIED',
+]);
+
+const listingOf = async (ctx: Context, directory: FilePath): Promise<Listing> => {
+  try {
+    const entries = await ctx.fs.readdir(workPath(ctx, directory));
+    return new Map(
+      entries.map(({ name, isDirectory }) => [name, isDirectory ? 'directory' : 'present']),
+    );
+  } catch (error) {
+    if (error instanceof TsgitError && LISTING_REFUSALS.has(error.data.code)) return new Map();
+    throw error;
+  }
+};
+
+// One listing per directory costs a third of one `lstat` per member.
+const presenceOfMembers = async (
+  ctx: Context,
+  members: ReadonlyArray<IndexEntry>,
+): Promise<ReadonlyMap<FilePath, Presence>> => {
+  const listings = new Map<FilePath, Listing>();
+  const presence = new Map<FilePath, Presence>();
+  for (const { path } of members.filter(isAddressable)) {
+    const parent = dirname(path) as FilePath;
+    const listing = listings.get(parent) ?? (await listingOf(ctx, parent));
+    listings.set(parent, listing);
+    presence.set(path, listing.get(leafName(path)) ?? (await presenceByName(ctx, path)));
+  }
+  return presence;
+};
+
+// A case-insensitive or normalising disk lists a name it also answers to under another.
+const presenceByName = async (ctx: Context, path: FilePath): Promise<Presence> => {
+  const stat = await lstatOrUndefined(ctx, path);
+  if (stat === undefined) return 'absent';
+  return stat.isDirectory ? 'directory' : 'present';
+};
+
+const isAddressable = (entry: IndexEntry): boolean => !isLossy(entry);
 
 interface DestinationCheck {
   readonly source: FilePath;
   readonly target: FilePath;
   readonly kind: 'file' | 'directory';
   readonly policy: DestinationPolicy;
-  /** The first tracked member, which a refusal names; without `skipErrors` it is addressable. */
-  readonly first: IndexEntry;
-  /** The addressable members: what actually moves. */
-  readonly members: ReadonlyArray<IndexEntry>;
-  readonly retained: ReadonlyArray<IndexEntry>;
-  readonly opts: MvOptions;
 }
 
 const refuseDestination = async (
   ctx: Context,
   index: MoveIndex,
-  check: DestinationCheck,
-): Promise<Verdict | undefined> => {
-  const { source, target, kind, policy } = check;
+  { source, target, kind, policy }: DestinationCheck,
+): Promise<RefusedSource | undefined> => {
   if (await destinationBeyondSymlink(ctx, policy.scanner, target)) {
-    return beyondSymlinkVerdict(check);
+    // A directory has a partial outcome: its members are refused one by one.
+    if (kind === 'directory') return undefined;
+    return { skip: 'destination-beyond-symlink', source, target };
   }
   // `dirname` of a validated path is a prefix of it — still a valid repo path.
   const parent = dirname(target) as FilePath;
@@ -285,7 +445,7 @@ const refuseDestination = async (
     throw mvDestinationDirectoryMissing(source, target);
   }
   if (await destinationFree(ctx, index, source, target, kind, policy)) return undefined;
-  return { skip: 'destination-exists' };
+  return { skip: 'destination-exists', source, target };
 };
 
 // An existing destination is never this refusal: it reports as present or as a
@@ -297,41 +457,30 @@ const destinationBeyondSymlink = async (
 ): Promise<boolean> =>
   (await lstatOrUndefined(ctx, target)) === undefined && (await beyondSymlink(scanner, target));
 
-// Git renames the directory itself through the link and skips each member it
-// cannot place; a file has no such partial outcome.
-const beyondSymlinkVerdict = ({
-  kind,
-  source,
-  target,
-  first,
-  members,
-  retained,
-  opts,
-}: DestinationCheck): Verdict => {
-  const skip = 'destination-beyond-symlink';
-  if (kind === 'file') return { skip };
-  if (opts.skipErrors === true) {
-    return { kind, entries: [], retained, skippedMembers: members };
-  }
-  return { skip, source: first.path, target: repath(first, source, target) };
-};
-
-// Git names the member it cannot address, in the view a message can carry.
-const memberBadSource = (member: IndexEntry, source: FilePath, target: FilePath): Verdict => {
+// Git names the member it refuses; one it cannot address, in the view a message can carry.
+const memberRefusal = (
+  reason: PlanSkipReason,
+  member: IndexEntry,
+  source: FilePath,
+  target: FilePath,
+): TsgitError => {
+  if (!isLossy(member)) return refusal(reason, member.path, repath(member, source, target));
   const escaped = escapedPathOf(member);
-  return {
-    skip: 'bad-source',
-    source: viewOfEscaped(escaped),
-    target: viewOfEscaped(`${target}${escaped.slice(source.length)}` as FilePath),
-  };
+  return refusal(
+    reason,
+    viewOfEscaped(escaped),
+    viewOfEscaped(`${target}${escaped.slice(source.length)}` as FilePath),
+  );
 };
 
 type TrackedEntries = readonly [IndexEntry, ...IndexEntry[]];
 
-type SourceClass =
-  | { readonly kind: 'file'; readonly entries: TrackedEntries }
-  | { readonly kind: 'directory'; readonly entries: TrackedEntries }
-  | { readonly kind: 'untracked' };
+interface TrackedSource {
+  readonly kind: 'file' | 'directory';
+  readonly entries: TrackedEntries;
+}
+
+type SourceClass = TrackedSource | { readonly kind: 'untracked' };
 
 export const classifySource = ({ byPath, unmerged }: MoveIndex, source: FilePath): SourceClass => {
   const key = keyOfPath(source);
@@ -346,23 +495,11 @@ export const classifySource = ({ byPath, unmerged }: MoveIndex, source: FilePath
   return { kind: 'directory', entries: [first, ...rest] };
 };
 
-const sourceExistsOnDisk = async (
-  ctx: Context,
-  source: FilePath,
-  kind: 'file' | 'directory',
-): Promise<boolean> => {
-  const stat = await lstatOrUndefined(ctx, source);
-  if (stat === undefined) return false;
+type DiskStat = NonNullable<Awaited<ReturnType<typeof lstatOrUndefined>>>;
+
+const matchesKind = (stat: DiskStat, kind: 'file' | 'directory'): boolean => {
   if (kind === 'directory') return stat.isDirectory && !stat.isSymbolicLink;
   return stat.isFile || stat.isSymbolicLink;
-};
-
-// git's `lstat` of the source fails before it consults the index, so an absent path is a bad source.
-// A plain directory without a tracked member is "empty" to git; a link or a file is just untracked.
-const untrackedVerdictOf = async (ctx: Context, source: FilePath): Promise<PlanSkipReason> => {
-  const stat = await lstatOrUndefined(ctx, source);
-  if (stat === undefined) return 'bad-source';
-  return stat.isDirectory ? 'source-directory-empty' : 'source-not-tracked';
 };
 
 interface DestinationPolicy {
