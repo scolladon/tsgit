@@ -12,6 +12,7 @@
 import {
   appendFileSync,
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -39,6 +40,7 @@ import {
   type ModuleState,
   nestedEmbeddedIn,
   nestedIn,
+  nestedWorktreeIn,
   outsideState,
   registered,
   removeSites,
@@ -665,6 +667,46 @@ const moduleInsideAnother: Seed = (dir) => {
   const config = path.join(modules, 'x/y/config');
   theirs(dir, 'config', '--file', config, 'core.worktree', '../../../../../../nest/q');
 };
+
+const VICTIM = '../outside/.git';
+
+/** A repository outside with the commits of `nest`, `inner` not active in its config. */
+const victimBeside: Seed = (dir) => {
+  const victim = path.join(dir, VICTIM);
+  cpSync(path.join(dir, '.git/modules/nest'), victim, { recursive: true });
+  rmSync(path.join(victim, 'modules'), { recursive: true });
+  theirs(dir, 'config', '--file', path.join(victim, 'config'), '--unset', 'core.worktree');
+  theirs(
+    dir,
+    'config',
+    '--file',
+    path.join(victim, 'config'),
+    '--remove-section',
+    'submodule.inner',
+  );
+};
+
+/** `nest` with a `commondir` that names a repository outside, `spoil` run once it is there. */
+const sharingOutside = (...spoil: ReadonlyArray<Seed>): Seed =>
+  nestedThen(
+    victimBeside,
+    (dir) => write(dir, '.git/modules/nest/commondir', '../../../../outside/.git\n'),
+    ...spoil,
+  );
+
+const linkedToVictim =
+  (at: string, inside: string): Seed =>
+  (dir) => {
+    const place = path.join(dir, at);
+    rmSync(place, { recursive: true });
+    symlinkSync(path.relative(path.dirname(place), path.join(dir, VICTIM, inside)), place);
+  };
+
+/** Makes `inner` active where git reads it: in the config `commondir` leads to. */
+const activeInVictim: Seed = (dir) =>
+  theirs(dir, 'config', '--file', path.join(dir, VICTIM, 'config'), 'submodule.inner.url', 'x');
+
+const victimState = (dir: string): ReadonlyArray<string> => outsideState(path.join(dir, VICTIM));
 
 const movingNest = moving([], ['nest'], 'nest2');
 
@@ -1914,6 +1956,105 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
           );
           expect(readFileSync(gitmodulesAt(ours.dir), 'utf8')).toContain('\tpath = nest2\n');
           expect(theirs(ours.dir, 'diff', '--cached', '--name-only')).toBe('');
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a commondir that names a repository outside, a nested .git linked into it (row W1)', () => {
+    describe('When mv moves the outer one', () => {
+      it(
+        'Then both tools move it and leave the repository outside as it is',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+          const seed = sharingOutside(linkedToVictim('nest/inner/.git', 'config'));
+
+          // Act
+          const result = await sut(seed, movingNest.args, movingNest.call);
+
+          // Assert
+          const { git, ours } = result;
+          expect(git.exitCodes).toEqual([DONE]);
+          expect(ours.attempts).toEqual([answered([['nest', 'nest2']])]);
+          expect(ours.state).toEqual(git.state);
+          expect(victimState(ours.dir)).toEqual(victimState(git.dir));
+          expect(victimState(ours.dir).join('')).not.toContain('worktree');
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    {
+      given: 'a nested .git linked to its HEAD',
+      spoil: linkedToVictim('nest/inner/.git', 'HEAD'),
+    },
+    { given: 'a nested path linked to it', spoil: linkedToVictim('nest/inner', '.') },
+    {
+      given: 'the config of the moved one linked to its config',
+      spoil: linkedToVictim('.git/modules/nest/config', 'config'),
+    },
+  ])(
+    'Given a commondir that names a repository outside and $given (row W1, active)',
+    ({ spoil }) => {
+      describe('When mv moves the outer one', () => {
+        it(
+          'Then git writes in that repository and tsgit refuses without writing there',
+          async () => {
+            // Arrange
+            const sut = runBoth;
+            const seed = sharingOutside(activeInVictim, spoil);
+            const untouched = await sut(seed, ['rev-parse', 'HEAD'], async () => null);
+
+            // Act
+            const result = await sut(seed, movingNest.args, movingNest.call);
+
+            // Assert
+            const { git, ours } = result;
+            expect(git.exitCodes).toEqual([DONE]);
+            expect(victimState(git.dir)).not.toEqual(victimState(untouched.git.dir));
+            expect(ours.attempts).toEqual([{ error: denied }]);
+            expect(victimState(ours.dir)).toEqual(victimState(untouched.ours.dir));
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe('Given a moved submodule that is a linked worktree and holds a nested one (row L2)', () => {
+    describe.each([
+      { how: 'to a new name', to: 'nest2', at: 'nest2' },
+      { how: 'one level deeper', to: 'keep', at: 'keep/nest' },
+    ])('When mv moves it $how', ({ to, at }) => {
+      it(
+        'Then both tools connect the nested one and write core.worktree in the named directory',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+          const { args, call } = moving([], ['nest'], to);
+          const seed: Seed = (dir) => {
+            nestedWorktreeIn(dir, 'nest');
+            committed('keep/x', 'x\n')(dir);
+          };
+          const main = (dir: string) => outsideState(path.join(path.dirname(dir), 'main'));
+
+          // Act
+          const result = await sut(seed, args, call);
+
+          // Assert
+          const { git, ours } = result;
+          expect(git.exitCodes).toEqual([DONE]);
+          expect(ours.attempts).toEqual([answered([['nest', at]])]);
+          expect(ours.state).toEqual(git.state);
+          expect(main(ours.dir)).toEqual(main(git.dir));
+          expect(readFileSync(path.join(ours.dir, at, 'inner/.git'), 'utf8')).toContain(
+            'main/.git/worktrees/nest/modules/inner\n',
+          );
+          expect(readings(ours.dir)).toEqual(readings(git.dir));
         },
         ROW_TIMEOUT,
       );

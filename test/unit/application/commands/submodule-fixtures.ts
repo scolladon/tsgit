@@ -75,8 +75,11 @@ export const populateSubmodule = async (
  * A committed superproject tracking `k` whose gitlink at `path` records the HEAD of the
  * submodule `populateSubmodule` checks out there.
  */
-export const withSubmodule = async (path = 'sub', name = 'sub'): Promise<SubmoduleFixture> => {
-  const ctx = createMemoryContext();
+export const withSubmodule = async (
+  path = 'sub',
+  name = 'sub',
+  ctx: Context = createMemoryContext(),
+): Promise<SubmoduleFixture> => {
   await init(ctx);
   await ctx.fs.writeUtf8(workPath(ctx, 'k'), 'k\n');
   const { child, id } = await populateSubmodule(ctx, path, name);

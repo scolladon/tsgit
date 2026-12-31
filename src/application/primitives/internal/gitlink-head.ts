@@ -108,16 +108,38 @@ export const probeGitlinkCheckout = async (
   const located = await locateCheckout(ctx, checkout, path);
   if (located === undefined) return { kind: 'none' };
   if (located.kind === 'broken' || located.kind === 'oversized') return located;
-  const { gitDir } = located;
-  // HEAD is a plain file under either ref backend, so it is judged before the config is read.
-  const { judged, resolved } = await boundedHeadFile(located.fs, gitDir);
-  if (!isUsableHead(judged)) return broken(located.shown, located.via);
-  const reached = await reaching(ctx, located);
-  if (reached.kind === 'broken') return reached;
-  const { commonDir, fs } = reached;
-  if (!(await holdsObjectsAndRefs(fs, commonDir))) return broken(located.shown, located.via);
-  return repositoryCheckout(ctx, path, { gitDir, via: located.via, commonDir, fs, resolved });
+  const { gitDir, via, shown } = located;
+  const judged = await judgedRepository(ctx, located);
+  if (judged === undefined) return broken(shown, via);
+  return repositoryCheckout(ctx, path, { gitDir, via, ...judged });
 };
+
+/** Where a git directory keeps what its linked worktrees share, and the filesystem that reads both. */
+interface SharedFiles {
+  readonly commonDir: string;
+  readonly fs: FileSystem;
+}
+
+/** git's `is_git_directory`, `commondir` followed; `undefined` for a directory it refuses. */
+const judgedRepository = async (
+  ctx: Context,
+  { gitDir, fs }: Pick<Located, 'gitDir' | 'fs'>,
+): Promise<Pick<ReachedRepository, 'commonDir' | 'fs' | 'resolved'> | undefined> => {
+  // HEAD is a plain file under either ref backend, so it is judged before the config is read.
+  const { judged, resolved } = await boundedHeadFile(fs, gitDir);
+  if (!isUsableHead(judged)) return undefined;
+  const shared = await sharedFilesOf(ctx, { gitDir, fs });
+  if (shared === undefined) return undefined;
+  if (!(await holdsObjectsAndRefs(shared.fs, shared.commonDir))) return undefined;
+  return { ...shared, resolved };
+};
+
+/** What reads the repository in `gitDir`, `undefined` when it holds none. */
+export const sharedFilesAt = async (
+  ctx: Context,
+  gitDir: string,
+): Promise<SharedFiles | undefined> =>
+  judgedRepository(ctx, { gitDir, fs: worktreeScopedFs(ctx, gitDir) });
 
 interface ReachedRepository {
   readonly gitDir: string;
@@ -165,24 +187,22 @@ const resolveGitlinkHead = async (child: Context): Promise<ObjectId | undefined>
 /**
  * A linked worktree's admin dir names its common dir — where shared refs and config
  * live — in `commondir`, relative to the admin dir or absolute; the filesystem is
- * widened to reach it.
+ * widened to reach it. `undefined` for a `commondir` git cannot follow.
  */
-const reaching = async (
+const sharedFilesOf = async (
   ctx: Context,
-  { gitDir, fs, shown, via }: Located,
-): Promise<
-  Broken | { readonly kind: 'reached'; readonly commonDir: string; readonly fs: FileSystem }
-> => {
+  { gitDir, fs }: Pick<Located, 'gitDir' | 'fs'>,
+): Promise<SharedFiles | undefined> => {
   const declared = await commondirBytes(fs, `${gitDir}${SEPARATOR}${COMMONDIR_FILE}`);
   // git reads the file into a buffer and fails on a zero-byte one, unlike a bare newline.
-  if (declared?.length === 0) return broken(shown, via);
+  if (declared?.length === 0) return undefined;
   const value = declared === undefined ? undefined : commondirValue(declared);
-  if (value === 'unnameable') return broken(shown, via);
-  if (value?.kind !== 'ok') return { kind: 'reached', commonDir: gitDir, fs };
+  if (value === 'unnameable') return undefined;
+  if (value?.kind !== 'ok') return { commonDir: gitDir, fs };
   const place = await placeOf(ctx, gitDir, value.path);
-  if (place.kind === 'failed') return broken(shown, via);
+  if (place.kind === 'failed') return undefined;
   const commonDir = place.path;
-  return { kind: 'reached', commonDir, fs: worktreeScopedFs(ctx, [gitDir, commonDir]) };
+  return { commonDir, fs: worktreeScopedFs(ctx, [gitDir, commonDir]) };
 };
 
 /** One byte past the bound tells a path that fits from one that does not, without reading the rest. */

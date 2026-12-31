@@ -260,6 +260,23 @@ export const nestedEmbeddedIn = (dir: string, at: string): void => {
   assertPresent(dir, innerDotGits(at, 1));
 };
 
+/**
+ * As `nestedIn` at one level, the checkout at `at` a linked worktree of the repository `main`
+ * beside the superproject: its `.git` file names a directory that holds `commondir`.
+ */
+export const nestedWorktreeIn = (dir: string, at: string): void => {
+  const head = headOf(nestedPeer(1));
+  const main = path.join(path.dirname(dir), 'main');
+  based(dir);
+  theirs(path.dirname(dir), 'clone', '-q', NESTED_URLS[1], 'main');
+  gitlink(dir, at, head);
+  theirs(main, 'worktree', 'add', '-q', '--detach', path.join(dir, at), head);
+  theirs(path.join(dir, at), 'submodule', '-q', 'update', '--init');
+  nestedRow(dir, at, 1);
+  theirs(dir, 'commit', '-q', '-m', 'super');
+  assertPresent(dir, innerDotGits(at, 1));
+};
+
 /** Where the repository a `.git` file reaches through a link lies, and where its text alone points. */
 export interface ClimbingPointer {
   readonly given: string;

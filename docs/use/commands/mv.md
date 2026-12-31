@@ -121,7 +121,9 @@ A moved submodule takes with it:
 - its `.git` file and the `core.worktree` of its repository, both written for the new place;
 - the same two pointers of every active nested submodule, at any depth.
 
-The repository is the one the `.git` file names. It keeps its place and its name.
+The repository is the one the `.git` file names. It keeps its place and its name. When that directory
+belongs to a linked worktree, `mv` reads the config `commondir` leads to and writes in the named
+directory alone.
 
 Left alone:
 

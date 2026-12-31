@@ -3,13 +3,16 @@ import { FILE_MODE } from '../../../domain/objects/index.js';
 import type { FilePath } from '../../../domain/objects/object-id.js';
 import { gitmodulesUnmerged } from '../../../domain/submodule/error.js';
 import type { Context } from '../../../ports/context.js';
+import type { FileSystem } from '../../../ports/file-system.js';
+import { deriveContext } from '../../primitives/derive-context.js';
 import { warnPastConfigFault } from '../../primitives/internal/config-fault.js';
 import { lstatIfPresent } from '../../primitives/internal/fs-probes.js';
-import { isGitDirectory } from '../../primitives/internal/gitlink-head.js';
+import { sharedFilesAt } from '../../primitives/internal/gitlink-head.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
 import { lazily } from '../../primitives/internal/lazily.js';
 import { requireWorkTree } from '../../primitives/internal/repo-state.js';
 import { moduleGitDir } from '../../primitives/internal/submodule-context.js';
+import { worktreeScopedFs } from '../../primitives/internal/worktree-context.js';
 import { type GitmodulesRow, gitmodulesRowAt } from '../../primitives/parse-gitmodules.js';
 import { readIndex } from '../../primitives/read-index.js';
 import { updateConfigFileEntries } from '../../primitives/update-config.js';
@@ -98,12 +101,14 @@ const followedInRepository = async (
   { to, repository }: GitlinkMove,
 ): Promise<void> => {
   if (repository === undefined) return;
-  await madeIfAbsent(ctx, joinPath(workDir, to));
-  const reached = await repository.context();
+  await madeIfAbsent(ctx.fs, joinPath(workDir, to));
+  const { gitDir } = (await repository.context()).layout;
+  // `commondir` may name any repository on disk: what it adds to the reach is read, never written.
+  const fs = worktreeScopedFs(ctx, gitDir);
   // A repository inside the checkout was renamed with it: git writes its config at the old place.
-  await madeIfAbsent(reached, reached.layout.gitDir);
-  const connected = await connectWorkTreeAndGitDir(ctx, to, reached.layout.gitDir, {
-    fs: reached.fs,
+  await madeIfAbsent(fs, gitDir);
+  const connected = await connectWorkTreeAndGitDir(ctx, to, gitDir, {
+    fs,
     writePointer: writeThroughDotGit,
   });
   await connectNested(ctx, connected);
@@ -113,20 +118,37 @@ const followedInRepository = async (
 const gitlinksOf = (entries: ReadonlyArray<IndexEntry>): ReadonlySet<FilePath> =>
   new Set(entries.filter((entry) => entry.mode === FILE_MODE.GITLINK).map((entry) => entry.path));
 
+/**
+ * `repository` as git reads it: the config and the objects where `commondir` leads. For reading
+ * alone, its file system reaches further than a move may write.
+ */
+const readerOf = async (
+  superproject: Context,
+  repository: Context,
+): Promise<Context | undefined> => {
+  const { layout } = repository;
+  const shared = await sharedFilesAt(superproject, layout.gitDir);
+  if (shared === undefined) return undefined;
+  const { fs, commonDir } = shared;
+  return deriveContext(repository, { fs, layout: Object.freeze({ ...layout, commonDir }) });
+};
+
 /** git's `connect_wt_gitdir_in_nested`: every active submodule of a connected repository, at any depth. */
 const connectNested = async (superproject: Context, repository: Context): Promise<void> => {
-  if (!(await isGitDirectory(repository.fs, repository.layout.gitDir))) return;
-  const { entries } = await readIndex(repository);
-  const workDir = requireWorkTree(repository, COMMAND);
-  const rows = lazily(() => checkedRows(repository, { workDir, entries }));
+  const reader = await readerOf(superproject, repository);
+  if (reader === undefined) return;
+  const { entries } = await readIndex(reader);
+  const workDir = requireWorkTree(reader, COMMAND);
+  const rows = lazily(() => checkedRows(reader, { workDir, entries }));
   for (const path of gitlinksOf(entries)) {
     const row = gitmodulesRowAt(await rows(), path);
-    if (row === undefined || !(await isSubmoduleActive(repository, row.name, path))) continue;
+    if (row === undefined || !(await isSubmoduleActive(reader, row.name, path))) continue;
     await connectNestedSubmodule(superproject, { repository, path, name: row.name });
   }
 };
 
 interface NestedSubmodule {
+  /** The repository that holds it, its file system the one a move writes through. */
   readonly repository: Context;
   readonly path: FilePath;
   readonly name: string;
@@ -139,8 +161,8 @@ const connectNestedSubmodule = async (
   const moduleDir = moduleGitDir(repository, name);
   await refuseNestedModuleDir(repository, name);
   // git makes both before it connects them: the config is not written into a missing directory.
-  await madeIfAbsent(repository, moduleDir);
-  await madeIfAbsent(repository, joinPath(requireWorkTree(repository, COMMAND), path));
+  await madeIfAbsent(repository.fs, moduleDir);
+  await madeIfAbsent(repository.fs, joinPath(requireWorkTree(repository, COMMAND), path));
   const connected = await connectWorkTreeAndGitDir(repository, path, moduleDir, {
     fs: repository.fs,
     writePointer: writeThroughDotGit,
@@ -151,8 +173,8 @@ const connectNestedSubmodule = async (
 
 // The links on the way to a place are resolved only once it exists: a refused rename leaves none
 // at the new one, and a nested checkout may be gone.
-const madeIfAbsent = async (ctx: Context, directory: string): Promise<void> => {
-  if ((await lstatIfPresent(ctx.fs, directory)) === undefined) await ctx.fs.mkdir(directory);
+const madeIfAbsent = async (fs: FileSystem, directory: string): Promise<void> => {
+  if ((await lstatIfPresent(fs, directory)) === undefined) await fs.mkdir(directory);
 };
 
 const checkedRows = async (
