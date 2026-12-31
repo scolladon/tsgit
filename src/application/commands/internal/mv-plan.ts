@@ -17,7 +17,6 @@ import {
   escapedPathOf,
   hasBytePrefix,
   type IndexPathKey,
-  indexPathKey,
   isLossy,
   keyOfPath,
   pathBytesOf,
@@ -149,13 +148,15 @@ export const planUnderLock = async (
 
 /**
  * What a move is planned against: the entries as read, the merged ones by path, the first of each
- * unmerged path, and the mtime of the index, the racy test's reference.
+ * unmerged path, the unmerged paths a gitlink is a stage of, and the mtime of the index, the racy
+ * test's reference.
  */
 interface MoveIndex {
   readonly read: ReadonlyArray<IndexEntry>;
   readonly indexMtime: GitIndex['indexMtime'];
   readonly byPath: ReadonlyMap<IndexPathKey, StageZeroEntry>;
   readonly unmerged: ReadonlyMap<IndexPathKey, IndexEntry>;
+  readonly unmergedGitlinks: ReadonlySet<IndexPathKey>;
 }
 
 const resolveDestinationMode = async (
@@ -322,15 +323,8 @@ const isDirectoryAtFile = (stat: DiskStat, { kind, entries }: TrackedSource): bo
   stat.isDirectory && kind === 'file' && isMergedFile(entries[0]);
 
 // git finds no merged entry there, and reads the directory in its place as an empty one.
-const isUnmergedGitlink = ({ read, unmerged }: MoveIndex, source: FilePath): boolean => {
-  const key = keyOfPath(source);
-  // The scan is for the other stages of a conflicted path: a merged source never pays for it.
-  if (!unmerged.has(key)) return false;
-  return read.some(
-    (entry) =>
-      !isStageZero(entry) && entry.mode === FILE_MODE.GITLINK && indexPathKey(entry) === key,
-  );
-};
+const isUnmergedGitlink = ({ unmergedGitlinks }: MoveIndex, source: FilePath): boolean =>
+  unmergedGitlinks.has(keyOfPath(source));
 
 // A gitlink with anything but a directory on disk moves as a file.
 const submoduleSourceOf = (

@@ -18,7 +18,7 @@ const moveIndexOf = async (ctx: Context): Promise<MoveIndex> => {
   const byPath = new Map(
     entries.map((entry) => [indexPathKey(entry), entry as StageZeroEntry] as const),
   );
-  return { read: entries, indexMtime, byPath, unmerged: new Map() };
+  return { read: entries, indexMtime, byPath, unmerged: new Map(), unmergedGitlinks: new Set() };
 };
 
 const planned = async (ctx: Context, source: string, destination: string) => {

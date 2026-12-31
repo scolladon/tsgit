@@ -24,6 +24,7 @@ import {
   rewriteStageZero,
   type StageZeroEntry,
 } from '../../domain/git-index/stage-zero-rewrite.js';
+import { FILE_MODE } from '../../domain/objects/file-mode.js';
 import type { FilePath } from '../../domain/objects/object-id.js';
 import type { Context } from '../../ports/context.js';
 import {
@@ -318,13 +319,30 @@ const readIndexForMove = async (ctx: Context): Promise<IndexAsRead> => {
     throw err;
   });
   const byPath = new Map<IndexPathKey, StageZeroEntry>();
-  const unmerged = new Map<IndexPathKey, IndexEntry>();
+  const conflicted: IndexEntry[] = [];
   for (const entry of index.entries) {
-    const key = indexPathKey(entry);
-    if (isStageZero(entry)) byPath.set(key, entry);
-    else if (!unmerged.has(key)) unmerged.set(key, entry);
+    if (isStageZero(entry)) byPath.set(indexPathKey(entry), entry);
+    else conflicted.push(entry);
   }
-  return { read: index.entries, byPath, unmerged, indexMtime: index.indexMtime };
+  return {
+    read: index.entries,
+    byPath,
+    ...unmergedPathsOf(conflicted),
+    indexMtime: index.indexMtime,
+  };
+};
+
+const unmergedPathsOf = (
+  conflicted: ReadonlyArray<IndexEntry>,
+): Pick<MoveIndex, 'unmerged' | 'unmergedGitlinks'> => {
+  const unmerged = new Map<IndexPathKey, IndexEntry>();
+  const unmergedGitlinks = new Set<IndexPathKey>();
+  for (const entry of conflicted) {
+    const key = indexPathKey(entry);
+    if (!unmerged.has(key)) unmerged.set(key, entry);
+    if (entry.mode === FILE_MODE.GITLINK) unmergedGitlinks.add(key);
+  }
+  return { unmerged, unmergedGitlinks };
 };
 
 const refreshScope = async (ctx: Context, indexMtime: GitIndex['indexMtime']) => ({
