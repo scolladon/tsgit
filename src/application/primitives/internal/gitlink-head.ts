@@ -20,6 +20,7 @@ import { gitPathSyntaxOf } from './git-path-syntax.js';
 import { refStorageOf } from './gitlink-ref-storage.js';
 import { type HeadFile, seedHeadFile } from './head-file.js';
 import { joinPath } from './join-working-tree-path.js';
+import { isOpened, isOpenedAsSpelled, takesPathAsLongAs } from './kernel-path.js';
 import { realPathOutcomeOf } from './real-path.js';
 import { isUsableHead, requireWorkTree } from './repo-state.js';
 import { deriveGitlinkContext } from './submodule-context.js';
@@ -27,6 +28,7 @@ import { worktreeScopedFs } from './worktree-context.js';
 
 const DOT_GIT = '.git';
 const COMMONDIR_FILE = 'commondir';
+const OBJECTS_DIR = 'objects';
 const SEPARATOR = '/';
 // Mirrors git's cap on a gitfile (`read_gitfile_gently`): a larger `.git` file is refused unread.
 const MAX_GITFILE_SIZE = 1 << 20;
@@ -272,7 +274,7 @@ export const isGitDirectory = async (fs: FileSystem, directory: string): Promise
 
 /** The `objects` and `refs` directories git's `is_git_directory` looks for. */
 const holdsObjectsAndRefs = async (fs: FileSystem, commonDir: string): Promise<boolean> =>
-  (await isDirectory(fs, `${commonDir}${SEPARATOR}objects`)) &&
+  (await isDirectory(fs, `${commonDir}${SEPARATOR}${OBJECTS_DIR}`)) &&
   (await isDirectory(fs, `${commonDir}${SEPARATOR}refs`));
 
 const isDirectory = async (fs: FileSystem, absolute: string): Promise<boolean> => {
@@ -372,17 +374,26 @@ const climbsOutOfAName = (ctx: Context, spelled: string): boolean =>
     .filter((name) => name !== '' && name !== '.')
     .some((name, at, names) => name !== '..' && names[at + 1] === '..');
 
+const absoluteFrom = (ctx: Context, base: string, spelled: string): string =>
+  gitPathSyntaxOf(ctx).isAbsolute(spelled) ? spelled : `${base}/${spelled}`;
+
 /**
  * git's `strbuf_realpath` of `spelled`, seen from `base`, the links on its way followed. Where the
- * file system tells nothing of a directory on the way, the text stands, unless it climbs.
+ * file system tells nothing of a directory on the way, the text stands, unless it climbs or the
+ * host itself refuses it.
  */
 const placeOf = async (ctx: Context, base: string, spelled: string): Promise<RealpathOutcome> => {
-  const absolute = gitPathSyntaxOf(ctx).isAbsolute(spelled) ? spelled : `${base}/${spelled}`;
-  const outcome = await outcomeOrRefusal(ctx, absolute);
+  const outcome = await outcomeOrRefusal(ctx, absoluteFrom(ctx, base, spelled));
   if (outcome.kind === 'resolved' || outcome.reason !== 'PERMISSION_DENIED') return outcome;
   if (climbsOutOfAName(ctx, spelled)) return outcome;
-  return { kind: 'resolved', path: resolveWorktreePath(base, spelled) };
+  const text = resolveWorktreePath(base, spelled);
+  if (await isRefusedByTheHost(ctx, text)) return outcome;
+  return { kind: 'resolved', path: text };
 };
+
+/** Without a probe the adapter may be confined below the root: its refusal is not the host's. */
+const isRefusedByTheHost = async (ctx: Context, path: string): Promise<boolean> =>
+  ctx.alternatePathProbe !== undefined && !(await isOpened(ctx, path));
 
 const outcomeOrRefusal = async (ctx: Context, absolute: string): Promise<RealpathOutcome> => {
   try {
@@ -413,6 +424,32 @@ const linkedCheckout = async (
   };
 };
 
+/**
+ * The real path of the repository a `gitdir:` line names; `undefined` where the kernel opens none.
+ * git asks it for `<gitdir>/objects`, from the superproject's directory, before it resolves the
+ * line, so the text is bounded by the host, the links by one lookup, and no `..` climbs out of a file.
+ */
+const namedRepository = async (
+  ctx: Context,
+  { checkout, path }: { readonly checkout: string; readonly path: FilePath },
+  spelled: string,
+): Promise<string | undefined> => {
+  const opened = `${absoluteFrom(ctx, path, spelled)}${SEPARATOR}${OBJECTS_DIR}`;
+  if (!(await takesPathAsLongAs(ctx.fs, checkout, opened))) return undefined;
+  const place = await placeOf(ctx, checkout, spelled);
+  if (place.kind === 'failed' || place.climbsOutOfAFile === true) return undefined;
+  if (isTheTextItself(ctx, place.path, { base: checkout, spelled })) return place.path;
+  const follows = await isOpenedAsSpelled(ctx, absoluteFrom(ctx, checkout, spelled));
+  return follows ? place.path : undefined;
+};
+
+/** No link stands on the way: a real path that is the text holds none, and the walk met every name. */
+const isTheTextItself = (
+  ctx: Context,
+  place: string,
+  { base, spelled }: { readonly base: string; readonly spelled: string },
+): boolean => !climbsOutOfAName(ctx, spelled) && place === resolveWorktreePath(base, spelled);
+
 const gitfileCheckout = async (
   ctx: Context,
   checkout: string,
@@ -422,10 +459,8 @@ const gitfileCheckout = async (
   const text = await readEscapedUtf8(ctx.fs, `${checkout}${SEPARATOR}${DOT_GIT}`);
   const pointer = parseGitfilePointer(text);
   if (pointer.kind !== 'ok') return broken(dotGit, 'unparsed-gitfile');
-  const place = await placeOf(ctx, checkout, pointer.path);
-  // The kernel opens the repository before git resolves its path, and climbs out of no file.
-  if (place.kind === 'failed' || place.climbsOutOfAFile === true) return broken(dotGit, 'gitfile');
-  const gitDir = place.path;
+  const gitDir = await namedRepository(ctx, { checkout, path }, pointer.path);
+  if (gitDir === undefined) return broken(dotGit, 'gitfile');
   return {
     kind: 'located',
     via: 'gitfile',

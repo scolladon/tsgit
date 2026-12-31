@@ -34,8 +34,10 @@ import { POSIX } from './merge-twin-fixtures.js';
 import { gitlink, write } from './rebase-patch-fixtures.js';
 import {
   CLIMBING_POINTERS,
+  callUnder,
   embedded,
   FIRST,
+  gitUnder,
   innerDotGits,
   type ModuleState,
   nestedEmbeddedIn,
@@ -46,6 +48,7 @@ import {
   removeSites,
   row,
   runBoth,
+  type Sealed,
   type Sub,
   spawnGit,
   theirs,
@@ -516,38 +519,6 @@ const withoutOwnIndex = (state: ModuleState): ModuleState => ({
   ...state,
   workTree: state.workTree.filter((entry) => !entry.startsWith('sub2/own/index ')),
 });
-
-/** One relative path, its mode while the move runs and the mode it gets back. */
-interface Sealed {
-  readonly at: string;
-  readonly mode: number;
-  readonly restored: number;
-  /** Where the path is once the move has run, when the move takes it along. */
-  readonly leftAt?: string;
-}
-
-/** git's move with `sealed` in force, its exit code answered after the mode is restored. */
-const gitUnder = (
-  { at, mode, restored, leftAt = at }: Sealed,
-  move: string,
-): ReadonlyArray<string> => [
-  '-c',
-  `alias.sealed=!chmod ${mode.toString(8)} ${at}; git ${move}; code=$?; chmod ${restored.toString(8)} ${leftAt}; exit $code`,
-  'sealed',
-];
-
-const callUnder =
-  ({ at, mode, restored, leftAt = at }: Sealed, call: Row['call']): Row['call'] =>
-  async (ctx) => {
-    const dir = ctx.layout.workDir as string;
-    chmodSync(path.join(dir, at), mode);
-    try {
-      return await call(ctx);
-    } finally {
-      const left = existsSync(path.join(dir, leftAt)) ? leftAt : at;
-      chmodSync(path.join(dir, left), restored);
-    }
-  };
 
 const under = (sealed: Sealed, move: Pick<Row, 'args' | 'call'>): Pick<Row, 'args' | 'call'> => ({
   args: gitUnder(sealed, move.args.join(' ')),

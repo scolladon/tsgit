@@ -7,7 +7,9 @@
  */
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -332,6 +334,38 @@ export const throughClimbingPointer = (
   symlinkSync(target, path.join(dir, name));
   writeFileSync(path.join(dir, at, '.git'), `gitdir: ${pointer}\n`);
 };
+
+/** One relative path, its mode while a command runs and the mode it gets back. */
+export interface Sealed {
+  readonly at: string;
+  readonly mode: number;
+  readonly restored: number;
+  /** Where the path is once the command has run, when it takes it along. */
+  readonly leftAt?: string;
+}
+
+/** git's command with `sealed` in force, its exit code answered after the mode is restored. */
+export const gitUnder = (
+  { at, mode, restored, leftAt = at }: Sealed,
+  command: string,
+): ReadonlyArray<string> => [
+  '-c',
+  `alias.sealed=!chmod ${mode.toString(8)} ${at}; git ${command}; code=$?; chmod ${restored.toString(8)} ${leftAt}; exit $code`,
+  'sealed',
+];
+
+export const callUnder =
+  ({ at, mode, restored, leftAt = at }: Sealed, call: (ctx: Context) => Promise<unknown>) =>
+  async (ctx: Context): Promise<unknown> => {
+    const dir = ctx.layout.workDir as string;
+    chmodSync(path.join(dir, at), mode);
+    try {
+      return await call(ctx);
+    } finally {
+      const left = existsSync(path.join(dir, leftAt)) ? leftAt : at;
+      chmodSync(path.join(dir, left), restored);
+    }
+  };
 
 /** Replaces the paths that differ from one run to the next by fixed labels. */
 type Labels = (text: string) => string;

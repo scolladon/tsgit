@@ -97,7 +97,7 @@ const stopAt = (reason: RealpathFailureReason, path: string, cause?: unknown): F
 });
 
 /** git appends `/` after the resolved prefix unless it already ends in one (`C:` → `C:/x`). */
-const joinedPath = (root: string, names: ReadonlyArray<string>): string => {
+export const joinedPath = (root: string, names: ReadonlyArray<string>): string => {
   if (names.length === 0) return root;
   const separator = root.endsWith('/') ? '' : '/';
   return `${root}${separator}${names.join('/')}`;

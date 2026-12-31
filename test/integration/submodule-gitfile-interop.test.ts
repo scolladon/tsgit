@@ -15,6 +15,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -22,7 +23,9 @@ import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { add as addPaths } from '../../src/application/commands/add.js';
 import { fsck } from '../../src/application/commands/fsck.js';
+import { mv } from '../../src/application/commands/mv.js';
 import { type RmOptions, rm } from '../../src/application/commands/rm.js';
+import { status } from '../../src/application/commands/status.js';
 import {
   type SubmoduleDeinitOptions,
   type SubmoduleInitResult,
@@ -48,8 +51,10 @@ import {
   based,
   CLIMBING_POINTERS,
   type ClimbingPointer,
+  callUnder,
   embedded,
   FIRST,
+  gitUnder,
   type ModuleState,
   NAMES,
   outsideState,
@@ -60,6 +65,7 @@ import {
   runBoth,
   SAFE_NAMES,
   SECOND,
+  type Sealed,
   type Sub,
   spawnGit,
   theirs,
@@ -3417,4 +3423,143 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('a gitdir line that climbs after a lin
       },
     );
   });
+});
+
+const LINKS_TRIED = 64;
+
+const readingFrom =
+  (pointer: string, ...before: ReadonlyArray<(dir: string) => void>) =>
+  (dir: string): void => {
+    updated(dir, [own('p')]);
+    for (const step of before) step(dir);
+    writeFileSync(path.join(dir, 'p/.git'), `gitdir: ${pointer}\n`);
+  };
+
+const isFollowed = (at: string): boolean => {
+  try {
+    return statSync(at).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/** `p` read through a chain of as many links as the host follows, and `past` more. */
+const throughLinks =
+  (past: number) =>
+  (dir: string): void => {
+    updated(dir, [own('p')]);
+    const links = path.join(dir, '.git/links');
+    mkdirSync(links);
+    for (let at = 1; at <= LINKS_TRIED; at++) {
+      symlinkSync(at === 1 ? '../modules/p' : `h${at - 1}`, path.join(links, `h${at}`));
+    }
+    const lengths = Array.from({ length: LINKS_TRIED }, (_, index) => index + 1);
+    const followed = lengths.filter((at) => isFollowed(path.join(links, `h${at}`))).length;
+    writeFileSync(path.join(dir, 'p/.git'), `gitdir: ../.git/links/h${followed + past}\n`);
+  };
+
+const LONG_NAME = 'a'.repeat(256);
+const LONGER_THAN_ANY_PATH = `../.git/modules/p/${'refs/../'.repeat(600)}.`;
+
+const lockedAway = (dir: string): void => {
+  mkdirSync(path.join(dir, '.git/lock'));
+  renameSync(path.join(dir, '.git/modules/p'), path.join(dir, '.git/lock/p'));
+};
+
+const LOCKED: Sealed = { at: '.git/lock', mode: 0o000, restored: 0o755 };
+
+const POINTERS_THE_HOST_REFUSES: ReadonlyArray<{
+  readonly given: string;
+  readonly seed: (dir: string) => void;
+}> = [
+  { given: 'a name of 256 characters', seed: readingFrom(`../${LONG_NAME}`) },
+  { given: 'a spelling longer than any path', seed: readingFrom(LONGER_THAN_ANY_PATH) },
+  { given: 'one link more than the host follows', seed: throughLinks(1) },
+  {
+    given: 'a commondir of 256 characters',
+    seed: readingFrom('../.git/modules/p', (dir) =>
+      writeFileSync(path.join(dir, '.git/modules/p/commondir'), `${LONG_NAME}\n`),
+    ),
+  },
+];
+
+const READERS_AND_MOVERS: ReadonlyArray<DotGitCommand> = [
+  { command: 'status', args: ['status', '--porcelain'], call: (ctx: Context) => status(ctx) },
+  { command: 'mv', args: ['mv', 'p', 'q'], call: (ctx: Context) => mv(ctx, ['p'], 'q') },
+];
+
+const NO_REPOSITORY = { error: { code: 'GITFILE_NOT_A_REPOSITORY', path: 'p/.git' } };
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('a pointer the host refuses', () => {
+  describe.each(POINTERS_THE_HOST_REFUSES)('Given a .git file through $given', ({ seed }) => {
+    describe.each(READERS_AND_MOVERS)('When $command runs', ({ args, call }) => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, args, call);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([128]);
+          expect(result.ours.attempts).toEqual([NO_REPOSITORY]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a .git file through as many links as the host follows', () => {
+    describe.each(READERS_AND_MOVERS)('When $command runs', ({ args, call }) => {
+      it(
+        'Then both tools answer or refuse alike and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(throughLinks(0), args, call);
+
+          // Assert
+          expect(result.ours.attempts.map(succeeded)).toEqual(
+            result.git.exitCodes.map((exitCode) => exitCode === 0),
+          );
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.skipIf(process.getuid?.() === 0)(
+    'Given a .git file through a directory that may not be searched',
+    () => {
+      describe.each(READERS_AND_MOVERS)('When $command runs', ({ args, call }) => {
+        it(
+          'Then both tools refuse and leave the same state',
+          async () => {
+            // Arrange
+            const sut = runBoth;
+            const seed = readingFrom('../.git/lock/p', lockedAway);
+
+            // Act
+            const result = await sut(
+              seed,
+              gitUnder(LOCKED, args.join(' ')),
+              callUnder(LOCKED, call),
+            );
+
+            // Assert
+            expect(result.git.exitCodes).toEqual([128]);
+            expect(result.ours.attempts).toEqual([NO_REPOSITORY]);
+            expect(result.ours.state).toEqual(result.git.state);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
 });
