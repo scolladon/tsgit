@@ -32,6 +32,7 @@ import { GIT_AVAILABLE, runGit } from './interop-helpers.js';
 import { POSIX } from './merge-twin-fixtures.js';
 import { gitlink, write } from './rebase-patch-fixtures.js';
 import {
+  CLIMBING_POINTERS,
   embedded,
   FIRST,
   innerDotGits,
@@ -46,6 +47,7 @@ import {
   type Sub,
   spawnGit,
   theirs,
+  throughClimbingPointer,
   updated,
 } from './submodule-gitfile-fixtures.js';
 
@@ -1492,6 +1494,51 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
               'gitdir: ../sub/own\n',
             );
             expect(ours.state.status.exitCode).toBe(FATAL);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe.each(CLIMBING_POINTERS)(
+    'Given a .git file that climbs after a link, $given (row R9)',
+    (climbing) => {
+      describe('When mv moves the submodule', () => {
+        it(
+          'Then both tools connect the repository the kernel reaches and leave the decoy',
+          async () => {
+            // Arrange
+            const sut = runBoth;
+            const { args, call } = moving([], ['sub'], 'sub2');
+            const seed = then((dir) => throughClimbingPointer(dir, 'sub', climbing));
+            const inPlaces = (dir: string) =>
+              [climbing.real, climbing.decoy].map((place) => outsideState(path.join(dir, place)));
+            const worktreeIn = (dir: string, place: string): string =>
+              theirs(
+                dir,
+                'config',
+                '--file',
+                path.join(dir, place, 'config'),
+                'core.worktree',
+              ).trim();
+
+            // Act
+            const result = await sut(seed, args, call);
+
+            // Assert
+            const { git, ours } = result;
+            expect(git.exitCodes).toEqual([DONE]);
+            expect(ours.attempts).toEqual([answered([['sub', 'sub2']])]);
+            expect(ours.state).toEqual(git.state);
+            expect(inPlaces(ours.dir)).toEqual(inPlaces(git.dir));
+            expect(path.resolve(ours.dir, climbing.real, worktreeIn(ours.dir, climbing.real))).toBe(
+              path.join(ours.dir, 'sub2'),
+            );
+            expect(
+              path.resolve(ours.dir, climbing.decoy, worktreeIn(ours.dir, climbing.decoy)),
+            ).toBe(path.join(ours.dir, 'sub'));
+            expect(readings(ours.dir)).toEqual(readings(git.dir));
           },
           ROW_TIMEOUT,
         );

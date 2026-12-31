@@ -14,10 +14,13 @@ import type { FileStat, FileSystem } from '../../../ports/file-system.js';
 import type { AlternatePathProbe } from '../../../ports/object-source-access.js';
 import { narrowAlternatePathProbe } from '../object-store.js';
 import { resolveRefOrMissing } from '../resolve-ref.js';
+import type { RealpathOutcome } from './alternate-chain.js';
 import { lstatIfReachable, readEscapedUtf8 } from './fs-probes.js';
+import { gitPathSyntaxOf } from './git-path-syntax.js';
 import { refStorageOf } from './gitlink-ref-storage.js';
 import { type HeadFile, seedHeadFile } from './head-file.js';
 import { joinPath } from './join-working-tree-path.js';
+import { realPathOutcomeOf } from './real-path.js';
 import { isUsableHead, requireWorkTree } from './repo-state.js';
 import { deriveGitlinkContext } from './submodule-context.js';
 import { worktreeScopedFs } from './worktree-context.js';
@@ -176,7 +179,9 @@ const reaching = async (
   const value = declared === undefined ? undefined : commondirValue(declared);
   if (value === 'unnameable') return broken(shown, via);
   if (value?.kind !== 'ok') return { kind: 'reached', commonDir: gitDir, fs };
-  const commonDir = resolveWorktreePath(gitDir, value.path);
+  const place = await placeOf(ctx, gitDir, value.path);
+  if (place.kind === 'failed') return broken(shown, via);
+  const commonDir = place.path;
   return { kind: 'reached', commonDir, fs: worktreeScopedFs(ctx, [gitDir, commonDir]) };
 };
 
@@ -340,9 +345,45 @@ export const statOrUnreachable = async (
 const metadataOf = (ctx: Context, path: string): AlternatePathProbe =>
   ctx.alternatePathProbe?.(path) ?? narrowAlternatePathProbe(ctx.fs);
 
-const linkedCheckout = async (ctx: Context, checkout: string, path: FilePath): Promise<Located> => {
+/** Whether a `..` follows a name, so that the text alone may lead elsewhere than the disk. */
+const climbsOutOfAName = (ctx: Context, spelled: string): boolean =>
+  gitPathSyntaxOf(ctx)
+    .components(spelled)
+    .filter((name) => name !== '' && name !== '.')
+    .some((name, at, names) => name !== '..' && names[at + 1] === '..');
+
+/**
+ * git's `strbuf_realpath` of `spelled`, seen from `base`, the links on its way followed. Where the
+ * file system tells nothing of a directory on the way, the text stands, unless it climbs.
+ */
+const placeOf = async (ctx: Context, base: string, spelled: string): Promise<RealpathOutcome> => {
+  const absolute = gitPathSyntaxOf(ctx).isAbsolute(spelled) ? spelled : `${base}/${spelled}`;
+  const outcome = await outcomeOrRefusal(ctx, absolute);
+  if (outcome.kind === 'resolved' || outcome.reason !== 'PERMISSION_DENIED') return outcome;
+  if (climbsOutOfAName(ctx, spelled)) return outcome;
+  return { kind: 'resolved', path: resolveWorktreePath(base, spelled) };
+};
+
+const outcomeOrRefusal = async (ctx: Context, absolute: string): Promise<RealpathOutcome> => {
+  try {
+    return await realPathOutcomeOf(ctx, absolute);
+  } catch (cause) {
+    if (!(cause instanceof TsgitError)) throw cause;
+    // A path no system call takes, one that is too long among them.
+    return { kind: 'failed', reason: 'PERMISSION_DENIED', path: absolute, cause };
+  }
+};
+
+const linkedCheckout = async (
+  ctx: Context,
+  checkout: string,
+  path: FilePath,
+): Promise<Located | undefined> => {
   const dotGit = `${checkout}${SEPARATOR}${DOT_GIT}`;
-  const gitDir = resolveWorktreePath(checkout, await metadataOf(ctx, dotGit).readlink(dotGit));
+  const target = await metadataOf(ctx, dotGit).readlink(dotGit);
+  const place = await placeOf(ctx, checkout, target);
+  if (place.kind === 'failed') return undefined;
+  const gitDir = place.path;
   return {
     kind: 'located',
     via: 'directory',
@@ -361,7 +402,10 @@ const gitfileCheckout = async (
   const text = await readEscapedUtf8(ctx.fs, `${checkout}${SEPARATOR}${DOT_GIT}`);
   const pointer = parseGitfilePointer(text);
   if (pointer.kind !== 'ok') return broken(dotGit, 'unparsed-gitfile');
-  const gitDir = resolveWorktreePath(checkout, pointer.path);
+  const place = await placeOf(ctx, checkout, pointer.path);
+  // The kernel opens the repository before git resolves its path, and climbs out of no file.
+  if (place.kind === 'failed' || place.climbsOutOfAFile === true) return broken(dotGit, 'gitfile');
+  const gitDir = place.path;
   return {
     kind: 'located',
     via: 'gitfile',

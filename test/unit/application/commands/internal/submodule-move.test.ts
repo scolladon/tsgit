@@ -829,6 +829,32 @@ describe('createSubmoduleMover over nested submodules', () => {
     });
   });
 
+  describe.each([
+    { given: 'its path is a link', at: 'e/sub/in', target: '../../../outside' },
+    { given: 'its path is a link to a missing place', at: 'e/sub/in', target: '../../../nowhere' },
+    {
+      given: 'its module directory is a link',
+      at: '.git/modules/sub/modules/in',
+      target: '../../../../../outside',
+    },
+  ])('Given a nested submodule that leads out of the work tree and $given', ({ at, target }) => {
+    describe('When it follows the move on the memory adapter', () => {
+      it('Then it throws PERMISSION_DENIED', async () => {
+        // Arrange
+        const { ctx, mover, move: moved } = await renamedSubmodule('e/sub', activeNested());
+        await ctx.fs.rmRecursive(workPath(ctx, at));
+        await ctx.fs.symlink(target, workPath(ctx, at));
+        const sut = mover.follow;
+
+        // Act
+        const result = await refusalData(() => sut(moved));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'PERMISSION_DENIED' });
+      });
+    });
+  });
+
   describe('Given a nested submodule never cloned', () => {
     describe('When the outer one moves one level deeper', () => {
       it('Then its module directory holds a config alone and the visit stops there', async () => {

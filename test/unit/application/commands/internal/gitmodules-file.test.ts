@@ -7,6 +7,7 @@ import {
 import { readBlob } from '../../../../../src/application/primitives/read-blob.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { updateConfigEntries } from '../../../../../src/application/primitives/update-config.js';
+import { unsupportedOperation } from '../../../../../src/domain/error.js';
 import type { GitIndex, IndexEntry } from '../../../../../src/domain/git-index/index.js';
 import { FILE_MODE } from '../../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
@@ -164,6 +165,15 @@ describe('internal/gitmodules-file', () => {
   });
 });
 
+const openingWith = (ctx: Context, fault: Error): Context => ({
+  ...ctx,
+  fs: Object.assign(Object.create(ctx.fs), {
+    openWithNoFollow: async () => {
+      throw fault;
+    },
+  }),
+});
+
 describe('internal/gitmodules-file stagedGitmodules', () => {
   describe('Given an executable .gitmodules and no previous entry', () => {
     describe('When stagedGitmodules runs', () => {
@@ -296,6 +306,66 @@ describe('internal/gitmodules-file stagedGitmodules', () => {
           code: 'INVALID_INDEX_ENTRY',
           reason: "'.gitmodules' must not be a symlink",
         });
+      });
+    });
+  });
+
+  describe('Given a link put at .gitmodules after its stat was read', () => {
+    describe('When stagedGitmodules runs', () => {
+      it('Then it refuses the link and stores nothing of its target', async () => {
+        // Arrange
+        const { ctx } = await stagedWith();
+        const file = workPath(ctx, '.gitmodules');
+        const seen = await ctx.fs.lstat(file);
+        await linkOver({ ctx, index: await readIndex(ctx) });
+        const swapped: Context = {
+          ...ctx,
+          fs: Object.assign(Object.create(ctx.fs), {
+            tryLstat: async (path: string) => (path === file ? seen : ctx.fs.lstat(path)),
+          }),
+        };
+        const sut = stagedGitmodules;
+
+        // Act
+        const result = await refusalOf(() => sut(swapped, undefined));
+
+        // Assert
+        expect(result).toEqual({ code: 'PERMISSION_DENIED', path: file });
+      });
+    });
+  });
+
+  describe('Given a file system that cannot open without following links', () => {
+    describe('When stagedGitmodules runs', () => {
+      it('Then it reads the file plainly', async () => {
+        // Arrange
+        const { ctx } = await stagedWith();
+        const withoutOpen = openingWith(ctx, unsupportedOperation('openWithNoFollow', 'no links'));
+        const sut = stagedGitmodules;
+
+        // Act
+        const result = await sut(withoutOpen, undefined);
+
+        // Assert
+        const blob = await readBlob(ctx, result.id);
+        expect(new TextDecoder().decode(blob.content)).toBe(TEXT);
+      });
+    });
+  });
+
+  describe('Given an open that fails for want of descriptors', () => {
+    describe('When stagedGitmodules runs', () => {
+      it('Then it throws the fault as the file system reports it', async () => {
+        // Arrange
+        const { ctx } = await stagedWith();
+        const fault = unsupportedOperation('filesystem', 'too many open files');
+        const sut = stagedGitmodules;
+
+        // Act
+        const result = await refusalOf(() => sut(openingWith(ctx, fault), undefined));
+
+        // Assert
+        expect(result).toEqual(fault.data);
       });
     });
   });

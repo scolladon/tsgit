@@ -10,7 +10,7 @@ import { gitmodulesNotStaged } from '../../../domain/submodule/error.js';
 import type { Context } from '../../../ports/context.js';
 import { compareAndRefresh, scopeOf } from '../../primitives/compare-working-tree-entry.js';
 import { convertToGit } from '../../primitives/internal/convert-blob.js';
-import { lstatIfPresent } from '../../primitives/internal/fs-probes.js';
+import { lstatIfPresent, readWithNoFollow } from '../../primitives/internal/fs-probes.js';
 import { indexEntryFromStat } from '../../primitives/internal/index-entry-from-stat.js';
 import { indexPathRulesOf } from '../../primitives/internal/index-path-rules.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
@@ -59,7 +59,7 @@ export const stagedGitmodules = async (
   if (stat === undefined) throw fileNotFound(GITMODULES_FILE);
   const mode = indexModeFromStat(stat, previous?.mode, await readExecutableBitTrust(ctx));
   assertIndexable(ctx, mode);
-  const id = await writeConverted(ctx, await ctx.fs.read(file), previous);
+  const id = await writeConverted(ctx, await readWithNoFollow(ctx.fs, file), previous);
   return indexEntryFromStat(stat, mode, id, GITMODULES_FILE);
 };
 

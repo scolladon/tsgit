@@ -15,9 +15,12 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   type Stats,
   statSync,
+  symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -255,6 +258,62 @@ export const nestedEmbeddedIn = (dir: string, at: string): void => {
   nestedRow(dir, at, 1);
   theirs(dir, 'commit', '-q', '-m', 'super');
   assertPresent(dir, innerDotGits(at, 1));
+};
+
+/** Where the repository a `.git` file reaches through a link lies, and where its text alone points. */
+export interface ClimbingPointer {
+  readonly given: string;
+  readonly pointer: string;
+  /** The link the pointer goes through, and its target, from the superproject. */
+  readonly link: readonly [name: string, target: string];
+  /** From the superproject, as the kernel and git resolve the pointer. */
+  readonly real: string;
+  /** From the superproject, with each `..` taken as text. */
+  readonly decoy: string;
+}
+
+export const CLIMBING_POINTERS: ReadonlyArray<ClimbingPointer> = [
+  {
+    given: 'the repository inside, a decoy outside',
+    pointer: '../lnk/../../outside/repo',
+    link: ['lnk', '.git/x/y/z'],
+    real: '.git/x/outside/repo',
+    decoy: '../outside/repo',
+  },
+  {
+    given: 'the repository outside, a decoy inside',
+    pointer: '../lnk/../repo',
+    link: ['lnk', '../outside/dir'],
+    real: '../outside/repo',
+    decoy: 'repo',
+  },
+];
+
+const settledIn = (dir: string, gitDir: string, at: string, commit: string): void => {
+  const file = path.join(dir, gitDir, 'config');
+  const worktree = path.relative(path.join(dir, gitDir), path.join(dir, at));
+  theirs(dir, 'config', '--file', file, 'core.worktree', worktree);
+  writeFileSync(path.join(dir, gitDir, 'HEAD'), `${commit}\n`);
+};
+
+/**
+ * The checked-out submodule at `at`, named after its path, read through a `gitdir:` line whose `..`
+ * follows a link. The repository keeps the recorded commit; the decoy is on another one.
+ */
+export const throughClimbingPointer = (
+  dir: string,
+  at: string,
+  { pointer, link: [name, target], real, decoy }: ClimbingPointer,
+): void => {
+  for (const place of [target, path.dirname(real), path.dirname(decoy)]) {
+    mkdirSync(path.join(dir, place), { recursive: true });
+  }
+  cpSync(path.join(dir, '.git/modules', at), path.join(dir, decoy), { recursive: true });
+  renameSync(path.join(dir, '.git/modules', at), path.join(dir, real));
+  settledIn(dir, real, at, FIRST);
+  settledIn(dir, decoy, at, SECOND);
+  symlinkSync(target, path.join(dir, name));
+  writeFileSync(path.join(dir, at, '.git'), `gitdir: ${pointer}\n`);
 };
 
 /** Replaces the paths that differ from one run to the next by fixed labels. */

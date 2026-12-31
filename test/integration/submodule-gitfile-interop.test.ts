@@ -20,6 +20,7 @@ import {
 } from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { add as addPaths } from '../../src/application/commands/add.js';
 import { fsck } from '../../src/application/commands/fsck.js';
 import { type RmOptions, rm } from '../../src/application/commands/rm.js';
 import {
@@ -45,6 +46,8 @@ import { write } from './rebase-patch-fixtures.js';
 import {
   type Attempt,
   based,
+  CLIMBING_POINTERS,
+  type ClimbingPointer,
   embedded,
   FIRST,
   type ModuleState,
@@ -60,6 +63,7 @@ import {
   type Sub,
   spawnGit,
   theirs,
+  throughClimbingPointer,
   updated,
 } from './submodule-gitfile-fixtures.js';
 
@@ -3324,5 +3328,93 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule deinit interop', () => {
         ROW_TIMEOUT,
       );
     });
+  });
+});
+
+const readingP = (climbing: ClimbingPointer) => (dir: string) => {
+  updated(dir, [own('p')]);
+  throughClimbingPointer(dir, 'p', climbing);
+};
+
+const withoutTheRepository = (climbing: ClimbingPointer) => (dir: string) => {
+  readingP(climbing)(dir);
+  rmSync(path.join(dir, climbing.real), { recursive: true });
+};
+
+const configOfReal = (dir: string, { real }: ClimbingPointer): string =>
+  readFileSync(path.join(dir, real, 'config'), 'utf8');
+
+interface DotGitCommand {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly call: (ctx: Context) => Promise<unknown>;
+}
+
+const COMMANDS_THAT_READ_DOT_GIT: ReadonlyArray<DotGitCommand> = [
+  { command: 'rm', args: ['rm', '-q', '--', 'p'], call: remove('p') },
+  { command: 'fsck', args: ['fsck', '--strict'], call: problemsOf },
+  {
+    command: 'add',
+    args: ['add', '--', 'p'],
+    call: (ctx: Context) => addPaths(ctx, ['p']),
+  },
+  { command: 'submodule init', args: ['submodule', '-q', 'init'], call: submoduleInit },
+  {
+    command: 'submodule add',
+    args: addArgs('q'),
+    call: (ctx: Context) => submoduleAdd(ctx, { url: PEER_URL, path: 'q' }),
+  },
+  { command: 'submodule update', args: ['submodule', '-q', 'update'], call: submoduleUpdate },
+  { command: 'submodule sync', args: syncArgs(), call: sync() },
+  { command: 'submodule list', args: ['submodule', 'status'], call: list },
+  { command: 'submodule deinit', ...deinitOf(['p']) },
+];
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('a gitdir line that climbs after a link', () => {
+  describe.each(CLIMBING_POINTERS)('Given a .git file that climbs after a link, $given', (row) => {
+    describe.each(COMMANDS_THAT_READ_DOT_GIT)('When $command runs', ({ args, call }) => {
+      it(
+        'Then it reads the repository git reads and leaves the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(readingP(row), args, call);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.attempts.map(refusalIn)).toEqual([undefined]);
+          expect(result.ours.state).toEqual(result.git.state);
+          expect(outsideStateBeside(result.ours.dir)).toEqual(outsideStateBeside(result.git.dir));
+          expect(configOfReal(result.ours.dir, row)).toBe(configOfReal(result.git.dir, row));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe.each(COMMANDS_THAT_READ_DOT_GIT)(
+      'When $command runs and only the decoy is there',
+      ({ args, call }) => {
+        it(
+          'Then both tools answer or refuse alike',
+          async () => {
+            // Arrange
+            const sut = runBoth;
+
+            // Act
+            const result = await sut(withoutTheRepository(row), args, call);
+
+            // Assert
+            expect(result.ours.attempts.map(succeeded)).toEqual(
+              result.git.exitCodes.map((exitCode) => exitCode === 0),
+            );
+            expect(result.ours.state).toEqual(result.git.state);
+            expect(outsideStateBeside(result.ours.dir)).toEqual(outsideStateBeside(result.git.dir));
+          },
+          ROW_TIMEOUT,
+        );
+      },
+    );
   });
 });
