@@ -475,22 +475,38 @@ export const setConfigEntry = async ({
   });
 };
 
-/** The values of the key in `text`, in file order; a malformed header refuses as git's writer does. */
-const valuesIn = (
-  text: string,
-  path: string,
-  parsed: ParsedConfigKey,
-): ReadonlyArray<string | null> =>
-  collectValues(parseIniSectionsForWrite(text, path), parsed).map((match) => match.value);
-
 /** What a key held several times gets. */
 type SeveralValues = 'refuse' | 'remove';
+
+/** The key to remove, as given and parsed, and where. */
+interface ValueRemoval {
+  readonly key: string;
+  readonly parsed: ParsedConfigKey;
+  readonly scope: ConfigScope;
+  readonly path: string;
+  readonly several: SeveralValues;
+}
+
+/** The text without the key, and the values it held, in file order. */
+const withoutValues = (
+  text: string,
+  { key, parsed, scope, path, several }: ValueRemoval,
+): { readonly after: string | undefined; readonly values: ReadonlyArray<string | null> } => {
+  const matches = collectValues(parseIniSectionsForWrite(text, path), parsed);
+  const values = matches.map((match) => match.value);
+  if (values.length === 0) return { after: undefined, values };
+  if (values.length > 1 && several === 'refuse') {
+    throw configMultipleValues(key, values.length, 'remove', scope);
+  }
+  const { section, subsection, name } = parsed;
+  return { after: removeConfigEntry(text, section, subsection, name), values };
+};
 
 /** Removes the values of `key` and answers them; none when the key was absent. */
 export const removeConfigValues = async ({
   ctx,
   key,
-  scope,
+  scope = 'local',
   several,
   settings,
 }: {
@@ -502,18 +518,11 @@ export const removeConfigValues = async ({
   readonly settings?: Context;
 }): Promise<ReadonlyArray<string | null>> => {
   const parsed = parseConfigKey(key);
-  const targetScope: ConfigScope = scope ?? 'local';
-  const path = await resolveConfigScopePath(ctx, targetScope);
-  const remove = (text: string): string | undefined => {
-    const { length } = valuesIn(text, path, parsed);
-    if (length === 0) return undefined;
-    if (length > 1 && several === 'refuse') {
-      throw configMultipleValues(key, length, 'remove', targetScope);
-    }
-    return removeConfigEntry(text, parsed.section, parsed.subsection, parsed.name);
-  };
-  const { before } = await editConfigFile(ctx, path, remove, settings);
-  return valuesIn(before, path, parsed);
+  const path = await resolveConfigScopePath(ctx, scope);
+  const removal: ValueRemoval = { key, parsed, scope, path, several };
+  const change = (text: string) => withoutValues(text, removal);
+  const { values } = await changeConfigFile(ctx, path, change, settings);
+  return values;
 };
 
 /**

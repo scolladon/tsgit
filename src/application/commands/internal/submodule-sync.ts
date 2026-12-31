@@ -110,6 +110,20 @@ interface SyncRun {
   readonly settleBeforeModules: () => Promise<void>;
 }
 
+/** Reads what the run of one level needs, then opens it on the batch of that level. */
+const runOpener = async (
+  ctx: Context,
+  workDir: string,
+  rows: ReadonlyArray<GitmodulesRow>,
+): Promise<(batch: ConfigBatch) => SyncRun> => {
+  const resolveUrl = createSubmoduleUrlResolver(ctx, workDir);
+  const ownConfig = await realOrAsGiven(ctx, `${commonGitDir(ctx)}/config`);
+  return (batch) => {
+    const settleBeforeModules = onFirstCall(batch.flush);
+    return { ctx, rows, resolveUrl, batch, ownConfig, settleBeforeModules };
+  };
+};
+
 /**
  * Takes the superproject's url of `name`. git cannot overwrite a url held several times and stops
  * there, so that one is written at once: it refuses before any later module is touched.
@@ -182,17 +196,14 @@ const syncLevel = async (
   // A checkout down here may lead back to the config of the level above; without one, nothing does.
   if (gitlinks.length > 0) await settleAbove();
   const { rows } = await readSettledRows(ctx, { workDir, entries: index.entries }, gitlinks);
-  const resolveUrl = createSubmoduleUrlResolver(ctx, workDir);
   // Stryker disable next-line EqualityOperator: equivalent — `<` vs `<=` differs only at depth === MAX_SUBMODULE_DEPTH (100), reachable only with 100 actually-checked-out nested submodules; the descent ends where no deeper checkout is left, well below the cap, so the boundary is inert for the realistic domain.
   const descends = opts.recursive === true && depth < MAX_SUBMODULE_DEPTH;
-  const ownConfig = await realOrAsGiven(ctx, `${commonGitDir(ctx)}/config`);
+  const openRun = await runOpener(ctx, workDir, rows);
   const entries = await inConfigBatch(ctx, (batch) => {
     const below = async (path: FilePath): Promise<void> => {
       if (descends) await descend(ctx, path, { depth, visited, settleAbove: batch.flush });
     };
-    const settleBeforeModules = onFirstCall(batch.flush);
-    const run = { ctx, rows, resolveUrl, batch, ownConfig, settleBeforeModules };
-    return syncEach(run, gitlinks, below);
+    return syncEach(openRun(batch), gitlinks, below);
   });
   return { entries };
 };
