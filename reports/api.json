@@ -42297,6 +42297,10 @@
 													},
 													{
 														"type": "literal",
+														"value": "home-unresolved"
+													},
+													{
+														"type": "literal",
 														"value": "worktree-extension-unset"
 													},
 													{
@@ -56398,6 +56402,10 @@
 											{
 												"type": "literal",
 												"value": "browser-adapter"
+											},
+											{
+												"type": "literal",
+												"value": "home-unresolved"
 											},
 											{
 												"type": "literal",
