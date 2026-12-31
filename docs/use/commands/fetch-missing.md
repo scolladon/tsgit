@@ -13,8 +13,8 @@ interface FetchMissingOptions {
 
 interface FetchMissingResult {
   readonly remote: string;   // promisor remote name (typically 'origin')
-  readonly fetched: ReadonlyArray<ObjectId>;
-  readonly alreadyPresent: ReadonlyArray<ObjectId>;
+  readonly requested: number; // objects the caller asked for
+  readonly fetched: number;   // objects that were missing locally and got fetched
 }
 ```
 
