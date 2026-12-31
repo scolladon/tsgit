@@ -16,11 +16,12 @@ import {
   configMultipleValues,
   configValueInvalid,
 } from '../../domain/commands/error.js';
-import type { EntrySelection } from '../../domain/config/config-events.js';
-import { removeEntriesInText } from '../../domain/config/remove-entry.js';
+import { type EntrySelection, eventsOf, selectedCount } from '../../domain/config/config-events.js';
+import { removeEntriesAmong, removeEntriesInText } from '../../domain/config/remove-entry.js';
 import {
   type EntryLines,
   insertEntryInText,
+  setEntryAmong,
   setEntryInText,
 } from '../../domain/config/write-entry.js';
 import { TsgitError } from '../../domain/error.js';
@@ -28,7 +29,7 @@ import type { Context } from '../../ports/context.js';
 import { type ConfigToken, parseIniSections } from './config-read.js';
 import { resolveConfigScopePath } from './config-scoped-read.js';
 import { collectValues, qualifyKey } from './internal/config-key.js';
-import { editConfigFile } from './internal/config-lock.js';
+import { changeConfigFile, editConfigFile } from './internal/config-lock.js';
 import {
   rejectControlChars,
   rejectEmptyPlainSection,
@@ -83,7 +84,7 @@ const matchesTarget = (header: HeaderToken, target: SectionTarget): boolean => {
 
 interface NewEntry {
   readonly section: string;
-  readonly subsection: string | undefined;
+  readonly subsection?: string | undefined;
   readonly key: string;
   readonly value: string;
 }
@@ -96,6 +97,13 @@ const entryLines = ({ section, subsection, key, value }: NewEntry): EntryLines =
   rejectValueControlChars(value);
   if (subsection !== undefined) rejectSubsection(subsection);
   return { header: renderSectionHeader(section, subsection), entry: renderEntry(key, value) };
+};
+
+/** Refuses the name of an entry no config can hold. */
+const rejectEntryName = (section: string, subsection: string | undefined, key: string): void => {
+  rejectSection(section);
+  if (subsection !== undefined) rejectSubsection(subsection);
+  rejectControlChars('key', key);
 };
 
 /** The entries of `key` in the section, whatever the case of the key. */
@@ -156,10 +164,7 @@ export const removeConfigEntry = (
   subsection: string | undefined,
   key: string,
 ): string => {
-  rejectSection(section);
-  if (subsection !== undefined) rejectSubsection(subsection);
-  rejectControlChars('key', key);
-
+  rejectEntryName(section, subsection, key);
   return removeEntriesInText(text, entriesOf(section, subsection, key));
 };
 
@@ -316,35 +321,38 @@ interface FoldedOperations {
   readonly refusal?: TsgitError;
 }
 
-/** The doubled key `op` cannot write over as it stands; a plain removal takes every value. */
-const severalHeldBy = (
-  text: string,
-  path: string,
-  op: ConfigOperation,
-): SeveralHeld | undefined => {
-  const writesOneValue =
-    op.kind === 'set' || (op.kind === 'removeEntry' && op.whenDoubled === 'keep');
-  if (!writesOneValue) return undefined;
-  const { subsection } = op;
-  const parsed = { section: op.section.toLowerCase(), subsection, name: op.key.toLowerCase() };
-  const { length } = collectValues(parseIniSections(text, path), parsed);
-  if (length <= 1) return undefined;
-  const key = qualifyKey({ section: op.section, subsection, entries: [] }, op.key);
-  return { key, count: length };
+/** An operation that puts one value at stake, so a key held several times stops it. */
+type OneValueOperation = Extract<ConfigOperation, { kind: 'set' | 'removeEntry' }>;
+
+/** A plain removal takes every value, so it is none of them. */
+const writesOneValue = (op: ConfigOperation): op is OneValueOperation =>
+  op.kind === 'set' || (op.kind === 'removeEntry' && op.whenDoubled === 'keep');
+
+const foldDoubled = (
+  state: FoldedOperations,
+  { section, subsection, key, whenDoubled }: OneValueOperation,
+  count: number,
+): FoldedOperations => {
+  const held = { key: qualifyKey({ section, subsection, entries: [] }, key), count };
+  if (whenDoubled === 'keep') return { ...state, kept: [...state.kept, held] };
+  return { ...state, refusal: configMultipleValues(held.key, count, 'overwrite') };
 };
 
-const foldOperation = (
-  state: FoldedOperations,
-  op: ConfigOperation,
-  path: string,
-): FoldedOperations => {
+/** One scan of the text both counts the values of the key and places the write. */
+const foldOneValue = (state: FoldedOperations, op: OneValueOperation): FoldedOperations => {
+  const { text } = state;
+  const events = eventsOf(text, entriesOf(op.section, op.subsection, op.key));
+  const count = selectedCount(events);
+  if (count > 1) return foldDoubled(state, op, count);
+  if (op.kind === 'set') return { ...state, text: setEntryAmong(text, events, entryLines(op)) };
+  rejectEntryName(op.section, op.subsection, op.key);
+  return { ...state, text: removeEntriesAmong(text, events) };
+};
+
+const foldOperation = (state: FoldedOperations, op: ConfigOperation): FoldedOperations => {
   if (state.refusal !== undefined) return state;
-  const held = severalHeldBy(state.text, path, op);
-  if (held === undefined) return { ...state, text: applyConfigOpInText(state.text, op) };
-  if ('whenDoubled' in op && op.whenDoubled === 'keep') {
-    return { ...state, kept: [...state.kept, held] };
-  }
-  return { ...state, refusal: configMultipleValues(held.key, held.count, 'overwrite') };
+  if (writesOneValue(op)) return foldOneValue(state, op);
+  return { ...state, text: applyConfigOpInText(state.text, op) };
 };
 
 /** `ops` one after the other, as git writes them: the first refusal ends the run. */
@@ -354,10 +362,7 @@ const foldOperations = (
   ops: ReadonlyArray<ConfigOperation>,
 ): FoldedOperations => {
   parseIniSectionsForWrite(original, path);
-  return ops.reduce<FoldedOperations>((state, op) => foldOperation(state, op, path), {
-    text: original,
-    kept: [],
-  });
+  return ops.reduce(foldOperation, { text: original, kept: [] });
 };
 
 /** What came before a refusal is written; a refusal of the first change leaves the file alone. */
@@ -367,12 +372,11 @@ const applyOperationsToFile = async (
   ops: ReadonlyArray<ConfigOperation>,
   settings: Context = ctx,
 ): Promise<void> => {
-  const edit = (original: string): string | undefined => {
-    const { text, refusal } = foldOperations(original, path, ops);
-    return refusal !== undefined && text === original ? undefined : text;
+  const change = (original: string) => {
+    const { text, kept, refusal } = foldOperations(original, path, ops);
+    return { after: refusal !== undefined && text === original ? undefined : text, kept, refusal };
   };
-  const { before } = await editConfigFile(ctx, path, edit, settings);
-  const { kept, refusal } = foldOperations(before, path, ops);
+  const { kept, refusal } = await changeConfigFile(ctx, path, change, settings);
   for (const held of kept) {
     ctx.logger?.warn?.('config key holds several values and is left as it stands', { ...held });
   }

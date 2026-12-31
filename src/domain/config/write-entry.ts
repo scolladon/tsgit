@@ -53,16 +53,22 @@ export const insertEntryInText = (
   lines: EntryLines,
 ): string => insertedInText(text, eventsOf(text, { inSection, hasKey: () => false }), lines);
 
-/** `text` with its first selected entry replaced; without one, the entry is inserted. */
-export const setEntryInText = (
+/** {@link setEntryInText} for a caller that holds the events of `text`. */
+export const setEntryAmong = (
   text: string,
-  selection: EntrySelection,
+  events: ReadonlyArray<ConfigEvent>,
   lines: EntryLines,
 ): string => {
-  const events = eventsOf(text, selection);
   for (const event of events) {
     if (event.kind !== 'entry' || !event.isSelected) continue;
     return `${keptBefore(text.slice(0, event.begin))}${lines.entry}\n${text.slice(event.end)}`;
   }
   return insertedInText(text, events, lines);
 };
+
+/** `text` with its first selected entry replaced; without one, the entry is inserted. */
+export const setEntryInText = (
+  text: string,
+  selection: EntrySelection,
+  lines: EntryLines,
+): string => setEntryAmong(text, eventsOf(text, selection), lines);

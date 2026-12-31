@@ -186,39 +186,51 @@ interface LockedFile {
   readonly target: string;
 }
 
-const editUnderLock = (
+/** What a change makes of the text read under the lock, with whatever else it found there. */
+type ConfigChange = Pick<ConfigEdit, 'after'>;
+
+const changeUnderLock = <T extends ConfigChange>(
   ctx: Context,
   { given, target }: LockedFile,
-  edit: (text: string) => string | undefined,
+  change: (text: string) => T,
   createLock: CreateLock,
-): Promise<ConfigEdit> =>
+): Promise<T> =>
   withLockFile(
     ctx,
     target,
     configLocked,
     async (commit) => {
-      const before = await readConfigText(ctx, target);
-      const after = edit(before);
-      if (after !== undefined) {
-        await commit(encodeEscaped(after), await modeToKeep(ctx, given));
+      const changed = change(await readConfigText(ctx, target));
+      if (changed.after !== undefined) {
+        await commit(encodeEscaped(changed.after), await modeToKeep(ctx, given));
         invalidateConfigCache(ctx);
       }
-      return { before, after };
+      return changed;
     },
     createLock,
   );
 
-export const editConfigFile = (
+/** Changes the file at `path` under its lock, and answers what `change` did. */
+export const changeConfigFile = <T extends ConfigChange>(
   ctx: Context,
   path: string,
-  edit: (text: string) => string | undefined,
+  change: (text: string) => T,
   settings: Context = ctx,
-): Promise<ConfigEdit> => {
+): Promise<T> => {
   // The wait counts from the call, so calls queued behind a held lock do not add up their waits.
   const startedAt = Date.now();
   return inTurn(turnsOf(ctx.session), path, async () => {
     const createLock = waitingLock(startedAt, await lockTimeoutMs(settings, path));
     const file = { given: path, target: await configFileTarget(ctx, path) };
-    return editUnderLock(ctx, file, edit, createLock);
+    return changeUnderLock(ctx, file, change, createLock);
   });
 };
+
+/** {@link changeConfigFile} for an edit that has only a text to give. */
+export const editConfigFile = (
+  ctx: Context,
+  path: string,
+  edit: (text: string) => string | undefined,
+  settings: Context = ctx,
+): Promise<ConfigEdit> =>
+  changeConfigFile(ctx, path, (before) => ({ before, after: edit(before) }), settings);

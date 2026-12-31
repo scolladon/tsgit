@@ -90,13 +90,17 @@ const removalsOf = (events: ReadonlyArray<ConfigEvent>, text: string): ReadonlyA
   return removals;
 };
 
-/** `text` without the selected entries, and without the headers git drops as they empty. */
-export const removeEntriesInText = (text: string, selection: EntrySelection): string => {
+/** {@link removeEntriesInText} for a caller that holds the events of `text`. */
+export const removeEntriesAmong = (text: string, events: ReadonlyArray<ConfigEvent>): string => {
   let kept = '';
   let copied = 0;
-  for (const { begin, end } of removalsOf(eventsOf(text, selection), text)) {
+  for (const { begin, end } of removalsOf(events, text)) {
     kept += keptBefore(text.slice(copied, begin));
     copied = end;
   }
   return kept + text.slice(copied);
 };
+
+/** `text` without the selected entries, and without the headers git drops as they empty. */
+export const removeEntriesInText = (text: string, selection: EntrySelection): string =>
+  removeEntriesAmong(text, eventsOf(text, selection));

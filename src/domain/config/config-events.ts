@@ -97,6 +97,10 @@ export const eventsOf = (text: string, selection: EntrySelection): ReadonlyArray
   return events;
 };
 
+/** How many entries the selection the events were read with holds. */
+export const selectedCount = (events: ReadonlyArray<ConfigEvent>): number =>
+  events.filter((event) => event.kind === 'entry' && event.isSelected).length;
+
 /** A comment on its own line or after a header; one after a value is part of the entry. */
 const holdsComment = (token: ConfigToken): boolean =>
   token.kind === 'comment' || (token.kind === 'header' && token.hasComment);
