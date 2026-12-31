@@ -13,8 +13,8 @@
  *   floor                            38.47 ms
  *   mv with one `lstat` per member   45.99 ms
  *
- * The figure is `mv / floor`, taken within one run: the floor alone moves by 10% between runs.
- * It reads 0.97 (0.93 to 0.99 over six runs), and 1.07 (1.05 to 1.09 over three) with one
+ * The figure is `mv / floor`, taken within one run: the floor alone moved by 16% between runs
+ * (35.68 to 41.30 ms). It reads 0.97 (0.93 to 0.99 over six runs), and 1.07 (1.05 to 1.09 over three) with one
  * `lstat` per member in place of the listings. The limit between them is 1.02. The second
  * figure is the smaller for the floor answering those `lstat`s too, from its map.
  */
