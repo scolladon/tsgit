@@ -753,6 +753,13 @@ const linkedGitmodules: Seed = (dir) => {
   symlinkSync('held', path.join(dir, '.gitmodules'));
 };
 
+/** `.gitmodules` edited on disk under a skip-worktree entry: git takes it as up to date. */
+const editedUnderSkipWorktree: Seed = (dir) => {
+  theirs(dir, 'update-index', '--skip-worktree', '.gitmodules');
+  const text = readFileSync(path.join(dir, '.gitmodules'), 'utf8');
+  write(dir, '.gitmodules', `${text}# edited\n`);
+};
+
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('rm of a submodule agreement', () => {
   const refusedMode: Seed = inDir(gitmodules(`${ROW_A}\tupdate = !x\n`), committed);
 
@@ -811,6 +818,12 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('rm of a submodule agreement', () => {
       ...RM_A,
       exit: FATAL,
       refusal: { code: 'GITMODULES_NOT_STAGED' },
+    },
+    {
+      given: 'an edited .gitmodules under a skip-worktree entry',
+      seed: inDir(updatedWith(A), editedUnderSkipWorktree),
+      ...RM_A,
+      exit: DONE,
     },
   ]);
 });
