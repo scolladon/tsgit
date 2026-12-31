@@ -26,6 +26,7 @@ import type { FilePath, ObjectId, RefName } from '../../../../src/domain/objects
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../src/ports/context.js';
 import type { HttpTransport } from '../../../../src/ports/http-transport.js';
+import { NO_WAIT, refusalOf } from '../config-lock-fixtures.js';
 import { buildSeededContext } from '../primitives/fixtures.js';
 import { asBareContext } from './fixtures.js';
 import { buildDivergentRemote, buildSubmoduleRemote } from './submodule-network-fixture.js';
@@ -918,15 +919,6 @@ const observed = (ctx: Context): { ctx: Context; requests: ReadonlyArray<string>
 };
 
 const inWork = (ctx: Context, path: string): string => `${ctx.layout.workDir}/${path}`;
-
-const refusalOf = async (promise: Promise<unknown>): Promise<unknown> => {
-  try {
-    await promise;
-  } catch (err) {
-    return err instanceof TsgitError ? err.data : err;
-  }
-  return undefined;
-};
 
 const OCCUPIED: ReadonlyArray<{
   readonly given: string;
@@ -2428,7 +2420,7 @@ const seedEmptiedUnderLock = async ({ recorded }: { readonly recorded: boolean }
   await ctx.fs.writeUtf8(`${moduleConfig}.lock`, '');
   const superConfig = `${ctx.layout.gitDir}/config`;
   const superText = await ctx.fs.readUtf8(superConfig);
-  await ctx.fs.writeUtf8(superConfig, `${superText}[core]\n\tconfigLockTimeout = 0\n`);
+  await ctx.fs.writeUtf8(superConfig, `${superText}${NO_WAIT}`);
   __resetConfigCacheForTests();
   return { ...seeded, ctx, warnings, moduleConfig, config };
 };
@@ -2498,6 +2490,31 @@ describe('commands/submodule — update over a locked module', () => {
           path: `${moduleConfig}.lock`,
         });
         expect(await ctx.fs.exists(inWork(ctx, 'lib/lib.txt'))).toBe(false);
+      });
+    });
+  });
+});
+
+describe('commands/submodule — update of a module with a lock timeout of its own', () => {
+  describe('Given a module that records its work tree and a bad timeout', () => {
+    describe('When update runs', () => {
+      it('Then it returns: the timeout of the superproject counts', async () => {
+        // Arrange
+        const { ctx, pinned } = await seedCheckedOut();
+        const moduleConfig = `${moduleDirOf(ctx, 'lib')}/config`;
+        const written = await ctx.fs.readUtf8(moduleConfig);
+        await ctx.fs.writeUtf8(moduleConfig, `${written}[core]\n\tconfigLockTimeout = abc\n`);
+        __resetConfigCacheForTests();
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(written).toContain('\tworktree = ');
+        expect(result.entries.map(({ name, id }) => ({ name, id }))).toEqual([
+          { name: 'lib', id: pinned },
+        ]);
       });
     });
   });

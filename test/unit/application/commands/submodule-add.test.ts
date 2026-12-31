@@ -19,6 +19,7 @@ import type { FilePath, ObjectId } from '../../../../src/domain/objects/index.js
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../src/ports/context.js';
 import type { HttpTransport } from '../../../../src/ports/http-transport.js';
+import { NO_WAIT, refusalOf } from '../config-lock-fixtures.js';
 import { buildSeededContext } from '../primitives/fixtures.js';
 import { asBareContext } from './fixtures.js';
 import { buildSubmoduleRemote } from './submodule-network-fixture.js';
@@ -515,15 +516,6 @@ const footprint = async (ctx: Context) => ({
   gitmodules: await textIfThere(ctx, inWork(ctx, '.gitmodules')),
   module: await ctx.fs.exists(`${ctx.layout.gitDir}/modules/${TARGET}`),
 });
-
-const refusalOf = async (promise: Promise<unknown>): Promise<unknown> => {
-  try {
-    await promise;
-  } catch (err) {
-    return err instanceof TsgitError ? err.data : err;
-  }
-  return undefined;
-};
 
 const trackPaths = async (ctx: Context, paths: ReadonlyArray<string>): Promise<void> => {
   const { entries } = await readIndex(ctx);
@@ -1440,7 +1432,7 @@ describe('submodule add over a locked .gitmodules', () => {
         // Arrange
         const { ctx, remote } = await seedSuper();
         const lock = inWork(ctx, '.gitmodules.lock');
-        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, '[core]\n\tconfigLockTimeout = 0\n');
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, NO_WAIT);
         await ctx.fs.writeUtf8(inWork(ctx, '.gitmodules'), '# kept\n');
         await ctx.fs.writeUtf8(lock, '');
         const sut = submoduleAdd;
@@ -1494,7 +1486,6 @@ describe('submodule add over a .gitmodules key held twice', () => {
   });
 });
 
-const NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
 const BAD_TIMEOUT = '[core]\n\tconfigLockTimeout = abc\n';
 
 /** A seeded superproject with `text` added to its config, its warnings kept. */

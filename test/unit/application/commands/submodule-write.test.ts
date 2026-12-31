@@ -33,6 +33,7 @@ import {
 import { isUnsafeSubmoduleName } from '../../../../src/domain/submodule/name.js';
 import type { Context } from '../../../../src/ports/context.js';
 import type { FileStat } from '../../../../src/ports/file-system.js';
+import { NO_WAIT, refusalOf } from '../config-lock-fixtures.js';
 import { buildSeededContext } from '../primitives/fixtures.js';
 import { type IndexRow, seedIndex } from './add-index-fixtures.js';
 import { asBareContext } from './fixtures.js';
@@ -585,16 +586,6 @@ const REGISTERED_A = `[submodule "a"]\n\tactive = true\n\turl = ${URL_A}\n`;
 
 const gitlinkAt = (path: string): IndexRow => ({ path, text: path, mode: FILE_MODE.GITLINK });
 
-const refusalOf = async (run: Promise<unknown>): Promise<TsgitError['data']> => {
-  try {
-    await run;
-  } catch (error) {
-    if (error instanceof TsgitError) return error.data;
-    throw error;
-  }
-  throw new Error('the command resolved');
-};
-
 const noUrlRefusal = (name: string) => ({
   code: 'INVALID_OPTION',
   option: `submodule.${name}.url`,
@@ -1026,7 +1017,7 @@ describe('commands/submodule — init selects from the index', () => {
         const result = await refusalOf(sut(ctx));
 
         // Assert
-        expect(result.code).toBe('CONFIG_PARSE_ERROR');
+        expect(result).toMatchObject({ code: 'CONFIG_PARSE_ERROR' });
         expect(await readConfigText(ctx)).toBe(ORIGIN);
       });
     });
@@ -2558,7 +2549,7 @@ describe('commands/submodule — deinit over a repository in the submodule direc
         const result = await refusalOf(sut(ctx, { paths: ['sub'], force: true }));
 
         // Assert
-        expect(result.code).toBe('DIRECTORY_NOT_EMPTY');
+        expect(result).toMatchObject({ code: 'DIRECTORY_NOT_EMPTY' });
         expect(await ctx.fs.exists(workPath(ctx, 'sub/.git/HEAD'))).toBe(true);
         expect(await ctx.fs.exists(workPath(ctx, 'sub/u'))).toBe(true);
         expect(await isRegistered(ctx)).toBe(true);
@@ -3226,8 +3217,6 @@ describe('commands/submodule — one write of the config for a run', () => {
     });
   });
 });
-
-const NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
 
 /** `names` registered with a stale url, and those of `checkedOut` checked out. */
 const seedForSync = async (

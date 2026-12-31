@@ -16,6 +16,7 @@ import { writeSymbolicRef } from '../../../../src/application/primitives/write-s
 import { TsgitError } from '../../../../src/domain/error.js';
 import type { ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { NO_WAIT, refusalOf } from '../config-lock-fixtures.js';
 import { withNameLimit, withoutRawBytes } from '../primitives/fixtures.js';
 import { withReftableStorage } from '../primitives/reftable-fixtures.js';
 
@@ -45,9 +46,6 @@ const reflogLines = async (ctx: Context, name: RefName): Promise<readonly string
     ({ oldId, newId, identity, message }) =>
       `${oldId} ${newId} ${identity.name} <${identity.email}> ${identity.timestamp} ${identity.timezoneOffset}\t${message}`,
   );
-
-/** One attempt at a held config lock, no wait. */
-const NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
 
 const TRACKING_MAIN = '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n';
 
@@ -1265,6 +1263,26 @@ describe('application/commands/remote', () => {
       });
     });
 
+    describe('Given a branch that pushes to the removed remote and tracks another', () => {
+      describe('When remoteRemove runs', () => {
+        it('Then only the push key goes', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          const other = '[branch "main"]\n\tremote = other\n\tmerge = refs/heads/main\n';
+          await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${other}\tpushRemote = origin\n`);
+          const sut = remoteRemove;
+
+          // Act
+          await sut(ctx, { name: 'origin' });
+
+          // Assert
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written.endsWith(other)).toBe(true);
+          expect(written).not.toContain('origin');
+        });
+      });
+    });
+
     describe('Given a held config lock and a branch that only pushes to the remote', () => {
       describe('When remoteRemove runs', () => {
         it('Then it refuses the lock and the tracking ref stands', async () => {
@@ -1356,6 +1374,26 @@ describe('application/commands/remote', () => {
           // Assert
           expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`)).not.toContain('pushDefault');
           expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config.worktree`)).toBe(PUSH_DEFAULT);
+        });
+      });
+    });
+
+    describe('Given the local file naming the removed remote and config.worktree another', () => {
+      describe('When remoteRemove runs', () => {
+        it('Then the local value goes, though the other one counts', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `${WORKTREE_CONFIG_ON}${ORIGIN_TRACKING_CONFIG}${PUSH_DEFAULT}`);
+          const worktreeFile = `${ctx.layout.gitDir}/config.worktree`;
+          await ctx.fs.writeUtf8(worktreeFile, PUSH_DEFAULT_OTHER);
+          const sut = remoteRemove;
+
+          // Act
+          await sut(ctx, { name: 'origin' });
+
+          // Assert
+          expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`)).not.toContain('pushDefault');
+          expect(await ctx.fs.readUtf8(worktreeFile)).toBe(PUSH_DEFAULT_OTHER);
         });
       });
     });
@@ -2692,6 +2730,30 @@ describe('application/commands/remote', () => {
           expect((caught as TsgitError).data.code).toBe('REF_UPDATE_CONFLICT');
           const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
           expect(written).toContain(PUSH_ONLY_MAIN);
+          expect(written).toContain(PUSH_DEFAULT);
+        });
+      });
+    });
+
+    describe('Given a ref move that fails once it is prepared and a push default naming the remote', () => {
+      describe('When remoteRename runs', () => {
+        it('Then the push default still names the old remote', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${PUSH_DEFAULT}`);
+          const store = getRefStore(ctx);
+          await store.applyRefUpdates([{ kind: 'set', name: ORIGIN_MAIN, id: ORIGIN_ID }]);
+          const fault = new Error('the refs cannot be written');
+          vi.spyOn(store, 'applyRefUpdates').mockRejectedValue(fault);
+          const sut = remoteRename;
+
+          // Act
+          const result = await refusalOf(sut(ctx, { from: 'origin', to: 'up2' }));
+
+          // Assert
+          expect(result).toBe(fault);
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written).toContain('[remote "up2"]');
           expect(written).toContain(PUSH_DEFAULT);
         });
       });

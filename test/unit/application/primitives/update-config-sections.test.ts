@@ -13,6 +13,7 @@ import {
 import type { TsgitError } from '../../../../src/domain/error.js';
 import { encodeEscaped } from '../../../../src/domain/objects/encoding.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { NO_WAIT } from '../config-lock-fixtures.js';
 
 const configPath = (ctx: Context): string => `${ctx.layout.gitDir}/config`;
 
@@ -126,7 +127,7 @@ describe('section surgery on a config that holds a byte outside UTF-8', () => {
 });
 
 describe('section surgery under a held lock', () => {
-  const HELD = '[core]\n\tconfigLockTimeout = 0\n[user]\n\tname = Ada\n';
+  const HELD = `${NO_WAIT}[user]\n\tname = Ada\n`;
 
   describe('Given a held config lock', () => {
     describe.each([

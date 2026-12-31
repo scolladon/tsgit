@@ -4056,6 +4056,7 @@ import {
   unsetAllConfigEntries,
   unsetConfigEntry,
 } from '../../../../src/application/primitives/update-config.js';
+import { NO_WAIT, refusalOf } from '../config-lock-fixtures.js';
 
 describe('setConfigEntry (I/O)', () => {
   describe('Given a key held twice in the local config', () => {
@@ -4264,17 +4265,19 @@ describe('unsetConfigEntry (I/O)', () => {
   });
 
   describe('Given user.name absent, When unsetConfigEntry runs', () => {
-    it('Then no I/O happens (idempotent)', async () => {
+    it('Then nothing is written', async () => {
       // Arrange
       const ctx = createMemoryContext();
       await ctx.fs.mkdir(ctx.layout.gitDir);
       const writeSpy = vi.spyOn(ctx.fs, 'write');
+      const renameSpy = vi.spyOn(ctx.fs, 'rename');
 
       // Act
       await unsetConfigEntry({ ctx, key: 'user.name' });
 
       // Assert
       expect(writeSpy).toHaveBeenCalledTimes(0);
+      expect(renameSpy).not.toHaveBeenCalled();
     });
   });
 
@@ -4344,17 +4347,19 @@ describe('unsetAllConfigEntries (I/O)', () => {
   });
 
   describe('Given the key absent, When unsetAllConfigEntries runs', () => {
-    it('Then no I/O happens', async () => {
+    it('Then nothing is written', async () => {
       // Arrange
       const ctx = createMemoryContext();
       await ctx.fs.mkdir(ctx.layout.gitDir);
       const writeSpy = vi.spyOn(ctx.fs, 'write');
+      const renameSpy = vi.spyOn(ctx.fs, 'rename');
 
       // Act
       await unsetAllConfigEntries({ ctx, key: 'user.email' });
 
       // Assert
       expect(writeSpy).toHaveBeenCalledTimes(0);
+      expect(renameSpy).not.toHaveBeenCalled();
     });
   });
 });
@@ -5779,23 +5784,13 @@ describe('writes of a config that holds a byte outside UTF-8', () => {
 });
 
 describe('config writers under a held lock', () => {
-  const HELD = '[core]\n\tconfigLockTimeout = 0\n[user]\n\tname = Ada\n';
+  const HELD = `${NO_WAIT}[user]\n\tname = Ada\n`;
 
   const heldContext = async (): Promise<Context> => {
     const ctx = createMemoryContext();
     await seed(ctx, HELD);
     await ctx.fs.writeUtf8(`${configPath(ctx)}.lock`, '');
     return ctx;
-  };
-
-  const refusalOf = async (run: () => Promise<void>): Promise<unknown> => {
-    __resetConfigCacheForTests();
-    try {
-      await run();
-    } catch (err) {
-      return (err as TsgitError).data;
-    }
-    return undefined;
   };
 
   const lockedRefusal = (ctx: Context): unknown => ({
@@ -5851,9 +5846,9 @@ describe('config writers under a held lock', () => {
     });
   });
 
-  describe('Given settings that wait no time and a locked config that sets none', () => {
+  describe('Given a locked config and settings whose lock timeout is bad', () => {
     describe('When updateConfigOperations runs with those settings', () => {
-      it('Then it refuses the lock without waiting for it', async () => {
+      it('Then the settings decide the refusal', async () => {
         // Arrange
         const ctx = createMemoryContext();
         await seed(ctx, '[user]\n\tname = Ada\n');
@@ -5896,15 +5891,6 @@ const doubledContext = async () => {
   return { ctx, warn };
 };
 
-const refusalData = async (run: () => Promise<unknown>): Promise<unknown> => {
-  try {
-    await run();
-  } catch (err) {
-    return (err as TsgitError).data;
-  }
-  return undefined;
-};
-
 const setName = { kind: 'set', section: 'user', key: 'name', value: 'Cara' } as const;
 const setBare = { kind: 'set', section: 'core', key: 'bare', value: 'false' } as const;
 const setMail = { kind: 'set', section: 'user', key: 'email', value: 'a@b.c' } as const;
@@ -5919,7 +5905,7 @@ describe('updateConfigOperations over a key held several times', () => {
         const sut = updateConfigOperations;
 
         // Act
-        const result = await refusalData(() => sut(ctx, [setName, setMail]));
+        const result = await refusalOf(() => sut(ctx, [setName, setMail]));
 
         // Assert
         expect(result).toEqual(doubledRefusal);
@@ -5937,7 +5923,7 @@ describe('updateConfigOperations over a key held several times', () => {
         const sut = updateConfigOperations;
 
         // Act
-        const result = await refusalData(() => sut(ctx, [setBare, setName, setMail]));
+        const result = await refusalOf(() => sut(ctx, [setBare, setName, setMail]));
 
         // Assert
         expect(result).toEqual(doubledRefusal);
@@ -5956,7 +5942,7 @@ describe('updateConfigOperations over a key held several times', () => {
         const sut = updateConfigOperations;
 
         // Act
-        const result = await refusalData(() =>
+        const result = await refusalOf(() =>
           sut(ctx, [{ kind: 'set', section: 'User', key: 'Name', value: 'Cara' }]),
         );
 
@@ -6052,7 +6038,7 @@ describe('updateConfigFileEntries over a key held several times', () => {
         const sut = updateConfigFileEntries;
 
         // Act
-        const result = await refusalData(() =>
+        const result = await refusalOf(() =>
           sut(ctx, configPath(ctx), [setBare, setName, setMail]),
         );
 

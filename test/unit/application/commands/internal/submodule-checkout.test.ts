@@ -22,6 +22,7 @@ import { deriveGitlinkContext } from '../../../../../src/application/primitives/
 import { commonGitDir } from '../../../../../src/application/primitives/path-layout.js';
 import type { FilePath } from '../../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
+import { NO_WAIT, refusalOf } from '../../config-lock-fixtures.js';
 import { embedRepository, withSubmodule, workPath } from '../submodule-fixtures.js';
 
 const SUB = 'sub' as FilePath;
@@ -33,21 +34,10 @@ afterEach(async () => {
   await Promise.all(tempRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-const refusalOf = async (run: () => Promise<unknown>): Promise<unknown> => {
-  try {
-    await run();
-  } catch (err) {
-    return (err as { data: unknown }).data;
-  }
-  return undefined;
-};
-
 const moduleDirOf = (ctx: Context): string => `${ctx.layout.gitDir}/modules/sub`;
 
 /** A context of the module repository that has read nothing yet. */
 const freshChild = (ctx: Context): Context => deriveGitlinkContext(ctx, moduleDirOf(ctx), SUB);
-
-const NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
 
 const superConfigured = (ctx: Context, config: string): Promise<void> =>
   ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);

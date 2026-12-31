@@ -14,6 +14,7 @@ import {
 } from '../../../../src/application/commands/config.js';
 import type { TsgitError } from '../../../../src/domain/error.js';
 import type { Context, RepositoryFormatRefusal } from '../../../../src/ports/context.js';
+import { NO_WAIT } from '../config-lock-fixtures.js';
 
 const u8 = (s: string): Uint8Array => new TextEncoder().encode(s);
 
@@ -38,12 +39,10 @@ const withFormatRefusal = (
   formatRefusal: RepositoryFormatRefusal = { kind: 'version', version: 99 },
 ): Context => ({ ...ctx, layout: { ...ctx.layout, formatRefusal } });
 
-const HELD_NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
-
 /** A repo context whose local config holds `text` and is locked by another writer. */
 const lockedCtx = async (text: string): Promise<Context> => {
   const ctx = repoCtx();
-  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, `${HELD_NO_WAIT}${text}`);
+  await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, `${NO_WAIT}${text}`);
   await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config.lock`, '');
   return ctx;
 };

@@ -39,6 +39,7 @@ import type {
 } from '../../../../src/ports/command-runner.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { withExecutableWorkFile } from '../../support/executable-work-file.js';
+import { refusalOf } from '../config-lock-fixtures.js';
 import { serializeIndexFixtureAsync } from '../primitives/fixtures.js';
 import { indexExtensionsOf } from '../primitives/helpers/index-extensions.js';
 import {
@@ -3333,28 +3334,18 @@ describe('Given a submodule to remove and .gitmodules.lock held', () => {
   });
 });
 
-/** What `rm` of the submodule throws, `undefined` when it returns. */
-const rmFault = async (ctx: Context): Promise<unknown> => {
-  try {
-    await rm(ctx, ['sub']);
-  } catch (err) {
-    return err;
-  }
-  return undefined;
-};
-
 describe('Given a submodule to remove and a lock timeout git refuses', () => {
   describe('When rm names the submodule', () => {
     it('Then it refuses with the bad number', async () => {
       // Arrange
       const { ctx } = await withHeldGitmodulesLock('abc');
-      const sut = rmFault;
+      const sut = rm;
 
       // Act
-      const result = await sut(ctx);
+      const result = await refusalOf(sut(ctx, ['sub']));
 
       // Assert
-      expect((result as TsgitError).data).toMatchObject({
+      expect(result).toMatchObject({
         code: 'CONFIG_BAD_NUMERIC_VALUE',
         key: 'core.configlocktimeout',
         value: 'abc',
@@ -3380,13 +3371,13 @@ describe('Given a submodule to remove and a signal aborted while .gitmodules.loc
           },
         },
       };
-      const sut = rmFault;
+      const sut = rm;
 
       // Act
-      const result = await sut(aborting);
+      const result = await refusalOf(sut(aborting, ['sub']));
 
       // Assert
-      expect((result as TsgitError).data).toEqual({ code: 'OPERATION_ABORTED' });
+      expect(result).toEqual({ code: 'OPERATION_ABORTED' });
     });
   });
 });
@@ -3407,10 +3398,10 @@ describe('Given a submodule to remove and a file system fault outside git on .gi
           },
         },
       };
-      const sut = rmFault;
+      const sut = rm;
 
       // Act
-      const result = await sut(failing);
+      const result = await refusalOf(sut(failing, ['sub']));
 
       // Assert
       expect(result).toBe(fault);
@@ -3453,13 +3444,13 @@ describe('Given a submodule named in an untracked .gitmodules that is a link', (
       await ctx.fs.writeUtf8(work(ctx, 'modules.txt'), GITMODULES_SUB + GITMODULES_SUB2);
       await ctx.fs.symlink('modules.txt', work(ctx, '.gitmodules'));
       const before = await ctx.fs.read(`${ctx.layout.gitDir}/index`);
-      const sut = rmFault;
+      const sut = rm;
 
       // Act
-      const result = await sut(ctx);
+      const result = await refusalOf(sut(ctx, ['sub']));
 
       // Assert
-      expect((result as TsgitError).data).toMatchObject({
+      expect(result).toMatchObject({
         code: 'INVALID_INDEX_ENTRY',
         reason: "'.gitmodules' must not be a symlink",
       });

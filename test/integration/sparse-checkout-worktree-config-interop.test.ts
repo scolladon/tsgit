@@ -1159,11 +1159,12 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout worktree-config interop', () =>
           prepare();
           const expected = tryRunGitWithExit(['-C', pair.peer, 'sparse-checkout', ...verb.args]);
           const repo = await openRepository({ cwd: pair.ours });
+          const sut = verb.run;
 
           // Act
           let result: string | undefined;
           try {
-            await verb.run(repo);
+            await sut(repo);
           } catch (error) {
             result = (error as { readonly data: { readonly code: string } }).data.code;
           }

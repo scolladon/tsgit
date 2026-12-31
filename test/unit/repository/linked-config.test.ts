@@ -1,18 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { TsgitError } from '../../../src/domain/error.js';
+import { refusalOf } from '../application/config-lock-fixtures.js';
 import { linkAt, OUTSIDE_FILES, openWide, THEIRS } from './linked-config-fixtures.js';
 
 const LOCAL_CONFIG = '/w/common/config';
 const SETTING = { key: 'a.b', value: 'ours' } as const;
-
-const refusalOf = async (call: Promise<unknown>): Promise<unknown> => {
-  try {
-    await call;
-  } catch (error) {
-    return (error as TsgitError).data;
-  }
-  return expect.unreachable();
-};
 
 describe('a repository config that is a link, on a file system that reaches past the repository', () => {
   describe.each(Object.entries(OUTSIDE_FILES))('Given a link to the %s file', (_, target) => {

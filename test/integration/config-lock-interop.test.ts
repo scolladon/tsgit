@@ -70,6 +70,7 @@ const HONOURS_DIRECTORY_MODE = !IS_WINDOWS && process.getuid?.() !== 0;
 const SKIPPED_ENTRIES = new Set(['hooks', 'info', 'objects', 'refs', 'description']);
 
 const HELD_NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
+const LONG_WAIT = '[core]\n\tconfigLockTimeout = 20000\n';
 const USER = '[user]\n\tname = Ada\n';
 
 const openContext = trackedContexts(createNodeContext);
@@ -177,14 +178,11 @@ const TSGIT_FAULTS: Readonly<Record<string, string>> = {
   REF_UPDATE_CONFLICT: 'ref-exists',
 };
 
-const commandFault = (dir: string, args: ReadonlyArray<string>): string => {
+const gitFault = (dir: string, args: ReadonlyArray<string>): string => {
   const { exitCode, stderr } = tryRunGitWithExit(['-C', dir, ...args]);
   if (exitCode === 0) return 'done';
   return GIT_FAULTS.find(([pattern]) => pattern.test(stderr))?.[1] ?? `git ${exitCode} ${stderr}`;
 };
-
-const gitFault = (dir: string, args: ReadonlyArray<string>): string =>
-  commandFault(dir, ['config', ...args]);
 
 type Write = (ctx: Context) => Promise<unknown>;
 
@@ -203,22 +201,10 @@ const tsgitFault = async (dir: string, write: Write): Promise<string> => {
 interface Row {
   readonly label: string;
   readonly prepare: Prepare;
+  /** The whole git command, `config` included. */
   readonly args: ReadonlyArray<string>;
   readonly write: Write;
 }
-
-/** `args` of a row name a whole git command, not only what follows `config`. */
-const bothCommands = async ({
-  prepare,
-  args,
-  write,
-}: Row): Promise<{ readonly peer: Outcome; readonly ours: Outcome }> => {
-  const pair = await pairOf(prepare);
-  return {
-    peer: { fault: commandFault(pair.peer, args), tree: await treeOf(pair.peer) },
-    ours: { fault: await tsgitFault(pair.ours, write), tree: await treeOf(pair.ours) },
-  };
-};
 
 interface Outcome {
   readonly fault: string;
@@ -238,27 +224,27 @@ const bothSides = async ({
 };
 
 const set = (key: string, value: string): Pick<Row, 'args' | 'write'> => ({
-  args: [key, value],
+  args: ['config', key, value],
   write: (ctx) => configSet(ctx, { key, value }),
 });
 
 const unset = (key: string): Pick<Row, 'args' | 'write'> => ({
-  args: ['--unset', key],
+  args: ['config', '--unset', key],
   write: (ctx) => configUnset(ctx, { key }),
 });
 
 const unsetAll = (key: string): Pick<Row, 'args' | 'write'> => ({
-  args: ['--unset-all', key],
+  args: ['config', '--unset-all', key],
   write: (ctx) => configUnsetAll(ctx, { key }),
 });
 
 const rename = (oldName: string, newName: string): Pick<Row, 'args' | 'write'> => ({
-  args: ['--rename-section', oldName, newName],
+  args: ['config', '--rename-section', oldName, newName],
   write: (ctx) => configRenameSection(ctx, { oldName, newName }),
 });
 
 const remove = (name: string): Pick<Row, 'args' | 'write'> => ({
-  args: ['--remove-section', name],
+  args: ['config', '--remove-section', name],
   write: (ctx) => configRemoveSection(ctx, { name }),
 });
 
@@ -519,6 +505,13 @@ const PUSH_KEY_ROWS: ReadonlyArray<Row> = [
     ...removeOrigin,
   },
   {
+    label: 'remote remove with a branch pushing to it and tracking another',
+    prepare: withTrackingRef(
+      `${ORIGIN}[remote "other"]\n\turl = /b\n[branch "main"]\n\tremote = other\n\tmerge = refs/heads/main\n\tpushRemote = origin\n`,
+    ),
+    ...removeOrigin,
+  },
+  {
     label: 'remote remove under a held lock, a branch only pushing to the remote',
     prepare: withTrackingRef(`${HELD_NO_WAIT}${ORIGIN}${PUSH_REMOTE_MAIN}`, holdLock),
     ...removeOrigin,
@@ -606,6 +599,11 @@ const PUSH_KEY_ROWS: ReadonlyArray<Row> = [
     label: 'remote rename with remote.pushDefault in config.worktree',
     prepare: withTrackingRef(ORIGIN, worktreePushDefault('origin')),
     ...renameOrigin,
+  },
+  {
+    label: 'remote remove with the local push default naming it under another in config.worktree',
+    prepare: withTrackingRef(`${ORIGIN}${PUSH_DEFAULT}`, worktreePushDefault('other')),
+    ...removeOrigin,
   },
   {
     label: 'remote remove with another local push default under config.worktree naming it',
@@ -772,7 +770,7 @@ describe.skipIf(!GIT_AVAILABLE)('config lock interop', () => {
         'Then both write the same config',
         async () => {
           // Arrange
-          const pair = await pairOf(held('[core]\n\tconfigLockTimeout = 20000\n'));
+          const pair = await pairOf(held(LONG_WAIT));
           const release = (dir: string): void => {
             setTimeout(() => void rm(lockOf(dir), { force: true }), RELEASE_AFTER_MS);
           };
@@ -947,7 +945,13 @@ describe.skipIf(!GIT_AVAILABLE)('config lock interop', () => {
           const sut = updateConfigFileEntries;
 
           // Act
-          const peer = gitFault(pair.peer, ['--file', 'gone/config', 'user.name', 'Grace']);
+          const peer = gitFault(pair.peer, [
+            'config',
+            '--file',
+            'gone/config',
+            'user.name',
+            'Grace',
+          ]);
           const ours = await tsgitFault(pair.ours, (ctx) =>
             sut(ctx, `${ctx.layout.workDir}/gone/config`, [
               { section: 'user', key: 'name', value: 'Grace' },
@@ -1014,7 +1018,7 @@ describe.skipIf(!GIT_AVAILABLE)('config lock interop', () => {
           const sut = row.write;
 
           // Act
-          const result = await bothCommands({ ...row, write: sut });
+          const result = await bothSides({ ...row, write: sut });
 
           // Assert
           expect(result.ours.fault).toBe(result.peer.fault);
@@ -1036,7 +1040,7 @@ describe.skipIf(!GIT_AVAILABLE)('config lock interop', () => {
           const sut = row.write;
 
           // Act
-          const peer = commandFault(pair.peer, row.args);
+          const peer = gitFault(pair.peer, row.args);
           const ours = await tsgitFault(pair.ours, sut);
 
           // Assert
@@ -1047,8 +1051,10 @@ describe.skipIf(!GIT_AVAILABLE)('config lock interop', () => {
         ROW_TIMEOUT,
       );
     });
+  });
 
-    describe('When both tools initialise over a held lock', () => {
+  describe('Given a git directory with a held config lock and no HEAD', () => {
+    describe('When both tools initialise over it', () => {
       it(
         'Then both refuse and leave the same files',
         async () => {
@@ -1060,7 +1066,7 @@ describe.skipIf(!GIT_AVAILABLE)('config lock interop', () => {
           const sut = initOver.write;
 
           // Act
-          const result = await bothCommands({ label: 'init', prepare, ...initOver, write: sut });
+          const result = await bothSides({ label: 'init', prepare, ...initOver, write: sut });
 
           // Assert
           expect(result.ours).toEqual(result.peer);
@@ -1109,7 +1115,11 @@ describe.skipIf(!GIT_AVAILABLE)('config lock interop', () => {
     describe.each([
       { label: 'one repository object', prepare: configured(''), objects: 1 },
       { label: 'one object with a timeout of 0', prepare: configured(HELD_NO_WAIT), objects: 1 },
-      { label: 'two repository objects', prepare: configured(''), objects: 2 },
+      {
+        label: 'two repository objects that wait as long as it takes',
+        prepare: configured(LONG_WAIT),
+        objects: 2,
+      },
     ])('When $label writes them', ({ prepare, objects }) => {
       it(
         'Then every key git writes in turn is in the file',

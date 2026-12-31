@@ -199,34 +199,39 @@ const tsgitOutcome = async (
 
 const gitSync = (dir: string): string => gitOutcome(dir, 'submodule', 'sync');
 
-const tsgitSync = (dir: string): Promise<string> => tsgitOutcome(dir, submoduleSync);
-
 const SYNC_ROWS: ReadonlyArray<{
   readonly label: string;
   readonly prepare: (dir: string) => void;
+  /** How both tools end. */
+  readonly end: 'done' | 'lock' | 'several';
 }> = [
   {
     label: "the superproject's config locked",
+    end: 'lock',
     prepare: (dir) => holdLockOf(superConfigOf(dir)),
   },
   {
     label: "a module's config locked",
+    end: 'lock',
     prepare: (dir) => holdLockOf(pairModuleConfigOf(dir, 'a')),
   },
   {
     label: "the superproject's url of the second submodule held twice",
+    end: 'several',
     prepare: (dir) => {
       git(dir, 'config', '--add', 'submodule.b.url', 'twice');
     },
   },
   {
     label: "a module's remote url held twice",
+    end: 'several',
     prepare: (dir) => {
       git(dir, 'config', '-f', pairModuleConfigOf(dir, 'a'), '--add', 'remote.origin.url', 'twice');
     },
   },
   {
     label: "a bad lock timeout in a module's own config",
+    end: 'done',
     prepare: (dir) => appendFileSync(pairModuleConfigOf(dir, 'a'), BAD_TIMEOUT),
   },
 ];
@@ -296,9 +301,12 @@ const gitVerdict = (dir: string, { args }: GitmodulesVerb): string => {
   );
 };
 
-const tsgitVerdict = async (dir: string, { ours }: GitmodulesVerb): Promise<string> => {
+const tsgitVerdict = async (
+  dir: string,
+  run: (ctx: Context) => Promise<unknown>,
+): Promise<string> => {
   try {
-    await ours(createTrackedNodeContext({ workDir: dir }));
+    await run(createTrackedNodeContext({ workDir: dir }));
   } catch (err) {
     if (!(err instanceof TsgitError)) throw err;
     return TSGIT_GITMODULES_FAULTS[err.data.code] ?? err.data.code;
@@ -487,6 +495,10 @@ const UPDATE_ROWS: ReadonlyArray<{
   readonly prepare: (dir: string) => void;
 }> = [
   { state: 'the right work tree recorded and the module locked', prepare: holdModuleConfigLock },
+  {
+    state: 'the right work tree recorded and a bad timeout in the module',
+    prepare: (dir) => appendFileSync(path.join(dir, MODULE_CONFIG), BAD_TIMEOUT),
+  },
   {
     state: 'another work tree recorded and the module locked',
     prepare: (dir) => {
@@ -682,21 +694,22 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
 
     describe('When git and tsgit each sync', () => {
       it.each(SYNC_ROWS)(
-        'Then over $label both refuse alike and leave the same configs',
-        async ({ prepare }) => {
+        'Then over $label both end alike and leave the same configs',
+        async ({ prepare, end }) => {
           // Arrange
           const seeded = movedClone();
           prepare(seeded);
           const peer = `${seeded}-peer`;
           cpSync(seeded, peer, { recursive: true });
           const theirs = gitSync(peer);
-          const sut = tsgitSync;
+          const sut = submoduleSync;
 
           // Act
-          const result = await sut(seeded);
+          const result = await tsgitOutcome(seeded, sut);
 
           // Assert
-          expect(result).toBe(theirs);
+          expect(theirs).toBe(end);
+          expect(result).toBe(end);
           expect(syncStateOf(seeded)).toEqual(syncStateOf(peer));
         },
       );
@@ -716,10 +729,10 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
           const peer = `${seeded}-peer`;
           cpSync(seeded, peer, { recursive: true, verbatimSymlinks: true });
           const theirs = gitVerdict(peer, verb);
-          const sut = tsgitVerdict;
+          const sut = verb.ours;
 
           // Act
-          const result = await sut(seeded, verb);
+          const result = await tsgitVerdict(seeded, sut);
 
           // Assert
           expect(result).toBe(theirs);
@@ -741,10 +754,10 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
           const peer = `${seeded}-peer`;
           cpSync(seeded, peer, { recursive: true });
           const theirs = gitVerdict(peer, verb);
-          const sut = tsgitVerdict;
+          const sut = verb.ours;
 
           // Act
-          const result = await sut(seeded, verb);
+          const result = await tsgitVerdict(seeded, sut);
 
           // Assert
           expect(result).toBe(theirs);
@@ -767,10 +780,10 @@ describe.skipIf(!GIT_AVAILABLE)('integration/submodule write-side interop', () =
           const peer = `${seeded}-peer`;
           cpSync(seeded, peer, { recursive: true });
           const theirs = gitOutcome(peer, 'submodule', '-q', 'update');
-          const sut = tsgitOutcome;
+          const sut = submoduleUpdate;
 
           // Act
-          const result = await sut(seeded, submoduleUpdate);
+          const result = await tsgitOutcome(seeded, sut);
 
           // Assert
           expect(result).toBe(theirs);

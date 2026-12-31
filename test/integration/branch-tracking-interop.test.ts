@@ -608,9 +608,10 @@ describe.skipIf(!GIT_AVAILABLE)('branch create — upstream tracking interop', (
           const peer = await sectionRepo(`${slug}-git`, row);
           const ours = await sectionRepo(`${slug}-ts`, row);
           const expected = tryRunGitWithExit(['-C', peer, 'branch', ...row.args]);
+          const sut = row.run;
 
           // Act
-          const result = await outcomeOf(ours, row.run);
+          const result = await outcomeOf(ours, sut);
 
           // Assert
           expect(expected.exitCode).toBe(0);
@@ -635,9 +636,10 @@ describe.skipIf(!GIT_AVAILABLE)('branch create — upstream tracking interop', (
           for (const dir of [peer, ours])
             await writeFile(path.join(dir, '.git', 'config.lock'), '');
           const expected = tryRunGitWithExit(['-C', peer, 'branch', ...row.args]);
+          const sut = row.run;
 
           // Act
-          const result = await outcomeOf(ours, row.run);
+          const result = await outcomeOf(ours, sut);
 
           // Assert
           expect(expected.exitCode).toBe(row.exitCode);
@@ -674,9 +676,10 @@ describe.skipIf(!GIT_AVAILABLE)('branch create — upstream tracking interop', (
           const peer = await lockedRepo(`${slug}-git`);
           const ours = await lockedRepo(`${slug}-ts`);
           const expected = tryRunGitWithExit(['-C', peer, ...row.args]);
+          const sut = row.run;
 
           // Act
-          const result = await outcomeOf(ours, row.run);
+          const result = await outcomeOf(ours, sut);
 
           // Assert
           expect(expected.exitCode).not.toBe(0);

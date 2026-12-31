@@ -8,6 +8,7 @@ import {
 } from '../../../../../src/application/primitives/internal/config-lock.js';
 import { TsgitError } from '../../../../../src/domain/error.js';
 import type { Context } from '../../../../../src/ports/context.js';
+import { NO_WAIT, refusalOf } from '../../config-lock-fixtures.js';
 
 const seeded = async (
   config?: string,
@@ -102,7 +103,7 @@ describe('editConfigFile', () => {
     describe('When editConfigFile is called', () => {
       it('Then it refuses naming the config lock and leaves the file and the lock', async () => {
         // Arrange
-        const config = '[core]\n\tconfigLockTimeout = 0\n';
+        const config = NO_WAIT;
         const { ctx, path } = await seeded(config);
         await ctx.fs.writeUtf8(`${path}.lock`, 'theirs\n');
         const edit = vi.fn(() => 'after\n');
@@ -595,6 +596,18 @@ describe('editConfigFile with a lock timeout that is not a number', () => {
     },
     { label: 'above an int', config: withTimeout('3g'), value: '3g', reason: 'out of range' },
     { label: 'below an int', config: withTimeout('-3g'), value: '-3g', reason: 'out of range' },
+    {
+      label: 'one above the largest int',
+      config: withTimeout('2147483648'),
+      value: '2147483648',
+      reason: 'out of range',
+    },
+    {
+      label: 'one below the smallest int',
+      config: withTimeout('-2147483649'),
+      value: '-2147483649',
+      reason: 'out of range',
+    },
   ])('Given a timeout that is $label and no held lock', ({ config, value, reason }) => {
     describe('When editConfigFile is called', () => {
       it('Then it refuses naming the key and its file, and writes nothing', async () => {
@@ -622,6 +635,82 @@ describe('editConfigFile with a lock timeout that is not a number', () => {
         });
         expect(writeExclusive).not.toHaveBeenCalled();
         expect(await ctx.fs.readUtf8(path)).toBe(config);
+      });
+    });
+  });
+});
+
+describe('editConfigFile with a lock timeout at the edge of an int', () => {
+  describe.each(['2147483647', '-2147483648'])(
+    'Given a timeout of %s and no held lock',
+    (value) => {
+      describe('When editConfigFile is called', () => {
+        it('Then it edits the file', async () => {
+          // Arrange
+          const { ctx, path } = await seeded(withTimeout(value));
+          const sut = editConfigFile;
+
+          // Act
+          await sut(ctx, path, () => 'after\n');
+
+          // Assert
+          expect(await ctx.fs.readUtf8(path)).toBe('after\n');
+        });
+      });
+    },
+  );
+});
+
+describe('editConfigFile with a lock timeout in config.worktree', () => {
+  const seededWorktree = async (worktree: string) => {
+    const { ctx, path } = await seeded('[extensions]\n\tworktreeConfig = true\n');
+    const worktreePath = `${ctx.layout.gitDir}/config.worktree`;
+    await ctx.fs.writeUtf8(worktreePath, worktree);
+    return { ctx, path, worktreePath };
+  };
+
+  describe('Given a bad timeout there', () => {
+    describe('When editConfigFile writes the local config', () => {
+      it('Then it refuses naming config.worktree', async () => {
+        // Arrange
+        const { ctx, path, worktreePath } = await seededWorktree(withTimeout('abc'));
+        const sut = editConfigFile;
+
+        // Act
+        const result = await refusalOf(sut(ctx, path, () => 'after\n'));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CONFIG_BAD_NUMERIC_VALUE',
+          key: 'core.configlocktimeout',
+          source: worktreePath,
+          value: 'abc',
+          reason: 'invalid unit',
+        });
+      });
+    });
+  });
+
+  describe('Given a fault that is no parse error when it is read', () => {
+    describe('When editConfigFile writes the local config', () => {
+      it('Then that fault is thrown and no lock is taken', async () => {
+        // Arrange
+        const { ctx, path, worktreePath } = await seededWorktree(withTimeout('0'));
+        const fault = new TsgitError({ code: 'NOT_A_DIRECTORY', path: worktreePath });
+        const stat = ctx.fs.stat.bind(ctx.fs);
+        vi.spyOn(ctx.fs, 'stat').mockImplementation(async (target) => {
+          if (target === worktreePath) throw fault;
+          return stat(target);
+        });
+        const writeExclusive = vi.spyOn(ctx.fs, 'writeExclusive');
+        const sut = editConfigFile;
+
+        // Act
+        const result = await refusalOf(sut(ctx, path, () => 'after\n'));
+
+        // Assert
+        expect(result).toBe(fault.data);
+        expect(writeExclusive).not.toHaveBeenCalled();
       });
     });
   });
@@ -714,6 +803,42 @@ describe('editConfigFile over a layout that is not accepted', () => {
           reason: 'invalid unit',
         });
         expect(await ctx.fs.readUtf8(path)).toBe(withTimeout('abc'));
+      });
+    });
+  });
+
+  describe('Given a bad timeout followed by a good one in that file', () => {
+    describe('When editConfigFile is called', () => {
+      it('Then the last value counts', async () => {
+        // Arrange
+        const { ctx, path } = await seeded(`${withTimeout('abc')}\tconfigLockTimeout = 0\n`);
+        const unaccepted: Context = { ...ctx, layout: { ...ctx.layout, untrusted: true } };
+        const sut = editConfigFile;
+
+        // Act
+        await sut(unaccepted, path, () => 'after\n');
+
+        // Assert
+        expect(await ctx.fs.readUtf8(path)).toBe('after\n');
+      });
+    });
+  });
+
+  describe('Given a bad timeout in a file that is not the default config', () => {
+    describe('When editConfigFile writes that file', () => {
+      it('Then it refuses naming it', async () => {
+        // Arrange
+        const { ctx } = await seeded(withTimeout('0'));
+        const other = `${ctx.layout.gitDir}/other`;
+        await ctx.fs.writeUtf8(other, withTimeout('abc'));
+        const unaccepted: Context = { ...ctx, layout: { ...ctx.layout, untrusted: true } };
+        const sut = editConfigFile;
+
+        // Act
+        const result = await refusalOf(sut(unaccepted, other, () => 'after\n'));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_BAD_NUMERIC_VALUE', source: other });
       });
     });
   });
@@ -997,15 +1122,6 @@ describe('editConfigFile over more links than git follows', () => {
   });
 });
 
-const refusalOf = async (call: Promise<unknown>): Promise<unknown> => {
-  try {
-    await call;
-  } catch (error) {
-    return (error as TsgitError).data;
-  }
-  return expect.unreachable();
-};
-
 describe('editConfigFile over a config that is not there yet', () => {
   describe('Given a dangling link into a standing directory', () => {
     describe('When editConfigFile gives a text', () => {
@@ -1078,7 +1194,7 @@ describe('editConfigFile and the mode of the config', () => {
       it('Then the lock is given its permission bits before it is renamed', async () => {
         // Arrange
         const { ctx, path } = await seeded('before\n');
-        answeringMode(ctx, { [path]: 0o100640 });
+        answeringMode(ctx, { [path]: 0o102640 });
         const chmod = vi.spyOn(ctx.fs, 'chmod');
         const rename = vi.spyOn(ctx.fs, 'rename');
         const sut = editConfigFile;
@@ -1087,7 +1203,7 @@ describe('editConfigFile and the mode of the config', () => {
         await sut(ctx, path, () => 'after\n');
 
         // Assert
-        expect(chmod.mock.calls).toEqual([[`${path}.lock`, 0o640]]);
+        expect(chmod.mock.calls).toEqual([[`${path}.lock`, 0o2640]]);
         expect(chmod.mock.invocationCallOrder[0]).toBeLessThan(
           rename.mock.invocationCallOrder[0] as number,
         );
