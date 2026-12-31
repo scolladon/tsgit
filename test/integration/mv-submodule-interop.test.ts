@@ -25,6 +25,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type MvOptions, mv } from '../../src/application/commands/mv.js';
+import { openRepository } from '../../src/index.node.js';
 import type { Context } from '../../src/ports/context.js';
 import { GIT_AVAILABLE, runGit } from './interop-helpers.js';
 import { POSIX } from './merge-twin-fixtures.js';
@@ -55,6 +56,8 @@ interface Row {
   readonly call: (ctx: Context) => Promise<unknown>;
   readonly exit: number;
   readonly answer: object;
+  /** The directory of the site both tools run in, the superproject by default. */
+  readonly at?: string;
 }
 
 const own = (name: string): Sub => ({ name, path: name });
@@ -159,6 +162,22 @@ const moving = (
 const dryRun = (source: string, destination: string): Pick<Row, 'args' | 'call'> =>
   moving(['-n'], [source], destination, { dryRun: true });
 
+/** `moving` through the facade, which finds the git directory of a linked worktree. */
+const movingAsOpened = (
+  sources: ReadonlyArray<string>,
+  destination: string,
+): Pick<Row, 'args' | 'call'> => ({
+  args: ['mv', ...sources, destination],
+  call: async (ctx) => {
+    const repo = await openRepository({ cwd: ctx.layout.workDir as string });
+    try {
+      return await repo.mv(sources, destination);
+    } finally {
+      await repo.dispose();
+    }
+  },
+});
+
 const answered = (
   moved: ReadonlyArray<readonly [string, string]>,
   skipped: ReadonlyArray<readonly [string, string]> = [],
@@ -184,7 +203,7 @@ const refused = (code: string, source: string, destination: string): object => (
 });
 
 const agree = (when: string, rows: ReadonlyArray<Row>): void => {
-  describe.each(rows)('Given $given', ({ seed, args, call, exit, answer }) => {
+  describe.each(rows)('Given $given', ({ seed, args, call, exit, answer, at }) => {
     describe(`When ${when}`, () => {
       it(
         'Then both tools answer alike and leave the same state',
@@ -193,7 +212,7 @@ const agree = (when: string, rows: ReadonlyArray<Row>): void => {
           const sut = runBoth;
 
           // Act
-          const result = await sut(seed, args, call);
+          const result = await sut(seed, args, call, { at });
 
           // Assert
           const { git, ours } = result;
@@ -432,11 +451,6 @@ const worktreeElsewhere: Seed = (dir) =>
 
 const worktreeTwice: Seed = (dir) => appendFileSync(inModule(dir), '[core]\n\tworktree = x\n');
 
-const moduleLocked: Seed = (dir) => {
-  configured('core.configLockTimeout', '0')(dir);
-  write(dir, '.git/modules/sub/config.lock', '');
-};
-
 /** The repository of `sub` moved beside the superproject, its `.git` file naming it there. */
 const repositoryOutside: Seed = (dir) => {
   superproject(dir);
@@ -486,15 +500,17 @@ const callUnder =
     }
   };
 
+const under = (sealed: Sealed, move: Pick<Row, 'args' | 'call'>): Pick<Row, 'args' | 'call'> => ({
+  args: gitUnder(sealed, move.args.join(' ')),
+  call: callUnder(sealed, move.call),
+});
+
 const movingUnder = (
   sealed: Sealed,
   args: ReadonlyArray<string>,
   destination: string,
   options: MvOptions = {},
-): Pick<Row, 'args' | 'call'> => {
-  const move = moving(args, ['sub'], destination, options);
-  return { args: gitUnder(sealed, move.args.join(' ')), call: callUnder(sealed, move.call) };
-};
+): Pick<Row, 'args' | 'call'> => under(sealed, moving(args, ['sub'], destination, options));
 
 const UNREADABLE_CONFIG: Sealed = {
   at: '.git/modules/sub/config',
@@ -508,16 +524,40 @@ const READ_ONLY_GITFILE: Sealed = {
   leftAt: 'sub2/.git',
 };
 const READ_ONLY_PARENT: Sealed = { at: 'keep/deep', mode: 0o555, restored: 0o755 };
+const READ_ONLY_KEEP: Sealed = { at: 'keep', mode: 0o555, restored: 0o755 };
 
 const UNRECORDED_WORKTREE = "fatal: could not set 'core.worktree' to '../../../sub2'";
 
-const configLocked = {
+const configLockedOf = (name: string) => ({
   error: expect.objectContaining({
     code: 'RESOURCE_LOCKED',
     resource: 'config',
-    path: expect.stringContaining('.git/modules/sub/config.lock'),
+    path: expect.stringContaining(`.git/modules/${name}/config.lock`),
   }),
+});
+const configLocked = configLockedOf('sub');
+
+const lockedModule =
+  (name: string): Seed =>
+  (dir) => {
+    configured('core.configLockTimeout', '0')(dir);
+    write(dir, `.git/modules/${name}/config.lock`, '');
+  };
+
+/** `superproject` again in a linked worktree beside it, its submodules checked out there. */
+const linkedWorktree: Seed = (dir) => {
+  superproject(dir);
+  theirs(dir, 'worktree', 'add', '-q', '../wt');
+  const worktree = path.join(dir, '../wt');
+  theirs(worktree, 'submodule', '-q', 'update', '--init');
+  write(worktree, 'e/z', 'z\n');
 };
+
+const directoryMoved = (to: string): ReadonlyArray<readonly [string, string]> => [
+  ['d/f', `${to}/f`],
+  ['d/s1', `${to}/s1`],
+  ['d/s2', `${to}/s2`],
+];
 
 const denied = expect.objectContaining({ code: 'PERMISSION_DENIED' });
 
@@ -1235,14 +1275,14 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
     },
     {
       given: 'a locked module config (row H2)',
-      seed: then(moduleLocked),
+      seed: then(lockedModule('sub')),
       ...moving([], ['sub'], 'sub2'),
       answer: configLocked,
       stderr: UNRECORDED_WORKTREE,
     },
     {
       given: 'a locked module config under skipErrors (row H2, -k)',
-      seed: then(moduleLocked),
+      seed: then(lockedModule('sub')),
       ...moving(['-k'], ['sub'], 'sub2', { skipErrors: true }),
       answer: configLocked,
       stderr: UNRECORDED_WORKTREE,
@@ -1253,6 +1293,129 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
       ...moving([], ['sub'], 'sub2'),
       answer: { error: expect.objectContaining({ code: 'CONFIG_MULTIPLE_VALUES' }) },
       stderr: UNRECORDED_WORKTREE,
+    },
+  ]);
+
+  agree('mv moves a directory and follows the submodules inside it', [
+    {
+      given: 'a directory holding two submodules and a new name (row A4)',
+      seed: superproject,
+      ...moving([], ['d'], 'e'),
+      exit: DONE,
+      answer: answered(directoryMoved('e')),
+    },
+    {
+      given: 'a directory holding two submodules and a deeper place (row A4, deeper)',
+      seed: superproject,
+      ...moving([], ['d'], 'keep/deep'),
+      exit: DONE,
+      answer: answered(directoryMoved('keep/deep/d')),
+    },
+    {
+      given: 'a submodule, an absent source and a directory under skipErrors (row E3, -k)',
+      seed: superproject,
+      ...moving(['-k'], ['sub', 'nosuch', 'd'], 'keep', { skipErrors: true }),
+      exit: DONE,
+      answer: answered(
+        [...directoryMoved('keep/d'), ['sub', 'keep/sub']],
+        [['nosuch', 'bad-source']],
+      ),
+    },
+    {
+      given: 'a directory that holds only a submodule, moved beyond a link (row W5)',
+      seed: onlyASubmoduleBesideALink,
+      ...moving([], ['p'], 'lk/p'),
+      exit: DONE,
+      answer: answered([['p/s', 'lk/p/s']]),
+    },
+    {
+      given: 'a directory moved beyond a link under skipErrors (row F7d, -k)',
+      seed: then(linkToADirectory),
+      ...moving(['-k'], ['d'], 'lk/d', { skipErrors: true }),
+      exit: DONE,
+      answer: answered(
+        [
+          ['d/s1', 'lk/d/s1'],
+          ['d/s2', 'lk/d/s2'],
+        ],
+        [['d/f', 'destination-beyond-symlink']],
+      ),
+    },
+    {
+      given: 'a submodule whose target lacks its parent under skipErrors (row F6, -k)',
+      seed: superproject,
+      ...moving(['-k'], ['sub'], 'zz/y', { skipErrors: true }),
+      exit: DONE,
+      answer: answered([], [['sub', 'rename-failed']]),
+    },
+    {
+      given: 'a submodule in a linked worktree (row L)',
+      seed: linkedWorktree,
+      at: 'wt',
+      ...movingAsOpened(['sub'], 'e/sub'),
+      exit: DONE,
+      answer: answered([['sub', 'e/sub']]),
+    },
+    {
+      given: 'a directory of submodules in a linked worktree (row L, directory)',
+      seed: linkedWorktree,
+      at: 'wt',
+      ...movingAsOpened(['d'], 'e/d'),
+      exit: DONE,
+      answer: answered(directoryMoved('e/d')),
+    },
+  ]);
+
+  describe('Given a directory whose target lacks its parent, under skipErrors (row F6d, -k)', () => {
+    describe('When mv moves it', () => {
+      it(
+        'Then both tools delete the directory and leave each .git file alone at its new place',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+          const { args, call } = moving(['-k'], ['d'], 'zz/y', { skipErrors: true });
+
+          // Act
+          const result = await sut(superproject, args, call);
+
+          // Assert
+          const { git, ours } = result;
+          const touched = (entries: ReadonlyArray<string>) =>
+            entries.filter((entry) => /^(d|zz)\//.test(entry));
+          expect(git.exitCodes).toEqual([DONE]);
+          expect(ours.attempts).toEqual([
+            answered(directoryMoved('zz/y'), [['d', 'rename-failed']]),
+          ]);
+          expect(touched(ours.state.workTree)).toEqual([
+            'zz/',
+            'zz/y/',
+            'zz/y/s1/',
+            'zz/y/s1/.git = gitdir: ../../../.git/modules/d/s1\n',
+            'zz/y/s2/',
+            'zz/y/s2/.git = gitdir: ../../../.git/modules/d/s2\n',
+          ]);
+          expect(ours.state).toEqual(git.state);
+          expect(readings(ours.dir)).toEqual(readings(git.dir));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  stops([
+    {
+      given: 'a locked module config on the first member of the first directory (row I1)',
+      seed: then(lockedModule('d/s1')),
+      ...moving([], ['d', 'nm'], 'keep'),
+      answer: configLockedOf('d/s1'),
+      stderr: "fatal: could not set 'core.worktree' to '../../../../keep/d/s1'",
+    },
+    {
+      given: 'a locked module config on the second named submodule (row I2)',
+      seed: then(lockedModule('sub')),
+      ...moving([], ['nm', 'sub', 'd'], 'keep'),
+      answer: configLocked,
+      stderr: "fatal: could not set 'core.worktree' to '../../../keep/sub'",
     },
   ]);
 
@@ -1271,6 +1434,13 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
         ...movingUnder(READ_ONLY_GITFILE, [], 'sub2'),
         answer: { error: denied },
         stderr: "fatal: could not open 'sub2/.git' for writing: Permission denied",
+      },
+      {
+        given: 'a directory whose new place may not be made, under skipErrors (row H4d, -k)',
+        seed: superproject,
+        ...under(READ_ONLY_KEEP, moving(['-k'], ['d'], 'keep/d', { skipErrors: true })),
+        answer: { error: denied },
+        stderr: 'fatal: could not create directories for keep/d/s1/.git',
       },
       {
         given: 'a read-only parent of the target (row H4)',

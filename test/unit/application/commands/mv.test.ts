@@ -27,7 +27,12 @@ import {
   withIndexGoneAtRead,
 } from './add-index-fixtures.js';
 import { asBareContext, seedRepo, snapshotFiles } from './fixtures.js';
-import { type SubmoduleFixture, unmergeEntry, withSubmodule } from './submodule-fixtures.js';
+import {
+  populateSubmodule,
+  type SubmoduleFixture,
+  unmergeEntry,
+  withSubmodule,
+} from './submodule-fixtures.js';
 
 const MS_PER_SECOND = 1000;
 const STAGED_AT_MS = 1_700_000_000_000;
@@ -4812,6 +4817,156 @@ describe('mv — the .gitmodules of a moved submodule', () => {
         expect(await exists(ctx, 'sub')).toBe(false);
         expect(await exists(ctx, 'sub2/u')).toBe(true);
         expect(await indexIds(ctx)).toEqual(before);
+      });
+    });
+  });
+});
+
+const rowOf = (name: string, path: string): string =>
+  `[submodule "${name}"]\n\tpath = ${path}\n\turl = ../up\n`;
+
+/** `d/s1` and `d/s2`, two populated submodules, `.gitmodules` staged with a row for each. */
+const withTwoInADirectory = async (): Promise<Context> => {
+  const { ctx } = await withSubmodule('d/s1', 's1');
+  await populateSubmodule(ctx, 'd/s2', 's2');
+  await ctx.fs.writeUtf8(work(ctx, '.gitmodules'), `${rowOf('s1', 'd/s1')}${rowOf('s2', 'd/s2')}`);
+  await add(ctx, ['d/s2', '.gitmodules']);
+  return ctx;
+};
+
+const moduleConfigOf = (ctx: Context, name: string): Promise<string> =>
+  ctx.fs.readUtf8(`${ctx.layout.gitDir}/modules/${name}/config`);
+
+describe('mv — the submodules inside a moved directory', () => {
+  describe('Given a directory holding two submodules', () => {
+    describe('When mv renames it', () => {
+      it('Then both rows, .git files and core.worktree name the new place', async () => {
+        // Arrange
+        const ctx = await withTwoInADirectory();
+        const sut = mv;
+
+        // Act
+        await sut(ctx, ['d'], 'e');
+
+        // Assert
+        const rows = `${rowOf('s1', 'e/s1')}${rowOf('s2', 'e/s2')}`;
+        const staged = await writeObject(ctx, {
+          type: 'blob',
+          id: '' as ObjectId,
+          content: new TextEncoder().encode(rows),
+        });
+        expect(await readWork(ctx, '.gitmodules')).toBe(rows);
+        expect((await indexEntry(ctx, '.gitmodules'))?.id).toBe(staged);
+        expect(await readWork(ctx, 'e/s1/.git')).toBe('gitdir: ../../.git/modules/s1\n');
+        expect(await readWork(ctx, 'e/s2/.git')).toBe('gitdir: ../../.git/modules/s2\n');
+        expect(await moduleConfigOf(ctx, 's1')).toContain('worktree = ../../../e/s1');
+        expect(await moduleConfigOf(ctx, 's2')).toContain('worktree = ../../../e/s2');
+      });
+    });
+  });
+
+  describe('Given a locked module config on a member and a second named submodule', () => {
+    describe('When mv moves the directory, then the submodule', () => {
+      it('Then the second is whole and the index is unchanged', async () => {
+        // Arrange
+        const ctx = await withTwoInADirectory();
+        await populateSubmodule(ctx, 'sub', 'sub');
+        await add(ctx, ['sub']);
+        await ctx.fs.mkdir(work(ctx, 'keep'));
+        await updateConfigEntries(ctx, [{ section: 'core', key: 'configLockTimeout', value: '0' }]);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/modules/s1/config.lock`, '');
+        const before = await indexIds(ctx);
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['d', 'sub'], 'keep'), 'RESOURCE_LOCKED');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'RESOURCE_LOCKED',
+          resource: 'config',
+          path: `${ctx.layout.gitDir}/modules/s1/config.lock`,
+        });
+        expect(await readWork(ctx, 'keep/sub/.git')).toBe('gitdir: ../../.git/modules/sub\n');
+        expect(await moduleConfigOf(ctx, 'sub')).toContain('worktree = ../../../keep/sub');
+        expect(await indexIds(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a directory whose rename is refused', () => {
+    describe('When mv with skipErrors', () => {
+      it("Then each submodule's .git file stands at its new place and the directory is gone", async () => {
+        // Arrange
+        const ctx = await withTwoInADirectory();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'zz/y', { skipErrors: true });
+
+        // Assert
+        expect(result.skipped).toEqual([{ source: 'd', reason: 'rename-failed' }]);
+        expect(await readWork(ctx, 'zz/y/s1/.git')).toBe('gitdir: ../../../.git/modules/s1\n');
+        expect(await readWork(ctx, 'zz/y/s2/.git')).toBe('gitdir: ../../../.git/modules/s2\n');
+        expect(await exists(ctx, 'd')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a directory whose rename is refused and a new place that may not be made', () => {
+    describe('When mv with skipErrors', () => {
+      it('Then it throws PERMISSION_DENIED and the source directory is still there', async () => {
+        // Arrange
+        const ctx = await withTwoInADirectory();
+        const refusing: Context = {
+          ...ctx,
+          fs: {
+            ...ctx.fs,
+            mkdir: async (path: string) => {
+              if (path === work(ctx, 'zz/y/s1')) throw permissionDenied(path);
+              await ctx.fs.mkdir(path);
+            },
+          },
+        };
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(refusing, ['d'], 'zz/y', { skipErrors: true }),
+          'PERMISSION_DENIED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'PERMISSION_DENIED', path: work(ctx, 'zz/y/s1') });
+        expect(await exists(ctx, 'd/s1/u')).toBe(true);
+        expect(await exists(ctx, 'd/s2/u')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a directory holding a skip-worktree submodule that is absent', () => {
+    describe('When mv renames it', () => {
+      it('Then that gitlink moves in the index and is not followed', async () => {
+        // Arrange
+        const ctx = await withTwoInADirectory();
+        await markSkipWorktree(ctx, 'd/s2');
+        await ctx.fs.rmRecursive(work(ctx, 'd/s2'));
+        const config = await moduleConfigOf(ctx, 's2');
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'e');
+
+        // Assert
+        expect(result.moved).toEqual([
+          { from: 'd/s1', to: 'e/s1' },
+          { from: 'd/s2', to: 'e/s2' },
+        ]);
+        expect(await readWork(ctx, '.gitmodules')).toBe(
+          `${rowOf('s1', 'e/s1')}${rowOf('s2', 'd/s2')}`,
+        );
+        expect(await exists(ctx, 'e/s2')).toBe(false);
+        expect(await moduleConfigOf(ctx, 's2')).toBe(config);
       });
     });
   });

@@ -153,6 +153,7 @@ const executePlan = async (
     entries: index.read,
   });
   const executed = await renameEach(ctx, repathed, mover, opts);
+  await followDirectories(mover, executed);
   await writeMovedIndex(ctx, lock, index, executed, mover);
   return {
     moved: plannedMoves(executed.filter(movesIndex).map(({ item }) => item)),
@@ -217,18 +218,26 @@ const renameEach = async (
   const executed: ExecutedItem[] = [];
   for (const { item, moves } of repathed) {
     const outcome = await run(ctx, item);
-    if (outcome === 'renamed') await followSubmodule(mover, item);
+    if (outcome === 'renamed' && item.kind === 'submodule') await followGitlinks(mover, item);
     executed.push({ item, moves, outcome });
   }
   return executed;
 };
 
-// Outside the rename's `try`: a refusal of the follow is never collected by `skipErrors`.
-const followSubmodule = async (
+// A second loop, as git's: every named source is renamed before the first submodule inside a
+// directory is followed, which fixes what a refusal leaves done. A directory whose rename was
+// refused is followed too, as git does.
+const followDirectories = async (
   mover: SubmoduleMover,
-  { kind, gitlinks }: PlanItem,
+  executed: ReadonlyArray<ExecutedItem>,
 ): Promise<void> => {
-  if (kind !== 'submodule') return;
+  for (const { item } of executed) {
+    if (item.kind === 'directory') await followGitlinks(mover, item);
+  }
+};
+
+// Outside the rename's `try`: a refusal of the follow is never collected by `skipErrors`.
+const followGitlinks = async (mover: SubmoduleMover, { gitlinks }: PlanItem): Promise<void> => {
   for (const gitlink of gitlinks) await mover.follow(gitlink);
 };
 

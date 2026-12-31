@@ -56,7 +56,7 @@ export const createSubmoduleMover = (ctx: Context, source: GitmodulesSource): Su
   return {
     follow: async (move) => {
       if (await followedInGitmodules(ctx, gitmodules, move)) edited = true;
-      await followedInRepository(ctx, move);
+      await followedInRepository(ctx, source.workDir, move);
     },
     editedGitmodules: () => edited,
   };
@@ -85,14 +85,22 @@ const followedInGitmodules = async (
 /** The `.git` file, then `core.worktree`, of a checkout connected to a repository. */
 const followedInRepository = async (
   ctx: Context,
+  workDir: string,
   { to, repository }: GitlinkMove,
 ): Promise<void> => {
   if (repository === undefined) return;
+  await madeIfAbsent(ctx, joinPath(workDir, to));
   const reached = await repository.context();
   await connectWorkTreeAndGitDir(ctx, to, reached.layout.gitDir, {
     fs: reached.fs,
     writePointer: writeThroughDotGit,
   });
+};
+
+// A refused rename leaves no directory at the new place, and the links on the way there are
+// resolved only once it exists.
+const madeIfAbsent = async (ctx: Context, directory: string): Promise<void> => {
+  if ((await lstatIfPresent(ctx.fs, directory)) === undefined) await ctx.fs.mkdir(directory);
 };
 
 const checkedRows = async (

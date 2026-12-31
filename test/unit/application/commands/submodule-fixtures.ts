@@ -53,13 +53,14 @@ export const recordGitlink = async (
 };
 
 /**
- * A committed superproject tracking `k` whose gitlink at `path` records the HEAD of a real,
- * clean submodule holding `u`, its repository under `<gitDir>/modules/<name>` behind a gitfile.
+ * A real, clean submodule checked out at `path` holding `u`, its repository under
+ * `<gitDir>/modules/<name>` behind a gitfile; the superproject index does not record it.
  */
-export const withSubmodule = async (path = 'sub', name = 'sub'): Promise<SubmoduleFixture> => {
-  const ctx = createMemoryContext();
-  await init(ctx);
-  await ctx.fs.writeUtf8(workPath(ctx, 'k'), 'k\n');
+export const populateSubmodule = async (
+  ctx: Context,
+  path: string,
+  name: string,
+): Promise<{ readonly child: Context; readonly id: ObjectId }> => {
   const child = deriveGitlinkContext(ctx, `${ctx.layout.gitDir}/modules/${name}`, path as FilePath);
   await init(child);
   const climb = '../'.repeat(path.split('/').length);
@@ -67,6 +68,18 @@ export const withSubmodule = async (path = 'sub', name = 'sub'): Promise<Submodu
   await ctx.fs.writeUtf8(workPath(ctx, `${path}/u`), 'u\n');
   await seedIndex(child, [{ path: 'u', text: 'u\n' }]);
   const { id } = await commit(child, { message: 'child', author: SUBMODULE_AUTHOR });
+  return { child, id };
+};
+
+/**
+ * A committed superproject tracking `k` whose gitlink at `path` records the HEAD of the
+ * submodule `populateSubmodule` checks out there.
+ */
+export const withSubmodule = async (path = 'sub', name = 'sub'): Promise<SubmoduleFixture> => {
+  const ctx = createMemoryContext();
+  await init(ctx);
+  await ctx.fs.writeUtf8(workPath(ctx, 'k'), 'k\n');
+  const { child, id } = await populateSubmodule(ctx, path, name);
   await recordGitlink(ctx, path, id);
   return { ctx, child };
 };

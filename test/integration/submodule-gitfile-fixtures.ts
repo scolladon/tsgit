@@ -17,6 +17,7 @@ import {
   realpathSync,
   rmSync,
   type Stats,
+  statSync,
 } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -299,14 +300,14 @@ const labelled = <T>(state: T, labels: Labels): T =>
     typeof value === 'string' ? labels(value) : value,
   ) as T;
 
-export const moduleState = (dir: string) => {
-  const modules = path.join(dir, '.git/modules');
+export const moduleState = (dir: string, gitDir: string = path.join(dir, '.git')) => {
+  const modules = path.join(gitDir, 'modules');
   const names = modulesIn(modules);
   const state = {
     index: reported(dir, 'ls-files', '-s', '-z'),
     status: reported(dir, 'status', '--porcelain', '-z'),
     workTree: workTreeOf(dir),
-    config: configOf(path.join(dir, '.git/config')),
+    config: configOf(path.join(gitDir, 'config')),
     modules: names,
     repositories: names.map((name) => moduleOf(modules, name)),
   };
@@ -423,20 +424,36 @@ export interface Outcome {
   };
 }
 
-/** Seeds two superprojects alike, then runs git on one and `call` on the other, `times` over. */
+const GITFILE_PREFIX = 'gitdir: ';
+
+/** The git directory of a superproject: its `.git`, or what the file of a linked worktree names. */
+const gitDirOf = (dir: string): string => {
+  const dotGit = path.join(dir, '.git');
+  return statSync(dotGit).isDirectory()
+    ? dotGit
+    : textOf(dotGit).slice(GITFILE_PREFIX.length).trim();
+};
+
+/**
+ * Seeds two sites alike, then runs git on one and `call` on the other, `times` over, both in the
+ * directory `at` of their site.
+ */
 export const runBoth = async (
   seed: Seed,
   gitArgs: ReadonlyArray<string>,
   call: (ctx: Context) => Promise<unknown>,
-  { times = 1 }: { readonly times?: number } = {},
+  {
+    times = 1,
+    at = SUPERPROJECT,
+  }: { readonly times?: number; readonly at?: string | undefined } = {},
 ): Promise<Outcome> => {
   const site = seededSite(seed);
-  const dir = path.join(twinOf(site, seed), SUPERPROJECT);
-  const gitDir = path.join(site, SUPERPROJECT);
-  const exitCodes = Array.from({ length: times }, () => spawnGit(gitDir, gitArgs).exitCode);
+  const dir = path.join(twinOf(site, seed), at);
+  const gitSide = path.join(site, at);
+  const exitCodes = Array.from({ length: times }, () => spawnGit(gitSide, gitArgs).exitCode);
   const made = await attempts(dir, call, times);
   return {
-    git: { dir: gitDir, exitCodes, state: moduleState(gitDir) },
-    ours: { dir, attempts: made, state: moduleState(dir) },
+    git: { dir: gitSide, exitCodes, state: moduleState(gitSide, gitDirOf(gitSide)) },
+    ours: { dir, attempts: made, state: moduleState(dir, gitDirOf(dir)) },
   };
 };

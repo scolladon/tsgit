@@ -466,3 +466,43 @@ describe('createSubmoduleMover over a connected repository', () => {
     });
   });
 });
+
+describe('createSubmoduleMover over a new place that does not exist', () => {
+  describe('Given a new place missing two directories below a link', () => {
+    describe('When it follows the move', () => {
+      it('Then it makes them and both pointers climb from the real place', async () => {
+        // Arrange
+        const { ctx, logged, source } = await withMover(gitmodulesRow('one', 'sub'));
+        await ctx.fs.mkdir(workPath(ctx, 'a/b'));
+        await ctx.fs.symlink('a/b', workPath(ctx, 'lk'));
+        const repository = await connectedRepository(ctx, SUB);
+        const sut = createSubmoduleMover(logged, source);
+
+        // Act
+        await sut.follow({ ...move('sub', 'lk/zz/y'), repository });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(workPath(ctx, 'a/b/zz/y/.git'))).toBe(
+          'gitdir: ../../../../.git/modules/sub\n',
+        );
+        expect(await moduleConfig(ctx)).toContain('worktree = ../../../a/b/zz/y');
+      });
+    });
+  });
+
+  describe('Given a gitlink connected to no repository', () => {
+    describe('When it follows the move', () => {
+      it('Then no directory is made', async () => {
+        // Arrange
+        const { ctx, logged, source } = await withMover(gitmodulesRow('one', 'sub'));
+        const sut = createSubmoduleMover(logged, source);
+
+        // Act
+        await sut.follow(move('sub', 'zz/y'));
+
+        // Assert
+        expect(await ctx.fs.exists(workPath(ctx, 'zz'))).toBe(false);
+      });
+    });
+  });
+});
