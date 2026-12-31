@@ -137,6 +137,7 @@ The text of the edit was compared for 20 shapes: comments, CRLF, header and key 
 | S7, S8 | bad `update` mode in the nested `.gitmodules`; unreadable index of `nest` | exit 128, after `nest` is whole |
 | H9 | config of `inner` locked | exit 128; `nest` whole, the `.git` file of `inner` written |
 | S9 | `nest` has a `.git` directory | nothing nested is visited |
+| S10 | active, named `x/y`, and `modules/x` is the repository of another nested submodule | exit 128 `refusing to create/use '…/modules/x/y' in another submodule's git dir`, after `nest` and the nested ones before it are whole; neither its directory nor its module directory is made. tsgit throws `SUBMODULE_GIT_DIR_NESTED` (R-1627). Found while implementing: such a layout is made by hand, git's own `submodule add` refuses it |
 
 ### Rules `mv` shares between a submodule and any other source
 
@@ -258,7 +259,7 @@ Nothing is undone after a refusal, as in git: the index still names the old path
 |---|---|
 | `MvOptions`, `MvResult`, `MvMove` | none; `moved` lists the gitlink like any entry, the edit of `.gitmodules` is not reported, as in `rm` |
 | `MvSkipReason` | `'destination-directory-missing'` and `'multiple-sources-same-target'` join, named after the codes they stand for |
-| errors | no new code. `mv` can now throw `GITMODULES_NOT_STAGED`, `GITMODULES_UNMERGED`, `GITFILE_NOT_A_REPOSITORY`, `GITFILE_TOO_LARGE`, `NOT_A_REPOSITORY`, `RESOURCE_LOCKED` with `resource: 'config'`, `CONFIG_MULTIPLE_VALUES`, `CONFIG_BAD_NUMERIC_VALUE`, `CONFIG_MISSING_VALUE`, `CONFIG_PARSE_ERROR`, `INVALID_OPTION` |
+| errors | no new code. `mv` can now throw `GITMODULES_NOT_STAGED`, `GITMODULES_UNMERGED`, `GITFILE_NOT_A_REPOSITORY`, `GITFILE_TOO_LARGE`, `NOT_A_REPOSITORY`, `RESOURCE_LOCKED` with `resource: 'config'`, `CONFIG_MULTIPLE_VALUES`, `CONFIG_BAD_NUMERIC_VALUE`, `CONFIG_MISSING_VALUE`, `CONFIG_PARSE_ERROR`, `INVALID_OPTION`, `SUBMODULE_GIT_DIR_NESTED` (S10), and from the staging of `.gitmodules`: `EOL_ROUND_TRIP_UNSAFE` (P3), `INVALID_INDEX_ENTRY` (P2), `FILE_NOT_FOUND` (P5) |
 | warnings | `ctx.logger?.warn` for a missing section and for a refused edit |
 
 The commit is breaking: `fix(mv)!`. Docs: `docs/use/commands/mv.md` (a section on submodules, the two reasons, Throws, the trailing slash, a replaced index entry), `docs/use/commands/rm.md` (mode and conversion), `docs/known-divergences.md`, `reports/api.json`.
