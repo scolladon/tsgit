@@ -23,6 +23,7 @@
  */
 import { comparePaths } from '../../../domain/diff/path-compare.js';
 import type { FilePath } from '../../../domain/objects/object-id.js';
+import { stripTrailingCrlf } from '../../../domain/worktree/gitfile.js';
 import { resolveWorktreePath } from '../../../domain/worktree/resolve-path.js';
 import type { Context } from '../../../ports/context.js';
 import type { DirEntry, FileStat } from '../../../ports/file-system.js';
@@ -59,13 +60,12 @@ type Verdict = typeof PRUNE | typeof LOCKED | KeptWorktree;
 
 /** Sorts before every real id, so the main worktree wins a duplicate tie as in git's `prune_cmp`. */
 const MAIN_WORKTREE_ID = '';
-const TRAILING_LINE_ENDS = /[\r\n]+$/;
 const MS_PER_SECOND = 1000;
 
 /** The `gitdir` pointer without trailing line ends, or `undefined` when git cannot open it. */
 const readGitdirPointer = async (ctx: Context, adminDir: string): Promise<string | undefined> => {
   try {
-    return (await readEscapedUtf8(ctx.fs, `${adminDir}/gitdir`)).replace(TRAILING_LINE_ENDS, '');
+    return stripTrailingCrlf(await readEscapedUtf8(ctx.fs, `${adminDir}/gitdir`));
   } catch (err) {
     if (isUnopenableFile(err)) return undefined;
     throw err;

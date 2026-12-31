@@ -22,7 +22,7 @@ const LINE_ENDS = '\r\n';
  * Strips a trailing run of `\r`/`\n` characters only — embedded newlines are kept verbatim. Scanned
  * from the end: a pattern starts again at every line end of a run that does not close the text.
  */
-function stripTrailingCrlf(content: string): string {
+export function stripTrailingCrlf(content: string): string {
   let end = content.length;
   while (end > 0 && LINE_ENDS.includes(content.charAt(end - 1))) end--;
   return content.slice(0, end);
