@@ -223,11 +223,11 @@ const deferred = (): { readonly opened: Promise<void>; readonly open: () => void
 };
 
 describe('editConfigFile turns', () => {
-  describe('Given two calls at once on one file', () => {
+  describe('Given two calls at once on one file that lets none wait for its lock', () => {
     describe('When both edit it', () => {
       it('Then both succeed and write in call order', async () => {
         // Arrange
-        const { ctx, path } = await seeded('start\n');
+        const { ctx, path } = await seeded(NO_WAIT);
         const sut = editConfigFile;
 
         // Act
@@ -237,16 +237,16 @@ describe('editConfigFile turns', () => {
         ]);
 
         // Assert
-        expect(await ctx.fs.readUtf8(path)).toBe('start\nfirst\nsecond\n');
+        expect(await ctx.fs.readUtf8(path)).toBe(`${NO_WAIT}first\nsecond\n`);
       });
     });
   });
 
-  describe('Given two contexts that share a session', () => {
+  describe('Given two contexts that share a session, over a file that lets none wait for its lock', () => {
     describe('When both edit one file at once', () => {
       it('Then both succeed', async () => {
         // Arrange
-        const { ctx, path } = await seeded('start\n');
+        const { ctx, path } = await seeded(NO_WAIT);
         const sibling: Context = { ...ctx };
         const sut = editConfigFile;
 
@@ -257,7 +257,7 @@ describe('editConfigFile turns', () => {
         ]);
 
         // Assert
-        expect(await ctx.fs.readUtf8(path)).toBe('start\nfirst\nsecond\n');
+        expect(await ctx.fs.readUtf8(path)).toBe(`${NO_WAIT}first\nsecond\n`);
       });
     });
   });
@@ -939,9 +939,7 @@ describe('editConfigFile aborted while the lock is held', () => {
 
         // Assert
         expect(added.mock.calls.length).toBeGreaterThan(1);
-        expect(removed.mock.calls.map(([, listener]) => listener)).toEqual(
-          added.mock.calls.map(([, listener]) => listener),
-        );
+        expect(removed.mock.calls).toEqual(added.mock.calls);
       });
     });
   });

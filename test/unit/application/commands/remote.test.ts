@@ -2801,6 +2801,24 @@ describe('application/commands/remote', () => {
       });
     });
 
+    describe('Given remote.pushDefault naming another remote', () => {
+      describe('When remoteRename runs', () => {
+        it('Then it still names that one', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${PUSH_DEFAULT_OTHER}`);
+          const sut = remoteRename;
+
+          // Act
+          await sut(ctx, { from: 'origin', to: 'up2' });
+
+          // Assert
+          const written = await ctx.fs.readUtf8(`${ctx.layout.gitDir}/config`);
+          expect(written).toContain(PUSH_DEFAULT_OTHER);
+        });
+      });
+    });
+
     describe('Given remote.pushDefault naming the renamed remote twice', () => {
       describe('When remoteRename runs', () => {
         it('Then both values are kept, with a warning', async () => {

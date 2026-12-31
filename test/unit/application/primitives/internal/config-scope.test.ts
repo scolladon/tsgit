@@ -302,6 +302,22 @@ describe('configScopeFiles', () => {
       });
     });
   });
+
+  describe('Given the browser file system, which has neither scope', () => {
+    describe('When configScopeFiles runs', () => {
+      it('Then it names no file', () => {
+        // Arrange
+        const { fs } = withBrowserFs(createMemoryContext());
+        const sut = configScopeFiles;
+
+        // Act
+        const result = sut(fs);
+
+        // Assert
+        expect(result).toEqual([]);
+      });
+    });
+  });
 });
 
 describe('mergeConfigsByScope', () => {

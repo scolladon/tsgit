@@ -3915,6 +3915,23 @@ describe('primitives/update-config', () => {
       });
     });
 
+    describe('Given no config file and a section to remove', () => {
+      describe('When updateConfigOperations', () => {
+        it('Then an empty file is written, as git does', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
+          const sut = updateConfigOperations;
+
+          // Act
+          await sut(ctx, [{ kind: 'removeSection', section: 'remote', subsection: 'origin' }]);
+
+          // Assert
+          expect(await ctx.fs.readUtf8(configPath(ctx))).toBe('');
+        });
+      });
+    });
+
     describe('Given a removeSection followed by a set against the same section', () => {
       describe('When updateConfigOperations', () => {
         it('Then the new section is present', async () => {

@@ -39,8 +39,8 @@ const followLinks = async (ctx: Context, path: string, linksLeft: number): Promi
 
 const isInRepository = (ctx: Context, path: string): boolean => {
   const { workDir, gitDir } = ctx.layout;
-  const roots = [gitDir, commonGitDir(ctx), ...(workDir === undefined ? [] : [workDir])];
-  return roots.some((root) => isContainedIn(path, root));
+  const roots = [gitDir, commonGitDir(ctx), workDir];
+  return roots.some((root) => root !== undefined && isContainedIn(path, root));
 };
 
 /**

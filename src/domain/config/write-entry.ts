@@ -52,8 +52,11 @@ export const insertEntryInText = (
   inSection: EntrySelection['inSection'],
   lines: EntryLines,
   source?: string,
-): string =>
-  insertedInText(text, eventsOf(text, { inSection, hasKey: () => false }, source), lines);
+): string => {
+  // Stryker disable next-line BooleanLiteral: equivalent — an insertion reads only the sections of the events, never which entry is selected.
+  const events = eventsOf(text, { inSection, hasKey: () => false }, source);
+  return insertedInText(text, events, lines);
+};
 
 /** {@link setEntryInText} for a caller that holds the events of `text`. */
 export const setEntryAmong = (
