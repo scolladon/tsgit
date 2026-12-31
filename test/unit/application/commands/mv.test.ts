@@ -4323,6 +4323,31 @@ describe('mv — a submodule as a source', () => {
     });
   });
 
+  describe('Given a directory with a file and a later one with a submodule of that name', () => {
+    describe('When mv takes both to one target with dryRun', () => {
+      it('Then both moves are answered', async () => {
+        // Arrange
+        const ctx = await withGitlinks(['y/d/s']);
+        await ctx.fs.writeUtf8(work(ctx, 'x/d/s'), 's\n');
+        await add(ctx, ['x/d/s']);
+        await ctx.fs.mkdir(work(ctx, 'e'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['x/d', 'y/d'], 'e', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [
+            { from: 'x/d/s', to: 'e/d/s' },
+            { from: 'y/d/s', to: 'e/d/s' },
+          ],
+          skipped: [],
+        });
+      });
+    });
+  });
+
   describe('Given a directory with a submodule and a later one with a file of that name', () => {
     describe('When mv takes both to one target with dryRun', () => {
       it('Then both moves are answered', async () => {
@@ -4896,7 +4921,7 @@ describe('mv — the .gitmodules of a moved submodule', () => {
 
   describe('Given the lock of .gitmodules held', () => {
     describe('When mv names the submodule', () => {
-      it('Then the submodule moves and .gitmodules keeps its entry', async () => {
+      it('Then the submodule moves with both pointers and .gitmodules keeps its entry', async () => {
         // Arrange
         const { ctx } = await withStagedRow();
         await updateConfigEntries(ctx, [{ section: 'core', key: 'configLockTimeout', value: '0' }]);
@@ -4910,6 +4935,10 @@ describe('mv — the .gitmodules of a moved submodule', () => {
         // Assert
         expect(await indexEntry(ctx, '.gitmodules')).toEqual(before);
         expect(await indexEntry(ctx, 'sub2')).toBeDefined();
+        expect(await readWork(ctx, 'sub2/.git')).toBe('gitdir: ../.git/modules/sub\n');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/modules/sub/config`)).toContain(
+          'worktree = ../../../sub2',
+        );
       });
     });
   });

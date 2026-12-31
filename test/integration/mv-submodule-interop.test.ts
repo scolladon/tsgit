@@ -441,6 +441,13 @@ const twoNamedSub: Seed = (dir) => {
   theirs(dir, 'commit', '-q', '-m', 'files');
 };
 
+/** The file `x/d/s` and the submodule `y/d/s`, both bound for `e/d/s`. */
+const fileThenSubmodule: Seed = (dir) => {
+  updated(dir, [own('y/d/s')]);
+  committed('x/d/s', 's\n')(dir);
+  mkdirSync(path.join(dir, 'e'));
+};
+
 const linkToADirectory: Seed = (dir) => symlinkSync('keep', path.join(dir, 'lk'));
 
 /** `.git` is a link to a pointer file beside it, so the link and the file move together. */
@@ -708,6 +715,16 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
       answer: answered([['sub', 'zz/y']]),
     },
     {
+      given: 'a file, then a submodule of that name, bound for one target (row U2, -n)',
+      seed: fileThenSubmodule,
+      ...moving(['-n'], ['x/d', 'y/d'], 'e', { dryRun: true }),
+      exit: DONE,
+      answer: answered([
+        ['x/d/s', 'e/d/s'],
+        ['y/d/s', 'e/d/s'],
+      ]),
+    },
+    {
       given: 'a directory that holds only a submodule and a target beyond a link (row W5)',
       seed: onlyASubmoduleBesideALink,
       ...dryRun('p', 'lk/p'),
@@ -716,21 +733,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
     },
   ]);
 
-  agree('mv meets a target that is taken', [
-    {
-      given: 'a tracked file at the target (row E2)',
-      seed: superproject,
-      ...moving([], ['sub'], 'a'),
-      exit: FATAL,
-      answer: refused('MV_DESTINATION_EXISTS', 'sub', 'a'),
-    },
-    {
-      given: 'a tracked file at the target and force (row E2, -f)',
-      seed: superproject,
-      ...moving(['-f'], ['sub'], 'a', { force: true }),
-      exit: FATAL,
-      answer: refused('MV_DESTINATION_EXISTS', 'sub', 'a'),
-    },
+  agree('mv skips a target that is taken', [
     {
       given: 'a tracked file at the target and skipErrors (row E2, -k)',
       seed: superproject,
@@ -738,37 +741,9 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
       exit: DONE,
       answer: answered([], [['sub', 'destination-exists']]),
     },
-    {
-      given: 'a directory that already holds the name (row E2)',
-      seed: then((dir) => write(dir, 'keep/sub/z', 'z\n')),
-      ...moving([], ['sub'], 'keep'),
-      exit: FATAL,
-      answer: refused('MV_DESTINATION_EXISTS', 'sub', 'keep/sub'),
-    },
   ]);
 
-  agree('mv refuses the source', [
-    {
-      given: 'a submodule moved into itself (row F0)',
-      seed: superproject,
-      ...moving([], ['sub'], 'sub/x'),
-      exit: FATAL,
-      answer: refused('MV_INTO_SELF', 'sub', 'sub/x'),
-    },
-    {
-      given: 'a submodule without its directory (row B2)',
-      seed: then(without('sub')),
-      ...moving([], ['sub'], 'sub2'),
-      exit: FATAL,
-      answer: refused('MV_BAD_SOURCE', 'sub', 'sub2'),
-    },
-    {
-      given: 'a directory holding a submodule without its directory (row B2d)',
-      seed: then(without('d/s1')),
-      ...moving([], ['d'], 'e'),
-      exit: FATAL,
-      answer: refused('MV_BAD_SOURCE', 'd/s1', 'e/s1'),
-    },
+  agree('mv skips the source', [
     {
       given: 'a submodule without its directory under skipErrors (row B2d, -k -n)',
       seed: then(without('d/s1')),
@@ -781,20 +756,6 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
         ],
         [['d/s1', 'bad-source']],
       ),
-    },
-    {
-      given: 'a source outside the repository (row F3)',
-      seed: superproject,
-      ...moving([], ['../x'], 'y'),
-      exit: FATAL,
-      answer: { error: { code: 'PATHSPEC_OUTSIDE_REPO', path: '../x' } },
-    },
-    {
-      given: 'a file of a submodule (row F4)',
-      seed: superproject,
-      ...moving([], ['sub/a'], 'x'),
-      exit: FATAL,
-      answer: refused('MV_SOURCE_NOT_TRACKED', 'sub/a', 'x'),
     },
   ]);
 
@@ -816,6 +777,55 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
   ]);
 
   refuses([
+    {
+      given: 'a tracked file at the target (row E2)',
+      seed: superproject,
+      ...moving([], ['sub'], 'a'),
+      ...taken('sub', 'a'),
+    },
+    {
+      given: 'a tracked file at the target and force (row E2, -f)',
+      seed: superproject,
+      ...moving(['-f'], ['sub'], 'a', { force: true }),
+      ...taken('sub', 'a'),
+    },
+    {
+      given: 'a directory that already holds the name (row E2)',
+      seed: then((dir) => write(dir, 'keep/sub/z', 'z\n')),
+      ...moving([], ['sub'], 'keep'),
+      ...taken('sub', 'keep/sub'),
+    },
+    {
+      given: 'a submodule moved into itself (row F0)',
+      seed: superproject,
+      ...moving([], ['sub'], 'sub/x'),
+      ...ofPair('can not move directory into itself', 'MV_INTO_SELF', 'sub', 'sub/x'),
+    },
+    {
+      given: 'a submodule without its directory (row B2)',
+      seed: then(without('sub')),
+      ...moving([], ['sub'], 'sub2'),
+      ...badSource('sub', 'sub2'),
+    },
+    {
+      given: 'a directory holding a submodule without its directory (row B2d)',
+      seed: then(without('d/s1')),
+      ...moving([], ['d'], 'e'),
+      ...badSource('d/s1', 'e/s1'),
+    },
+    {
+      given: 'a source outside the repository (row F3)',
+      seed: superproject,
+      ...moving([], ['../x'], 'y'),
+      answer: { error: { code: 'PATHSPEC_OUTSIDE_REPO', path: '../x' } },
+      stderr: "fatal: '../x' is outside repository",
+    },
+    {
+      given: 'a file of a submodule (row F4)',
+      seed: superproject,
+      ...moving([], ['sub/a'], 'x'),
+      ...ofPair('not under version control', 'MV_SOURCE_NOT_TRACKED', 'sub/a', 'x'),
+    },
     {
       given: 'an edited .gitmodules and a named submodule (row D1)',
       seed: then(editedGitmodules),
@@ -1082,17 +1092,7 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
 
   agree('mv moves a submodule and settles its .gitmodules', [
     { given: 'a submodule not checked out (row B1)', seed: notCheckedOut(), ...movedToSub2 },
-    {
-      given: 'a submodule carrying its repository (row C1)',
-      seed: (dir) => embedded(dir, [own('sub')]),
-      ...movedToSub2,
-    },
     { given: 'a .git link to the module directory (row R3)', seed: dotGitLinked, ...movedToSub2 },
-    {
-      given: 'a .git directory that is no repository (row R5)',
-      seed: dotGitHoldingNoRepository,
-      ...movedToSub2,
-    },
     { given: 'a touched .gitmodules (row D1t)', seed: notCheckedOut(touched), ...movedToSub2 },
     {
       given: 'a .gitmodules made executable (row D1t, mode)',
@@ -1191,6 +1191,42 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
     },
   ]);
 
+  describe.each([
+    {
+      given: 'a submodule carrying its repository (row C1)',
+      seed: (dir: string) => embedded(dir, [own('sub')]),
+    },
+    {
+      given: 'a .git directory that is no repository (row R5)',
+      seed: dotGitHoldingNoRepository,
+    },
+  ])('Given $given', ({ seed }) => {
+    describe('When mv moves it', () => {
+      it(
+        'Then both tools leave the .git directory as it is',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+          const { args, call, exit, answer } = movedToSub2;
+
+          // Act
+          const result = await sut(seed, args, call);
+
+          // Assert
+          const { git, ours } = result;
+          const inDotGit = (dir: string) => outsideState(path.join(dir, 'sub2/.git'));
+          expect(git.exitCodes).toEqual([exit]);
+          expect(ours.attempts).toEqual([answer]);
+          expect(ours.state).toEqual(git.state);
+          expect(inDotGit(ours.dir)).toEqual(inDotGit(git.dir));
+          expect(inDotGit(ours.dir).join('')).not.toContain('worktree');
+          expect(readings(ours.dir)).toEqual(readings(git.dir));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
   agree('mv rewrites the path of the section', [
     newPathRow('a space', 'sub 2'),
     newPathRow('a number sign', 'sub#2'),
@@ -1204,6 +1240,10 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
     fileShapeRow('header and key on one line', '[submodule "sub"] path = sub\n'),
     fileShapeRow('a key in capitals', '[submodule "sub"]\n\tPATH = sub\n'),
     fileShapeRow('no final newline', '[submodule "sub"]\n\tpath = sub'),
+    newPathRow('an accent', 'sub\u00e9'),
+    newPathRow('a carriage return', 'sub\r2'),
+    fileShapeRow('a byte order mark', `\ufeff${SECTION}`),
+    fileShapeRow('a comment on its own line', `# c\n${SECTION}; d\n`),
     fileShapeRow('a continued value', '[submodule "sub"]\n\tpath = su\\\nb\n'),
   ]);
 
@@ -1360,6 +1400,16 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
       then(gitmodulesUnrecorded, gitmodulesAbsent),
       'no .gitmodules at all (row B4, populated, unrecorded)',
     ),
+    movedTo(
+      'sub2',
+      then(configured('core.configLockTimeout', '0'), gitmodulesLocked),
+      '.gitmodules.lock held (row H1, populated)',
+    ),
+    movedTo(
+      'sub2',
+      then(committed('.gitmodules', row('elsewhere', 'elsewhere'))),
+      'no section for the path (row B3, populated)',
+    ),
     movedTo('sub2', then(dotGitLinkedToAPointer), 'a .git link to a pointer file (row R3b)'),
     movedTo('sub2', then(absolutePointers), 'absolute pointers (row R2)'),
     movedTo('sub2', then(worktreeElsewhere), 'core.worktree naming another directory (row R4)'),
@@ -1503,6 +1553,38 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
       ...moving([], ['sub'], 'sub2'),
       answer: { error: expect.objectContaining({ code: 'CONFIG_MULTIPLE_VALUES' }) },
       stderr: UNRECORDED_WORKTREE,
+    },
+    {
+      given: 'an untracked link as .gitmodules (row P2, populated)',
+      seed: then(gitmodulesLinkedUntracked),
+      ...stoppedAtSub2(
+        expect.objectContaining({ code: 'INVALID_INDEX_ENTRY' }),
+        "invalid path '.gitmodules'",
+      ),
+    },
+    {
+      given: 'an unmerged .gitmodules (row D2, populated)',
+      seed: then(unmerged('.gitmodules', '100644')),
+      ...stoppedAtSub2(
+        { code: 'GITMODULES_UNMERGED' },
+        'fatal: Cannot change unmerged .gitmodules',
+      ),
+    },
+    {
+      given: 'a bad update mode in another section (row P1, populated)',
+      seed: then(committed('.gitmodules', `${SECTION}${row('x', 'x', '\tupdate = bogus\n')}`)),
+      ...stoppedAtSub2(
+        expect.objectContaining({ code: 'INVALID_OPTION', option: 'submodule.x.update' }),
+        'submodule.x.update',
+      ),
+    },
+    {
+      given: 'a lock wait that is no number (row R7, populated)',
+      seed: then(configured('core.configLockTimeout', 'abc')),
+      ...stoppedAtSub2(
+        expect.objectContaining({ code: 'CONFIG_BAD_NUMERIC_VALUE' }),
+        'bad numeric config value',
+      ),
     },
   ]);
 
@@ -1740,11 +1822,11 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
 
           // Assert
           const { git, ours } = result;
-          const inner = (dir: string) => outsideState(path.join(dir, 'nest2/.git/modules/inner'));
+          const inDotGit = (dir: string) => outsideState(path.join(dir, 'nest2/.git'));
           expect(git.exitCodes).toEqual([DONE]);
           expect(ours.attempts).toEqual([answered([['nest', 'nest2']])]);
           expect(ours.state).toEqual(git.state);
-          expect(inner(ours.dir)).toEqual(inner(git.dir));
+          expect(inDotGit(ours.dir)).toEqual(inDotGit(git.dir));
           expect(readings(ours.dir)).toEqual(readings(git.dir));
         },
         ROW_TIMEOUT,
@@ -1776,6 +1858,15 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
             '.git = gitdir: ../../.git/modules/nest/modules/inner\n',
             'a = a\n',
           ]);
+          expect([existsSync(`${ours.dir}/nest`), existsSync(`${ours.dir}/nest2`)]).toEqual([
+            false,
+            true,
+          ]);
+          expect(readFileSync(path.join(ours.dir, 'nest2/.git'), 'utf8')).toBe(
+            'gitdir: ../.git/modules/nest\n',
+          );
+          expect(readFileSync(gitmodulesAt(ours.dir), 'utf8')).toContain('\tpath = nest2\n');
+          expect(theirs(ours.dir, 'diff', '--cached', '--name-only')).toBe('');
         },
         ROW_TIMEOUT,
       );
@@ -1791,15 +1882,53 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
         without('nest/q')(dir);
       },
     },
-  ])('Given a nested submodule whose repository lies inside another one, $given', ({ seed }) => {
+  ])(
+    'Given a nested submodule whose repository lies inside another one, $given (row S10)',
+    ({ seed }) => {
+      describe('When mv moves the outer one', () => {
+        it(
+          'Then both tools refuse the inner name and leave the same state',
+          async () => {
+            // Arrange
+            const sut = runBoth;
+            const config = (dir: string): string =>
+              readFileSync(path.join(dir, '.git/modules/nest/modules/x/y/config'), 'utf8');
+
+            // Act
+            const result = await sut(seed, movingNest.args, movingNest.call);
+
+            // Assert
+            const { git, ours } = result;
+            expect(git.exitCodes).toEqual([FATAL]);
+            expect(wordsOfGit(seed, movingNest.args)).toMatch(
+              /^fatal: refusing to create\/use '.*\/\.git\/modules\/nest\/modules\/x\/y' in another submodule's {2}git dir\.$/m,
+            );
+            expect(ours.attempts).toEqual([
+              { error: { code: 'SUBMODULE_GIT_DIR_NESTED', name: 'x/y', inside: 'x' } },
+            ]);
+            expect(ours.state).toEqual(git.state);
+            expect(config(ours.dir)).toBe(config(git.dir));
+            expect(config(ours.dir)).toContain('worktree = ../../../../../../nest/q\n');
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+
+  describe('Given a nested submodule named inside another one, no repository there (row S10)', () => {
     describe('When mv moves the outer one', () => {
       it(
-        'Then both tools refuse the inner name and leave the same state',
+        'Then both tools refuse the inner name and make neither of its directories',
         async () => {
           // Arrange
           const sut = runBoth;
-          const config = (dir: string): string =>
-            readFileSync(path.join(dir, '.git/modules/nest/modules/x/y/config'), 'utf8');
+          const inside = '.git/modules/nest/modules/x/y';
+          const seed: Seed = (dir) => {
+            moduleInsideAnother(dir);
+            without('nest/q')(dir);
+            without(inside)(dir);
+          };
 
           // Act
           const result = await sut(seed, movingNest.args, movingNest.call);
@@ -1807,15 +1936,15 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
           // Assert
           const { git, ours } = result;
           expect(git.exitCodes).toEqual([FATAL]);
-          expect(wordsOfGit(seed, movingNest.args)).toMatch(
-            /^fatal: refusing to create\/use '.*\/\.git\/modules\/nest\/modules\/x\/y' in another submodule's {2}git dir\.$/m,
-          );
           expect(ours.attempts).toEqual([
             { error: { code: 'SUBMODULE_GIT_DIR_NESTED', name: 'x/y', inside: 'x' } },
           ]);
           expect(ours.state).toEqual(git.state);
-          expect(config(ours.dir)).toBe(config(git.dir));
-          expect(config(ours.dir)).toContain('worktree = ../../../../../../nest/q\n');
+          for (const { dir } of [git, ours]) {
+            expect(existsSync(path.join(dir, 'nest2/p'))).toBe(true);
+            expect(existsSync(path.join(dir, 'nest2/q'))).toBe(false);
+            expect(existsSync(path.join(dir, inside))).toBe(false);
+          }
         },
         ROW_TIMEOUT,
       );
