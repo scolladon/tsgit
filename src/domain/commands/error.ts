@@ -460,7 +460,11 @@ export type CommandError =
   | {
       readonly code: 'CONFIG_SCOPE_NOT_AVAILABLE';
       readonly scope: ConfigScope;
-      readonly reason: 'browser-adapter' | 'worktree-extension-unset' | 'repository-not-accepted';
+      readonly reason:
+        | 'browser-adapter'
+        | 'home-unresolved'
+        | 'worktree-extension-unset'
+        | 'repository-not-accepted';
     }
   | { readonly code: 'CONFIG_SYSTEM_PATH_UNRESOLVED' }
   | {
@@ -1488,7 +1492,7 @@ export const configSectionNotFound = (name: string, scope: ConfigScope): TsgitEr
 
 export const configScopeNotAvailable = (
   scope: ConfigScope,
-  reason: 'browser-adapter' | 'worktree-extension-unset' | 'repository-not-accepted',
+  reason: Extract<CommandError, { code: 'CONFIG_SCOPE_NOT_AVAILABLE' }>['reason'],
 ): TsgitError => new TsgitError({ code: 'CONFIG_SCOPE_NOT_AVAILABLE', scope, reason });
 
 export const configSystemPathUnresolved = (): TsgitError =>

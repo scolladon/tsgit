@@ -13,7 +13,7 @@ evidence:
 source: { run: sparse-checkout-argument-checks, phase: review, date: 2026-12-28 }
 status: active
 supersedes: []
-last-verified: 2026-12-29
+last-verified: 2026-12-31
 ---
 # 098 — A lock git takes first is a check that comes before the deletion
 

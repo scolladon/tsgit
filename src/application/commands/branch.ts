@@ -22,6 +22,7 @@ import { HEADS_PREFIX } from '../../domain/refs/ref-prefixes.js';
 import { shortBranchName } from '../../domain/refs/short-branch-name.js';
 import { branchCheckedOut } from '../../domain/worktree/error.js';
 import type { Context } from '../../ports/context.js';
+import { warnPastConfigFault } from '../primitives/internal/config-fault.js';
 import { lookupTypedCommitReference } from '../primitives/internal/lookup-commit-reference.js';
 import { createObjectTypeTable } from '../primitives/internal/object-type-table.js';
 import { peelChain, tagHop } from '../primitives/internal/peel-chain.js';
@@ -39,6 +40,7 @@ import {
   resolveRef,
   resolveRefForReading,
 } from '../primitives/resolve-ref.js';
+import { updateConfigOperations } from '../primitives/update-config.js';
 import { updateRef } from '../primitives/update-ref.js';
 import { branchMerged, type MergeValve, openMergeValve } from './internal/branch-merged.js';
 import {
@@ -304,8 +306,27 @@ export const branchDelete = async (
   // `branch -D` deletes the symref itself when `name` names one — git's
   // own `REF_NO_DEREF` on this delete.
   await updateRef(ctx, name, zeroOid(ctx.hashConfig), { delete: true, noDeref: true });
+  await dropBranchSection(ctx, name);
   return { name };
 };
+
+/** A branch section is named by the branch without its `refs/heads/` prefix. */
+const sectionNameOf = (name: RefName): string => name.slice(HEADS_PREFIX.length);
+
+/** git keeps the delete when the section cannot go: the ref is already gone. */
+const dropBranchSection = async (ctx: Context, name: RefName): Promise<void> => {
+  await warnPastConfigFault(ctx, 'cannot remove the config section of a deleted branch', () =>
+    updateConfigOperations(ctx, [
+      { kind: 'removeSection', section: 'branch', subsection: sectionNameOf(name) },
+    ]),
+  );
+};
+
+/** Written after the ref moved, and on a self-rename too: git refuses here, the branch renamed. */
+const moveBranchSection = (ctx: Context, { from, to }: RenameRequest): Promise<void> =>
+  updateConfigOperations(ctx, [
+    { kind: 'renameSection', section: 'branch', from: sectionNameOf(from), to: sectionNameOf(to) },
+  ]);
 
 /**
  * git's unforced safety valve. It resolves the branch with `NO_RECURSE` and
@@ -354,6 +375,7 @@ export const branchRename = async (
   const request: RenameRequest = { from, to, force: input.force === true };
   await assertRenameAllowed(ctx, request);
   await (from === to ? renameOntoItself(ctx, request, id) : renameBranch(ctx, request, id));
+  await moveBranchSection(ctx, request);
   return { from, to };
 };
 

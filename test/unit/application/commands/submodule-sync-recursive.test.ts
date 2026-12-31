@@ -229,6 +229,33 @@ const withoutOwnSection = async (ctx: Context): Promise<void> => {
   await seedRepository(ctx, ctx.layout.gitDir);
 };
 
+describe('Given a submodule of its own, then one whose .git file leads to the superproject', () => {
+  describe('When sync runs', () => {
+    it('Then the url of the second is written before that of the remote', async () => {
+      // Arrange
+      const ctx = await seedNested();
+      const { gitDir, workDir } = ctx.layout;
+      await withoutOwnSection(ctx);
+      await ctx.fs.writeUtf8(`${gitDir}/config`, '[submodule]\n\tactive = .\n');
+      await seedIndex(ctx, [gitlinkAt('lib'), gitlinkAt('zed')]);
+      const rows = ['lib', 'zed'].map(
+        (name) => `[submodule "${name}"]\n\tpath = ${name}\n\turl = ${SUPER_NEW}\n`,
+      );
+      await ctx.fs.writeUtf8(`${workDir}/.gitmodules`, rows.join(''));
+      await ctx.fs.writeUtf8(`${workDir}/zed/.git`, 'gitdir: ../.git\n');
+      const sut = submoduleSync;
+
+      // Act
+      await sut(ctx);
+
+      // Assert
+      expect(await ctx_text(ctx, 'config')).toBe(
+        `[submodule]\n\tactive = .\n[submodule "lib"]\n\turl = ${SUPER_NEW}\n[submodule "zed"]\n\turl = ${SUPER_NEW}\n[remote "origin"]\n\turl = ${SUPER_NEW}\n`,
+      );
+    });
+  });
+});
+
 describe('Given a submodule whose .git file leads to the superproject', () => {
   describe.each([
     { how: 'without recursion', opts: {}, at: 'lib', gitfile: 'gitdir: ../.git\n', url: SUPER_NEW },

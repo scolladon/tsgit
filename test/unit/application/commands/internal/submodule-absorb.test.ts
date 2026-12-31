@@ -21,6 +21,7 @@ import type { IndexEntry } from '../../../../../src/domain/git-index/index.js';
 import type { FilePath } from '../../../../../src/domain/objects/index.js';
 import { resolveWorktreePath } from '../../../../../src/domain/worktree/resolve-path.js';
 import type { Context } from '../../../../../src/ports/context.js';
+import { NO_WAIT, refusalOf } from '../../config-lock-fixtures.js';
 import { seedIndex } from '../add-index-fixtures.js';
 import {
   SUBMODULE_AUTHOR as AUTHOR,
@@ -33,15 +34,6 @@ import {
 
 const work = workPath;
 const ROWS_SUB = [{ name: 'sub', path: 'sub' as FilePath, url: '../up' }];
-
-const refusalOf = async (run: () => Promise<unknown>): Promise<unknown> => {
-  try {
-    await run();
-  } catch (err) {
-    return (err as { data: unknown }).data;
-  }
-  return undefined;
-};
 
 const gitlinkEntry = async (ctx: Context, path: string): Promise<IndexEntry> => {
   const entry = (await readIndex(ctx)).entries.find((e) => e.path === path);
@@ -82,9 +74,7 @@ describe('validateSubmodulePath', () => {
         const sut = validateSubmodulePath;
 
         // Act
-        const result = await refusalOf(() =>
-          sut(ctx, createLeadingPathScanner(ctx), 'sub' as FilePath),
-        );
+        const result = await sut(ctx, createLeadingPathScanner(ctx), 'sub' as FilePath);
 
         // Assert
         expect(result).toBeUndefined();
@@ -640,14 +630,20 @@ describe('absorbGitDirs', () => {
         const sut = absorbGitDirs;
 
         // Act
-        const missing = await refusalOf(() =>
-          sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB),
+        const missing = await sut(
+          ctx,
+          createLeadingPathScanner(ctx),
+          ['sub' as FilePath],
+          ROWS_SUB,
         );
         await embed(ctx, 'sub', moduleDir);
         await ctx.fs.mkdir(work(ctx, 'sub/in'));
         await ctx.fs.writeUtf8(work(ctx, 'sub/in/plain'), 'plain\n');
-        const populated = await refusalOf(() =>
-          sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB),
+        const populated = await sut(
+          ctx,
+          createLeadingPathScanner(ctx),
+          ['sub' as FilePath],
+          ROWS_SUB,
         );
 
         // Assert
@@ -694,8 +690,11 @@ describe('absorbGitDirs', () => {
         const sut = absorbGitDirs;
 
         // Act
-        const result = await refusalOf(() =>
-          sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath, 'e' as FilePath], []),
+        const result = await sut(
+          ctx,
+          createLeadingPathScanner(ctx),
+          ['sub' as FilePath, 'e' as FilePath],
+          [],
         );
 
         // Assert
@@ -754,9 +753,7 @@ describe('absorbGitDirs', () => {
         const sut = absorbGitDirs;
 
         // Act
-        const result = await refusalOf(() =>
-          sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB),
-        );
+        const result = await sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB);
 
         // Assert
         expect(result).toBeUndefined();
@@ -775,9 +772,7 @@ describe('absorbGitDirs', () => {
         const sut = absorbGitDirs;
 
         // Act
-        const result = await refusalOf(() =>
-          sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB),
-        );
+        const result = await sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB);
 
         // Assert
         expect(result).toBeUndefined();
@@ -950,8 +945,11 @@ describe('absorbGitDirs', () => {
         const sut = absorbGitDirs;
 
         // Act
-        const result = await refusalOf(() =>
-          sut(ctx, createLeadingPathScanner(ctx), ['a/sub' as FilePath], ROWS_SUB),
+        const result = await sut(
+          ctx,
+          createLeadingPathScanner(ctx),
+          ['a/sub' as FilePath],
+          ROWS_SUB,
         );
 
         // Assert
@@ -1272,6 +1270,54 @@ describe('connectWorkTreeAndGitDir', () => {
         // Assert
         expect(await ctx.fs.readUtf8(work(ctx, 'a/b/.git'))).toBe('gitdir: ../.git/modules/sub\n');
         expect(await ctx.fs.readUtf8(`${moduleDir}/config`)).toContain('worktree = ../../../lnk');
+      });
+    });
+  });
+});
+
+describe('connectWorkTreeAndGitDir over a config it cannot write', () => {
+  const moduleConfigOf = async (ctx: Context, config: string): Promise<string> => {
+    const moduleDir = `${ctx.layout.gitDir}/modules/sub`;
+    await ctx.fs.writeUtf8(`${moduleDir}/config`, config);
+    return moduleDir;
+  };
+
+  describe('Given a bad lock timeout in the module alone', () => {
+    describe('When it is connected', () => {
+      it('Then the work tree is recorded', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const moduleDir = await moduleConfigOf(ctx, '[core]\n\tconfigLockTimeout = abc\n');
+        const sut = connectWorkTreeAndGitDir;
+
+        // Act
+        await sut(ctx, 'sub' as FilePath, moduleDir);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${moduleDir}/config`)).toContain('worktree = ../../../sub');
+      });
+    });
+  });
+
+  describe('Given a locked module config and no option', () => {
+    describe('When it is connected', () => {
+      it('Then it refuses the locked config', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, NO_WAIT);
+        const moduleDir = await moduleConfigOf(ctx, '[core]\n\tbare = false\n');
+        await ctx.fs.writeUtf8(`${moduleDir}/config.lock`, '');
+        const sut = connectWorkTreeAndGitDir;
+
+        // Act
+        const result = await refusalOf(() => sut(ctx, 'sub' as FilePath, moduleDir));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'RESOURCE_LOCKED',
+          resource: 'config',
+          path: `${moduleDir}/config.lock`,
+        });
       });
     });
   });
@@ -1753,9 +1799,7 @@ describe('absorbGitDirs over the rows and repositories git consults', () => {
         const sut = absorbGitDirs;
 
         // Act
-        const result = await refusalOf(() =>
-          sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB),
-        );
+        const result = await sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB);
 
         // Assert
         expect(result).toBeUndefined();
@@ -1777,9 +1821,7 @@ describe('absorbGitDirs over the rows and repositories git consults', () => {
         const sut = absorbGitDirs;
 
         // Act
-        const result = await refusalOf(() =>
-          sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB),
-        );
+        const result = await sut(ctx, createLeadingPathScanner(ctx), ['sub' as FilePath], ROWS_SUB);
 
         // Assert
         expect(result).toBeUndefined();

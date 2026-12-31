@@ -303,6 +303,9 @@ export const hasGit = (): boolean => {
 
 export const GIT_AVAILABLE = hasGit();
 
+/** Config text under which a write tries a held config lock once, for git and tsgit alike. */
+export const NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
+
 /**
  * Whether the local git was built with Rust support — the switch that gates
  * `extensions.compatObjectFormat`.

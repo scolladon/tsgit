@@ -55,6 +55,13 @@ them; a `description` and an `info/exclude` that are there keep their text. A co
 that cannot be parsed, or that records a format tsgit does not know, refuses
 before anything is written.
 
+`init` writes the config under its lock. A held `config.lock` refuses
+`RESOURCE_LOCKED` after the wait of [`config`](config.md#behaviour-notes) writes,
+and the config is left as it was. A `core.configLockTimeout` that is no number
+refuses `CONFIG_BAD_NUMERIC_VALUE`. A standing `core.repositoryformatversion`,
+`filemode` or `bare` held twice refuses `CONFIG_MULTIPLE_VALUES`, once the keys
+before it are written.
+
 ## Throws
 
 - `ALREADY_INITIALIZED` — `.git/HEAD` already exists at the target gitDir, a link

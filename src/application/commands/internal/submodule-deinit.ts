@@ -1,8 +1,9 @@
 import { invalidOption } from '../../../domain/commands/error.js';
-import { dirname, TsgitError } from '../../../domain/error.js';
+import { dirname } from '../../../domain/error.js';
 import type { FilePath } from '../../../domain/objects/index.js';
 import type { Context } from '../../../ports/context.js';
 import { readConfig } from '../../primitives/config-read.js';
+import { warnPastConfigFault } from '../../primitives/internal/config-fault.js';
 import { lstatIfReachable } from '../../primitives/internal/fs-probes.js';
 import { statOrUnreachable } from '../../primitives/internal/gitlink-head.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
@@ -13,7 +14,7 @@ import {
 import { createLeadingPathScanner } from '../../primitives/internal/symlinked-leading-path.js';
 import type { GitmodulesRow } from '../../primitives/parse-gitmodules.js';
 import { readIndex } from '../../primitives/read-index.js';
-import { unsetConfigEntry, updateConfigOperations } from '../../primitives/update-config.js';
+import { removeConfigValues, updateConfigOperations } from '../../primitives/update-config.js';
 import { assertOperationalRepository, requireWorkTree } from './repo-state.js';
 import { absorbGitDirs, validateSubmodulePath } from './submodule-absorb.js';
 import { createRemovalCheck, type RemovalCheck } from './submodule-removal.js';
@@ -45,33 +46,36 @@ export interface SubmoduleDeinitResult {
 
 /**
  * The submodule's config stops naming a working tree nothing is checked out in: git cannot run in
- * a git directory whose `core.worktree` is gone. A key held twice, or a config git cannot read, is
- * a warning there and stays as it is, for the submodule is already cleared.
+ * a git directory whose `core.worktree` is gone. A key held twice, or a config git cannot read or
+ * lock, is a warning there and stays as it is, for the submodule is already cleared.
  */
-const forgetWorkTree = async (child: Context): Promise<void> => {
-  try {
-    await unsetConfigEntry({ ctx: child, key: 'core.worktree', scope: 'local' });
-  } catch (error) {
-    if (!(error instanceof TsgitError)) throw error;
-  }
+const forgetWorkTree = async (ctx: Context, child: Context): Promise<void> => {
+  await warnPastConfigFault(ctx, 'submodule config still names a working tree', () =>
+    removeConfigValues({
+      ctx: child,
+      key: 'core.worktree',
+      scope: 'local',
+      several: 'refuse',
+      settings: ctx,
+    }),
+  );
 };
 
-/** Clear a submodule working-tree directory's contents, keeping the empty dir. */
-const clearDirectory = async (ctx: Context, dir: string): Promise<boolean> => {
-  if ((await ctx.fs.readdir(dir)).length === 0) return false;
+/** git's `rm -rf`, an empty directory too; true when something was checked out there. */
+const removeDirectory = async (ctx: Context, dir: string): Promise<boolean> => {
+  const populated = (await ctx.fs.readdir(dir)).length > 0;
   await ctx.fs.rmRecursive(dir);
-  await ctx.fs.mkdir(dir);
-  return true;
+  return populated;
 };
 
-/** Clear what is checked out in `dir`, which stands. */
+/** Remove what is checked out in `dir`, which stands. The caller makes it again, so a refusal leaves none. */
 const clearWorktree = async (
   ctx: Context,
   dir: string,
   child: Context | undefined,
 ): Promise<boolean> => {
-  const cleared = await clearDirectory(ctx, dir);
-  if (child !== undefined) await forgetWorkTree(child);
+  const cleared = await removeDirectory(ctx, dir);
+  if (child !== undefined) await forgetWorkTree(ctx, child);
   return cleared;
 };
 
@@ -105,7 +109,7 @@ const keepRepository = async (
   await absorbGitDirs(ctx, createLeadingPathScanner(ctx), [path], [row], 'write-through');
 };
 
-/** Empty the directory at `path`, unless git's removal check refuses it. */
+/** Remove the directory at `path`, unless git's removal check refuses it. */
 const clearCheckout = async (run: DeinitRun, path: FilePath, row: PathedRow): Promise<boolean> => {
   await keepRepository(run, path, row);
   await run.assertRemovable?.(path);
@@ -122,9 +126,11 @@ const restoreDirectory = async (ctx: Context, absolute: string): Promise<void> =
 
 const unregister = async (ctx: Context, name: string): Promise<void> => {
   if ((await readConfig(ctx)).submodule?.has(name) !== true) return;
-  await updateConfigOperations(ctx, [
-    { kind: 'removeSection', section: SUBMODULE_SECTION, subsection: name },
-  ]);
+  await warnPastConfigFault(ctx, 'submodule left registered in the config', () =>
+    updateConfigOperations(ctx, [
+      { kind: 'removeSection', section: SUBMODULE_SECTION, subsection: name },
+    ]),
+  );
 };
 
 /** One gitlink, finished before the next; `undefined` for one without a row. */

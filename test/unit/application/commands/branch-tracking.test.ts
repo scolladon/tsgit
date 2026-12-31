@@ -15,9 +15,9 @@ import { commit } from '../../../../src/application/commands/commit.js';
 import { init } from '../../../../src/application/commands/init.js';
 import { updateRef } from '../../../../src/application/primitives/update-ref.js';
 import { writeSymbolicRef } from '../../../../src/application/primitives/write-symbolic-ref.js';
-import type { TsgitError } from '../../../../src/domain/error.js';
 import type { AuthorIdentity, ObjectId, RefName } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
+import { refusalOf } from '../config-lock-fixtures.js';
 
 const AUTHOR: AuthorIdentity = {
   name: 'Ada',
@@ -79,15 +79,6 @@ const branchSection = async (ctx: Context, name: string): Promise<string | undef
   if (at < 0) return undefined;
   const next = config.indexOf('\n[', at + header.length);
   return config.slice(at, next < 0 ? undefined : next + 1);
-};
-
-const refusalOf = async (run: () => Promise<unknown>): Promise<unknown> => {
-  try {
-    await run();
-  } catch (err) {
-    return (err as TsgitError).data;
-  }
-  return undefined;
 };
 
 const ORIGIN_MAIN = { remote: 'origin', merges: ['refs/heads/main'], rebase: false };
@@ -600,6 +591,47 @@ describe('branchCreate — upstream tracking', () => {
 
         // Assert
         expect(await branchSection(ctx, 'z')).toBe(ORIGIN_SECTION);
+      });
+    });
+  });
+
+  describe.each([
+    {
+      key: 'branch.z.remote',
+      held: '\tremote = a\n\tremote = b\n',
+      written: '\tmerge = refs/heads/main\n',
+    },
+    {
+      key: 'branch.z.merge',
+      held: '\tmerge = refs/heads/a\n\tmerge = refs/heads/b\n',
+      written: '\tremote = origin\n\tmerge = refs/heads/main\n',
+    },
+    {
+      key: 'branch.z.rebase',
+      held: '\trebase = false\n\trebase = false\n',
+      written: '\tremote = origin\n\tmerge = refs/heads/main\n',
+    },
+  ])('Given $key held twice before z exists', ({ key, held, written }) => {
+    describe('When branchCreate cuts z from a remote-tracking ref', () => {
+      it('Then both values stay, the rest is written and one warning names the key', async () => {
+        // Arrange
+        const { ctx, warnings } = await seed(
+          `[branch]\n\tautoSetupRebase = always\n[branch "z"]\n${held}`,
+        );
+        const sut = branchCreate;
+
+        // Act
+        await sut(ctx, { name: 'z', startPoint: 'origin/main' });
+
+        // Assert
+        const rebase = key === 'branch.z.rebase' ? '' : '\trebase = true\n';
+        expect(await branchSection(ctx, 'z')).toBe(`[branch "z"]\n${held}${written}${rebase}`);
+        expect(warnings).toEqual([
+          {
+            message: 'config key holds several values and is left as it stands',
+            context: { key, count: 2 },
+          },
+        ]);
       });
     });
   });

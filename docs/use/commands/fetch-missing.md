@@ -13,8 +13,8 @@ interface FetchMissingOptions {
 
 interface FetchMissingResult {
   readonly remote: string;   // promisor remote name (typically 'origin')
-  readonly fetched: ReadonlyArray<ObjectId>;
-  readonly alreadyPresent: ReadonlyArray<ObjectId>;
+  readonly requested: number; // objects the caller asked for
+  readonly fetched: number;   // objects that were missing locally and got fetched
 }
 ```
 
@@ -24,6 +24,7 @@ interface FetchMissingResult {
 - The fetch goes to the promisor remote recorded in `.git/config`; an error is thrown if none exists.
 - Lazy-fetch sends **no filter** — the requested oids are delivered in full.
 - Like git's lazy-fetch `git fetch <remote> --filter=blob:none` child, it records `remote.<name>.partialclonefilter = blob:none` on a promisor remote that records none, and warns through `ctx.logger` for each promisor remote whose name starts with `/`. A remote with an absent or empty `url` refuses `REMOTE_NOT_CONFIGURED`.
+- Recording that filter waits for a held config lock as [`config`](config.md#behaviour-notes) writes do, then fails with `RESOURCE_LOCKED` before the remote is reached.
 - Concurrent calls for the same oid share one in-flight fetch.
 
 ## Examples
@@ -42,6 +43,7 @@ for (const oid of [blobA, blobB, blobC]) {
 ## Throws
 
 - `NO_PROMISOR_REMOTE` — repository has no promisor remote in `.git/config`.
+- `RESOURCE_LOCKED` — `resource: 'config'`: the filter has to be recorded and the config is locked.
 - `NETWORK_ERROR` — transport failure.
 - `REMOTE_FILTER_UNSUPPORTED` — promisor remote does not advertise `allowfilter` (rare; misconfigured server).
 - `UNSUPPORTED_OBJECT_FORMAT` — the promisor remote's declared hash algorithm differs from this repository's own, or lies outside the closed `sha1`/`sha256` set. The lazy-fetch path reaches a peer exactly as `fetch` does, so it owes the same refusal — without it a cross-format promisor would write wrong-width oids into the repository with nothing objecting.

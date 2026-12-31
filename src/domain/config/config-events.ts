@@ -74,14 +74,18 @@ const entryRegion = (layout: Layout, token: EntryToken, scanned: number): Region
   end: endAt(layout.text, layout.starts[token.endLine] ?? layout.text.length),
 });
 
-/** Places the tokens of one text, which come in its order, at their offsets. */
-export const eventsOf = (text: string, selection: EntrySelection): ReadonlyArray<ConfigEvent> => {
+/** Places the tokens of one text, which come in its order, at their offsets. A parse error names `source`. */
+export const eventsOf = (
+  text: string,
+  selection: EntrySelection,
+  source?: string,
+): ReadonlyArray<ConfigEvent> => {
   const layout = layoutOf(text);
   const events: ConfigEvent[] = [];
   // Several headers and an entry can share a line: each one is after the header before it.
   let scanned = markLength(text);
   let isTarget = false;
-  for (const token of tokenizeConfigLines(layout.lines, text.endsWith('\n'))) {
+  for (const token of tokenizeConfigLines(layout.lines, text.endsWith('\n'), source)) {
     if (token.kind === 'header') {
       const region = sectionRegion(layout, token, scanned);
       scanned = region.end;
@@ -96,6 +100,10 @@ export const eventsOf = (text: string, selection: EntrySelection): ReadonlyArray
   }
   return events;
 };
+
+/** How many entries the selection the events were read with holds. */
+export const selectedCount = (events: ReadonlyArray<ConfigEvent>): number =>
+  events.filter((event) => event.kind === 'entry' && event.isSelected).length;
 
 /** A comment on its own line or after a header; one after a value is part of the entry. */
 const holdsComment = (token: ConfigToken): boolean =>

@@ -71,7 +71,8 @@ export const readUtf8IfPresent = async (
   path: string,
 ): Promise<string | undefined> => {
   if (fs.tryReadUtf8 === undefined) return readUtf8Fallback(fs, path);
-  return fs.tryReadUtf8(path);
+  // Returned without `await`, a refusal has no handler for one tick, and Workers reports it as unhandled.
+  return await fs.tryReadUtf8(path);
 };
 
 /** `text` with each byte outside UTF-8 as its escape. The bytes are read again only for a text that

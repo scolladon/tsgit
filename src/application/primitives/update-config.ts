@@ -9,25 +9,27 @@
  *   kind:    readback-only
  *   format:  git-config-text
  */
-import type { ConfigScope } from '../../domain/commands/config-key.js';
+import type { ConfigScope, ParsedConfigKey } from '../../domain/commands/config-key.js';
 import { parseConfigKey } from '../../domain/commands/config-key.js';
 import {
   configInvalidFile,
   configMultipleValues,
   configValueInvalid,
 } from '../../domain/commands/error.js';
-import type { EntrySelection } from '../../domain/config/config-events.js';
-import { removeEntriesInText } from '../../domain/config/remove-entry.js';
+import { type EntrySelection, eventsOf, selectedCount } from '../../domain/config/config-events.js';
+import { removeEntriesAmong, removeEntriesInText } from '../../domain/config/remove-entry.js';
 import {
   type EntryLines,
   insertEntryInText,
+  setEntryAmong,
   setEntryInText,
 } from '../../domain/config/write-entry.js';
 import { TsgitError } from '../../domain/error.js';
 import type { Context } from '../../ports/context.js';
-import { type ConfigToken, invalidateConfigCache, parseIniSections } from './config-read.js';
-import { invalidateScopedConfigCache, resolveConfigScopePath } from './config-scoped-read.js';
-import { collectValues } from './internal/config-key.js';
+import { type ConfigToken, parseIniSections } from './config-read.js';
+import { resolveConfigScopePath } from './config-scoped-read.js';
+import { collectValues, qualifyKey } from './internal/config-key.js';
+import { changeConfigFile, editConfigFile } from './internal/config-lock.js';
 import {
   rejectControlChars,
   rejectEmptyPlainSection,
@@ -37,12 +39,10 @@ import {
   renderEntry,
   renderSectionHeader,
 } from './internal/config-write-shared.js';
-import { writeEscapedText } from './internal/escaped-text-file.js';
 import { commonGitDir } from './path-layout.js';
 
 import {
   rawSectionName,
-  readConfigText,
   removeConfigSectionInText,
   renameConfigSectionInText,
 } from './update-config-sections.js';
@@ -84,7 +84,7 @@ const matchesTarget = (header: HeaderToken, target: SectionTarget): boolean => {
 
 interface NewEntry {
   readonly section: string;
-  readonly subsection: string | undefined;
+  readonly subsection?: string | undefined;
   readonly key: string;
   readonly value: string;
 }
@@ -97,6 +97,13 @@ const entryLines = ({ section, subsection, key, value }: NewEntry): EntryLines =
   rejectValueControlChars(value);
   if (subsection !== undefined) rejectSubsection(subsection);
   return { header: renderSectionHeader(section, subsection), entry: renderEntry(key, value) };
+};
+
+/** Refuses the name of an entry no config can hold. */
+const rejectEntryName = (section: string, subsection: string | undefined, key: string): void => {
+  rejectSection(section);
+  if (subsection !== undefined) rejectSubsection(subsection);
+  rejectControlChars('key', key);
 };
 
 /** The entries of `key` in the section, whatever the case of the key. */
@@ -156,12 +163,10 @@ export const removeConfigEntry = (
   section: string,
   subsection: string | undefined,
   key: string,
+  source?: string,
 ): string => {
-  rejectSection(section);
-  if (subsection !== undefined) rejectSubsection(subsection);
-  rejectControlChars('key', key);
-
-  return removeEntriesInText(text, entriesOf(section, subsection, key));
+  rejectEntryName(section, subsection, key);
+  return removeEntriesInText(text, entriesOf(section, subsection, key), source);
 };
 
 /** One `key = value` write under `[section]` / `[section "subsection"]`. */
@@ -173,26 +178,17 @@ export interface ConfigEntry {
 }
 
 /**
- * Read-modify-write one config file at `path`, folding `setConfigEntryInText`
- * over `entries` — the caller's key casing is kept. A missing file is treated
- * as `''`; the per-`Context` config caches are invalidated after the write.
+ * Set `entries` one after the other in the config file at `path`, under its
+ * lock — the caller's key casing is kept. A missing file is treated as `''`.
+ * A key held several times refuses as in `updateConfigOperations`.
  */
 export const updateConfigFileEntries = async (
   ctx: Context,
   path: string,
   entries: ReadonlyArray<ConfigEntry>,
 ): Promise<void> => {
-  const original = await readConfigText(ctx, path);
-  parseIniSectionsForWrite(original, path);
-  const updated = entries.reduce(
-    (text, entry) =>
-      setConfigEntryInText(text, entry.section, entry.subsection, entry.key, entry.value),
-    original,
-  );
-  await writeEscapedText(ctx, path, updated);
-  invalidateConfigCache(ctx);
-  // Stryker disable next-line CallExpression: equivalent — invalidateConfigCache already delegates to invalidateScopedConfigCache; this explicit pairing documents the contract but changes no observable cache state.
-  invalidateScopedConfigCache(ctx);
+  const ops = entries.map((entry): ConfigOperation => ({ kind: 'set', ...entry }));
+  await applyOperationsToFile(ctx, path, ops);
 };
 
 /** `updateConfigFileEntries` on the file `resolveConfigScopePath(ctx, scope)` names. */
@@ -224,9 +220,8 @@ export const updateCoreConfig = async (
 };
 
 /**
- * Mixed-operation batch entry. Folded over the on-disk text in order in
- * a single write. Use this when `remote` CRUD needs a section-
- * remove paired with branch-referrer key removals in one atomic write.
+ * One change of a batch, of any kind: the changes are folded in order over the
+ * text read under the lock, and written once.
  */
 export type ConfigOperation =
   | {
@@ -235,6 +230,8 @@ export type ConfigOperation =
       readonly subsection?: string;
       readonly key: string;
       readonly value: string;
+      /** A key held several times is left as it stands, with a warning, instead of refused. */
+      readonly whenDoubled?: 'keep';
     }
   | {
       /**
@@ -258,6 +255,8 @@ export type ConfigOperation =
       readonly section: string;
       readonly subsection?: string;
       readonly key: string;
+      /** A key held several times is left as it stands, with a warning, instead of removed. */
+      readonly whenDoubled?: 'keep';
     }
   | { readonly kind: 'removeSection'; readonly section: string; readonly subsection?: string }
   | {
@@ -267,15 +266,19 @@ export type ConfigOperation =
       readonly to: string;
     };
 
-export const applyConfigOpInText = (text: string, op: ConfigOperation): string => {
+export const applyConfigOpInText = (text: string, op: ConfigOperation): string =>
+  operationInText(text, op);
+
+/** `applyConfigOpInText` on the text of the file `source`, which a parse error names. */
+const operationInText = (text: string, op: ConfigOperation, source?: string): string => {
   if (op.kind === 'set') {
     return setConfigEntryInText(text, op.section, op.subsection, op.key, op.value);
   }
   if (op.kind === 'appendEntry') {
-    return appendConfigEntry(text, op.section, op.subsection, op.key, op.value);
+    return appendConfigEntry(text, op.section, op.subsection, op.key, op.value, source);
   }
   if (op.kind === 'removeEntry') {
-    return removeConfigEntry(text, op.section, op.subsection, op.key);
+    return removeConfigEntry(text, op.section, op.subsection, op.key, source);
   }
   if (op.kind === 'removeSection') {
     return removeConfigSectionInText(
@@ -305,28 +308,111 @@ export const appendConfigEntry = (
   subsection: string | undefined,
   key: string,
   value: string,
+  source?: string,
 ): string => {
   const lines = entryLines({ section, subsection, key, value });
-  return insertEntryInText(text, entriesOf(section, subsection, key).inSection, lines);
+  return insertEntryInText(text, entriesOf(section, subsection, key).inSection, lines, source);
+};
+
+/** A key the file holds more than once, under the name git reports it by. */
+interface SeveralHeld {
+  readonly key: string;
+  readonly count: number;
+}
+
+interface FoldedOperations {
+  readonly text: string;
+  readonly kept: ReadonlyArray<SeveralHeld>;
+  readonly refusal?: TsgitError;
+}
+
+/** An operation that puts one value at stake, so a key held several times stops it. */
+type OneValueOperation = Extract<ConfigOperation, { kind: 'set' | 'removeEntry' }>;
+
+/** A plain removal takes every value, so it is none of them. */
+const writesOneValue = (op: ConfigOperation): op is OneValueOperation =>
+  op.kind === 'set' || (op.kind === 'removeEntry' && op.whenDoubled === 'keep');
+
+const foldDoubled = (
+  state: FoldedOperations,
+  { section, subsection, key, whenDoubled }: OneValueOperation,
+  count: number,
+): FoldedOperations => {
+  const held = { key: qualifyKey({ section, subsection, entries: [] }, key), count };
+  if (whenDoubled === 'keep') return { ...state, kept: [...state.kept, held] };
+  return { ...state, refusal: configMultipleValues(held.key, count, 'overwrite') };
+};
+
+/** One scan of the text both counts the values of the key and places the write. */
+const foldOneValue = (
+  state: FoldedOperations,
+  op: OneValueOperation,
+  path: string,
+): FoldedOperations => {
+  const { text } = state;
+  const events = eventsOf(text, entriesOf(op.section, op.subsection, op.key), path);
+  const count = selectedCount(events);
+  if (count > 1) return foldDoubled(state, op, count);
+  if (op.kind === 'set') return { ...state, text: setEntryAmong(text, events, entryLines(op)) };
+  rejectEntryName(op.section, op.subsection, op.key);
+  return { ...state, text: removeEntriesAmong(text, events) };
+};
+
+const foldOperation = (
+  state: FoldedOperations,
+  op: ConfigOperation,
+  path: string,
+): FoldedOperations => {
+  if (state.refusal !== undefined) return state;
+  if (writesOneValue(op)) return foldOneValue(state, op, path);
+  return { ...state, text: operationInText(state.text, op, path) };
 };
 
 /**
- * Apply a sequence of mixed ops to `${gitDir}/config` (missing → `''`),
- * write the result, and invalidate the `readConfig` cache. The whole
- * sequence lands in one write.
+ * `ops` one after the other, as git writes them: the first refusal ends the run. A write that makes
+ * the text unreadable for the next one throws instead, so that such a text never reaches the file.
+ */
+const foldOperations = (
+  original: string,
+  path: string,
+  ops: ReadonlyArray<ConfigOperation>,
+): FoldedOperations => {
+  parseIniSectionsForWrite(original, path);
+  const untouched: FoldedOperations = { text: original, kept: [] };
+  return ops.reduce((state, op) => foldOperation(state, op, path), untouched);
+};
+
+/** What came before a refusal is written; a refusal of the first change leaves the file alone. */
+const applyOperationsToFile = async (
+  ctx: Context,
+  path: string,
+  ops: ReadonlyArray<ConfigOperation>,
+  settings: Context = ctx,
+): Promise<void> => {
+  const change = (original: string) => {
+    const { text, kept, refusal } = foldOperations(original, path, ops);
+    return { after: refusal !== undefined && text === original ? undefined : text, kept, refusal };
+  };
+  const { kept, refusal } = await changeConfigFile(ctx, path, change, settings);
+  for (const held of kept) {
+    ctx.logger?.warn?.('config key holds several values and is left as it stands', { ...held });
+  }
+  if (refusal !== undefined) throw refusal;
+};
+
+/**
+ * Apply a sequence of mixed ops to `${commonGitDir}/config` (missing → `''`),
+ * in one write. A `set` of a key held several times throws
+ * `CONFIG_MULTIPLE_VALUES` with `requested: 'overwrite'`, after writing what
+ * the operations before it changed. `settings` is the repository whose lock
+ * timeout counts.
  */
 export const updateConfigOperations = async (
   ctx: Context,
   ops: ReadonlyArray<ConfigOperation>,
+  settings: Context = ctx,
 ): Promise<void> => {
-  const path = `${commonGitDir(ctx)}/config`;
-  const original = await readConfigText(ctx, path);
-  parseIniSectionsForWrite(original, path);
-  const updated = ops.reduce(applyConfigOpInText, original);
-  await writeEscapedText(ctx, path, updated);
-  invalidateConfigCache(ctx);
-  // Stryker disable next-line CallExpression: equivalent — invalidateConfigCache already delegates to invalidateScopedConfigCache; this explicit pairing documents the contract but changes no observable cache state.
-  invalidateScopedConfigCache(ctx);
+  await applyOperationsToFile(ctx, `${commonGitDir(ctx)}/config`, ops, settings);
 };
 
 /**
@@ -372,33 +458,14 @@ const parseIniSectionsForWrite = (
 };
 
 /**
- * Read-modify-write the config file for a given scope. The `transform` is a
- * pure text function (e.g. `setConfigEntryInText`) — this helper handles the
- * I/O, the missing-file → `''` fallback, the post-write cache invalidation,
- * and the scope-path resolution.
- */
-const readModifyWriteScopedConfig = async (
-  ctx: Context,
-  scope: ConfigScope,
-  transform: (text: string) => string,
-): Promise<void> => {
-  const path = await resolveConfigScopePath(ctx, scope);
-  const before = await readConfigText(ctx, path);
-  parseIniSectionsForWrite(before, path);
-  const after = transform(before);
-  await writeEscapedText(ctx, path, after);
-  invalidateConfigCache(ctx);
-  invalidateScopedConfigCache(ctx);
-};
-
-/**
  * Write a single `key = value` entry into the config file for the given scope
  * (default `'local'`). Re-runs of the same call with a different value
  * overwrite the existing entry in place (preserving comments and surrounding
- * content). The key is validated via `parseConfigKey` (throws
- * `CONFIG_KEY_INVALID` on a malformed input) and the value is validated by
- * `assertValueSafe` (throws `CONFIG_VALUE_INVALID` on a banned control char)
- * BEFORE any I/O — a rejected input never touches the file system.
+ * content). A key held several times is not overwritten: throws
+ * `CONFIG_MULTIPLE_VALUES` with `requested: 'overwrite'`. The key is validated
+ * via `parseConfigKey` (throws `CONFIG_KEY_INVALID` on a malformed input) and
+ * the value by `assertValueSafe` (throws `CONFIG_VALUE_INVALID` on a banned
+ * control char) BEFORE any I/O — a rejected input never touches the file system.
  *
  * The branding on `ConfigKey` is enforced at the type level; this primitive
  * accepts a raw string and parses it internally so it can be used directly
@@ -418,72 +485,90 @@ export const setConfigEntry = async ({
   const parsed = parseConfigKey(key);
   assertValueSafe(key, value);
   const targetScope: ConfigScope = scope ?? 'local';
-  await readModifyWriteScopedConfig(ctx, targetScope, (text) =>
-    setConfigEntryInText(text, parsed.section, parsed.subsection, parsed.name, value),
-  );
+  const path = await resolveConfigScopePath(ctx, targetScope);
+  await editConfigFile(ctx, path, (text) => {
+    const { length } = collectValues(parseIniSectionsForWrite(text, path), parsed);
+    if (length > 1) throw configMultipleValues(key, length, 'overwrite', targetScope);
+    return setConfigEntryInText(text, parsed.section, parsed.subsection, parsed.name, value);
+  });
+};
+
+/** What a key held several times gets. */
+type SeveralValues = 'refuse' | 'remove';
+
+/** The key to remove, as given and parsed, and where. */
+interface ValueRemoval {
+  readonly key: string;
+  readonly parsed: ParsedConfigKey;
+  readonly scope: ConfigScope;
+  readonly path: string;
+  readonly several: SeveralValues;
+}
+
+/** The text without the key, and the values it held, in file order. */
+const withoutValues = (
+  text: string,
+  { key, parsed, scope, path, several }: ValueRemoval,
+): { readonly after: string | undefined; readonly values: ReadonlyArray<string | null> } => {
+  const matches = collectValues(parseIniSectionsForWrite(text, path), parsed);
+  const values = matches.map((match) => match.value);
+  if (values.length === 0) return { after: undefined, values };
+  if (values.length > 1 && several === 'refuse') {
+    throw configMultipleValues(key, values.length, 'remove', scope);
+  }
+  const { section, subsection, name } = parsed;
+  return { after: removeConfigEntry(text, section, subsection, name), values };
+};
+
+/** Removes the values of `key` and answers them; none when the key was absent. */
+export const removeConfigValues = async ({
+  ctx,
+  key,
+  scope = 'local',
+  several,
+  settings,
+}: {
+  readonly ctx: Context;
+  readonly key: string;
+  readonly scope?: ConfigScope;
+  readonly several: SeveralValues;
+  /** The repository whose lock timeout counts. */
+  readonly settings?: Context;
+}): Promise<ReadonlyArray<string | null>> => {
+  const parsed = parseConfigKey(key);
+  const path = await resolveConfigScopePath(ctx, scope);
+  const removal: ValueRemoval = { key, parsed, scope, path, several };
+  const change = (text: string) => withoutValues(text, removal);
+  return (await changeConfigFile(ctx, path, change, settings)).values;
 };
 
 /**
  * Remove a single `key = value` entry from the given scope. Idempotent — if
- * the key is absent the call is a no-op (no I/O). If the key appears more
- * than once in the targeted scope, throws `CONFIG_MULTIPLE_VALUES` with
- * `requested: 'remove'` (the caller should use `unsetAllConfigEntries` to
- * clear every occurrence). An emptied section loses its header unless a
- * comment stands near it, see `removeConfigEntry`.
+ * the key is absent nothing is written, though the lock is still taken. If the
+ * key appears more than once in the targeted scope, throws
+ * `CONFIG_MULTIPLE_VALUES` with `requested: 'remove'` (the caller should use
+ * `unsetAllConfigEntries` to clear every occurrence). An emptied section loses
+ * its header unless a comment stands near it, see `removeConfigEntry`.
  */
-export const unsetConfigEntry = async ({
-  ctx,
-  key,
-  scope,
-}: {
+export const unsetConfigEntry = async (input: {
   readonly ctx: Context;
   readonly key: string;
   readonly scope?: ConfigScope;
 }): Promise<void> => {
-  const parsed = parseConfigKey(key);
-  const targetScope: ConfigScope = scope ?? 'local';
-  const path = await resolveConfigScopePath(ctx, targetScope);
-  const text = await readConfigText(ctx, path);
-  // parseIniSections throws on malformed headers/values; translate header
-  // errors to CONFIG_INVALID_FILE so the shape matches git's write refusal.
-  const sections = parseIniSectionsForWrite(text, path);
-  const matches = collectValues(sections, parsed);
-  if (matches.length === 0) return;
-  if (matches.length > 1) {
-    throw configMultipleValues(key, matches.length, 'remove', targetScope);
-  }
-  const after = removeConfigEntry(text, parsed.section, parsed.subsection, parsed.name);
-  await writeEscapedText(ctx, path, after);
-  invalidateConfigCache(ctx);
-  invalidateScopedConfigCache(ctx);
+  await removeConfigValues({ ...input, several: 'refuse' });
 };
 
 /**
  * Remove every occurrence of `key` from the targeted scope. Idempotent — a
- * missing key produces no I/O. Unlike `unsetConfigEntry`, multi-valued keys
- * are explicitly supported: all matching spans are removed in a single
- * read-modify-write pass. An emptied section loses its header unless a
- * comment stands near it, see `removeConfigEntry`.
+ * missing key writes nothing, though the lock is still taken. Unlike
+ * `unsetConfigEntry`, multi-valued keys are explicitly supported: all matching
+ * spans are removed in a single edit. An emptied section loses its header
+ * unless a comment stands near it, see `removeConfigEntry`.
  */
-export const unsetAllConfigEntries = async ({
-  ctx,
-  key,
-  scope,
-}: {
+export const unsetAllConfigEntries = async (input: {
   readonly ctx: Context;
   readonly key: string;
   readonly scope?: ConfigScope;
 }): Promise<void> => {
-  const parsed = parseConfigKey(key);
-  const targetScope: ConfigScope = scope ?? 'local';
-  const path = await resolveConfigScopePath(ctx, targetScope);
-  const text = await readConfigText(ctx, path);
-  // Translate header malformation to CONFIG_INVALID_FILE (same as unsetConfigEntry).
-  const sections = parseIniSectionsForWrite(text, path);
-  const matches = collectValues(sections, parsed);
-  if (matches.length === 0) return;
-  const after = removeConfigEntry(text, parsed.section, parsed.subsection, parsed.name);
-  await writeEscapedText(ctx, path, after);
-  invalidateConfigCache(ctx);
-  invalidateScopedConfigCache(ctx);
+  await removeConfigValues({ ...input, several: 'remove' });
 };

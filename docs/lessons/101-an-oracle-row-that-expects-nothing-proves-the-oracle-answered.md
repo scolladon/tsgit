@@ -9,7 +9,7 @@ evidence:
 source: { run: ignore-files-crlf, phase: review, date: 2026-12-29 }
 status: active
 supersedes: []
-last-verified: 2026-12-29
+last-verified: 2026-12-31
 ---
 # 101 — An oracle row that expects nothing proves the oracle answered
 

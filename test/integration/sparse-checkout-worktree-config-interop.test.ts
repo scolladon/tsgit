@@ -19,6 +19,7 @@ import {
   GIT_AVAILABLE,
   initBothRepos,
   makePeerPair,
+  NO_WAIT,
   type PeerPair,
   runGit,
   tryRunGitWithExit,
@@ -1043,5 +1044,138 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout worktree-config interop', () =>
 
     const sparseSetConeBoth = (): void =>
       bothSides((dir) => runGit(['-C', dir, 'sparse-checkout', 'set', '--cone', 'b']));
+  });
+
+  describe('sparse-checkout verbs over a config they cannot write', () => {
+    const fileOf = (dir: string, name: string): string | undefined => {
+      const file = join(dir, '.git', name);
+      return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+    };
+    const stateOf = (dir: string) => ({
+      config: fileOf(dir, 'config'),
+      worktreeConfig: fileOf(dir, 'config.worktree'),
+      patterns: fileOf(dir, 'info/sparse-checkout'),
+      tags: storedTagView(dir),
+      files: listing(dir),
+    });
+    const append = (name: string, text: string): void =>
+      bothSides((dir) => writeFileSync(join(dir, '.git', name), text, { flag: 'a' }));
+    const hold = (name: string): void => {
+      append('config', NO_WAIT);
+      bothSides((dir) => writeFileSync(join(dir, '.git', `${name}.lock`), ''));
+    };
+    const sparseSetCone = (): void =>
+      bothSides((dir) => runGit(['-C', dir, 'sparse-checkout', 'set', '--cone', 'b']));
+
+    interface Verb {
+      readonly args: ReadonlyArray<string>;
+      readonly run: (repo: Repository) => Promise<unknown>;
+    }
+    const setCone: Verb = {
+      args: ['set', '--cone', 'b'],
+      run: (repo) => repo.sparseCheckout.set({ patterns: ['b'], cone: true }),
+    };
+    const setNoMode: Verb = {
+      args: ['set', 'b'],
+      run: (repo) => repo.sparseCheckout.set({ patterns: ['b'] }),
+    };
+    const setNoCone: Verb = {
+      args: ['set', '--no-cone', '/b/'],
+      run: (repo) => repo.sparseCheckout.set({ patterns: ['/b/'], cone: false }),
+    };
+    const addA: Verb = {
+      args: ['add', 'a'],
+      run: (repo) => repo.sparseCheckout.add({ patterns: ['a'] }),
+    };
+    const reapply: Verb = { args: ['reapply'], run: (repo) => repo.sparseCheckout.reapply() };
+    const disable: Verb = { args: ['disable'], run: (repo) => repo.sparseCheckout.disable() };
+
+    interface UnwritableRow {
+      readonly label: string;
+      readonly prepare: () => void;
+      readonly verb: Verb;
+      readonly exitCode: number;
+      readonly refusal: string | undefined;
+    }
+    const goesOn = (label: string, verb: Verb): UnwritableRow => ({
+      label,
+      prepare: () => {
+        sparseSetCone();
+        hold('config.worktree');
+      },
+      verb,
+      exitCode: 0,
+      refusal: undefined,
+    });
+    const refused = (label: string, verb: Verb): UnwritableRow => ({
+      ...goesOn(label, verb),
+      exitCode: 1,
+      refusal: 'RESOURCE_LOCKED',
+    });
+    const ROWS: ReadonlyArray<UnwritableRow> = [
+      {
+        label: 'a first set with the config locked',
+        prepare: () => hold('config'),
+        verb: setCone,
+        exitCode: 1,
+        refusal: 'RESOURCE_LOCKED',
+      },
+      {
+        label: 'a first set with config.worktree locked',
+        prepare: () => hold('config.worktree'),
+        verb: setCone,
+        exitCode: 1,
+        refusal: 'RESOURCE_LOCKED',
+      },
+      refused('a set in the same mode with config.worktree locked', setCone),
+      goesOn('a set that names no mode with config.worktree locked', setNoMode),
+      goesOn('an add with config.worktree locked', addA),
+      goesOn('a reapply with config.worktree locked', reapply),
+      refused('a set in the other mode with config.worktree locked', setNoCone),
+      refused('a disable with config.worktree locked', disable),
+      {
+        label: 'a set in the other mode over core.sparseCheckout held twice',
+        prepare: () => {
+          sparseSetCone();
+          append('config.worktree', '\tsparseCheckout = true\n');
+        },
+        verb: setNoCone,
+        exitCode: 1,
+        refusal: 'CONFIG_MULTIPLE_VALUES',
+      },
+      {
+        label: 'a first set over extensions.worktreeConfig held twice',
+        prepare: () =>
+          append('config', '[extensions]\n\tworktreeConfig = false\n\tworktreeConfig = false\n'),
+        verb: setCone,
+        exitCode: 1,
+        refusal: 'CONFIG_MULTIPLE_VALUES',
+      },
+    ];
+
+    describe.each(ROWS)('Given $label', ({ prepare, verb, exitCode, refusal }) => {
+      describe('When both tools run', () => {
+        it('Then both end the same way and leave the same files', async () => {
+          // Arrange
+          prepare();
+          const expected = tryRunGitWithExit(['-C', pair.peer, 'sparse-checkout', ...verb.args]);
+          const repo = await openRepository({ cwd: pair.ours });
+          const sut = verb.run;
+
+          // Act
+          let result: string | undefined;
+          try {
+            await sut(repo);
+          } catch (error) {
+            result = (error as { readonly data: { readonly code: string } }).data.code;
+          }
+
+          // Assert
+          expect(expected.exitCode).toBe(exitCode);
+          expect(result).toBe(refusal);
+          expect(stateOf(pair.ours)).toEqual(stateOf(pair.peer));
+        });
+      });
+    });
   });
 });

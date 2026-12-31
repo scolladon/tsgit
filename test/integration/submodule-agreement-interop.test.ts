@@ -522,6 +522,19 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule sync agreement', () => {
       exit: DONE,
     },
     {
+      given:
+        'a submodule of its own checked out, then one whose .git file leads to the superproject',
+      seed: inDir(
+        registeredWith(A, own('b')),
+        configured('submodule.active', '.'),
+        (dir) => theirs(dir, 'submodule', '-q', 'update', '--init', 'a'),
+        (dir) => write(dir, 'b/.git', 'gitdir: ../.git\n'),
+      ),
+      ...SYNC,
+      exit: DONE,
+      files: ['.git/modules/a/config'],
+    },
+    {
       given: 'a nested submodule whose .git file leads to the superproject',
       seed: inDir(nestedLib, configured('remote.origin.url', '../sup'), (dir) =>
         write(dir, 'lib/in/.git', 'gitdir: ../../.git\n'),

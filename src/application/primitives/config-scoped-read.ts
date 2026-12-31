@@ -71,9 +71,9 @@ async function scopeFileMtimeKey(ctx: Context, path: string): Promise<string> {
  *
  * `invalidateConfigCache(ctx)` (`config-read.ts`) DELEGATES to
  * `invalidateScopedConfigCache` below, so calling it alone invalidates both
- * caches. Every config writer ALSO calls `invalidateScopedConfigCache`
- * directly (see `update-config.ts` and `update-config-sections.ts`); that
- * explicit path still matters — it drops the entry NOW rather than waiting
+ * caches. Every config writer goes through `changeConfigFile`
+ * (`internal/config-lock.ts`), which calls it once the new file is renamed
+ * into place. That call matters: it drops the entry NOW rather than waiting
  * for the next read to pay a stat, and it is the only signal for a
  * same-tick rewrite a millisecond-granularity mtime cannot distinguish from
  * no change at all.
@@ -265,10 +265,9 @@ const safeReadScopeOrSkip = async (
  * detection: a second call with the same `(session, gitDir, scope)` whose
  * scope file is unchanged on disk shares the in-flight promise of the
  * first. `invalidateConfigCache(ctx)` (from `config-read.ts`) DELEGATES to
- * `invalidateScopedConfigCache`, so it drops these entries too — callers
- * that write the config file should still call `invalidateScopedConfigCache(ctx)`
- * directly as well, for a same-tick rewrite the mtime check cannot
- * distinguish from no change at all.
+ * `invalidateScopedConfigCache`, so it drops these entries too — a caller
+ * that writes the config file itself should call either one, for a same-tick
+ * rewrite the mtime check cannot distinguish from no change at all.
  *
  * In the merged-read path (`scope` omitted), scopes that are unavailable on
  * the current adapter (`CONFIG_SCOPE_NOT_AVAILABLE`, `CONFIG_SYSTEM_PATH_UNRESOLVED`)

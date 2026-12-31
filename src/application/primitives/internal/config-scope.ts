@@ -6,6 +6,7 @@ import {
 import type { IniSection } from '../../../domain/config/config-ini.js';
 import { TsgitError } from '../../../domain/error.js';
 import type { Context } from '../../../ports/context.js';
+import type { FileSystem } from '../../../ports/file-system.js';
 import { commonGitDir } from '../path-layout.js';
 import { layoutFailsAcceptance } from './layout-verdict.js';
 
@@ -32,6 +33,39 @@ const callAdapterPath = (scope: ConfigScope, fn: () => string): string => {
     }
     throw err;
   }
+};
+
+/** A host may name no home: a user without one, or a runtime that refuses to tell. */
+const callHomePath = (fn: () => string): string => {
+  try {
+    return callAdapterPath('global', fn);
+  } catch (err) {
+    if (err instanceof TsgitError) throw err;
+    throw configScopeNotAvailable('global', 'home-unresolved');
+  }
+};
+
+const pathOrNone = (answer: () => string): string | undefined => {
+  try {
+    return answer();
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The files the global and system scopes may name. The browser adapter throws
+ * `UNSUPPORTED_OPERATION` for each: a scope it does not have has no file.
+ */
+export const configScopeFiles = (fs: FileSystem): ReadonlyArray<string> => {
+  const home = pathOrNone(() => fs.homedir());
+  const xdg = pathOrNone(() => fs.xdgConfigHome());
+  const system = pathOrNone(() => fs.systemConfigPath());
+  return [
+    ...(home === undefined ? [] : [`${home}/.gitconfig`]),
+    ...(xdg === undefined ? [] : [`${xdg}/git/config`]),
+    ...(system === undefined || system.length === 0 ? [] : [system]),
+  ];
 };
 
 /**
@@ -73,11 +107,9 @@ export const resolveScopePath = async (
 ): Promise<string> => {
   if (scope === 'local') return `${commonGitDir(ctx)}/config`;
   if (scope === 'global') {
-    const xdg = callAdapterPath('global', () => ctx.fs.xdgConfigHome());
-    const home = callAdapterPath('global', () => ctx.fs.homedir());
-    const xdgPath = `${xdg}/git/config`;
+    const xdgPath = `${callHomePath(() => ctx.fs.xdgConfigHome())}/git/config`;
     if (await exists(ctx, xdgPath)) return xdgPath;
-    const homePath = `${home}/.gitconfig`;
+    const homePath = `${callHomePath(() => ctx.fs.homedir())}/.gitconfig`;
     // Stryker disable next-line ConditionalExpression: equivalent — the guarded branch and the fall-through both `return homePath`, so the guard's truth value cannot change the result (~/.gitconfig is the canonical write target whether or not it already exists).
     if (await exists(ctx, homePath)) return homePath;
     return homePath;

@@ -10,17 +10,16 @@
  */
 import type { ConfigScope } from '../../domain/commands/config-key.js';
 import { configSectionNotFound, invalidOption } from '../../domain/commands/error.js';
-import { TsgitError } from '../../domain/error.js';
 import type { Context } from '../../ports/context.js';
-import { invalidateConfigCache, scanHeaderPrefix, skipGitSpace } from './config-read.js';
-import { invalidateScopedConfigCache, resolveConfigScopePath } from './config-scoped-read.js';
+import { scanHeaderPrefix, skipGitSpace } from './config-read.js';
+import { resolveConfigScopePath } from './config-scoped-read.js';
+import { editConfigFile } from './internal/config-lock.js';
 import {
   rejectEmptyPlainSection,
   rejectSection,
   rejectSubsection,
   renderSectionHeader,
 } from './internal/config-write-shared.js';
-import { readEscapedText, writeEscapedText } from './internal/escaped-text-file.js';
 
 /**
  * Join a section identity into the dotted name git's section ops match on:
@@ -70,16 +69,11 @@ const recognizeHeader = (line: string): RecognizedHeader | undefined => {
 const endedLines = (text: string): ReadonlyArray<string> => text.split(/(?<=\n)/);
 
 /**
- * Index of the first header line whose raw dotted name equals `oldName`
- * byte-for-byte, or `-1` when absent. Recognises same-line headers
- * (`[a] key = v`) so the existence check no longer misses them.
+ * Whether a header line carries the raw dotted name `name` byte-for-byte.
+ * Same-line headers (`[a] key = v`) count.
  */
-const findSectionHeader = (lines: ReadonlyArray<string>, oldName: string): number => {
-  for (let i = 0; i < lines.length; i += 1) {
-    if (recognizeHeader(lines[i] as string)?.rawName === oldName) return i;
-  }
-  return -1;
-};
+const hasSection = (text: string, name: string): boolean =>
+  text.split('\n').some((line) => recognizeHeader(line)?.rawName === name);
 
 /**
  * The destination for a section rename. The `section` part must survive
@@ -196,17 +190,20 @@ export const parseNewSectionName = (name: string): NewSectionName => {
 };
 
 /**
- * Read the raw config text; a missing file yields `''` (not an error). Other
- * failures (permission denied, disk error) propagate — matching `config-read`,
- * only `FILE_NOT_FOUND` is swallowed. Shared with the entry-write module.
+ * Edit the sections of a scope's config under its lock, then refuse a name no
+ * header carried. git rewrites the file, or creates it empty, before it refuses,
+ * and `edit` gives the text back unchanged when nothing matches. No body is
+ * validated: git's section commands stay lenient on a malformed one.
  */
-export const readConfigText = async (ctx: Context, path: string): Promise<string> => {
-  try {
-    return await readEscapedText(ctx, path);
-  } catch (err) {
-    if (err instanceof TsgitError && err.data.code === 'FILE_NOT_FOUND') return '';
-    throw err;
-  }
+const editSection = async (
+  ctx: Context,
+  scope: ConfigScope,
+  name: string,
+  edit: (text: string) => string,
+): Promise<void> => {
+  const path = await resolveConfigScopePath(ctx, scope);
+  const { before } = await editConfigFile(ctx, path, edit);
+  if (!hasSection(before, name)) throw configSectionNotFound(name, scope);
 };
 
 /**
@@ -229,19 +226,9 @@ export const renameConfigSection = async ({
 }): Promise<void> => {
   const to = parseNewSectionName(newName);
   if (to.subsection !== undefined) rejectSubsection(to.subsection);
-  const targetScope: ConfigScope = scope ?? 'local';
-  const path = await resolveConfigScopePath(ctx, targetScope);
-  const text = await readConfigText(ctx, path);
-  // Header-recognition existence check — lenient on malformed headers/values,
-  // exactly like git's copy_or_rename machinery. A malformed header is not
-  // recognised, so it is never the rename source.
-  if (findSectionHeader(text.split('\n'), oldName) === -1) {
-    throw configSectionNotFound(oldName, targetScope);
-  }
-  const after = renameConfigSectionInText(text, oldName, to);
-  await writeEscapedText(ctx, path, after);
-  invalidateConfigCache(ctx);
-  invalidateScopedConfigCache(ctx);
+  await editSection(ctx, scope ?? 'local', oldName, (text) =>
+    renameConfigSectionInText(text, oldName, to),
+  );
 };
 
 /**
@@ -260,17 +247,7 @@ export const removeConfigSection = async ({
   readonly sectionName: string;
   readonly scope?: ConfigScope;
 }): Promise<void> => {
-  const targetScope: ConfigScope = scope ?? 'local';
-  const path = await resolveConfigScopePath(ctx, targetScope);
-  const text = await readConfigText(ctx, path);
-  // Header-recognition existence check — lenient on malformed headers/values,
-  // exactly like git's remove-section machinery. Matching is raw/byte-exact on
-  // `sectionName`.
-  if (findSectionHeader(text.split('\n'), sectionName) === -1) {
-    throw configSectionNotFound(sectionName, targetScope);
-  }
-  const after = removeConfigSectionInText(text, sectionName);
-  await writeEscapedText(ctx, path, after);
-  invalidateConfigCache(ctx);
-  invalidateScopedConfigCache(ctx);
+  await editSection(ctx, scope ?? 'local', sectionName, (text) =>
+    removeConfigSectionInText(text, sectionName),
+  );
 };

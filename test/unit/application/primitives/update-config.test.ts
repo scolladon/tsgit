@@ -436,6 +436,7 @@ describe('primitives/update-config', () => {
         it('Then the file is created with a [core] section', async () => {
           // Arrange — a missing file is treated as empty text.
           const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
 
           // Act
           await updateCoreConfig(ctx, { sparseCheckout: 'true' });
@@ -524,6 +525,7 @@ describe('primitives/update-config', () => {
         it('Then the error propagates', async () => {
           // Arrange — only FILE_NOT_FOUND is swallowed; other codes must propagate.
           const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
           const denied = new TsgitError({ code: 'PERMISSION_DENIED', path: '/x/config' });
           vi.spyOn(ctx.fs, 'read').mockRejectedValue(denied);
 
@@ -550,6 +552,7 @@ describe('primitives/update-config', () => {
         it('Then the error is rethrown', async () => {
           // Arrange
           const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
           const boom = new Error('disk on fire');
           vi.spyOn(ctx.fs, 'read').mockRejectedValue(boom);
 
@@ -3912,6 +3915,23 @@ describe('primitives/update-config', () => {
       });
     });
 
+    describe('Given no config file and a section to remove', () => {
+      describe('When updateConfigOperations', () => {
+        it('Then an empty file is written, as git does', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
+          const sut = updateConfigOperations;
+
+          // Act
+          await sut(ctx, [{ kind: 'removeSection', section: 'remote', subsection: 'origin' }]);
+
+          // Assert
+          expect(await ctx.fs.readUtf8(configPath(ctx))).toBe('');
+        });
+      });
+    });
+
     describe('Given a removeSection followed by a set against the same section', () => {
       describe('When updateConfigOperations', () => {
         it('Then the new section is present', async () => {
@@ -4047,17 +4067,50 @@ describe('primitives/update-config', () => {
 import {
   parseNewSectionName,
   removeConfigSection,
+  removeConfigValues,
   renameConfigSection,
   setConfigEntry,
   unsetAllConfigEntries,
   unsetConfigEntry,
 } from '../../../../src/application/primitives/update-config.js';
+import { NO_WAIT, refusalOf } from '../config-lock-fixtures.js';
 
 describe('setConfigEntry (I/O)', () => {
+  describe('Given a key held twice in the local config', () => {
+    describe('When setConfigEntry runs', () => {
+      it('Then it refuses to overwrite and leaves the bytes', async () => {
+        // Arrange
+        const held = '[user]\n\tname = Ada\n\tname = Bob\n';
+        const ctx = createMemoryContext();
+        await seed(ctx, held);
+        const sut = setConfigEntry;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut({ ctx, key: 'user.name', value: 'Cara' });
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data).toEqual({
+          code: 'CONFIG_MULTIPLE_VALUES',
+          key: 'user.name',
+          count: 2,
+          requested: 'overwrite',
+          scope: 'local',
+        });
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(held);
+      });
+    });
+  });
+
   describe('Given a missing local config, When setConfigEntry runs', () => {
     it('Then the file is created with the new entry', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
 
       // Act
       await setConfigEntry({ ctx, key: 'user.name', value: 'Ada' });
@@ -4087,6 +4140,7 @@ describe('setConfigEntry (I/O)', () => {
     it('Then the writer quotes it so it round-trips through the reader', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
 
       // Act
       await setConfigEntry({ ctx, key: 'pager.log', value: 'less -R # paginate' });
@@ -4151,6 +4205,7 @@ describe('setConfigEntry (I/O)', () => {
     ])('Then $label — setConfigEntry succeeds', async ({ value }) => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
 
       // Act + Assert (no throw)
       await expect(setConfigEntry({ ctx, key: 'user.name', value })).resolves.toBeUndefined();
@@ -4227,16 +4282,19 @@ describe('unsetConfigEntry (I/O)', () => {
   });
 
   describe('Given user.name absent, When unsetConfigEntry runs', () => {
-    it('Then no I/O happens (idempotent)', async () => {
+    it('Then nothing is written', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
       const writeSpy = vi.spyOn(ctx.fs, 'write');
+      const renameSpy = vi.spyOn(ctx.fs, 'rename');
 
       // Act
       await unsetConfigEntry({ ctx, key: 'user.name' });
 
       // Assert
       expect(writeSpy).toHaveBeenCalledTimes(0);
+      expect(renameSpy).not.toHaveBeenCalled();
     });
   });
 
@@ -4306,16 +4364,138 @@ describe('unsetAllConfigEntries (I/O)', () => {
   });
 
   describe('Given the key absent, When unsetAllConfigEntries runs', () => {
-    it('Then no I/O happens', async () => {
+    it('Then nothing is written', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
       const writeSpy = vi.spyOn(ctx.fs, 'write');
+      const renameSpy = vi.spyOn(ctx.fs, 'rename');
 
       // Act
       await unsetAllConfigEntries({ ctx, key: 'user.email' });
 
       // Assert
       expect(writeSpy).toHaveBeenCalledTimes(0);
+      expect(renameSpy).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('removeConfigValues', () => {
+  const contextHolding = async (text: string): Promise<Context> => {
+    const ctx = createMemoryContext();
+    await seed(ctx, text);
+    return ctx;
+  };
+
+  describe.each([
+    {
+      held: 'one value',
+      text: '[user]\n\tname = Ada\n[a]\n\tb = c\n',
+      several: 'refuse' as const,
+      values: ['Ada'],
+    },
+    {
+      held: 'a valueless entry',
+      text: '[user]\n\tname\n[a]\n\tb = c\n',
+      several: 'refuse' as const,
+      values: [null],
+    },
+    {
+      held: 'several values it may remove',
+      text: '[user]\n\tname = Ada\n\tname\n[a]\n\tb = c\n',
+      several: 'remove' as const,
+      values: ['Ada', null],
+    },
+  ])('Given a key with $held', ({ text, several, values }) => {
+    describe('When removeConfigValues runs', () => {
+      it('Then it answers the values and removes them', async () => {
+        // Arrange
+        const ctx = await contextHolding(text);
+        const sut = removeConfigValues;
+
+        // Act
+        const result = await sut({ ctx, key: 'user.name', several });
+
+        // Assert
+        expect(result).toEqual(values);
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe('[a]\n\tb = c\n');
+      });
+    });
+  });
+
+  describe('Given a key held twice', () => {
+    describe('When removeConfigValues may not remove several', () => {
+      it('Then it refuses and leaves the bytes', async () => {
+        // Arrange
+        const held = '[user]\n\tname = Ada\n\tname = Bob\n';
+        const ctx = await contextHolding(held);
+        const sut = removeConfigValues;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut({ ctx, key: 'user.name', several: 'refuse' });
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data).toEqual({
+          code: 'CONFIG_MULTIPLE_VALUES',
+          key: 'user.name',
+          count: 2,
+          requested: 'remove',
+          scope: 'local',
+        });
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(held);
+      });
+    });
+  });
+
+  describe.each(['refuse', 'remove'] as const)('Given an absent key and %s', (several) => {
+    describe('When removeConfigValues runs', () => {
+      it('Then it answers none and writes nothing', async () => {
+        // Arrange
+        const ctx = await contextHolding('[user]\n\temail = a@b\n');
+        const renameSpy = vi.spyOn(ctx.fs, 'rename');
+        const sut = removeConfigValues;
+
+        // Act
+        const result = await sut({ ctx, key: 'user.name', several });
+
+        // Assert
+        expect(result).toEqual([]);
+        expect(renameSpy).toHaveBeenCalledTimes(0);
+      });
+    });
+  });
+
+  describe('Given settings whose lock timeout is bad', () => {
+    describe('When removeConfigValues runs with those settings', () => {
+      it('Then the settings decide the refusal', async () => {
+        // Arrange
+        const ctx = await contextHolding('[user]\n\tname = Ada\n');
+        const settings = await contextHolding('[core]\n\tconfigLockTimeout = abc\n');
+        const sut = removeConfigValues;
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await sut({ ctx, key: 'user.name', several: 'refuse', settings });
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data).toEqual({
+          code: 'CONFIG_BAD_NUMERIC_VALUE',
+          key: 'core.configlocktimeout',
+          source: configPath(settings),
+          value: 'abc',
+          reason: 'invalid unit',
+        });
+      });
     });
   });
 });
@@ -4348,6 +4528,7 @@ describe('renameConfigSection (I/O)', () => {
     it('Then it throws CONFIG_SECTION_NOT_FOUND', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
       let caught: TsgitError | undefined;
 
       // Act
@@ -4396,6 +4577,7 @@ describe('renameConfigSection (I/O)', () => {
     it('Then it throws CONFIG_SECTION_NOT_FOUND with name "user"', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
       let caught: TsgitError | undefined;
 
       // Act
@@ -4454,6 +4636,7 @@ describe('removeConfigSection (I/O)', () => {
     it('Then it throws CONFIG_SECTION_NOT_FOUND', async () => {
       // Arrange
       const ctx = createMemoryContext();
+      await ctx.fs.mkdir(ctx.layout.gitDir);
       let caught: TsgitError | undefined;
 
       // Act
@@ -4725,6 +4908,7 @@ describe('renameConfigSection — extended porcelain I/O', () => {
         async ({ seed, oldName }) => {
           // Arrange
           const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
           if (seed !== undefined) {
             await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, seed);
           }
@@ -4894,6 +5078,7 @@ describe('removeConfigSection — extended porcelain I/O', () => {
         async ({ seed, sectionName }) => {
           // Arrange
           const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
           if (seed !== undefined) {
             await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, seed);
           }
@@ -5297,6 +5482,7 @@ describe('write-path refusal on malformed config files', () => {
         ])('Then $label', async ({ seed, key, expected }) => {
           // Arrange
           const ctx = createMemoryContext();
+          await ctx.fs.mkdir(ctx.layout.gitDir);
           const path = `${ctx.layout.gitDir}/config`;
           if (seed !== undefined) {
             await ctx.fs.writeUtf8(path, seed);
@@ -5357,6 +5543,7 @@ describe('updateScopedConfigEntries', () => {
       it('Then the text keeps the caller key casing', async () => {
         // Arrange
         const ctx = createMemoryContext();
+        await ctx.fs.mkdir(ctx.layout.gitDir);
         const sut = updateScopedConfigEntries;
 
         // Act
@@ -5422,6 +5609,7 @@ describe('updateScopedConfigEntries', () => {
         // Arrange
         const main = createMemoryContext();
         const wt = linkedContext(main);
+        await main.fs.mkdir(`${main.layout.gitDir}/worktrees/wt`);
         await seed(main, EXTENSION_ON);
         const sut = updateScopedConfigEntries;
 
@@ -5471,6 +5659,7 @@ describe('updateConfigFileEntries', () => {
       it('Then that file holds the entries with the caller casing', async () => {
         // Arrange
         const ctx = createMemoryContext();
+        await ctx.fs.mkdir(ctx.layout.gitDir);
         const path = `${ctx.layout.gitDir}/elsewhere`;
         const sut = updateConfigFileEntries;
 
@@ -5530,6 +5719,7 @@ describe('writes of a config that holds a byte outside UTF-8', () => {
       ])('Then $writer stores the byte itself', async ({ write }) => {
         // Arrange
         const ctx = createMemoryContext();
+        await ctx.fs.mkdir(ctx.layout.gitDir);
         const sut = write;
 
         // Act
@@ -5605,6 +5795,374 @@ describe('writes of a config that holds a byte outside UTF-8', () => {
         // Assert
         const result = await ctx.fs.read(configPath(ctx));
         expect(result).toEqual(encodeEscaped(`${text}[core]\n\tx = 1\n`));
+      });
+    });
+  });
+});
+
+describe('config writers under a held lock', () => {
+  const HELD = `${NO_WAIT}[user]\n\tname = Ada\n`;
+
+  const heldContext = async (): Promise<Context> => {
+    const ctx = createMemoryContext();
+    await seed(ctx, HELD);
+    await ctx.fs.writeUtf8(`${configPath(ctx)}.lock`, '');
+    return ctx;
+  };
+
+  const lockedRefusal = (ctx: Context): unknown => ({
+    code: 'RESOURCE_LOCKED',
+    resource: 'config',
+    path: `${configPath(ctx)}.lock`,
+  });
+
+  describe('Given a held config lock', () => {
+    describe.each([
+      {
+        writer: 'setConfigEntry',
+        sut: (ctx: Context) => setConfigEntry({ ctx, key: 'user.name', value: 'Grace' }),
+      },
+      {
+        writer: 'updateConfigEntries',
+        sut: (ctx: Context) =>
+          updateConfigEntries(ctx, [{ section: 'user', key: 'name', value: 'Grace' }]),
+      },
+      {
+        writer: 'updateConfigOperations',
+        sut: (ctx: Context) =>
+          updateConfigOperations(ctx, [{ kind: 'removeSection', section: 'user' }]),
+      },
+      {
+        writer: 'unsetConfigEntry of a present key',
+        sut: (ctx: Context) => unsetConfigEntry({ ctx, key: 'user.name' }),
+      },
+      {
+        writer: 'unsetConfigEntry of an absent key',
+        sut: (ctx: Context) => unsetConfigEntry({ ctx, key: 'user.email' }),
+      },
+      {
+        writer: 'unsetAllConfigEntries of a present key',
+        sut: (ctx: Context) => unsetAllConfigEntries({ ctx, key: 'user.name' }),
+      },
+      {
+        writer: 'unsetAllConfigEntries of an absent key',
+        sut: (ctx: Context) => unsetAllConfigEntries({ ctx, key: 'user.email' }),
+      },
+    ])('When $writer runs', ({ sut }) => {
+      it('Then it refuses the locked config and leaves its bytes', async () => {
+        // Arrange
+        const ctx = await heldContext();
+
+        // Act
+        const result = await refusalOf(() => sut(ctx));
+
+        // Assert
+        expect(result).toEqual(lockedRefusal(ctx));
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(HELD);
+      });
+    });
+  });
+
+  describe('Given a locked config and settings whose lock timeout is bad', () => {
+    describe('When updateConfigOperations runs with those settings', () => {
+      it('Then the settings decide the refusal', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, '[user]\n\tname = Ada\n');
+        await ctx.fs.writeUtf8(`${configPath(ctx)}.lock`, '');
+        const settings = createMemoryContext();
+        await seed(settings, '[core]\n\tconfigLockTimeout = abc\n');
+        const sut = updateConfigOperations;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(ctx, [{ kind: 'removeSection', section: 'user' }], settings),
+        );
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CONFIG_BAD_NUMERIC_VALUE',
+          key: 'core.configlocktimeout',
+          source: configPath(settings),
+          value: 'abc',
+          reason: 'invalid unit',
+        });
+      });
+    });
+  });
+});
+
+const DOUBLED_USER = '[user]\n\tname = Ada\n\tname = Bob\n';
+
+const doubledRefusal = {
+  code: 'CONFIG_MULTIPLE_VALUES',
+  key: 'user.name',
+  count: 2,
+  requested: 'overwrite',
+};
+
+const doubledContext = async () => {
+  const warn = vi.fn();
+  const ctx: Context = { ...createMemoryContext(), logger: { warn } };
+  await seed(ctx, DOUBLED_USER);
+  return { ctx, warn };
+};
+
+const setName = { kind: 'set', section: 'user', key: 'name', value: 'Cara' } as const;
+const setBare = { kind: 'set', section: 'core', key: 'bare', value: 'false' } as const;
+const setMail = { kind: 'set', section: 'user', key: 'email', value: 'a@b.c' } as const;
+
+describe('updateConfigOperations over a key held several times', () => {
+  describe('Given the first operation sets that key', () => {
+    describe('When updateConfigOperations runs', () => {
+      it('Then it refuses and leaves the file alone', async () => {
+        // Arrange
+        const { ctx } = await doubledContext();
+        const write = vi.spyOn(ctx.fs, 'rename');
+        const sut = updateConfigOperations;
+
+        // Act
+        const result = await refusalOf(() => sut(ctx, [setName, setMail]));
+
+        // Assert
+        expect(result).toEqual(doubledRefusal);
+        expect(write).not.toHaveBeenCalled();
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(DOUBLED_USER);
+      });
+    });
+  });
+
+  describe('Given an operation before the one that sets that key', () => {
+    describe('When updateConfigOperations runs', () => {
+      it('Then it writes what came before, nothing after, and refuses', async () => {
+        // Arrange
+        const { ctx } = await doubledContext();
+        const sut = updateConfigOperations;
+
+        // Act
+        const result = await refusalOf(() => sut(ctx, [setBare, setName, setMail]));
+
+        // Assert
+        expect(result).toEqual(doubledRefusal);
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(
+          `${DOUBLED_USER}[core]\n\tbare = false\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given a key spelled in another case in the file', () => {
+    describe('When updateConfigOperations sets it', () => {
+      it('Then it counts both values and refuses', async () => {
+        // Arrange
+        const { ctx } = await doubledContext();
+        const sut = updateConfigOperations;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(ctx, [{ kind: 'set', section: 'User', key: 'Name', value: 'Cara' }]),
+        );
+
+        // Assert
+        expect(result).toEqual(doubledRefusal);
+      });
+    });
+  });
+
+  describe.each(['set', 'removeEntry'] as const)('Given a %s that keeps a doubled key', (kind) => {
+    describe('When updateConfigOperations runs', () => {
+      it('Then the key stands, one warning names it and the next operation is written', async () => {
+        // Arrange
+        const { ctx, warn } = await doubledContext();
+        const sut = updateConfigOperations;
+
+        // Act
+        await sut(ctx, [{ ...setName, kind, whenDoubled: 'keep' }, setBare]);
+
+        // Assert
+        expect(warn.mock.calls).toEqual([
+          [
+            'config key holds several values and is left as it stands',
+            { key: 'user.name', count: 2 },
+          ],
+        ]);
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(
+          `${DOUBLED_USER}[core]\n\tbare = false\n`,
+        );
+      });
+    });
+  });
+
+  describe('Given two doubled keys, each kept by its own removal', () => {
+    describe('When updateConfigOperations runs', () => {
+      it('Then one warning names each key, in the order of the operations', async () => {
+        // Arrange
+        const { ctx, warn } = await doubledContext();
+        const text = `${DOUBLED_USER}\temail = a@b.c\n\temail = d@e.f\n`;
+        await seed(ctx, text);
+        const removal = { kind: 'removeEntry', section: 'user', whenDoubled: 'keep' } as const;
+        const sut = updateConfigOperations;
+
+        // Act
+        await sut(ctx, [
+          { ...removal, key: 'name' },
+          { ...removal, key: 'email' },
+        ]);
+
+        // Assert
+        const message = 'config key holds several values and is left as it stands';
+        expect(warn.mock.calls).toEqual([
+          [message, { key: 'user.name', count: 2 }],
+          [message, { key: 'user.email', count: 2 }],
+        ]);
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(text);
+      });
+    });
+  });
+
+  describe('Given a removal that keeps a doubled key, under a name no config can hold', () => {
+    describe.each([
+      {
+        label: 'a newline in the key',
+        name: { section: 'user', key: 'na\nme' },
+        refusal: {
+          code: 'INVALID_OPTION',
+          option: 'config',
+          reason: 'key must not contain a newline or NUL',
+        },
+      },
+      {
+        label: 'a newline in the subsection',
+        name: { section: 'user', subsection: 'a\nb', key: 'name' },
+        refusal: {
+          code: 'INVALID_OPTION',
+          option: 'config',
+          reason: 'subsection must not contain a newline or NUL',
+        },
+      },
+    ])('When updateConfigOperations runs with $label', ({ name, refusal }) => {
+      it('Then it refuses and leaves the file alone', async () => {
+        // Arrange
+        const { ctx } = await doubledContext();
+        const sut = updateConfigOperations;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(ctx, [{ ...name, kind: 'removeEntry', whenDoubled: 'keep' }]),
+        );
+
+        // Assert
+        expect(result).toEqual(refusal);
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(DOUBLED_USER);
+      });
+    });
+  });
+
+  describe('Given a kept key and no logger', () => {
+    describe('When updateConfigOperations runs', () => {
+      it('Then it resolves and leaves the key', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, DOUBLED_USER);
+        const sut = updateConfigOperations;
+
+        // Act
+        await sut(ctx, [{ ...setName, whenDoubled: 'keep' }]);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(DOUBLED_USER);
+      });
+    });
+  });
+
+  describe('Given a kept key held once', () => {
+    describe('When updateConfigOperations sets it', () => {
+      it('Then it is replaced and nothing is warned', async () => {
+        // Arrange
+        const warn = vi.fn();
+        const ctx: Context = { ...createMemoryContext(), logger: { warn } };
+        await seed(ctx, '[user]\n\tname = Ada\n');
+        const sut = updateConfigOperations;
+
+        // Act
+        await sut(ctx, [{ ...setName, whenDoubled: 'keep' }]);
+
+        // Assert
+        expect(warn).not.toHaveBeenCalled();
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe('[user]\n\tname = Cara\n');
+      });
+    });
+  });
+
+  describe('Given a plain removeEntry of a doubled key', () => {
+    describe('When updateConfigOperations runs', () => {
+      it('Then every value goes', async () => {
+        // Arrange
+        const { ctx } = await doubledContext();
+        const sut = updateConfigOperations;
+
+        // Act
+        await sut(ctx, [{ kind: 'removeEntry', section: 'user', key: 'name' }]);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe('');
+      });
+    });
+  });
+});
+
+describe('updateConfigOperations over a text its own first write makes unreadable', () => {
+  const MARK_ALONE = '\uFEFF';
+  const setZ = { kind: 'set', section: 'c', key: 'z', value: 'v' } as const;
+  const second = { section: 'a', key: 'k' } as const;
+  const SECOND_WRITES: ReadonlyArray<{ readonly label: string; readonly op: ConfigOperation }> = [
+    { label: 'a set', op: { ...second, kind: 'set', value: '#h' } },
+    { label: 'an appended entry', op: { ...second, kind: 'appendEntry', value: '#h' } },
+    { label: 'a removal', op: { ...second, kind: 'removeEntry' } },
+    {
+      label: 'a removal that keeps a doubled key',
+      op: { ...second, kind: 'removeEntry', whenDoubled: 'keep' },
+    },
+  ];
+
+  describe('Given a config that is a byte order mark alone', () => {
+    describe.each(SECOND_WRITES)('When $label follows a first set', ({ op }) => {
+      it('Then the refusal names the file and nothing is written', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, MARK_ALONE);
+        const sut = updateConfigOperations;
+
+        // Act
+        const result = await refusalOf(() => sut(ctx, [setZ, op]));
+
+        // Assert
+        expect(result).toEqual({ code: 'CONFIG_PARSE_ERROR', line: 3, source: configPath(ctx) });
+        expect(await ctx.fs.read(configPath(ctx))).toEqual(encodeEscaped(MARK_ALONE));
+        expect(await ctx.fs.exists(`${configPath(ctx)}.lock`)).toBe(false);
+      });
+    });
+  });
+});
+
+describe('updateConfigFileEntries over a key held several times', () => {
+  describe('Given an entry before the one for that key', () => {
+    describe('When updateConfigFileEntries runs', () => {
+      it('Then it writes what came before, nothing after, and refuses', async () => {
+        // Arrange
+        const { ctx } = await doubledContext();
+        const sut = updateConfigFileEntries;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(ctx, configPath(ctx), [setBare, setName, setMail]),
+        );
+
+        // Assert
+        expect(result).toEqual(doubledRefusal);
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(
+          `${DOUBLED_USER}[core]\n\tbare = false\n`,
+        );
       });
     });
   });

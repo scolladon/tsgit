@@ -30,7 +30,7 @@ import { submodulePathExists } from '../../../domain/submodule/error.js';
 import { isUnsafeSubmoduleName } from '../../../domain/submodule/name.js';
 import type { Context } from '../../../ports/context.js';
 import { readConfig } from '../../primitives/config-read.js';
-import { readEscapedText, writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
+import { warnPastConfigFault } from '../../primitives/internal/config-fault.js';
 import { lstatIfReachable } from '../../primitives/internal/fs-probes.js';
 import { indexEntryFromStat } from '../../primitives/internal/index-entry-from-stat.js';
 import { acquireIndexLock } from '../../primitives/internal/index-lock.js';
@@ -45,7 +45,7 @@ import { readIndex } from '../../primitives/read-index.js';
 import { loadSparseLookup } from '../../primitives/read-sparse-checkout.js';
 import { getRefStore } from '../../primitives/ref-store.js';
 import { resolveRef } from '../../primitives/resolve-ref.js';
-import { applyConfigOpInText, updateConfigOperations } from '../../primitives/update-config.js';
+import { updateConfigFileEntries, updateConfigOperations } from '../../primitives/update-config.js';
 import { add } from '../add.js';
 import { checkout } from '../checkout.js';
 import { HEAD } from './replay-sequence.js';
@@ -194,6 +194,7 @@ const assertAddTarget = async (
 /**
  * Write the `.gitmodules` `[submodule "<name>"]` block (`path`, `url`, optional
  * `branch`). End-of-section insertion preserves forward order: `path`→`url`→`branch`.
+ * As git does, one held several times refuses once those before it are written.
  */
 const writeGitmodulesEntry = async (
   ctx: Context,
@@ -201,12 +202,9 @@ const writeGitmodulesEntry = async (
   { name, path, rawUrl, branch }: GitmodulesEntry,
 ): Promise<void> => {
   const file = joinPath(workDir, GITMODULES_FILE);
-  const existing = (await ctx.fs.exists(file)) ? await readEscapedText(ctx, file) : '';
   const ordered = [setSubmoduleOp(name, 'path', path), setSubmoduleOp(name, 'url', rawUrl)];
   if (branch !== undefined) ordered.push(setSubmoduleOp(name, 'branch', branch));
-  let text = existing;
-  for (const op of ordered) text = applyConfigOpInText(text, op);
-  await writeEscapedText(ctx, file, text);
+  await updateConfigFileEntries(ctx, file, ordered);
 };
 
 /** The entries once `entry` is among them: it takes its path, and that of a file it now stands below. */
@@ -335,13 +333,17 @@ const LINE_FEED = '\n';
 /** git goes on when it cannot write the url: a name no section header can hold is refused at `.gitmodules`. */
 const registerUrl = async (ctx: Context, name: string, url: string): Promise<void> => {
   if (name.includes(LINE_FEED)) return;
-  await updateConfigOperations(ctx, [setSubmoduleOp(name, 'url', url)]);
+  await warnPastConfigFault(ctx, 'submodule url left unregistered in the config', () =>
+    updateConfigOperations(ctx, [setSubmoduleOp(name, 'url', url)]),
+  );
 };
 
-/** `active`, unless `submodule.active` covers the path. */
+/** `active`, unless `submodule.active` covers the path; git goes on without this write too. */
 const registerActive = async (ctx: Context, name: string, path: FilePath): Promise<void> => {
   if (await isCoveredByActivePathspecs(ctx, path)) return;
-  await updateConfigOperations(ctx, [setSubmoduleOp(name, 'active', 'true')]);
+  await warnPastConfigFault(ctx, 'submodule left not marked active in the config', () =>
+    updateConfigOperations(ctx, [setSubmoduleOp(name, 'active', 'true')]),
+  );
 };
 
 /** The url registered, the gitlink staged, `.gitmodules` written and staged, then `active`: git's order. */

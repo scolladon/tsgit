@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryContext } from '../../../../src/adapters/memory/memory-adapter.js';
 import { submoduleAdd } from '../../../../src/application/commands/submodule.js';
-import { readConfig } from '../../../../src/application/primitives/config-read.js';
+import {
+  __resetConfigCacheForTests,
+  readConfig,
+} from '../../../../src/application/primitives/config-read.js';
 import { acquireIndexLock } from '../../../../src/application/primitives/internal/index-lock.js';
 import {
   invalidateIndexCache,
@@ -16,6 +19,7 @@ import type { FilePath, ObjectId } from '../../../../src/domain/objects/index.js
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../src/ports/context.js';
 import type { HttpTransport } from '../../../../src/ports/http-transport.js';
+import { NO_WAIT, refusalOf } from '../config-lock-fixtures.js';
 import { buildSeededContext } from '../primitives/fixtures.js';
 import { asBareContext } from './fixtures.js';
 import { buildSubmoduleRemote } from './submodule-network-fixture.js';
@@ -512,15 +516,6 @@ const footprint = async (ctx: Context) => ({
   gitmodules: await textIfThere(ctx, inWork(ctx, '.gitmodules')),
   module: await ctx.fs.exists(`${ctx.layout.gitDir}/modules/${TARGET}`),
 });
-
-const refusalOf = async (promise: Promise<unknown>): Promise<unknown> => {
-  try {
-    await promise;
-  } catch (err) {
-    return err instanceof TsgitError ? err.data : err;
-  }
-  return undefined;
-};
 
 const trackPaths = async (ctx: Context, paths: ReadonlyArray<string>): Promise<void> => {
   const { entries } = await readIndex(ctx);
@@ -1426,6 +1421,145 @@ describe('Given a superproject whose .gitignore names .gitmodules', () => {
 
       // Assert
       expect(await pathsIn(ctx)).toEqual(['.gitmodules', 'README', 'sub']);
+    });
+  });
+});
+
+describe('submodule add over a locked .gitmodules', () => {
+  describe('Given .gitmodules.lock held and no wait allowed', () => {
+    describe('When add runs', () => {
+      it('Then it refuses with the url registered, the gitlink staged and .gitmodules as it was', async () => {
+        // Arrange
+        const { ctx, remote } = await seedSuper();
+        const lock = inWork(ctx, '.gitmodules.lock');
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, NO_WAIT);
+        await ctx.fs.writeUtf8(inWork(ctx, '.gitmodules'), '# kept\n');
+        await ctx.fs.writeUtf8(lock, '');
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: TARGET }));
+
+        // Assert
+        expect(result).toEqual({ code: 'RESOURCE_LOCKED', resource: 'config', path: lock });
+        expect(await gitlinkOf(ctx, TARGET)).toBe(remote.commits.get('main'));
+        expect(await textIfThere(ctx, inWork(ctx, '.gitmodules'))).toBe('# kept\n');
+        expect((await readConfig(ctx)).submodule?.get(TARGET)?.url).toBe(SUB_URL);
+      });
+    });
+  });
+});
+
+describe('submodule add over a .gitmodules key held twice', () => {
+  const ROW = '[submodule "libs/sub"]\n\tpath = libs/sub\n\turl = one\n\tbranch = one\n';
+  const REWRITTEN = ROW.replace('url = one', `url = ${SUB_URL}`);
+
+  describe.each([
+    { key: 'path', second: 'libs/sub', kept: ROW },
+    { key: 'url', second: 'two', kept: ROW },
+    { key: 'branch', second: 'two', kept: REWRITTEN },
+  ])('Given a second $key in the row of the name', ({ key, second, kept }) => {
+    describe('When add runs with a branch', () => {
+      it('Then it refuses with both values kept, the keys before them written and nothing of it staged', async () => {
+        // Arrange
+        const { ctx, remote } = await seedSuper();
+        const file = inWork(ctx, '.gitmodules');
+        const doubled = `\t${key} = ${second}\n`;
+        await ctx.fs.writeUtf8(file, `${ROW}${doubled}`);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: TARGET, branch: 'main' }));
+
+        // Assert
+        expect(result).toMatchObject({
+          code: 'CONFIG_MULTIPLE_VALUES',
+          key: `submodule.${TARGET}.${key}`,
+          count: 2,
+          requested: 'overwrite',
+        });
+        expect(await ctx.fs.readUtf8(file)).toBe(`${kept}${doubled}`);
+        expect(await gitlinkOf(ctx, TARGET)).toBe(remote.commits.get('main'));
+        expect(await pathsIn(ctx)).toEqual(['README', TARGET]);
+      });
+    });
+  });
+});
+
+const BAD_TIMEOUT = '[core]\n\tconfigLockTimeout = abc\n';
+
+/** A seeded superproject with `text` added to its config, its warnings kept. */
+const seedSuperConfigured = async (text: string) => {
+  const seeded = await seedSuper();
+  const config = `${seeded.ctx.layout.gitDir}/config`;
+  const before = (await textIfThere(seeded.ctx, config)) ?? '';
+  await seeded.ctx.fs.writeUtf8(config, `${before}${text}`);
+  __resetConfigCacheForTests();
+  const warnings: string[] = [];
+  const ctx: Context = { ...seeded.ctx, logger: { warn: (message) => warnings.push(message) } };
+  return { ctx, config, warnings };
+};
+
+describe('submodule add over a config it cannot write', () => {
+  describe('Given a locked config and no wait', () => {
+    describe('When add runs', () => {
+      it('Then it returns, warns for the url and for active, and stages both', async () => {
+        // Arrange
+        const { ctx, config, warnings } = await seedSuperConfigured(NO_WAIT);
+        const before = await ctx.fs.readUtf8(config);
+        await ctx.fs.writeUtf8(`${config}.lock`, '');
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await sut(ctx, { url: SUB_URL, path: 'libs/sub' });
+
+        // Assert
+        expect(result.path).toBe('libs/sub');
+        expect(warnings).toEqual([
+          'submodule url left unregistered in the config',
+          'submodule left not marked active in the config',
+        ]);
+        expect(await pathsIn(ctx)).toEqual(['.gitmodules', 'README', 'libs/sub']);
+        expect(await ctx.fs.readUtf8(config)).toBe(before);
+      });
+    });
+  });
+
+  describe('Given the url of the submodule held twice', () => {
+    const DOUBLED = '[submodule "libs/sub"]\n\turl = one\n\turl = two\n';
+
+    describe('When add runs', () => {
+      it('Then it keeps both, marks it active and warns once', async () => {
+        // Arrange
+        const { ctx, config, warnings } = await seedSuperConfigured(DOUBLED);
+        const sut = submoduleAdd;
+
+        // Act
+        await sut(ctx, { url: SUB_URL, path: 'libs/sub' });
+
+        // Assert
+        const text = await ctx.fs.readUtf8(config);
+        expect(text).toContain('\turl = one\n\turl = two\n');
+        expect(text).toContain('active = true');
+        expect(warnings).toEqual(['submodule url left unregistered in the config']);
+      });
+    });
+  });
+
+  describe('Given a lock timeout that is not a number', () => {
+    describe('When add runs', () => {
+      it('Then it refuses the value', async () => {
+        // Arrange
+        const { ctx, warnings } = await seedSuperConfigured(BAD_TIMEOUT);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: 'libs/sub' }));
+
+        // Assert
+        expect(result).toMatchObject({ code: 'CONFIG_BAD_NUMERIC_VALUE', value: 'abc' });
+        expect(warnings).toEqual([]);
+      });
     });
   });
 });

@@ -22,6 +22,7 @@ import { deriveGitlinkContext } from '../../../../../src/application/primitives/
 import { commonGitDir } from '../../../../../src/application/primitives/path-layout.js';
 import type { FilePath } from '../../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
+import { NO_WAIT, refusalOf } from '../../config-lock-fixtures.js';
 import { embedRepository, withSubmodule, workPath } from '../submodule-fixtures.js';
 
 const SUB = 'sub' as FilePath;
@@ -33,19 +34,16 @@ afterEach(async () => {
   await Promise.all(tempRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-const refusalOf = async (run: () => Promise<unknown>): Promise<unknown> => {
-  try {
-    await run();
-  } catch (err) {
-    return (err as { data: unknown }).data;
-  }
-  return undefined;
-};
-
 const moduleDirOf = (ctx: Context): string => `${ctx.layout.gitDir}/modules/sub`;
 
 /** A context of the module repository that has read nothing yet. */
 const freshChild = (ctx: Context): Context => deriveGitlinkContext(ctx, moduleDirOf(ctx), SUB);
+
+const superConfigured = (ctx: Context, config: string): Promise<void> =>
+  ctx.fs.writeUtf8(`${ctx.layout.gitDir}/config`, config);
+
+const holdModuleLock = (ctx: Context): Promise<void> =>
+  ctx.fs.writeUtf8(`${moduleDirOf(ctx)}/config.lock`, '');
 
 const childConfigured = async (ctx: Context, config: string): Promise<Context> => {
   await ctx.fs.writeUtf8(`${moduleDirOf(ctx)}/config`, config);
@@ -296,7 +294,7 @@ describe('recordWorkTree', () => {
         const sut = recordWorkTree;
 
         // Act
-        await sut(child);
+        await sut(child, ctx);
 
         // Assert
         expect(await configOf(ctx)).toBe('[core]\n  bare=false\n');
@@ -304,20 +302,64 @@ describe('recordWorkTree', () => {
     });
   });
 
-  describe('Given a repository that records the path of the submodule', () => {
+  describe('Given a locked config that records no work tree', () => {
     describe('When the work tree is recorded', () => {
-      it('Then nothing is written', async () => {
+      it('Then it returns and the config file is left byte for byte', async () => {
         // Arrange
         const { ctx } = await withSubmodule();
-        const config = `[core]\n  worktree=${OWN_WORK_TREE}\n`;
-        const child = await childConfigured(ctx, config);
+        await superConfigured(ctx, NO_WAIT);
+        const child = await childConfigured(ctx, `[core]\n  bare=false\n${NO_WAIT}`);
+        await holdModuleLock(ctx);
         const sut = recordWorkTree;
 
         // Act
-        await sut(child);
+        await sut(child, ctx);
 
         // Assert
-        expect(await configOf(ctx)).toBe(config);
+        expect(await configOf(ctx)).toBe(`[core]\n  bare=false\n${NO_WAIT}`);
+      });
+    });
+  });
+
+  describe('Given a repository that records the path of the submodule', () => {
+    describe('When the work tree is recorded', () => {
+      it('Then the line is rewritten all the same', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const child = await childConfigured(ctx, `[core]\n  worktree=${OWN_WORK_TREE}\n`);
+        const sut = recordWorkTree;
+
+        // Act
+        await sut(child, ctx);
+
+        // Assert
+        expect(await configOf(ctx)).toBe(`[core]\n\tworktree = ${OWN_WORK_TREE}\n`);
+      });
+    });
+  });
+
+  describe('Given a locked config that records the path of the submodule', () => {
+    describe('When the work tree is recorded', () => {
+      it('Then it refuses the locked config', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await superConfigured(ctx, NO_WAIT);
+        const child = await childConfigured(
+          ctx,
+          `[core]\n\tworktree = ${OWN_WORK_TREE}\n\tconfigLockTimeout = 0\n`,
+        );
+        await holdModuleLock(ctx);
+        const sut = recordWorkTree;
+
+        // Act
+        const result = await refusalOf(() => sut(child, ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'RESOURCE_LOCKED',
+          resource: 'config',
+          path: `${moduleDirOf(ctx)}/config.lock`,
+        });
       });
     });
   });
@@ -331,10 +373,55 @@ describe('recordWorkTree', () => {
         const sut = recordWorkTree;
 
         // Act
-        await sut(child);
+        await sut(child, ctx);
 
         // Assert
         expect(await configOf(ctx)).toBe(`[core]\n\tworktree = ${OWN_WORK_TREE}\n`);
+      });
+    });
+  });
+});
+
+describe('recordWorkTree under the settings of the superproject', () => {
+  const BAD_TIMEOUT = '[core]\n\tconfigLockTimeout = abc\n';
+  const RECORDED = `[core]\n\tworktree = ${OWN_WORK_TREE}\n`;
+
+  describe('Given a bad lock timeout in the module alone', () => {
+    describe('When the work tree is recorded', () => {
+      it('Then the config is written', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const child = await childConfigured(ctx, `${RECORDED}${BAD_TIMEOUT}`);
+        const sut = recordWorkTree;
+
+        // Act
+        await sut(child, ctx);
+
+        // Assert
+        expect(await configOf(ctx)).toBe(`${RECORDED}${BAD_TIMEOUT}`);
+      });
+    });
+  });
+
+  describe('Given a bad lock timeout in the superproject', () => {
+    describe('When the work tree is recorded', () => {
+      it('Then it refuses the value and leaves the config', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await superConfigured(ctx, BAD_TIMEOUT);
+        const child = await childConfigured(ctx, `[core]\n  worktree=${OWN_WORK_TREE}\n`);
+        const sut = recordWorkTree;
+
+        // Act
+        const result = await refusalOf(() => sut(child, ctx));
+
+        // Assert
+        expect(result).toMatchObject({
+          code: 'CONFIG_BAD_NUMERIC_VALUE',
+          key: 'core.configlocktimeout',
+          value: 'abc',
+        });
+        expect(await configOf(ctx)).toBe(`[core]\n  worktree=${OWN_WORK_TREE}\n`);
       });
     });
   });
@@ -354,7 +441,7 @@ describe('recordWorkTree over symbolic links', () => {
         const sut = recordWorkTree;
 
         // Act
-        await sut(child);
+        await sut(child, ctx);
 
         // Assert
         expect(await configOf(ctx)).toBe('[core]\n\tworktree = ../../../super/sub\n');
@@ -376,7 +463,7 @@ describe('recordWorkTree over symbolic links', () => {
         const sut = recordWorkTree;
 
         // Act
-        await sut(child);
+        await sut(child, ctx);
 
         // Assert
         expect(await configOf(ctx)).toBe(`[core]\n\tworktree = ${OWN_WORK_TREE}\n`);

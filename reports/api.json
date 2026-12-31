@@ -34208,6 +34208,10 @@
 													{
 														"type": "literal",
 														"value": "sparse-checkout"
+													},
+													{
+														"type": "literal",
+														"value": "config"
 													}
 												]
 											}
@@ -42290,6 +42294,10 @@
 													{
 														"type": "literal",
 														"value": "browser-adapter"
+													},
+													{
+														"type": "literal",
+														"value": "home-unresolved"
 													},
 													{
 														"type": "literal",
@@ -56394,6 +56402,10 @@
 											{
 												"type": "literal",
 												"value": "browser-adapter"
+											},
+											{
+												"type": "literal",
+												"value": "home-unresolved"
 											},
 											{
 												"type": "literal",
@@ -169730,31 +169742,23 @@
 									},
 									{
 										"kind": "text",
-										"text": " and calls only this invalidator — still observes a\nfresh scoped read next time, rather than a same-tick-frozen stat\nindefinitely masking the rewrite there too. Every config writer ALSO calls\n"
+										"text": " and calls only this invalidator — still observes a\nfresh scoped read next time, rather than a same-tick-frozen stat\nindefinitely masking the rewrite there too. Every config writer goes\nthrough "
 									},
 									{
 										"kind": "code",
-										"text": "`invalidateScopedConfigCache`"
+										"text": "`changeConfigFile`"
 									},
 									{
 										"kind": "text",
-										"text": " directly (see "
+										"text": " ("
 									},
 									{
 										"kind": "code",
-										"text": "`update-config.ts`"
+										"text": "`internal/config-lock.ts`"
 									},
 									{
 										"kind": "text",
-										"text": " and\n"
-									},
-									{
-										"kind": "code",
-										"text": "`update-config-sections.ts`"
-									},
-									{
-										"kind": "text",
-										"text": "); that explicit call still matters — it is\nwhat lets a caller invalidate the scoped cache WITHOUT touching this one\n(not needed today, but the pairing is not required to only run one way)."
+										"text": "), which makes this one\ncall once the new file is renamed into place."
 									}
 								]
 							},
@@ -174724,15 +174728,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ", so it drops these entries too — callers\nthat write the config file should still call "
-									},
-									{
-										"kind": "code",
-										"text": "`invalidateScopedConfigCache(ctx)`"
-									},
-									{
-										"kind": "text",
-										"text": "\ndirectly as well, for a same-tick rewrite the mtime check cannot\ndistinguish from no change at all.\n\nIn the merged-read path ("
+										"text": ", so it drops these entries too — a caller\nthat writes the config file itself should call either one, for a same-tick\nrewrite the mtime check cannot distinguish from no change at all.\n\nIn the merged-read path ("
 									},
 									{
 										"kind": "code",
@@ -178809,7 +178805,23 @@
 									},
 									{
 										"kind": "text",
-										"text": "). Re-runs of the same call with a different value\noverwrite the existing entry in place (preserving comments and surrounding\ncontent). The key is validated via "
+										"text": "). Re-runs of the same call with a different value\noverwrite the existing entry in place (preserving comments and surrounding\ncontent). A key held several times is not overwritten: throws\n"
+									},
+									{
+										"kind": "code",
+										"text": "`CONFIG_MULTIPLE_VALUES`"
+									},
+									{
+										"kind": "text",
+										"text": " with "
+									},
+									{
+										"kind": "code",
+										"text": "`requested: 'overwrite'`"
+									},
+									{
+										"kind": "text",
+										"text": ". The key is validated\nvia "
 									},
 									{
 										"kind": "code",
@@ -178817,7 +178829,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " (throws\n"
+										"text": " (throws "
 									},
 									{
 										"kind": "code",
@@ -178825,7 +178837,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " on a malformed input) and the value is validated by\n"
+										"text": " on a malformed input) and\nthe value by "
 									},
 									{
 										"kind": "code",
@@ -178841,7 +178853,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " on a banned control char)\nBEFORE any I/O — a rejected input never touches the file system.\n\nThe branding on "
+										"text": " on a banned\ncontrol char) BEFORE any I/O — a rejected input never touches the file system.\n\nThe branding on "
 									},
 									{
 										"kind": "code",
@@ -182389,7 +182401,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " from the targeted scope. Idempotent — a\nmissing key produces no I/O. Unlike "
+										"text": " from the targeted scope. Idempotent — a\nmissing key writes nothing, though the lock is still taken. Unlike\n"
 									},
 									{
 										"kind": "code",
@@ -182397,7 +182409,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ", multi-valued keys\nare explicitly supported: all matching spans are removed in a single\nread-modify-write pass. An emptied section loses its header unless a\ncomment stands near it, see "
+										"text": ", multi-valued keys are explicitly supported: all matching\nspans are removed in a single edit. An emptied section loses its header\nunless a comment stands near it, see "
 									},
 									{
 										"kind": "code",
@@ -182412,7 +182424,7 @@
 							"parameters": [
 								{
 									"id": 3767,
-									"name": "__namedParameters",
+									"name": "input",
 									"variant": "param",
 									"kind": 32768,
 									"flags": {},
@@ -182528,7 +182540,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " entry from the given scope. Idempotent — if\nthe key is absent the call is a no-op (no I/O). If the key appears more\nthan once in the targeted scope, throws "
+										"text": " entry from the given scope. Idempotent — if\nthe key is absent nothing is written, though the lock is still taken. If the\nkey appears more than once in the targeted scope, throws\n"
 									},
 									{
 										"kind": "code",
@@ -182536,7 +182548,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " with\n"
+										"text": " with "
 									},
 									{
 										"kind": "code",
@@ -182544,7 +182556,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " (the caller should use "
+										"text": " (the caller should use\n"
 									},
 									{
 										"kind": "code",
@@ -182552,7 +182564,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " to\nclear every occurrence). An emptied section loses its header unless a\ncomment stands near it, see "
+										"text": " to clear every occurrence). An emptied section loses\nits header unless a comment stands near it, see "
 									},
 									{
 										"kind": "code",
@@ -182567,7 +182579,7 @@
 							"parameters": [
 								{
 									"id": 3774,
-									"name": "__namedParameters",
+									"name": "input",
 									"variant": "param",
 									"kind": 32768,
 									"flags": {},
@@ -217070,7 +217082,7 @@
 		"3767": {
 			"packageName": "@scolladon/tsgit",
 			"packagePath": "src/application/primitives/update-config.ts",
-			"qualifiedName": "__0"
+			"qualifiedName": "input"
 		},
 		"3768": {
 			"packageName": "@scolladon/tsgit",
@@ -217105,7 +217117,7 @@
 		"3774": {
 			"packageName": "@scolladon/tsgit",
 			"packagePath": "src/application/primitives/update-config.ts",
-			"qualifiedName": "__0"
+			"qualifiedName": "input"
 		},
 		"3775": {
 			"packageName": "@scolladon/tsgit",

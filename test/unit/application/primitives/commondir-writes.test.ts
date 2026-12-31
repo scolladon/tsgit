@@ -138,6 +138,7 @@ describe('common-dir write sweep (writes ⇒ commonGitDir)', () => {
       it('Then the config lands under the common dir, not the admin dir', async () => {
         // Arrange
         const ctx = await buildSeededContext();
+        await ctx.fs.mkdir(ctx.layout.gitDir);
         const sut = asWorktreeChild(ctx);
 
         // Act
@@ -154,6 +155,7 @@ describe('common-dir write sweep (writes ⇒ commonGitDir)', () => {
       it('Then the config lands under the common dir, not the admin dir', async () => {
         // Arrange
         const ctx = await buildSeededContext();
+        await ctx.fs.mkdir(ctx.layout.gitDir);
         const sut = asWorktreeChild(ctx);
 
         // Act

@@ -16,7 +16,7 @@ evidence:
 source: { run: raw-reflog-subjects, phase: review, date: 2026-12-25 }
 status: active
 supersedes: []
-last-verified: 2026-12-28
+last-verified: 2026-12-31
 ---
 # 095 — A fix that loosens a guard is tested on what the guard refused
 

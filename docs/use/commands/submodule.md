@@ -138,6 +138,14 @@ Before anything is requested, `add` also refuses:
 - a `path`, `url`, `update`, `branch` or `ignore` in `.gitmodules` without a value
   (`CONFIG_MISSING_VALUE`).
 
+A `path`, `url` or `branch` of this submodule that `.gitmodules` holds twice
+refuses `CONFIG_MULTIPLE_VALUES` after the clone: the keys before it are written,
+the gitlink is staged, and `.gitmodules` is not staged. A held
+`.gitmodules.lock` refuses `RESOURCE_LOCKED`: the module is cloned, the url
+registered and the gitlink staged, and `.gitmodules` is as it was. When the url
+or `active` cannot be written in `.git/config` (a held lock, or for the url a
+doubled key), `add` returns and logs a warning.
+
 A file at `path` refuses `TARGET_DIRECTORY_NOT_EMPTY`. After the clone, `add`
 checks out in the repository the `.git` file leads to, and in the work tree that
 repository records in `core.worktree`, as git does.
@@ -244,6 +252,11 @@ key of the working `.gitmodules` without a value (`CONFIG_MISSING_VALUE`, see
 `CONFIG_BAD_BOOLEAN_VALUE` when that submodule is reached. A submodule set to `none`
 is reported before its activity is asked.
 
+A `core.worktree` that the module records is rewritten, even when it is right, so
+a held module lock refuses `RESOURCE_LOCKED` and a key held twice
+`CONFIG_MULTIPLE_VALUES`. Where `.git` is written again over an existing module, a
+`core.worktree` that cannot be written at that step is a logged warning.
+
 ```ts
 await repo.submodule.update({ init: true });              // clone + checkout every pin
 await repo.submodule.update({ paths: ['libs/lib'], mode: 'rebase' });
@@ -269,6 +282,10 @@ backslash, NUL, leading `-`) are dropped (CVE-2018-17456 lineage); a
 two in the file is the one refused. In the staged blob or in `HEAD:.gitmodules` a
 key without a value ends the reading, and the rows before it are used. A call that
 selects no gitlink does not read `.gitmodules`.
+
+Config writes wait for a held lock as [`config`](config.md#behaviour-notes) writes
+do. The superproject's `core.configLockTimeout` counts, also for a write into a
+submodule's config.
 
 `init` and `sync` refuse a malformed `core.maxTreeDepth` / `core.deltaBaseCacheLimit`
 with `CONFIG_BAD_NUMERIC_VALUE` (the repo-settings class), checked right after the
@@ -304,6 +321,10 @@ written for the earlier ones stays. A `url` or `update` whose last line in
 default-remote url (`branch.<HEAD>.remote` → `origin` → the worktree path); other
 url forms are used verbatim. An invalid `update` (`!command` or unknown token)
 refuses with `INVALID_OPTION`, writing nothing.
+
+A held config lock refuses `RESOURCE_LOCKED` when a url or an update mode has to
+be written. When only `active` has to be written, `init` returns and logs a
+warning. An `active` already held several times is kept, with a warning.
 
 ```ts
 await repo.submodule.init();              // register every submodule
@@ -342,6 +363,12 @@ result is the one of `.git/config`. A symbolic link on the path refuses
 ones, also when `paths` names the ones at the top (depth-capped + cycle-guarded).
 The result lists the top level; nested syncs are on-disk side effects.
 
+A held lock refuses `RESOURCE_LOCKED`: on the superproject's config no url is
+written anywhere; on a module's config the superproject's url is written and the
+module's is not. A url held several times, in either config, refuses
+`CONFIG_MULTIPLE_VALUES`; a doubled one in the superproject stops the run before
+any later module is touched.
+
 ### `deinit`
 
 ```ts
@@ -377,6 +404,8 @@ is left alone. For each of the others, one after the other:
   `.git/modules/<name>/config`. A directory already deleted is made again when
   its parent is there, and the config is left as it is. A file at the path stays.
 - The `[submodule "<name>"]` section is removed from `.git/config`.
+- Either config write that cannot be made (a held lock, say) is a logged warning,
+  and `deinit` goes on.
 
 `.gitmodules`, the index gitlink and the rest of `.git/modules/<name>` are left
 intact. `cleared` is `false` for a directory that was empty or missing. A symbolic

@@ -56,6 +56,7 @@ Then the removal:
 - A submodule's directory is removed with everything beneath it. A submodule that was never initialized has no directory; only its index entry goes.
 - The `[submodule "<name>"]` section whose `path` is the removed path leaves `.gitmodules`, and the edited file is staged. A `.gitmodules` without such a section, or absent from the work tree, is left alone and not staged. A working `.gitmodules` the index holds unmerged is refused `GITMODULES_UNMERGED` — after the submodule's directory is gone and before the index is written, exactly as git dies there; with no working file, git edits nothing and the removal completes. A `submodule.<name>.update` value git has no mode for, on any row of the working file, refuses `INVALID_OPTION` at the same point. Where two names give the path, the last one is taken out.
 - In a linked worktree the module moves into that worktree's own admin directory (`.git/worktrees/<wt>/modules/<name>`) and `core.worktree` is the relative path from there to the worktree's directory, as git writes it.
+- When `.gitmodules` cannot be written (a held `.gitmodules.lock`, say), `rm` logs a warning and goes on: the submodule is removed, and `.gitmodules` is neither edited nor staged.
 - `cached` removes only the index entry: the directory and `.gitmodules` stay, nothing is absorbed, and `.gitmodules` is not read at all.
 - `force` skips the safety valve only; the `.gitmodules` check and the absorption still run.
 
@@ -109,6 +110,8 @@ await repo.rm(['*.log']);
 - `GITMODULES_UNMERGED` — the index holds `.gitmodules` unmerged while a submodule's section must leave it; the submodule's directory is already gone, the index untouched.
 - `INVALID_OPTION { option: 'submodule.<name>.update' }` — the working `.gitmodules` declares an update mode git has none of. An embedded repository is not moved; otherwise the submodule's directory is already gone, the index and `.gitmodules` untouched.
 - `CONFIG_MISSING_VALUE { key, source: '.gitmodules', line }` — the working `.gitmodules` holds a `path`, `url`, `update`, `branch` or `ignore` without a value, on any row. It leaves the state that the refused update mode leaves.
+- `INVALID_INDEX_ENTRY` — the working `.gitmodules` is a symbolic link. Its target is already edited and the submodule's directory gone; the index is untouched.
+- `CONFIG_BAD_NUMERIC_VALUE` — `.gitmodules` must be edited and `core.configLockTimeout` is no number. The submodule's directory is already gone, the index untouched.
 - `WORKING_TREE_FILE_TOO_LARGE { path, size, limit }` — the working `.gitmodules` is past the size the library reads.
 - `RM_STAGED_CHANGES` / `RM_LOCAL_MODIFICATIONS` / `RM_STAGED_AND_LOCAL_CHANGES` — the safety valve refused (see above); each `data.paths` lists the refused paths.
 

@@ -20,6 +20,7 @@ import { relativePathBetween } from '../../../domain/submodule/gitlink-path.js';
 import type { Context } from '../../../ports/context.js';
 import type { FileStat } from '../../../ports/file-system.js';
 import { checkedOutHead } from '../../primitives/compare-working-tree-entry.js';
+import { warnPastConfigFault } from '../../primitives/internal/config-fault.js';
 import { writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
 import { lstatIfReachable } from '../../primitives/internal/fs-probes.js';
 import {
@@ -249,6 +250,25 @@ const pointerWriter = async (
   return writeInCheckout;
 };
 
+interface ConnectOptions {
+  readonly writePointer?: PointerWriter;
+  /** What a fault of the `core.worktree` write does; the gitfile's own faults always refuse. */
+  readonly configFault?: 'refuse' | 'warn';
+}
+
+/** Records the work tree in the module's config, under the lock timeout of the superproject. */
+const writeCoreWorktree = async (
+  ctx: Context,
+  child: Context,
+  value: string,
+  configFault: 'refuse' | 'warn',
+): Promise<void> => {
+  const write = (): Promise<void> =>
+    updateConfigOperations(child, [{ kind: 'set', section: 'core', key: 'worktree', value }], ctx);
+  if (configFault === 'refuse') return write();
+  await warnPastConfigFault(ctx, 'core.worktree of the submodule is not recorded', write);
+};
+
 /**
  * git's `connect_work_tree_and_git_dir`: the gitfile first, then `core.worktree` in the
  * module's config, both relative. A `.git` that cannot be written as a file — a directory,
@@ -258,7 +278,7 @@ export const connectWorkTreeAndGitDir = async (
   ctx: Context,
   path: FilePath,
   moduleDir: string,
-  writePointer: PointerWriter = writeInCheckout,
+  { writePointer = writeInCheckout, configFault = 'refuse' }: ConnectOptions = {},
 ): Promise<Context> => {
   const checkoutDir = checkoutDirOf(ctx, path);
   const from = await realOrAsGiven(ctx, checkoutDir);
@@ -266,14 +286,7 @@ export const connectWorkTreeAndGitDir = async (
   const pointer = `gitdir: ${relativePathBetween(from, to)}`;
   await writePointer(ctx, path, pointer.endsWith('\n') ? pointer : `${pointer}\n`);
   const child = deriveGitlinkContext(ctx, moduleDir, path);
-  await updateConfigOperations(child, [
-    {
-      kind: 'set',
-      section: 'core',
-      key: 'worktree',
-      value: relativePathBetween(to, from),
-    },
-  ]);
+  await writeCoreWorktree(ctx, child, relativePathBetween(to, from), configFault);
   return child;
 };
 
@@ -302,7 +315,7 @@ const relocateGitDir = async (
   await ctx.fs.mkdir(dirname(moduleDir));
   await worktreeScopedFs(ctx, realGitDir).rename(realGitDir, moduleDir);
   const writePointer = await pointerWriter(ctx, path, realGitDir, link);
-  return connectWorkTreeAndGitDir(ctx, path, moduleDir, writePointer);
+  return connectWorkTreeAndGitDir(ctx, path, moduleDir, { writePointer });
 };
 
 /** git's arm for a populated path whose `.git` leads to no repository: the name is looked up, then the checkout is connected to `modules/<name>`. */

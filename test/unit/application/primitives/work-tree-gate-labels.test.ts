@@ -177,7 +177,7 @@ describe('Work-tree-gate labels (defensive re-checks unreachable through a comma
     });
 
     describe.each([
-      { name: 'recordWorkTree', run: recordWorkTree },
+      { name: 'recordWorkTree', run: (ctx: Context) => recordWorkTree(ctx, ctx) },
       { name: 'inRecordedWorkTree', run: inRecordedWorkTree },
     ])('When $name runs on a repository that records a work tree', ({ name, run }) => {
       it(`Then throws WORK_TREE_REQUIRED tagged '${name}'`, async () => {

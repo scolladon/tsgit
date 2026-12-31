@@ -145,7 +145,7 @@ const reconnectModule = async (
   await assertNoFileAbove(ctx, workDir, path);
   const index = `${moduleDir}/index`;
   if (await ctx.fs.exists(index)) await ctx.fs.rm(index);
-  await connectWorkTreeAndGitDir(ctx, path, moduleDir);
+  await connectWorkTreeAndGitDir(ctx, path, moduleDir, { configFault: 'warn' });
 };
 
 /** Write `.git` over the module, cloned first when it is not there; true when it was cloned. */
@@ -260,7 +260,7 @@ const updateOne = async (ctx: Context, prepared: Prepared): Promise<SubmoduleUpd
   if (entry.mode === 'none') return { ...entry, changed: false };
   await validateSubmodulePath(ctx, createLeadingPathScanner(ctx), entry.path);
   const child = await reachedRepository(ctx, entry.path);
-  await recordWorkTree(child);
+  await recordWorkTree(child, ctx);
   await readObject(child, entry.id);
   if (!connected) {
     return { ...entry, changed: await reconcileSubmodule(child, entry.id, entry.mode) };

@@ -15,6 +15,7 @@ import { writeObject } from '../../../../src/application/primitives/write-object
 import { writeTree } from '../../../../src/application/primitives/write-tree.js';
 import {
   operationAborted,
+  permissionDenied,
   TsgitError,
   unsupportedOperation,
 } from '../../../../src/domain/error.js';
@@ -25,6 +26,7 @@ import type { FilePath, ObjectId, RefName } from '../../../../src/domain/objects
 import { treeEntry } from '../../../../src/domain/objects/tree.js';
 import type { Context } from '../../../../src/ports/context.js';
 import type { HttpTransport } from '../../../../src/ports/http-transport.js';
+import { NO_WAIT, refusalOf } from '../config-lock-fixtures.js';
 import { buildSeededContext } from '../primitives/fixtures.js';
 import { asBareContext } from './fixtures.js';
 import { buildDivergentRemote, buildSubmoduleRemote } from './submodule-network-fixture.js';
@@ -917,15 +919,6 @@ const observed = (ctx: Context): { ctx: Context; requests: ReadonlyArray<string>
 };
 
 const inWork = (ctx: Context, path: string): string => `${ctx.layout.workDir}/${path}`;
-
-const refusalOf = async (promise: Promise<unknown>): Promise<unknown> => {
-  try {
-    await promise;
-  } catch (err) {
-    return err instanceof TsgitError ? err.data : err;
-  }
-  return undefined;
-};
 
 const OCCUPIED: ReadonlyArray<{
   readonly given: string;
@@ -2402,6 +2395,126 @@ describe('commands/submodule — update where the module goes', () => {
         expect(requests).toEqual([]);
         expect(await ctx.fs.readUtf8(gitfileOf(ctx, 'lib'))).toBe('gitdir: ../.git/modules/lib\n');
         expect(await ctx.fs.readdir(moduleDirOf(ctx, 'lib'))).toHaveLength(1);
+      });
+    });
+  });
+});
+
+/**
+ * `lib` checked out, its directory then emptied, the lock of its repository held and the
+ * superproject told not to wait for it. `recorded` keeps `core.worktree` in that repository.
+ */
+const seedEmptiedUnderLock = async ({ recorded }: { readonly recorded: boolean }) => {
+  const seeded = await seedCheckedOut();
+  const warnings: string[] = [];
+  const ctx: Context = {
+    ...seeded.ctx,
+    logger: { warn: (message) => warnings.push(message) },
+  };
+  await ctx.fs.rmRecursive(inWork(ctx, 'lib'));
+  await ctx.fs.mkdir(inWork(ctx, 'lib'));
+  const moduleConfig = `${moduleDirOf(ctx, 'lib')}/config`;
+  const written = await ctx.fs.readUtf8(moduleConfig);
+  const config = recorded ? written : written.replace(/\tworktree = .*\n/, '');
+  await ctx.fs.writeUtf8(moduleConfig, config);
+  await ctx.fs.writeUtf8(`${moduleConfig}.lock`, '');
+  const superConfig = `${ctx.layout.gitDir}/config`;
+  const superText = await ctx.fs.readUtf8(superConfig);
+  await ctx.fs.writeUtf8(superConfig, `${superText}${NO_WAIT}`);
+  __resetConfigCacheForTests();
+  return { ...seeded, ctx, warnings, moduleConfig, config };
+};
+
+/** `ctx` whose file system refuses to write the file at `refused`. */
+const unwritableAt = (ctx: Context, refused: string): Context => ({
+  ...ctx,
+  fs: {
+    ...ctx.fs,
+    write: async (path, data, options) => {
+      if (path === refused) throw permissionDenied(path);
+      return ctx.fs.write(path, data, options);
+    },
+  },
+});
+
+describe('commands/submodule — update over a locked module', () => {
+  describe('Given an emptied path and a module that records no work tree', () => {
+    describe('When update runs', () => {
+      it('Then it checks the pin out, warns and leaves the config', async () => {
+        // Arrange
+        const { ctx, pinned, warnings, moduleConfig, config } = await seedEmptiedUnderLock({
+          recorded: false,
+        });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(result.entries).toEqual([{ name: 'lib', path: 'lib', id: pinned, ...CHECKED_OUT }]);
+        expect(await ctx.fs.readUtf8(inWork(ctx, 'lib/lib.txt'))).toBe('lib v1\n');
+        expect(await ctx.fs.readUtf8(moduleConfig)).toBe(config);
+        expect(warnings).toEqual(['core.worktree of the submodule is not recorded']);
+      });
+    });
+
+    describe('When update runs and .git cannot be written', () => {
+      it('Then it refuses the gitfile', async () => {
+        // Arrange
+        const { ctx } = await seedEmptiedUnderLock({ recorded: false });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(unwritableAt(ctx, gitfileOf(ctx, 'lib'))));
+
+        // Assert
+        expect(result).toEqual({ code: 'PERMISSION_DENIED', path: gitfileOf(ctx, 'lib') });
+      });
+    });
+  });
+
+  describe('Given an emptied path and a module that records its work tree', () => {
+    describe('When update runs', () => {
+      it('Then it refuses the locked config and checks nothing out', async () => {
+        // Arrange
+        const { ctx, moduleConfig } = await seedEmptiedUnderLock({ recorded: true });
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'RESOURCE_LOCKED',
+          resource: 'config',
+          path: `${moduleConfig}.lock`,
+        });
+        expect(await ctx.fs.exists(inWork(ctx, 'lib/lib.txt'))).toBe(false);
+      });
+    });
+  });
+});
+
+describe('commands/submodule — update of a module with a lock timeout of its own', () => {
+  describe('Given a module that records its work tree and a bad timeout', () => {
+    describe('When update runs', () => {
+      it('Then it returns: the timeout of the superproject counts', async () => {
+        // Arrange
+        const { ctx, pinned } = await seedCheckedOut();
+        const moduleConfig = `${moduleDirOf(ctx, 'lib')}/config`;
+        const written = await ctx.fs.readUtf8(moduleConfig);
+        await ctx.fs.writeUtf8(moduleConfig, `${written}[core]\n\tconfigLockTimeout = abc\n`);
+        __resetConfigCacheForTests();
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await sut(ctx);
+
+        // Assert
+        expect(written).toContain('\tworktree = ');
+        expect(result.entries.map(({ name, id }) => ({ name, id }))).toEqual([
+          { name: 'lib', id: pinned },
+        ]);
       });
     });
   });

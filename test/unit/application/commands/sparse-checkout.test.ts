@@ -128,10 +128,15 @@ const DISABLED_WORKTREE =
   '[core]\n\tsparseCheckout = false\n\tsparseCheckoutCone = false\n[index]\n\tsparse = false\n';
 const CONE_SRC_FILE = '/*\n!/*/\n/src/\n';
 
-/** Count `write` calls that target the local config file. */
+/** Count the writes of the local config file: a `write` of it, or a `rename` onto it. */
 const spyConfigWrites = (ctx: Context): (() => number) => {
-  const spy = vi.spyOn(ctx.fs, 'write');
-  return () => spy.mock.calls.filter(([path]) => path === `${ctx.layout.gitDir}/config`).length;
+  // `writeUtf8` goes through `write` here, so it needs no spy of its own.
+  const writes = vi.spyOn(ctx.fs, 'write');
+  const renames = vi.spyOn(ctx.fs, 'rename');
+  const config = `${ctx.layout.gitDir}/config`;
+  return () =>
+    writes.mock.calls.filter(([path]) => path === config).length +
+    renames.mock.calls.filter(([, target]) => target === config).length;
 };
 
 /**

@@ -11,7 +11,7 @@ evidence:
 source: { run: sparse-checkout-worktree-config, phase: implementation, date: 2026-11-14 }
 status: active
 supersedes: []
-last-verified: 2026-12-27
+last-verified: 2026-12-31
 ---
 # 039 — A new reader of a repeated config key takes the entry git takes
 

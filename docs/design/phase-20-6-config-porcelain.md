@@ -126,12 +126,9 @@ Each deferral surfaces as an explicit ADR slot in §13 (the
   `systemConfigPath()` returns `/etc/gitconfig` (POSIX) or
   `%ProgramData%\Git\config` (Windows). Custom-prefix probes are a
   documented limitation (R-182 §Decision).
-- **Atomic lock file (`config.lock`)** — canonical git writes via
-  `.git/config.lock` then renames. tsgit's existing
-  `updateConfigOperations` does a read-modify-write `writeUtf8` without
-  a lock (R-074 accepted the trade-off). v1 inherits this; a future
-  refactor lands in `update-config.ts` and benefits every config writer
-  uniformly.
+- **Atomic lock file (`config.lock`)** — every config writer now takes
+  `<file>.lock` as git does, waiting up to `core.configLockTimeout`; see
+  [`config-lock.md`](config-lock.md).
 
 The R-175 deprecation (action-discriminator on `repo.remote` /
 `branch` / `tag` / `sparseCheckout`) is **NOT** part of this phase —

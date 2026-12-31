@@ -3,6 +3,7 @@ import { BrowserFileSystem } from '../../../../../src/adapters/browser/browser-f
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import type { IniSection } from '../../../../../src/application/primitives/config-read.js';
 import {
+  configScopeFiles,
   mergeConfigsByScope,
   resolveScopePath,
   resolveWorktreeScopePath,
@@ -185,13 +186,13 @@ describe('resolveScopePath', () => {
     });
   });
 
-  describe('Given scope "global" where the adapter path getter throws a non-TsgitError', () => {
+  describe('Given scope "system" where the adapter path getter throws a non-TsgitError', () => {
     describe('When resolveScopePath runs', () => {
       it('Then the thrown error propagates unchanged', async () => {
         // Arrange
         const original = new Error('adapter exploded');
         const ctx = withFsOverride(createMemoryContext(), {
-          xdgConfigHome: () => {
+          systemConfigPath: () => {
             throw original;
           },
         });
@@ -199,13 +200,66 @@ describe('resolveScopePath', () => {
 
         // Act
         try {
-          await resolveScopePath(ctx, 'global');
+          await resolveScopePath(ctx, 'system');
         } catch (err) {
           caught = err;
         }
 
         // Assert
         expect(caught).toBe(original);
+      });
+    });
+  });
+
+  describe('Given scope "global" on a host that names no home directory', () => {
+    const noHome = (): string => {
+      throw new Error('homedir refused');
+    };
+
+    describe('When resolveScopePath runs', () => {
+      it.each([
+        {
+          label: 'the XDG directory hangs on the home too',
+          overrides: { homedir: noHome, xdgConfigHome: noHome },
+        },
+        {
+          label: 'the XDG directory is named, and holds no config',
+          overrides: { homedir: noHome, xdgConfigHome: () => '/repo/cfg' },
+        },
+      ])('Then the scope is not available: $label', async ({ overrides }) => {
+        // Arrange
+        const ctx = withFsOverride(createMemoryContext(), overrides);
+        let caught: TsgitError | undefined;
+
+        // Act
+        try {
+          await resolveScopePath(ctx, 'global');
+        } catch (err) {
+          caught = err as TsgitError;
+        }
+
+        // Assert
+        expect(caught?.data).toEqual({
+          code: 'CONFIG_SCOPE_NOT_AVAILABLE',
+          scope: 'global',
+          reason: 'home-unresolved',
+        });
+      });
+    });
+
+    describe('When the XDG directory is named and holds a config', () => {
+      it('Then it resolves to that config', async () => {
+        // Arrange
+        const ctx = withFsOverride(
+          createMemoryContext({ files: { '/repo/cfg/git/config': u8('[user]\n\tname = ada\n') } }),
+          { homedir: noHome, xdgConfigHome: () => '/repo/cfg' },
+        );
+
+        // Act
+        const result = await resolveScopePath(ctx, 'global');
+
+        // Assert
+        expect(result).toBe('/repo/cfg/git/config');
       });
     });
   });
@@ -280,6 +334,40 @@ describe('resolveWorktreeScopePath', () => {
           scope: 'worktree',
           reason: 'repository-not-accepted',
         });
+      });
+    });
+  });
+});
+
+describe('configScopeFiles', () => {
+  describe('Given a file system whose system config path is empty', () => {
+    describe('When configScopeFiles runs', () => {
+      it('Then it names only the home and XDG files', () => {
+        // Arrange
+        const { fs } = createMemoryContext({ home: '/h', xdg: '/x', systemConfig: '' });
+        const sut = configScopeFiles;
+
+        // Act
+        const result = sut(fs);
+
+        // Assert
+        expect(result).toEqual(['/h/.gitconfig', '/x/git/config']);
+      });
+    });
+  });
+
+  describe('Given the browser file system, which has neither scope', () => {
+    describe('When configScopeFiles runs', () => {
+      it('Then it names no file', () => {
+        // Arrange
+        const { fs } = withBrowserFs(createMemoryContext());
+        const sut = configScopeFiles;
+
+        // Act
+        const result = sut(fs);
+
+        // Assert
+        expect(result).toEqual([]);
       });
     });
   });

@@ -11,7 +11,7 @@ evidence:
 source: { run: raw-ref-name-bytes, phase: validation, date: 2026-12-27 }
 status: active
 supersedes: []
-last-verified: 2026-12-28
+last-verified: 2026-12-31
 ---
 # 096 — A handler that reads a file again takes the route of the read that threw
 

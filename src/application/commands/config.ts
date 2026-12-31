@@ -11,7 +11,6 @@
  *   4. returns a typed result envelope (per-action shape, no discriminator).
  */
 import type { ConfigKey, ConfigScope } from '../../domain/commands/config-key.js';
-import { configMultipleValues } from '../../domain/commands/error.js';
 import type { Context } from '../../ports/context.js';
 import {
   getAllConfigValues,
@@ -22,10 +21,9 @@ import { qualifyKey } from '../primitives/internal/config-key.js';
 import { assertAcceptedRepository, assertRepository } from '../primitives/internal/repo-state.js';
 import {
   removeConfigSection,
+  removeConfigValues,
   renameConfigSection,
   setConfigEntry,
-  unsetAllConfigEntries,
-  unsetConfigEntry,
 } from '../primitives/update-config.js';
 
 export type { ConfigKey, ConfigScope } from '../../domain/commands/config-key.js';
@@ -152,10 +150,6 @@ export interface ConfigSetResult {
 export const configSet = async (ctx: Context, input: ConfigSetInput): Promise<ConfigSetResult> => {
   await assertAcceptedRepository(ctx);
   const targetScope: ConfigScope = input.scope ?? 'local';
-  const existing = await getAllConfigValues({ ctx, key: input.key, scope: targetScope });
-  if (existing.values.length > 1) {
-    throw configMultipleValues(input.key, existing.values.length, 'overwrite', targetScope);
-  }
   await setConfigEntry({ ctx, key: input.key, value: input.value, scope: targetScope });
   return { key: brandKey(input.key), value: input.value, scope: targetScope };
 };
@@ -181,22 +175,16 @@ export const configUnset = async (
 ): Promise<ConfigUnsetResult> => {
   await assertAcceptedRepository(ctx);
   const targetScope: ConfigScope = input.scope ?? 'local';
-  const existing = await getAllConfigValues({ ctx, key: input.key, scope: targetScope });
-  if (existing.values.length === 0) {
+  const [previousValue] = await removeConfigValues({
+    ctx,
+    key: input.key,
+    scope: targetScope,
+    several: 'refuse',
+  });
+  if (previousValue === undefined) {
     return { key: brandKey(input.key), scope: targetScope, removed: false };
   }
-  // Stryker disable next-line ConditionalExpression,BlockStatement: equivalent — dropping this guard (or forcing it false) only skips throwing here; the next call `unsetConfigEntry({ ctx, key, scope })` re-reads the same scope and re-counts via the same `collectValues`, then throws the identical `CONFIG_MULTIPLE_VALUES` (same key, count, requested='remove', scope) before any write, so the observable outcome is unchanged.
-  if (existing.values.length > 1) {
-    throw configMultipleValues(input.key, existing.values.length, 'remove', targetScope);
-  }
-  const [first] = existing.values;
-  await unsetConfigEntry({ ctx, key: input.key, scope: targetScope });
-  return {
-    key: brandKey(input.key),
-    scope: targetScope,
-    removed: true,
-    previousValue: (first as { value: string | null }).value,
-  };
+  return { key: brandKey(input.key), scope: targetScope, removed: true, previousValue };
 };
 
 export interface ConfigUnsetAllInput {
@@ -216,13 +204,13 @@ export const configUnsetAll = async (
 ): Promise<ConfigUnsetAllResult> => {
   await assertAcceptedRepository(ctx);
   const targetScope: ConfigScope = input.scope ?? 'local';
-  const existing = await getAllConfigValues({ ctx, key: input.key, scope: targetScope });
-  // Stryker disable next-line ConditionalExpression,BlockStatement: equivalent — dropping this early return (or forcing the guard false) falls through to `unsetAllConfigEntries`, which is itself a no-op when the key has no matches (it returns before any write or cache invalidation), and `removed: existing.values.length` is 0 either way, so the returned envelope and on-disk state are identical.
-  if (existing.values.length === 0) {
-    return { key: brandKey(input.key), scope: targetScope, removed: 0 };
-  }
-  await unsetAllConfigEntries({ ctx, key: input.key, scope: targetScope });
-  return { key: brandKey(input.key), scope: targetScope, removed: existing.values.length };
+  const removed = await removeConfigValues({
+    ctx,
+    key: input.key,
+    scope: targetScope,
+    several: 'remove',
+  });
+  return { key: brandKey(input.key), scope: targetScope, removed: removed.length };
 };
 
 export interface ConfigRenameSectionInput {
