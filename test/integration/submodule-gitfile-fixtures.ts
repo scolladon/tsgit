@@ -47,6 +47,12 @@ export const SAFE_NAMES: ReadonlyArray<string> = NAMES.filter(
 );
 
 export const PEER_URL = 'http://peer.example/up/.git';
+/** How many gitlinks lie one below the other in a nested peer. */
+export type Depth = 1 | 2;
+const NESTED_URLS: Readonly<Record<Depth, string>> = {
+  1: 'http://peer.example/one/.git',
+  2: 'http://peer.example/two/.git',
+};
 const SUPERPROJECT = 'work';
 const GIT_SUCCESS = 0;
 
@@ -57,9 +63,15 @@ const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tsgit-submodule-gi
 export const upstream = path.join(root, 'up');
 let sites = 0;
 
+const nestedPeerDir = (depth: Depth): string => path.join(root, `nested-${depth}`);
+
 const PEER_ARGS = [
   '-c',
   `url.${upstream}.insteadOf=${PEER_URL}`,
+  ...([1, 2] as const).flatMap((depth) => [
+    '-c',
+    `url.${nestedPeerDir(depth)}.insteadOf=${NESTED_URLS[depth]}`,
+  ]),
   '-c',
   'protocol.file.allow=always',
 ];
@@ -181,6 +193,68 @@ export const embedded = (dir: string, subs: ReadonlyArray<Sub>): void => {
     theirs(dir, 'update-index', '--add', '--cacheinfo', `160000,${sub.pin ?? FIRST},${sub.path}`);
   }
   commitSubmodules(dir, subs);
+};
+
+const nestedPeers = new Set<Depth>();
+
+const innerRow = (url: string): string => `[submodule "inner"]\n\tpath = inner\n\turl = ${url}\n`;
+
+/** A peer holding `a` and a gitlink `inner`, to the first peer or to the peer one level less deep. */
+const nestedPeer = (depth: Depth): string => {
+  const dir = nestedPeerDir(depth);
+  if (nestedPeers.has(depth)) return dir;
+  const below = depth === 1 ? { url: PEER_URL, head: FIRST } : peerBelow();
+  initRepository(dir);
+  write(dir, 'a', 'a\n');
+  write(dir, '.gitmodules', innerRow(below.url));
+  theirs(dir, 'add', 'a', '.gitmodules');
+  gitlink(dir, 'inner', below.head);
+  theirs(dir, 'commit', '-q', '-m', 'nested');
+  nestedPeers.add(depth);
+  return dir;
+};
+
+const peerBelow = () => ({ url: NESTED_URLS[1], head: headOf(nestedPeer(1)) });
+
+/** `.gitmodules` and the gitlink of a nested peer at `at`, in a repository already begun. */
+export const nestedRow = (dir: string, at: string, depth: Depth): void => {
+  write(dir, '.gitmodules', `[submodule "${at}"]\n\tpath = ${at}\n\turl = ${NESTED_URLS[depth]}\n`);
+  theirs(dir, 'add', '.gitmodules');
+};
+
+/** The `.git` entries of a nested checkout, one for each level. */
+export const innerDotGits = (at: string, depth: Depth): ReadonlyArray<string> =>
+  Array.from({ length: depth }, (_, level) => `${at}${'/inner'.repeat(level + 1)}/.git`);
+
+const assertPresent = (dir: string, files: ReadonlyArray<string>): void => {
+  const missing = files.filter((file) => lstatOrAbsent(path.join(dir, file)) === undefined);
+  if (missing.length > 0) throw new Error(`the nested fixture lacks ${missing.join(', ')}`);
+};
+
+/** A superproject with a nested peer at `at`, git's `submodule update --init --recursive` run. */
+export const nestedIn = (
+  dir: string,
+  { path: at, depth = 1 }: { readonly path: string; readonly depth?: Depth },
+): void => {
+  const peerDir = nestedPeer(depth);
+  based(dir);
+  gitlink(dir, at, headOf(peerDir));
+  nestedRow(dir, at, depth);
+  theirs(dir, 'commit', '-q', '-m', 'super');
+  theirs(dir, 'submodule', '-q', 'update', '--init', '--recursive');
+  assertPresent(dir, innerDotGits(at, depth));
+};
+
+/** As `nestedIn` at one level, the repository of `at` kept in its own `.git` directory. */
+export const nestedEmbeddedIn = (dir: string, at: string): void => {
+  const head = headOf(nestedPeer(1));
+  based(dir);
+  theirs(dir, 'clone', '-q', NESTED_URLS[1], at);
+  theirs(path.join(dir, at), 'submodule', '-q', 'update', '--init');
+  theirs(dir, 'update-index', '--add', '--cacheinfo', `160000,${head},${at}`);
+  nestedRow(dir, at, 1);
+  theirs(dir, 'commit', '-q', '-m', 'super');
+  assertPresent(dir, innerDotGits(at, 1));
 };
 
 /** Replaces the paths that differ from one run to the next by fixed labels. */

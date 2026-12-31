@@ -264,19 +264,25 @@ interface ConnectOptions {
   readonly configFault?: 'refuse' | 'warn';
   /** Reaches the repository when it lies outside the superproject. */
   readonly fs?: FileSystem;
+  /** The repository whose lock timeout counts, the connecting one by default. */
+  readonly settings?: Context;
 }
 
-/** Records the work tree in the module's config, under the lock timeout of the superproject. */
+/** Records the work tree in the module's config, under the lock timeout of `settings`. */
 const writeCoreWorktree = async (
-  ctx: Context,
+  settings: Context,
   child: Context,
   value: string,
   configFault: 'refuse' | 'warn',
 ): Promise<void> => {
   const write = (): Promise<void> =>
-    updateConfigOperations(child, [{ kind: 'set', section: 'core', key: 'worktree', value }], ctx);
+    updateConfigOperations(
+      child,
+      [{ kind: 'set', section: 'core', key: 'worktree', value }],
+      settings,
+    );
   if (configFault === 'refuse') return write();
-  await warnPastConfigFault(ctx, 'core.worktree of the submodule is not recorded', write);
+  await warnPastConfigFault(settings, 'core.worktree of the submodule is not recorded', write);
 };
 
 /**
@@ -288,7 +294,12 @@ export const connectWorkTreeAndGitDir = async (
   ctx: Context,
   path: FilePath,
   moduleDir: string,
-  { writePointer = writeInCheckout, configFault = 'refuse', fs }: ConnectOptions = {},
+  {
+    writePointer = writeInCheckout,
+    configFault = 'refuse',
+    fs,
+    settings = ctx,
+  }: ConnectOptions = {},
 ): Promise<Context> => {
   const checkoutDir = checkoutDirOf(ctx, path);
   const from = await realOrAsGiven(ctx, checkoutDir);
@@ -296,7 +307,7 @@ export const connectWorkTreeAndGitDir = async (
   const pointer = `gitdir: ${relativePathBetween(from, to)}`;
   await writePointer(ctx, path, pointer.endsWith('\n') ? pointer : `${pointer}\n`);
   const child = deriveGitlinkContext(ctx, moduleDir, path, fs === undefined ? {} : { fs });
-  await writeCoreWorktree(ctx, child, relativePathBetween(to, from), configFault);
+  await writeCoreWorktree(settings, child, relativePathBetween(to, from), configFault);
   return child;
 };
 

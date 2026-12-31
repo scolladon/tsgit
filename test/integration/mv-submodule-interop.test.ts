@@ -15,6 +15,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -32,6 +33,9 @@ import { POSIX } from './merge-twin-fixtures.js';
 import { write } from './rebase-patch-fixtures.js';
 import {
   embedded,
+  innerDotGits,
+  nestedEmbeddedIn,
+  nestedIn,
   outsideState,
   registered,
   removeSites,
@@ -551,6 +555,66 @@ const linkedWorktree: Seed = (dir) => {
   const worktree = path.join(dir, '../wt');
   theirs(worktree, 'submodule', '-q', 'update', '--init');
   write(worktree, 'e/z', 'z\n');
+};
+
+const nested: Seed = (dir) => nestedIn(dir, { path: 'nest' });
+
+const nestedThen =
+  (...steps: ReadonlyArray<Seed>): Seed =>
+  (dir) => {
+    nested(dir);
+    for (const step of steps) step(dir);
+  };
+
+/** Three levels, `p/nest` holding `inner` holding `inner`, beside a directory to move them into. */
+const threeLevels: Seed = (dir) => {
+  nestedIn(dir, { path: 'p/nest', depth: 2 });
+  committed('keep/x', 'x\n')(dir);
+};
+
+const INNER_MODULE = 'nest/modules/inner';
+
+const inNest =
+  (...args: ReadonlyArray<string>): Seed =>
+  (dir) =>
+    theirs(path.join(dir, 'nest'), ...args);
+
+/** `inner` active, its repository never cloned. */
+const innerNeverCloned: Seed = (dir) => {
+  nestedIn(dir, { path: 'nest' });
+  rmSync(path.join(dir, 'nest/inner'), { recursive: true });
+  mkdirSync(path.join(dir, 'nest/inner'));
+  rmSync(path.join(dir, '.git/modules', INNER_MODULE), { recursive: true });
+};
+
+/** The repository of `inner` moved into its own `.git` directory. */
+const innerEmbedded: Seed = (dir) => {
+  const dotGit = path.join(dir, 'nest/inner/.git');
+  rmSync(dotGit);
+  renameSync(path.join(dir, '.git/modules', INNER_MODULE), dotGit);
+  theirs(dir, 'config', '--file', path.join(dotGit, 'config'), '--unset', 'core.worktree');
+};
+
+/** `inner` moved beside the superproject, a link left in its place. */
+const innerLeadingOut: Seed = (dir) => {
+  renameSync(path.join(dir, 'nest/inner'), path.join(path.dirname(dir), 'outside'));
+  symlinkSync('../../outside', path.join(dir, 'nest/inner'));
+};
+
+const movingNest = moving([], ['nest'], 'nest2');
+
+const nestMoved = { ...movingNest, exit: DONE, answer: answered([['nest', 'nest2']]) };
+
+const stoppedAtNest2 = (answer: object, stderr: string) => ({
+  ...movingNest,
+  answer: { error: answer },
+  stderr,
+});
+
+const UNREADABLE_NEST_INDEX: Sealed = {
+  at: '.git/modules/nest/index',
+  mode: 0o000,
+  restored: 0o644,
 };
 
 const directoryMoved = (to: string): ReadonlyArray<readonly [string, string]> => [
@@ -1419,7 +1483,170 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
     },
   ]);
 
+  describe('Given the nested fixture, seeded twice', () => {
+    describe('When neither tool moves anything', () => {
+      it(
+        'Then both copies hold every level',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(threeLevels, ['rev-parse', 'HEAD'], async () => null);
+
+          // Assert
+          for (const side of [result.git, result.ours]) {
+            for (const dotGit of innerDotGits('p/nest', 2)) {
+              expect(existsSync(path.join(side.dir, dotGit))).toBe(true);
+            }
+            expect(side.state.modules).toEqual([
+              'p/nest',
+              'p/nest/modules/inner',
+              'p/nest/modules/inner/modules/inner',
+            ]);
+          }
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  agree('mv connects the nested submodules of a moved one', [
+    { given: 'a nested submodule and a new name (row A4c)', seed: nested, ...nestMoved },
+    {
+      given: 'a nested submodule and a deeper place (row A4c, deeper)',
+      seed: nestedThen(committed('keep/x', 'x\n')),
+      ...moving([], ['nest'], 'keep'),
+      exit: DONE,
+      answer: answered([['nest', 'keep/nest']]),
+    },
+    {
+      given: 'three levels moved inside a directory (row A4d)',
+      seed: threeLevels,
+      ...moving([], ['p'], 'keep'),
+      exit: DONE,
+      answer: answered([['p/nest', 'keep/p/nest']]),
+    },
+    {
+      given: 'a nested submodule not active (row S1)',
+      seed: nestedThen(inNest('config', 'submodule.inner.active', 'false')),
+      ...nestMoved,
+    },
+    {
+      given: 'a nested submodule without a section (row S4)',
+      seed: nestedThen((dir) => write(dir, 'nest/.gitmodules', '')),
+      ...nestMoved,
+    },
+    {
+      given: 'a nested submodule without its directory (row S6)',
+      seed: nestedThen(without('nest/inner')),
+      ...nestMoved,
+    },
+    { given: 'a nested submodule never cloned (row S3)', seed: innerNeverCloned, ...nestMoved },
+    {
+      given: 'a lock wait that is no number in the config of the moved one (row H9)',
+      seed: nestedThen(inNest('config', 'core.configLockTimeout', 'abc')),
+      ...nestMoved,
+    },
+  ]);
+
+  stops([
+    {
+      given: 'a nested .git that is a directory (row S2)',
+      seed: nestedThen(innerEmbedded),
+      ...stoppedAtNest2(denied, "/nest2/inner/.git' for writing: Is a directory"),
+    },
+    {
+      given: 'a bad update mode in the nested .gitmodules (row S7)',
+      seed: nestedThen((dir) =>
+        appendFileSync(path.join(dir, 'nest/.gitmodules'), '\tupdate = bogus\n'),
+      ),
+      ...stoppedAtNest2(
+        expect.objectContaining({ code: 'INVALID_OPTION', option: 'submodule.inner.update' }),
+        'submodule.inner.update',
+      ),
+    },
+    {
+      given: 'a locked config of the nested submodule (row H9)',
+      seed: nestedThen(lockedModule(INNER_MODULE)),
+      ...stoppedAtNest2(
+        expect.objectContaining({
+          code: 'RESOURCE_LOCKED',
+          resource: 'config',
+          path: expect.stringContaining(`.git/modules/${INNER_MODULE}/config.lock`),
+        }),
+        "fatal: could not set 'core.worktree' to '../../../../../nest2/inner'",
+      ),
+    },
+  ]);
+
+  describe('Given a moved submodule that keeps its repository (row S9)', () => {
+    describe('When mv moves it', () => {
+      it(
+        'Then both tools leave the nested one alone',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+          const seed: Seed = (dir) => nestedEmbeddedIn(dir, 'nest');
+
+          // Act
+          const result = await sut(seed, movingNest.args, movingNest.call);
+
+          // Assert
+          const { git, ours } = result;
+          const inner = (dir: string) => outsideState(path.join(dir, 'nest2/.git/modules/inner'));
+          expect(git.exitCodes).toEqual([DONE]);
+          expect(ours.attempts).toEqual([answered([['nest', 'nest2']])]);
+          expect(ours.state).toEqual(git.state);
+          expect(inner(ours.dir)).toEqual(inner(git.dir));
+          expect(readings(ours.dir)).toEqual(readings(git.dir));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a nested path that is a link out of the superproject (row T5)', () => {
+    describe('When mv moves the outer one', () => {
+      it(
+        'Then git writes beyond the link and tsgit refuses without writing there',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+          const seed = nestedThen(innerLeadingOut);
+          const pointerIn = (dir: string): string =>
+            readFileSync(path.join(path.dirname(dir), 'outside/.git'), 'utf8');
+
+          // Act
+          const result = await sut(seed, movingNest.args, movingNest.call);
+
+          // Assert
+          const { git, ours } = result;
+          expect(git.exitCodes).toEqual([DONE]);
+          expect(pointerIn(git.dir)).toBe('gitdir: ../work/.git/modules/nest/modules/inner\n');
+          expect(ours.attempts).toEqual([{ error: denied }]);
+          expect(pointerIn(ours.dir)).toBe('gitdir: ../../.git/modules/nest/modules/inner\n');
+          expect(outsideState(path.join(path.dirname(ours.dir), 'outside'))).toEqual([
+            '.git = gitdir: ../../.git/modules/nest/modules/inner\n',
+            'a = a\n',
+          ]);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
   describe.skipIf(process.getuid?.() === 0)('under a mode that refuses', () => {
+    stops([
+      {
+        given: 'an unreadable index of the moved submodule (row S8)',
+        seed: nested,
+        ...under(UNREADABLE_NEST_INDEX, movingNest),
+        answer: { error: denied },
+        stderr: 'index file open failed: Permission denied',
+      },
+    ]);
+
     stops([
       {
         given: 'an unreadable module config (row H2, unreadable)',

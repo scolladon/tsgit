@@ -1,11 +1,17 @@
+import type { IndexEntry } from '../../../domain/git-index/index.js';
+import { FILE_MODE } from '../../../domain/objects/index.js';
 import type { FilePath } from '../../../domain/objects/object-id.js';
 import { gitmodulesUnmerged } from '../../../domain/submodule/error.js';
 import type { Context } from '../../../ports/context.js';
 import { warnPastConfigFault } from '../../primitives/internal/config-fault.js';
 import { lstatIfPresent } from '../../primitives/internal/fs-probes.js';
+import { isGitDirectory } from '../../primitives/internal/gitlink-head.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
 import { lazily } from '../../primitives/internal/lazily.js';
+import { requireWorkTree } from '../../primitives/internal/repo-state.js';
+import { moduleGitDir } from '../../primitives/internal/submodule-context.js';
 import { type GitmodulesRow, gitmodulesRowAt } from '../../primitives/parse-gitmodules.js';
+import { readIndex } from '../../primitives/read-index.js';
 import { updateConfigFileEntries } from '../../primitives/update-config.js';
 import { GITMODULES_EDIT_SKIPPED, GITMODULES_FILE } from './gitmodules-file.js';
 import {
@@ -13,6 +19,7 @@ import {
   readableCheckout,
   writeThroughDotGit,
 } from './submodule-absorb.js';
+import { isSubmoduleActive } from './submodule-active.js';
 import { validateRows } from './submodule-rows.js';
 import {
   type GitmodulesSource,
@@ -37,6 +44,7 @@ export const connectedRepository = async (
   return checkout?.via === 'gitfile' ? checkout : undefined;
 };
 
+const COMMAND = 'mv';
 const NO_SECTION = '.gitmodules has no section for the path of a moved submodule';
 
 /** What `mv` writes for the gitlinks it moves. */
@@ -91,14 +99,54 @@ const followedInRepository = async (
   if (repository === undefined) return;
   await madeIfAbsent(ctx, joinPath(workDir, to));
   const reached = await repository.context();
-  await connectWorkTreeAndGitDir(ctx, to, reached.layout.gitDir, {
+  const connected = await connectWorkTreeAndGitDir(ctx, to, reached.layout.gitDir, {
     fs: reached.fs,
     writePointer: writeThroughDotGit,
   });
+  await connectNested(ctx, connected);
 };
 
-// A refused rename leaves no directory at the new place, and the links on the way there are
-// resolved only once it exists.
+/** Each gitlink path once: an unmerged one has up to three entries. */
+const gitlinksOf = (entries: ReadonlyArray<IndexEntry>): ReadonlySet<FilePath> =>
+  new Set(entries.filter((entry) => entry.mode === FILE_MODE.GITLINK).map((entry) => entry.path));
+
+/** git's `connect_wt_gitdir_in_nested`: every active submodule of a connected repository, at any depth. */
+const connectNested = async (superproject: Context, repository: Context): Promise<void> => {
+  if (!(await isGitDirectory(repository.fs, repository.layout.gitDir))) return;
+  const { entries } = await readIndex(repository);
+  const workDir = requireWorkTree(repository, COMMAND);
+  const rows = lazily(() => checkedRows(repository, { workDir, entries }));
+  for (const path of gitlinksOf(entries)) {
+    const row = gitmodulesRowAt(await rows(), path);
+    if (row === undefined || !(await isSubmoduleActive(repository, row.name, path))) continue;
+    await connectNestedSubmodule(superproject, { repository, path, name: row.name });
+  }
+};
+
+interface NestedSubmodule {
+  readonly repository: Context;
+  readonly path: FilePath;
+  readonly name: string;
+}
+
+const connectNestedSubmodule = async (
+  superproject: Context,
+  { repository, path, name }: NestedSubmodule,
+): Promise<void> => {
+  const moduleDir = moduleGitDir(repository, name);
+  // git makes both before it connects them: the config is not written into a missing directory.
+  await madeIfAbsent(repository, moduleDir);
+  await madeIfAbsent(repository, joinPath(requireWorkTree(repository, COMMAND), path));
+  const connected = await connectWorkTreeAndGitDir(repository, path, moduleDir, {
+    fs: repository.fs,
+    writePointer: writeThroughDotGit,
+    settings: superproject,
+  });
+  await connectNested(superproject, connected);
+};
+
+// The links on the way to a place are resolved only once it exists: a refused rename leaves none
+// at the new one, and a nested checkout may be gone.
 const madeIfAbsent = async (ctx: Context, directory: string): Promise<void> => {
   if ((await lstatIfPresent(ctx.fs, directory)) === undefined) await ctx.fs.mkdir(directory);
 };
