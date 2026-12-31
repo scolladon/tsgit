@@ -6029,6 +6029,39 @@ describe('updateConfigOperations over a key held several times', () => {
   });
 });
 
+describe('updateConfigOperations over a text its own first write makes unreadable', () => {
+  const MARK_ALONE = '\uFEFF';
+  const setZ = { kind: 'set', section: 'c', key: 'z', value: 'v' } as const;
+  const second = { section: 'a', key: 'k' } as const;
+
+  describe('Given a config that is a byte order mark alone', () => {
+    describe.each<{ readonly label: string; readonly op: ConfigOperation }>([
+      { label: 'a set', op: { ...second, kind: 'set', value: '#h' } },
+      { label: 'an appended entry', op: { ...second, kind: 'appendEntry', value: '#h' } },
+      { label: 'a removal', op: { ...second, kind: 'removeEntry' } },
+      {
+        label: 'a removal that keeps a doubled key',
+        op: { ...second, kind: 'removeEntry', whenDoubled: 'keep' },
+      },
+    ])('When $label follows a first set', ({ op }) => {
+      it('Then the refusal names the file, which stays as it was', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await seed(ctx, MARK_ALONE);
+        const sut = updateConfigOperations;
+
+        // Act
+        const result = await refusalOf(() => sut(ctx, [setZ, op]));
+
+        // Assert
+        expect(result).toEqual({ code: 'CONFIG_PARSE_ERROR', line: 3, source: configPath(ctx) });
+        expect(await ctx.fs.read(configPath(ctx))).toEqual(encodeEscaped(MARK_ALONE));
+        expect(await ctx.fs.exists(`${configPath(ctx)}.lock`)).toBe(false);
+      });
+    });
+  });
+});
+
 describe('updateConfigFileEntries over a key held several times', () => {
   describe('Given an entry before the one for that key', () => {
     describe('When updateConfigFileEntries runs', () => {

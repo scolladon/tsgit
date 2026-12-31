@@ -51,7 +51,9 @@ export const insertEntryInText = (
   text: string,
   inSection: EntrySelection['inSection'],
   lines: EntryLines,
-): string => insertedInText(text, eventsOf(text, { inSection, hasKey: () => false }), lines);
+  source?: string,
+): string =>
+  insertedInText(text, eventsOf(text, { inSection, hasKey: () => false }, source), lines);
 
 /** {@link setEntryInText} for a caller that holds the events of `text`. */
 export const setEntryAmong = (

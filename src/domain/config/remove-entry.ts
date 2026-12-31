@@ -102,5 +102,8 @@ export const removeEntriesAmong = (text: string, events: ReadonlyArray<ConfigEve
 };
 
 /** `text` without the selected entries, and without the headers git drops as they empty. */
-export const removeEntriesInText = (text: string, selection: EntrySelection): string =>
-  removeEntriesAmong(text, eventsOf(text, selection));
+export const removeEntriesInText = (
+  text: string,
+  selection: EntrySelection,
+  source?: string,
+): string => removeEntriesAmong(text, eventsOf(text, selection, source));

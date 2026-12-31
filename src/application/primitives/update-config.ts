@@ -163,9 +163,10 @@ export const removeConfigEntry = (
   section: string,
   subsection: string | undefined,
   key: string,
+  source?: string,
 ): string => {
   rejectEntryName(section, subsection, key);
-  return removeEntriesInText(text, entriesOf(section, subsection, key));
+  return removeEntriesInText(text, entriesOf(section, subsection, key), source);
 };
 
 /** One `key = value` write under `[section]` / `[section "subsection"]`. */
@@ -265,15 +266,19 @@ export type ConfigOperation =
       readonly to: string;
     };
 
-export const applyConfigOpInText = (text: string, op: ConfigOperation): string => {
+export const applyConfigOpInText = (text: string, op: ConfigOperation): string =>
+  operationInText(text, op);
+
+/** `applyConfigOpInText` on the text of the file `source`, which a parse error names. */
+const operationInText = (text: string, op: ConfigOperation, source?: string): string => {
   if (op.kind === 'set') {
     return setConfigEntryInText(text, op.section, op.subsection, op.key, op.value);
   }
   if (op.kind === 'appendEntry') {
-    return appendConfigEntry(text, op.section, op.subsection, op.key, op.value);
+    return appendConfigEntry(text, op.section, op.subsection, op.key, op.value, source);
   }
   if (op.kind === 'removeEntry') {
-    return removeConfigEntry(text, op.section, op.subsection, op.key);
+    return removeConfigEntry(text, op.section, op.subsection, op.key, source);
   }
   if (op.kind === 'removeSection') {
     return removeConfigSectionInText(
@@ -303,9 +308,10 @@ export const appendConfigEntry = (
   subsection: string | undefined,
   key: string,
   value: string,
+  source?: string,
 ): string => {
   const lines = entryLines({ section, subsection, key, value });
-  return insertEntryInText(text, entriesOf(section, subsection, key).inSection, lines);
+  return insertEntryInText(text, entriesOf(section, subsection, key).inSection, lines, source);
 };
 
 /** A key the file holds more than once, under the name git reports it by. */
@@ -338,9 +344,13 @@ const foldDoubled = (
 };
 
 /** One scan of the text both counts the values of the key and places the write. */
-const foldOneValue = (state: FoldedOperations, op: OneValueOperation): FoldedOperations => {
+const foldOneValue = (
+  state: FoldedOperations,
+  op: OneValueOperation,
+  path: string,
+): FoldedOperations => {
   const { text } = state;
-  const events = eventsOf(text, entriesOf(op.section, op.subsection, op.key));
+  const events = eventsOf(text, entriesOf(op.section, op.subsection, op.key), path);
   const count = selectedCount(events);
   if (count > 1) return foldDoubled(state, op, count);
   if (op.kind === 'set') return { ...state, text: setEntryAmong(text, events, entryLines(op)) };
@@ -348,10 +358,14 @@ const foldOneValue = (state: FoldedOperations, op: OneValueOperation): FoldedOpe
   return { ...state, text: removeEntriesAmong(text, events) };
 };
 
-const foldOperation = (state: FoldedOperations, op: ConfigOperation): FoldedOperations => {
+const foldOperation = (
+  state: FoldedOperations,
+  op: ConfigOperation,
+  path: string,
+): FoldedOperations => {
   if (state.refusal !== undefined) return state;
-  if (writesOneValue(op)) return foldOneValue(state, op);
-  return { ...state, text: applyConfigOpInText(state.text, op) };
+  if (writesOneValue(op)) return foldOneValue(state, op, path);
+  return { ...state, text: operationInText(state.text, op, path) };
 };
 
 /** `ops` one after the other, as git writes them: the first refusal ends the run. */
@@ -361,7 +375,8 @@ const foldOperations = (
   ops: ReadonlyArray<ConfigOperation>,
 ): FoldedOperations => {
   parseIniSectionsForWrite(original, path);
-  return ops.reduce(foldOperation, { text: original, kept: [] });
+  const untouched: FoldedOperations = { text: original, kept: [] };
+  return ops.reduce((state, op) => foldOperation(state, op, path), untouched);
 };
 
 /** What came before a refusal is written; a refusal of the first change leaves the file alone. */
