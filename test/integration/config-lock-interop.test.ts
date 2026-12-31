@@ -56,7 +56,7 @@ import {
 import type { TsgitError } from '../../src/domain/error.js';
 import type { Context } from '../../src/ports/context.js';
 import { backendTransport } from './http-backend-transport.js';
-import { GIT_AVAILABLE, git, gitAsync, tryRunGitWithExit } from './interop-helpers.js';
+import { GIT_AVAILABLE, git, gitAsync, NO_WAIT, tryRunGitWithExit } from './interop-helpers.js';
 import { trackedContexts } from './repository-lifecycle.js';
 
 const ROW_TIMEOUT = 60_000;
@@ -69,7 +69,6 @@ const IS_WINDOWS = process.platform === 'win32';
 const HONOURS_DIRECTORY_MODE = !IS_WINDOWS && process.getuid?.() !== 0;
 const SKIPPED_ENTRIES = new Set(['hooks', 'info', 'objects', 'refs', 'description']);
 
-const HELD_NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
 const LONG_WAIT = '[core]\n\tconfigLockTimeout = 20000\n';
 const USER = '[user]\n\tname = Ada\n';
 
@@ -251,19 +250,19 @@ const remove = (name: string): Pick<Row, 'args' | 'write'> => ({
 const grace = set('user.name', 'Grace');
 
 const agedLock: Prepare = async (dir) => {
-  await held(HELD_NO_WAIT)(dir);
+  await held(NO_WAIT)(dir);
   const then = new Date();
   then.setFullYear(then.getFullYear() - YEARS_OLD);
   await utimes(lockOf(dir), then, then);
 };
 
 const directoryLock: Prepare = async (dir) => {
-  await appendConfig(dir, HELD_NO_WAIT);
+  await appendConfig(dir, NO_WAIT);
   await mkdir(lockOf(dir));
 };
 
 const danglingLock: Prepare = async (dir) => {
-  await appendConfig(dir, HELD_NO_WAIT);
+  await appendConfig(dir, NO_WAIT);
   await symlink('nowhere', lockOf(dir));
 };
 
@@ -309,10 +308,7 @@ const WAIT_ROWS: ReadonlyArray<Row> = [
   },
   {
     label: 'a timeout in config.worktree over a bad local one',
-    prepare: inWorktreeScope(
-      '[core]\n\tconfigLockTimeout = abc\n',
-      '[core]\n\tconfigLockTimeout = 0\n',
-    ),
+    prepare: inWorktreeScope('[core]\n\tconfigLockTimeout = abc\n', NO_WAIT),
     ...grace,
   },
   { label: 'a lock that is 25 years old', prepare: agedLock, ...grace },
@@ -320,7 +316,7 @@ const WAIT_ROWS: ReadonlyArray<Row> = [
 ];
 
 const ORDER_ROWS: ReadonlyArray<Row> = [
-  { label: 'an invalid key', prepare: held(HELD_NO_WAIT), ...set('user.na_me', 'x') },
+  { label: 'an invalid key', prepare: held(NO_WAIT), ...set('user.na_me', 'x') },
   {
     label: 'an invalid key and a bad timeout',
     prepare: held('[core]\n\tconfigLockTimeout = abc\n'),
@@ -328,37 +324,37 @@ const ORDER_ROWS: ReadonlyArray<Row> = [
   },
   {
     label: 'an invalid new section name',
-    prepare: held(`${HELD_NO_WAIT}${USER}`),
+    prepare: held(`${NO_WAIT}${USER}`),
     ...rename('user', 'bad name'),
   },
   {
     label: 'a malformed config',
-    prepare: held(`${HELD_NO_WAIT}[user]\n\tname = "open\n`),
+    prepare: held(`${NO_WAIT}[user]\n\tname = "open\n`),
     ...grace,
   },
   { label: 'a bad timeout', prepare: held('[core]\n\tconfigLockTimeout = abc\n'), ...grace },
   {
     label: 'a set of a doubled key',
-    prepare: held(`${HELD_NO_WAIT}${USER}${USER}`),
+    prepare: held(`${NO_WAIT}${USER}${USER}`),
     ...grace,
   },
   {
     label: 'an unset of a doubled key',
-    prepare: held(`${HELD_NO_WAIT}${USER}${USER}`),
+    prepare: held(`${NO_WAIT}${USER}${USER}`),
     ...unset('user.name'),
   },
-  { label: 'an unset of an absent key', prepare: held(HELD_NO_WAIT), ...unset('user.name') },
+  { label: 'an unset of an absent key', prepare: held(NO_WAIT), ...unset('user.name') },
   {
     label: 'an unset-all of an absent key',
-    prepare: held(HELD_NO_WAIT),
+    prepare: held(NO_WAIT),
     ...unsetAll('user.name'),
   },
   {
     label: 'a rename of an absent section',
-    prepare: held(HELD_NO_WAIT),
+    prepare: held(NO_WAIT),
     ...rename('absent', 'other'),
   },
-  { label: 'a removal of an absent section', prepare: held(HELD_NO_WAIT), ...remove('absent') },
+  { label: 'a removal of an absent section', prepare: held(NO_WAIT), ...remove('absent') },
 ];
 
 const originWith = (lines: string): Prepare =>
@@ -442,29 +438,29 @@ const removeOrigin: Pick<Row, 'args' | 'write'> = {
 const REMOTE_ROWS: ReadonlyArray<Row> = [
   {
     label: 'remote add under a held lock',
-    prepare: withTrackingRef(`${HELD_NO_WAIT}${ORIGIN}`, holdLock),
+    prepare: withTrackingRef(`${NO_WAIT}${ORIGIN}`, holdLock),
     args: ['remote', 'add', 'other', '/x'],
     write: (ctx) => remoteAdd(ctx, { name: 'other', url: '/x' }),
   },
   {
     label: 'remote rename under a held lock',
-    prepare: withTrackingRef(`${HELD_NO_WAIT}${ORIGIN}${TRACKING_MAIN}`, holdLock),
+    prepare: withTrackingRef(`${NO_WAIT}${ORIGIN}${TRACKING_MAIN}`, holdLock),
     args: ['remote', 'rename', 'origin', 'upstream'],
     write: (ctx) => remoteRename(ctx, { from: 'origin', to: 'upstream' }),
   },
   {
     label: 'remote set-url under a held lock',
-    prepare: withTrackingRef(`${HELD_NO_WAIT}${ORIGIN}`, holdLock),
+    prepare: withTrackingRef(`${NO_WAIT}${ORIGIN}`, holdLock),
     ...setUrl(false),
   },
   {
     label: 'remote remove under a held lock, a branch tracking the remote',
-    prepare: withTrackingRef(`${HELD_NO_WAIT}${ORIGIN}${TRACKING_MAIN}`, holdLock),
+    prepare: withTrackingRef(`${NO_WAIT}${ORIGIN}${TRACKING_MAIN}`, holdLock),
     ...removeOrigin,
   },
   {
     label: 'remote remove under a held lock, no branch tracking the remote',
-    prepare: withTrackingRef(`${HELD_NO_WAIT}${ORIGIN}`, holdLock),
+    prepare: withTrackingRef(`${NO_WAIT}${ORIGIN}`, holdLock),
     ...removeOrigin,
   },
   {
@@ -513,7 +509,7 @@ const PUSH_KEY_ROWS: ReadonlyArray<Row> = [
   },
   {
     label: 'remote remove under a held lock, a branch only pushing to the remote',
-    prepare: withTrackingRef(`${HELD_NO_WAIT}${ORIGIN}${PUSH_REMOTE_MAIN}`, holdLock),
+    prepare: withTrackingRef(`${NO_WAIT}${ORIGIN}${PUSH_REMOTE_MAIN}`, holdLock),
     ...removeOrigin,
   },
   {
@@ -1060,7 +1056,7 @@ describe.skipIf(!GIT_AVAILABLE)('config lock interop', () => {
         async () => {
           // Arrange
           const prepare: Prepare = async (dir) => {
-            await unborn(HELD_NO_WAIT)(dir);
+            await unborn(NO_WAIT)(dir);
             await holdLock(dir);
           };
           const sut = initOver.write;
@@ -1114,7 +1110,7 @@ describe.skipIf(!GIT_AVAILABLE)('config lock interop', () => {
 
     describe.each([
       { label: 'one repository object', prepare: configured(''), objects: 1 },
-      { label: 'one object with a timeout of 0', prepare: configured(HELD_NO_WAIT), objects: 1 },
+      { label: 'one object with a timeout of 0', prepare: configured(NO_WAIT), objects: 1 },
       {
         label: 'two repository objects that wait as long as it takes',
         prepare: configured(LONG_WAIT),

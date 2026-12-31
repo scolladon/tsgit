@@ -39,6 +39,7 @@ import {
   disableAutoMaintenance,
   GIT_AVAILABLE,
   git,
+  NO_WAIT,
   runGit,
   tryRunGitWithExit,
 } from './interop-helpers.js';
@@ -307,8 +308,6 @@ const TR_DOTTED = '[branch "tr.y"]\n\tremote = y\n';
 const TR_SECOND = '[branch "tr"]\n\tmerge = refs/heads/x\n';
 const DOUBLED = `${TR_FIRST}${TR_DOTTED}${TR_SECOND}`;
 const ONTO = `[branch "n"]\n\tremote = n\n${TR_FIRST}`;
-/** One attempt at a held config lock, no wait. */
-const NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
 const BAD_TIMEOUT = '[core]\n\tconfigLockTimeout = abc\n';
 
 interface SectionRow {

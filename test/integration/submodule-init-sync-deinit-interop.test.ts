@@ -44,7 +44,7 @@ import {
 import { TsgitError } from '../../src/domain/error.js';
 import type { Context } from '../../src/ports/context.js';
 import { backendTransport } from './http-backend-transport.js';
-import { GIT_AVAILABLE, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
+import { GIT_AVAILABLE, NO_WAIT, runGitEnv, tryRunGitWithExit } from './interop-helpers.js';
 import { trackedContexts } from './repository-lifecycle.js';
 
 const createTrackedNodeContext = trackedContexts(createNodeContext);
@@ -149,7 +149,6 @@ const RAW_NAME_ROWS: ReadonlyArray<RawNameRow> = [
   },
 ];
 
-const NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
 const BAD_TIMEOUT = '[core]\n\tconfigLockTimeout = abc\n';
 const PAIR = ['a', 'b'] as const;
 

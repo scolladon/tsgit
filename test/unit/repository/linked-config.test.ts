@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { refusalOf } from '../application/config-lock-fixtures.js';
-import { linkAt, OUTSIDE_FILES, openWide, THEIRS } from './linked-config-fixtures.js';
+import { BARE_LAYOUT, linkAt, OUTSIDE_FILES, openWide, THEIRS } from './linked-config-fixtures.js';
 
 const LOCAL_CONFIG = '/w/common/config';
 const SETTING = { key: 'a.b', value: 'ours' } as const;
@@ -45,23 +45,49 @@ describe('a repository config that is a link, on a file system that reaches past
     },
   );
 
-  describe('Given a repository that holds the home directory, its config a link to the global file', () => {
+  describe('Given a bare repository whose config is a link to the global file', () => {
     describe('When a setting of the repository is written', () => {
-      it('Then that file holds it', async () => {
+      it('Then it is refused and that file is left as it was', async () => {
         // Arrange
-        const target = '/w/repo/.gitconfig';
-        const { fs, repo } = await openWide([target], { home: '/w/repo' });
+        const target = OUTSIDE_FILES.home;
+        const { fs, repo } = await openWide([target], { layout: BARE_LAYOUT });
         await linkAt(fs, LOCAL_CONFIG, target);
         const sut = repo.config.set;
 
         // Act
-        await sut(SETTING);
+        const result = await refusalOf(sut(SETTING));
 
         // Assert
-        expect(await fs.readUtf8(target)).toContain('[a]\n\tb = ours\n');
+        expect(result).toEqual({ code: 'PATHSPEC_OUTSIDE_REPO', path: target });
+        expect(await fs.readUtf8(target)).toBe(THEIRS);
       });
     });
   });
+
+  describe.each([
+    { root: 'work tree', home: '/w/repo' },
+    { root: 'git directory', home: '/w/admin' },
+    { root: 'common directory', home: '/w/common' },
+  ])(
+    'Given a home directory that is the $root, the config a link to the global file',
+    ({ home }) => {
+      describe('When a setting of the repository is written', () => {
+        it('Then that file holds it', async () => {
+          // Arrange
+          const target = `${home}/.gitconfig`;
+          const { fs, repo } = await openWide([target], { home });
+          await linkAt(fs, LOCAL_CONFIG, target);
+          const sut = repo.config.set;
+
+          // Act
+          await sut(SETTING);
+
+          // Assert
+          expect(await fs.readUtf8(target)).toBe(`${THEIRS}[a]\n\tb = ours\n`);
+        });
+      });
+    },
+  );
 
   describe('Given a global file that is a link to another file of the user', () => {
     describe('When a global setting is written', () => {

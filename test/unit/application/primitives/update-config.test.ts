@@ -5976,6 +5976,71 @@ describe('updateConfigOperations over a key held several times', () => {
     });
   });
 
+  describe('Given two doubled keys, each kept by its own removal', () => {
+    describe('When updateConfigOperations runs', () => {
+      it('Then one warning names each key, in the order of the operations', async () => {
+        // Arrange
+        const { ctx, warn } = await doubledContext();
+        const text = `${DOUBLED_USER}\temail = a@b.c\n\temail = d@e.f\n`;
+        await seed(ctx, text);
+        const removal = { kind: 'removeEntry', section: 'user', whenDoubled: 'keep' } as const;
+        const sut = updateConfigOperations;
+
+        // Act
+        await sut(ctx, [
+          { ...removal, key: 'name' },
+          { ...removal, key: 'email' },
+        ]);
+
+        // Assert
+        const message = 'config key holds several values and is left as it stands';
+        expect(warn.mock.calls).toEqual([
+          [message, { key: 'user.name', count: 2 }],
+          [message, { key: 'user.email', count: 2 }],
+        ]);
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(text);
+      });
+    });
+  });
+
+  describe('Given a removal that keeps a doubled key, under a name no config can hold', () => {
+    describe.each([
+      {
+        label: 'a newline in the key',
+        name: { section: 'user', key: 'na\nme' },
+        refusal: {
+          code: 'INVALID_OPTION',
+          option: 'config',
+          reason: 'key must not contain a newline or NUL',
+        },
+      },
+      {
+        label: 'a newline in the subsection',
+        name: { section: 'user', subsection: 'a\nb', key: 'name' },
+        refusal: {
+          code: 'INVALID_OPTION',
+          option: 'config',
+          reason: 'subsection must not contain a newline or NUL',
+        },
+      },
+    ])('When updateConfigOperations runs with $label', ({ name, refusal }) => {
+      it('Then it refuses and leaves the file alone', async () => {
+        // Arrange
+        const { ctx } = await doubledContext();
+        const sut = updateConfigOperations;
+
+        // Act
+        const result = await refusalOf(() =>
+          sut(ctx, [{ ...name, kind: 'removeEntry', whenDoubled: 'keep' }]),
+        );
+
+        // Assert
+        expect(result).toEqual(refusal);
+        expect(await ctx.fs.readUtf8(configPath(ctx))).toBe(DOUBLED_USER);
+      });
+    });
+  });
+
   describe('Given a kept key and no logger', () => {
     describe('When updateConfigOperations runs', () => {
       it('Then it resolves and leaves the key', async () => {

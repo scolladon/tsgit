@@ -5,6 +5,7 @@ import { MemoryHttpTransport } from '../../../src/adapters/memory/memory-http-tr
 import { SHA1_CONFIG } from '../../../src/domain/objects/hash-config.js';
 import type { ObjectContent } from '../../../src/domain/objects/index.js';
 import { createLruCache } from '../../../src/domain/storage/lru-cache.js';
+import type { RepositoryLayout } from '../../../src/ports/context.js';
 import { openRepository, type Repository } from '../../../src/repository.js';
 
 /** Every file of the user's or the system's that a write of a repository setting must not touch. */
@@ -22,10 +23,30 @@ export interface LinkedWorld {
   readonly repo: Repository;
 }
 
+const WORKTREE_LAYOUT: RepositoryLayout = {
+  workDir: '/w/repo',
+  gitDir: '/w/admin',
+  commonDir: '/w/common',
+  bare: false,
+  refStorage: 'files',
+};
+
+/** A bare repository in the common directory of {@link WORKTREE_LAYOUT}. */
+export const BARE_LAYOUT: RepositoryLayout = {
+  gitDir: '/w/common',
+  bare: true,
+  refStorage: 'files',
+};
+
+interface WideOptions {
+  readonly home?: string;
+  readonly layout?: RepositoryLayout;
+}
+
 /** A linked worktree on a file system that reaches past it, `present` holding {@link THEIRS}. */
 export const openWide = async (
   present: ReadonlyArray<string>,
-  { home = '/w/home' }: { readonly home?: string } = {},
+  { home = '/w/home', layout = WORKTREE_LAYOUT }: WideOptions = {},
 ): Promise<LinkedWorld> => {
   const fs = new MemoryFileSystem({
     rootDir: '/w',
@@ -42,20 +63,14 @@ export const openWide = async (
   await fs.writeUtf8('/w/admin/HEAD', 'ref: refs/heads/main\n');
   for (const path of present) await fs.writeUtf8(path, THEIRS);
   const repo = await openRepository(
-    { cwd: '/w/repo' },
+    { cwd: layout.workDir ?? layout.gitDir },
     {
       fs,
       hash: new MemoryHashService('sha1'),
       compressor: new MemoryCompressor(),
       transport: new MemoryHttpTransport(),
       runtime: 'memory',
-      layout: {
-        workDir: '/w/repo',
-        gitDir: '/w/admin',
-        commonDir: common,
-        bare: false,
-        refStorage: 'files',
-      },
+      layout,
       hashConfig: SHA1_CONFIG,
       deltaCache: createLruCache<ObjectContent>(1024),
     },

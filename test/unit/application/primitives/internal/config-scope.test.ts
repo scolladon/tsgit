@@ -3,6 +3,7 @@ import { BrowserFileSystem } from '../../../../../src/adapters/browser/browser-f
 import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
 import type { IniSection } from '../../../../../src/application/primitives/config-read.js';
 import {
+  configScopeFiles,
   mergeConfigsByScope,
   resolveScopePath,
   resolveWorktreeScopePath,
@@ -280,6 +281,24 @@ describe('resolveWorktreeScopePath', () => {
           scope: 'worktree',
           reason: 'repository-not-accepted',
         });
+      });
+    });
+  });
+});
+
+describe('configScopeFiles', () => {
+  describe('Given a file system whose system config path is empty', () => {
+    describe('When configScopeFiles runs', () => {
+      it('Then it names only the home and XDG files', () => {
+        // Arrange
+        const { fs } = createMemoryContext({ home: '/h', xdg: '/x', systemConfig: '' });
+        const sut = configScopeFiles;
+
+        // Act
+        const result = sut(fs);
+
+        // Assert
+        expect(result).toEqual(['/h/.gitconfig', '/x/git/config']);
       });
     });
   });
