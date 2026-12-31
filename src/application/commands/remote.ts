@@ -255,6 +255,8 @@ interface Removal {
  *  default. */
 const writeRemoval = async (ctx: Context, removal: Removal): Promise<void> => {
   const { name, branchKeys, trackingRefs } = removal;
+  // A backend with no path for one of the refs refuses before the config is written.
+  getRefStore(ctx).assertStorable(trackingRefs);
   if (branchKeys.length > 0) {
     await updateConfigOperations(ctx, clearBranchKeyOperations(branchKeys));
   }

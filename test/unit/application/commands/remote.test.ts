@@ -3688,6 +3688,31 @@ describe('Given a logged loose tracking ref and a packed one whose name has no p
   });
 });
 
+describe('Given a branch on a remote and a packed tracking ref whose name has no path', () => {
+  describe('When remoteRemove runs on the files backend', () => {
+    it('Then it is refused before any write', async () => {
+      // Arrange
+      const ctx = withoutRawBytes(createMemoryContext());
+      await seed(ctx, `${ORIGIN_TRACKING_CONFIG}${BRANCH_ON_ORIGIN}`);
+      const packed = `# pack-refs with: peeled fully-peeled sorted \n${ORIGIN_ID} refs/remotes/origin/caf\xe9\n`;
+      await ctx.fs.write(`${ctx.layout.gitDir}/packed-refs`, Buffer.from(packed, 'latin1'));
+      const before = await gitFilesOf(ctx);
+      const sut = remoteRemove;
+
+      // Act
+      const result = await refusalOf(sut(ctx, { name: 'origin' }));
+
+      // Assert
+      expect(result).toEqual({
+        code: 'UNSUPPORTED_OPERATION',
+        operation: 'write a loose ref',
+        reason: 'the ref name holds a byte that is not UTF-8',
+      });
+      expect(await gitFilesOf(ctx)).toEqual(before);
+    });
+  });
+});
+
 describe('Given a configured remote whose name is not UTF-8', () => {
   describe.each([
     { label: 'tracked', namespace: 'caf\xe9' },
