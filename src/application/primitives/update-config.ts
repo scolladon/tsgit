@@ -521,8 +521,7 @@ export const removeConfigValues = async ({
   const path = await resolveConfigScopePath(ctx, scope);
   const removal: ValueRemoval = { key, parsed, scope, path, several };
   const change = (text: string) => withoutValues(text, removal);
-  const { values } = await changeConfigFile(ctx, path, change, settings);
-  return values;
+  return (await changeConfigFile(ctx, path, change, settings)).values;
 };
 
 /**

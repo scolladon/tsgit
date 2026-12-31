@@ -178,6 +178,19 @@ const descend = async (
   await syncLevel(child, { recursive: true }, { depth: depth + 1, visited: entered, settleAbove });
 };
 
+/** Syncs what lies below a path, when `recursive` asks for it and the descent may go deeper. */
+const belowEach = (
+  ctx: Context,
+  opts: SubmoduleSyncOptions,
+  level: SyncLevel,
+): ((path: FilePath) => Promise<void>) => {
+  // Stryker disable next-line EqualityOperator: equivalent — `<` vs `<=` differs only at depth === MAX_SUBMODULE_DEPTH (100), reachable only with 100 actually-checked-out nested submodules; the descent ends where no deeper checkout is left, well below the cap, so the boundary is inert for the realistic domain.
+  const descends = opts.recursive === true && level.depth < MAX_SUBMODULE_DEPTH;
+  return async (path) => {
+    if (descends) await descend(ctx, path, level);
+  };
+};
+
 /**
  * Re-point this level's submodule URLs from `.gitmodules`, path by path in index order and,
  * when `recursive`, down each checked-out submodule before the next one. `depth`/`visited`
@@ -196,13 +209,9 @@ const syncLevel = async (
   // A checkout down here may lead back to the config of the level above; without one, nothing does.
   if (gitlinks.length > 0) await settleAbove();
   const { rows } = await readSettledRows(ctx, { workDir, entries: index.entries }, gitlinks);
-  // Stryker disable next-line EqualityOperator: equivalent — `<` vs `<=` differs only at depth === MAX_SUBMODULE_DEPTH (100), reachable only with 100 actually-checked-out nested submodules; the descent ends where no deeper checkout is left, well below the cap, so the boundary is inert for the realistic domain.
-  const descends = opts.recursive === true && depth < MAX_SUBMODULE_DEPTH;
   const openRun = await runOpener(ctx, workDir, rows);
   const entries = await inConfigBatch(ctx, (batch) => {
-    const below = async (path: FilePath): Promise<void> => {
-      if (descends) await descend(ctx, path, { depth, visited, settleAbove: batch.flush });
-    };
+    const below = belowEach(ctx, opts, { depth, visited, settleAbove: batch.flush });
     return syncEach(openRun(batch), gitlinks, below);
   });
   return { entries };
