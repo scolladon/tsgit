@@ -700,7 +700,9 @@ done
 # config refusals — runtime code in every distribution form.
 # Raised 1663 -> 1678 KiB for the submodule commands that follow the .git of each submodule and
 # refuse what git refuses: the measured pack is 1712337 bytes, 1672.2 KiB.
-SIZE_CAP=$((1678 * 1024))
+# Raised 1678 -> 1688 KiB for the config lock: the wait, the links and the write order of git:
+# the measured pack is 1719167 bytes, 895 over the former cap.
+SIZE_CAP=$((1688 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
