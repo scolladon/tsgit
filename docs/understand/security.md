@@ -70,7 +70,7 @@ A `RESOURCE_LOCKED` error fires when another writer holds the lock. Stale-lock b
 
 A config write is the one that waits: up to `core.configLockTimeout` (1000 ms by default, `0` for one try, negative for no limit), then `RESOURCE_LOCKED`. `breakStaleLockMs` concerns the index only; a config lock is never broken. The calls of one repository object on one file queue in front of the lock.
 
-**Browser limit.** OPFS has no exclusive create: the adapter looks, then creates. One repository object loses no config write, because its calls queue. Two repository objects, or two tabs, can still both take a lock and lose a write, as with every other lock there.
+**Browser limit.** OPFS has no exclusive create: the adapter looks, then creates. One repository object loses no config write, because its calls queue. Two repository objects, or two tabs, can still both take a config lock and lose a write. No other lock there has a queue, so two calls of one repository object are enough: await one `add` before the next.
 
 ## TLS & SSRF guards (Node HTTP)
 

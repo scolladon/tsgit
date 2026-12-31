@@ -276,7 +276,7 @@ The mode of the new file comes from the path given, through its links, not from 
 |---|---|---|---|
 | node | `O_EXCL` | atomic, replaces the entry | holds |
 | memory | synchronous | synchronous | holds: 40 / 40 |
-| browser (OPFS) | looks, then creates: **two calls at once both succeed** (seen on the mock) | copy, then remove | one repository object holds, through the queue. Two objects or two tabs can still lose a write, as with every other lock there |
+| browser (OPFS) | looks, then creates: **two calls at once both succeed** (seen on the mock, then on Chromium) | copy, then remove | one repository object holds, through the queue. Two objects or two tabs can still lose a write. The other locks there have no queue, so two calls of one object are enough |
 
 On OPFS a crash between the copy and the removal leaves the new config and a stale lock: refused until it is removed, nothing lost.
 
