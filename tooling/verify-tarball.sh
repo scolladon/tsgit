@@ -702,7 +702,10 @@ done
 # refuse what git refuses: the measured pack is 1712337 bytes, 1672.2 KiB.
 # Raised 1678 -> 1688 KiB for the config lock: the wait, the links and the write order of git:
 # the measured pack is 1719167 bytes, 895 over the former cap.
-SIZE_CAP=$((1688 * 1024))
+# Raised 1688 -> 1689 KiB for the move of a submodule: the measured pack is 1728771 bytes, 259 over
+# the former cap, attributable to the follow-up writes of a moved submodule, the pointer reader that
+# resolves a gitdir line as the kernel does and the planning rules of mv — runtime code in every form.
+SIZE_CAP=$((1689 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
