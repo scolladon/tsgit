@@ -169,7 +169,7 @@ describe('isEmptyDirectory', () => {
   });
 });
 
-describe('isEmptyDirectory', () => {
+describe('isEmptyDirectory over a listing that fails', () => {
   describe('Given a directory the file system refuses to list', () => {
     describe('When it is probed', () => {
       it('Then the refusal propagates', async () => {
