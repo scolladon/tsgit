@@ -19,6 +19,7 @@ import {
   GIT_AVAILABLE,
   initBothRepos,
   makePeerPair,
+  NO_WAIT,
   type PeerPair,
   runGit,
   tryRunGitWithExit,
@@ -1060,7 +1061,7 @@ describe.skipIf(!GIT_AVAILABLE)('sparse-checkout worktree-config interop', () =>
     const append = (name: string, text: string): void =>
       bothSides((dir) => writeFileSync(join(dir, '.git', name), text, { flag: 'a' }));
     const hold = (name: string): void => {
-      append('config', '[core]\n\tconfigLockTimeout = 0\n');
+      append('config', NO_WAIT);
       bothSides((dir) => writeFileSync(join(dir, '.git', `${name}.lock`), ''));
     };
     const sparseSetCone = (): void =>
