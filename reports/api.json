@@ -34208,6 +34208,10 @@
 													{
 														"type": "literal",
 														"value": "sparse-checkout"
+													},
+													{
+														"type": "literal",
+														"value": "config"
 													}
 												]
 											}
@@ -178809,7 +178813,23 @@
 									},
 									{
 										"kind": "text",
-										"text": "). Re-runs of the same call with a different value\noverwrite the existing entry in place (preserving comments and surrounding\ncontent). The key is validated via "
+										"text": "). Re-runs of the same call with a different value\noverwrite the existing entry in place (preserving comments and surrounding\ncontent). A key held several times is not overwritten: throws\n"
+									},
+									{
+										"kind": "code",
+										"text": "`CONFIG_MULTIPLE_VALUES`"
+									},
+									{
+										"kind": "text",
+										"text": " with "
+									},
+									{
+										"kind": "code",
+										"text": "`requested: 'overwrite'`"
+									},
+									{
+										"kind": "text",
+										"text": ". The key is validated via "
 									},
 									{
 										"kind": "code",
@@ -182389,7 +182409,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " from the targeted scope. Idempotent — a\nmissing key produces no I/O. Unlike "
+										"text": " from the targeted scope. Idempotent — a\nmissing key writes nothing, though the lock is still taken. Unlike\n"
 									},
 									{
 										"kind": "code",
@@ -182397,7 +182417,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ", multi-valued keys\nare explicitly supported: all matching spans are removed in a single\nread-modify-write pass. An emptied section loses its header unless a\ncomment stands near it, see "
+										"text": ", multi-valued keys are explicitly supported: all matching\nspans are removed in a single edit. An emptied section loses its header\nunless a comment stands near it, see "
 									},
 									{
 										"kind": "code",
@@ -182412,7 +182432,7 @@
 							"parameters": [
 								{
 									"id": 3767,
-									"name": "__namedParameters",
+									"name": "input",
 									"variant": "param",
 									"kind": 32768,
 									"flags": {},
@@ -182528,7 +182548,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " entry from the given scope. Idempotent — if\nthe key is absent the call is a no-op (no I/O). If the key appears more\nthan once in the targeted scope, throws "
+										"text": " entry from the given scope. Idempotent — if\nthe key is absent nothing is written, though the lock is still taken. If the\nkey appears more than once in the targeted scope, throws\n"
 									},
 									{
 										"kind": "code",
@@ -182536,7 +182556,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " with\n"
+										"text": " with "
 									},
 									{
 										"kind": "code",
@@ -182544,7 +182564,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " (the caller should use "
+										"text": " (the caller should use\n"
 									},
 									{
 										"kind": "code",
@@ -182552,7 +182572,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " to\nclear every occurrence). An emptied section loses its header unless a\ncomment stands near it, see "
+										"text": " to clear every occurrence). An emptied section loses\nits header unless a comment stands near it, see "
 									},
 									{
 										"kind": "code",
@@ -182567,7 +182587,7 @@
 							"parameters": [
 								{
 									"id": 3774,
-									"name": "__namedParameters",
+									"name": "input",
 									"variant": "param",
 									"kind": 32768,
 									"flags": {},
@@ -217070,7 +217090,7 @@
 		"3767": {
 			"packageName": "@scolladon/tsgit",
 			"packagePath": "src/application/primitives/update-config.ts",
-			"qualifiedName": "__0"
+			"qualifiedName": "input"
 		},
 		"3768": {
 			"packageName": "@scolladon/tsgit",
@@ -217105,7 +217125,7 @@
 		"3774": {
 			"packageName": "@scolladon/tsgit",
 			"packagePath": "src/application/primitives/update-config.ts",
-			"qualifiedName": "__0"
+			"qualifiedName": "input"
 		},
 		"3775": {
 			"packageName": "@scolladon/tsgit",
