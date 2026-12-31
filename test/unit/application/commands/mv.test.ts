@@ -21,11 +21,13 @@ import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { serializeIndexFixtureAsync } from '../primitives/fixtures.js';
 import {
+  seedIndex,
   UNREADABLE_INDEXES,
   withIndexFaultUnderLock,
   withIndexGoneAtRead,
 } from './add-index-fixtures.js';
 import { asBareContext, seedRepo, snapshotFiles } from './fixtures.js';
+import { withSubmodule } from './submodule-fixtures.js';
 
 const MS_PER_SECOND = 1000;
 const STAGED_AT_MS = 1_700_000_000_000;
@@ -68,6 +70,18 @@ const expectError = async (fn: () => Promise<unknown>, code: string): Promise<Ts
   expect(caught).toBeInstanceOf(TsgitError);
   expect((caught as TsgitError).data.code).toBe(code);
   return caught as TsgitError;
+};
+
+/** A repository whose index records a gitlink at each path, each an empty directory. */
+const withGitlinks = async (paths: ReadonlyArray<string>): Promise<Context> => {
+  const ctx = createMemoryContext();
+  await seedRepo(ctx, {});
+  await seedIndex(
+    ctx,
+    paths.map((path) => ({ path, text: 'recorded\n', mode: FILE_MODE.GITLINK })),
+  );
+  for (const path of paths) await ctx.fs.mkdir(work(ctx, path));
+  return ctx;
 };
 
 const MV_CALLS: ReadonlyArray<{
@@ -3974,6 +3988,218 @@ describe('mv — the destination of a move', () => {
 
         // Assert
         expect(error.data).toMatchObject({ source: 'a', destination: 'a/' });
+      });
+    });
+  });
+});
+
+describe('mv — a submodule as a source', () => {
+  describe('Given a submodule named alone', () => {
+    describe('When mv with dryRun', () => {
+      it('Then its move is answered', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['sub'], 'sub2', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'sub', to: 'sub2' }], skipped: [] });
+      });
+    });
+  });
+
+  describe('Given a submodule and a target present on disk', () => {
+    describe('When mv with force', () => {
+      it('Then it throws MV_DESTINATION_EXISTS', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'k', { force: true, dryRun: true }),
+          'MV_DESTINATION_EXISTS',
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_DESTINATION_EXISTS',
+          source: 'sub',
+          destination: 'k',
+        });
+      });
+    });
+  });
+
+  describe('Given a submodule and its case variant on disk under core.ignorecase', () => {
+    describe('When mv', () => {
+      it('Then it throws MV_DESTINATION_EXISTS', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await updateConfigEntries(ctx, [{ section: 'core', key: 'ignorecase', value: 'true' }]);
+        await ctx.fs.writeUtf8(work(ctx, 'SUB'), 'taken\n');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'SUB', { dryRun: true }),
+          'MV_DESTINATION_EXISTS',
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_DESTINATION_EXISTS',
+          source: 'sub',
+          destination: 'SUB',
+        });
+      });
+    });
+  });
+
+  describe('Given a submodule and a target whose parent is missing', () => {
+    describe('When mv with dryRun', () => {
+      it('Then its move is answered', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['sub'], 'zz/y', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'sub', to: 'zz/y' }], skipped: [] });
+      });
+    });
+  });
+
+  describe('Given a submodule and a target beyond a link', () => {
+    describe('When mv with dryRun', () => {
+      it('Then its move is answered', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await ctx.fs.mkdir(work(ctx, 'real'));
+        await ctx.fs.symlink('real', work(ctx, 'lk'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['sub'], 'lk/sub', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'sub', to: 'lk/sub' }], skipped: [] });
+      });
+    });
+  });
+
+  describe('Given a directory holding only a submodule and a target beyond a link', () => {
+    describe('When mv with dryRun', () => {
+      it('Then its move is answered', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule('p/sub');
+        await ctx.fs.mkdir(work(ctx, 'real'));
+        await ctx.fs.symlink('real', work(ctx, 'lk'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['p'], 'lk/p', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'p/sub', to: 'lk/p/sub' }], skipped: [] });
+      });
+    });
+  });
+
+  describe('Given a directory holding a submodule and a file, and a target beyond a link', () => {
+    describe('When mv with skipErrors and dryRun', () => {
+      it('Then the file alone is skipped', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule('p/sub');
+        await ctx.fs.writeUtf8(work(ctx, 'p/f'), 'f\n');
+        await add(ctx, ['p/f']);
+        await ctx.fs.mkdir(work(ctx, 'real'));
+        await ctx.fs.symlink('real', work(ctx, 'lk'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['p'], 'lk/p', { skipErrors: true, dryRun: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [{ from: 'p/sub', to: 'lk/p/sub' }],
+          skipped: [{ source: 'p/f', reason: 'destination-beyond-symlink' }],
+        });
+      });
+    });
+  });
+
+  describe('Given two submodules named alone whose moves would take one target', () => {
+    describe('When mv with dryRun', () => {
+      it('Then both moves are answered', async () => {
+        // Arrange
+        const ctx = await withGitlinks(['a/s', 'b/s']);
+        await ctx.fs.mkdir(work(ctx, 'e'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a/s', 'b/s'], 'e', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [
+            { from: 'a/s', to: 'e/s' },
+            { from: 'b/s', to: 'e/s' },
+          ],
+          skipped: [],
+        });
+      });
+    });
+  });
+
+  describe('Given two directories with a submodule of one name for one target', () => {
+    describe('When mv with dryRun', () => {
+      it('Then both moves are answered', async () => {
+        // Arrange
+        const ctx = await withGitlinks(['x/d/s', 'y/d/s']);
+        await ctx.fs.mkdir(work(ctx, 'e'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['x/d', 'y/d'], 'e', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [
+            { from: 'x/d/s', to: 'e/d/s' },
+            { from: 'y/d/s', to: 'e/d/s' },
+          ],
+          skipped: [],
+        });
+      });
+    });
+  });
+
+  describe('Given a directory with a submodule and a later one with a file of that name', () => {
+    describe('When mv takes both to one target with dryRun', () => {
+      it('Then both moves are answered', async () => {
+        // Arrange
+        const ctx = await withGitlinks(['x/d/s']);
+        await ctx.fs.writeUtf8(work(ctx, 'y/d/s'), 's\n');
+        await add(ctx, ['y/d/s']);
+        await ctx.fs.mkdir(work(ctx, 'e'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['x/d', 'y/d'], 'e', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [
+            { from: 'x/d/s', to: 'e/d/s' },
+            { from: 'y/d/s', to: 'e/d/s' },
+          ],
+          skipped: [],
+        });
       });
     });
   });

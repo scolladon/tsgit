@@ -40,6 +40,7 @@ import {
 } from '../../primitives/internal/symlinked-leading-path.js';
 import type { MvOptions, MvSkipped, MvSkipReason } from '../mv.js';
 import { requireWorkTree } from './repo-state.js';
+import { connectedRepository, type GitlinkMove } from './submodule-move.js';
 
 type PlanSkipReason = Exclude<MvSkipReason, 'rename-failed'>;
 
@@ -48,18 +49,20 @@ type DestinationMode =
   | { readonly kind: 'into-dir'; readonly destDir: FilePath };
 
 interface PlanItem {
-  readonly kind: 'file' | 'directory';
+  readonly kind: 'file' | 'directory' | 'submodule';
   readonly source: FilePath;
   readonly target: FilePath;
   readonly entries: ReadonlyArray<StageZeroEntry>;
   /** Lossy and unmerged members left in place, which keep the source directory alive. */
   readonly retained: ReadonlyArray<IndexEntry>;
+  /** The gitlinks with a directory on disk that the move takes along, in index order. */
+  readonly gitlinks: ReadonlyArray<GitlinkMove>;
 }
 
 /** A named source that passed its own checks; its members are not looked at yet. */
 type NamedSource =
   | {
-      readonly kind: 'file';
+      readonly kind: 'file' | 'submodule';
       readonly source: FilePath;
       readonly target: FilePath;
       readonly entry: StageZeroEntry;
@@ -207,7 +210,23 @@ const settleSource = async (
   }
   if (checked.kind === 'directory') return planMembers(ctx, checked, opts, policy);
   const { kind, source, target, entry } = checked;
-  return { item: { kind, source, target, entries: [entry], retained: [] }, skipped: [] };
+  const moved = kind === 'submodule' ? [entry] : [];
+  const gitlinks = await gitlinkMovesOf(ctx, moved, source, target);
+  return { item: { kind, source, target, entries: [entry], retained: [], gitlinks }, skipped: [] };
+};
+
+const gitlinkMovesOf = async (
+  ctx: Context,
+  entries: ReadonlyArray<StageZeroEntry>,
+  source: FilePath,
+  target: FilePath,
+): Promise<ReadonlyArray<GitlinkMove>> => {
+  const moves: GitlinkMove[] = [];
+  for (const entry of entries) {
+    const to = repath(entry, source, target);
+    moves.push({ from: entry.path, to, repository: await connectedRepository(ctx, entry.path) });
+  }
+  return moves;
 };
 
 // A tracked path is separated by `/` alone: a backslash is part of the name.
@@ -237,8 +256,9 @@ const checkNamedSource = async (
   const named = checkTrackedSource(index, stat, source, target, opts);
   if ('skip' in named) return named;
   if (target.endsWith('/')) return refused('destination-directory-missing');
-  const check = { source, target, kind: named.kind, policy };
-  return (await refuseDestination(ctx, check)) ?? named;
+  // git tests the destination of files only; a taken one was refused above for a directory.
+  if (named.kind !== 'file') return named;
+  return (await refuseFileDestination(ctx, { source, target, policy })) ?? named;
 };
 
 const checkTrackedSource = (
@@ -255,6 +275,8 @@ const checkTrackedSource = (
     return refused(stat.isDirectory ? 'source-directory-empty' : 'source-not-tracked');
   }
   if (isDirectoryAtFile(stat, classified)) throw mvBadSource(source, target);
+  const submodule = submoduleSourceOf(stat, classified, source, target);
+  if (submodule !== undefined) return submodule;
   if (!matchesKind(stat, classified.kind)) return refused('bad-source');
   if (opts.skipErrors === true && classified.entries.every(isLossy)) return refused('bad-source');
   return namedSourceOf(classified, source, target) ?? refused('conflicted');
@@ -262,6 +284,17 @@ const checkTrackedSource = (
 
 const isDirectoryAtFile = (stat: DiskStat, { kind, entries }: TrackedSource): boolean =>
   stat.isDirectory && kind === 'file' && isMergedFile(entries[0]);
+
+// A gitlink with anything but a directory on disk moves as a file.
+const submoduleSourceOf = (
+  stat: DiskStat,
+  { kind, entries: [entry] }: TrackedSource,
+  source: FilePath,
+  target: FilePath,
+): NamedSource | undefined =>
+  stat.isDirectory && kind === 'file' && isStageZero(entry) && entry.mode === FILE_MODE.GITLINK
+    ? { kind: 'submodule', source, target, entry }
+    : undefined;
 
 // git refuses an unmerged file; the unmerged members of a directory are met one by one.
 const namedSourceOf = (
@@ -322,14 +355,23 @@ const sharedTarget: MemberRule = (member, { isTargetClaimed }) =>
 const beyondLinkMember: MemberRule = (_member, { beyondLink }) =>
   beyondLink ? { skip: 'destination-beyond-symlink', under: 'collect' } : undefined;
 
+const isCheckedOutGitlink = (member: IndexEntry, presence: MemberFacts['presence']): boolean =>
+  member.mode === FILE_MODE.GITLINK && presence.get(member.path) === 'directory';
+
+// git tests a target for files only: it neither claims one for a gitlink nor refuses it one.
+const onFilesOnly =
+  (rule: MemberRule): MemberRule =>
+  (member, facts) =>
+    isCheckedOutGitlink(member, facts.presence) ? undefined : rule(member, facts);
+
 // Read in order: the first rule that faults a member decides what is reported.
 const MEMBER_RULES: ReadonlyArray<MemberRule> = [
   notAddressable,
   absentFromDisk,
   directoryAtFile,
   unmergedMember,
-  sharedTarget,
-  beyondLinkMember,
+  onFilesOnly(sharedTarget),
+  onFilesOnly(beyondLinkMember),
 ];
 
 const faultOf = (member: IndexEntry, facts: MemberFacts): MemberFault | undefined => {
@@ -342,17 +384,25 @@ const faultOf = (member: IndexEntry, facts: MemberFacts): MemberFault | undefine
 
 type DirectorySource = Extract<NamedSource, { readonly kind: 'directory' }>;
 
+const memberFactsOf = async (
+  ctx: Context,
+  members: ReadonlyArray<IndexEntry>,
+  source: FilePath,
+  target: FilePath,
+  policy: DestinationPolicy,
+): Promise<MemberFacts> => ({
+  presence: await presenceOfMembers(ctx, members),
+  beyondLink: await destinationBeyondSymlink(ctx, policy.scanner, target),
+  isTargetClaimed: (member) => policy.claimed.has(repath(member, source, target)),
+});
+
 const planMembers = async (
   ctx: Context,
   { kind, source, target, members }: DirectorySource,
   opts: MvOptions,
   policy: DestinationPolicy,
 ): Promise<SourceOutcome> => {
-  const facts = {
-    presence: await presenceOfMembers(ctx, members),
-    beyondLink: await destinationBeyondSymlink(ctx, policy.scanner, target),
-    isTargetClaimed: (member: IndexEntry) => policy.claimed.has(repath(member, source, target)),
-  };
+  const facts = await memberFactsOf(ctx, members, source, target, policy);
   const faults = new Map(members.map((member) => [member, faultOf(member, facts)]));
   const skipped = members.flatMap((member) =>
     reportFault(faults.get(member), member, source, target, opts),
@@ -362,8 +412,11 @@ const planMembers = async (
     faults.get(member) === undefined;
   const entries = members.filter(isSound);
   const retained = members.filter((member) => !isSound(member));
-  for (const entry of entries) policy.claimed.add(repath(entry, source, target));
-  return { item: { kind, source, target, entries, retained }, skipped };
+  const isGitlink = (entry: StageZeroEntry): boolean => isCheckedOutGitlink(entry, facts.presence);
+  const files = entries.filter((entry) => !isGitlink(entry));
+  for (const file of files) policy.claimed.add(repath(file, source, target));
+  const gitlinks = await gitlinkMovesOf(ctx, entries.filter(isGitlink), source, target);
+  return { item: { kind, source, target, entries, retained, gitlinks }, skipped };
 };
 
 const reportFault = (
@@ -429,23 +482,19 @@ const isAddressable = (entry: IndexEntry): boolean => !isLossy(entry);
 interface DestinationCheck {
   readonly source: FilePath;
   readonly target: FilePath;
-  readonly kind: 'file' | 'directory';
   readonly policy: DestinationPolicy;
 }
 
-const refuseDestination = async (
+const refuseFileDestination = async (
   ctx: Context,
-  { source, target, kind, policy }: DestinationCheck,
+  { source, target, policy }: DestinationCheck,
 ): Promise<RefusedSource | undefined> => {
   if (await destinationBeyondSymlink(ctx, policy.scanner, target)) {
-    // A directory has a partial outcome: its members are refused one by one.
-    if (kind === 'directory') return undefined;
     return { skip: 'destination-beyond-symlink', source, target };
   }
-  if (!(await destinationFree(ctx, source, target, kind, policy))) {
+  if (!(await destinationFree(ctx, source, target, policy))) {
     return { skip: 'destination-exists', source, target };
   }
-  if (kind === 'directory') return undefined;
   if (await isParentMissing(ctx, target)) {
     return { skip: 'destination-directory-missing', source, target };
   }
@@ -538,17 +587,13 @@ const destinationFree = async (
   ctx: Context,
   source: FilePath,
   target: FilePath,
-  kind: 'file' | 'directory',
   policy: DestinationPolicy,
 ): Promise<boolean> => {
   // Git's escape: a file whose target is its own case variant is the same path on a
-  // case-insensitive store. A directory source has no such escape.
-  const caseVariantOfFile =
-    kind === 'file' && policy.ignoreCase && asciiLower(source) === asciiLower(target);
-  if (caseVariantOfFile || (await lstatOrUndefined(ctx, target)) === undefined) return true;
-  // `force` overwrites only a file source; a directory source over an existing
-  // path is always refused (verified against git: `mv -f dir present-file` fails).
-  return kind === 'file' && policy.force;
+  // case-insensitive store. A directory or a submodule has no such escape, nor `force`.
+  const caseVariant = policy.ignoreCase && asciiLower(source) === asciiLower(target);
+  if (caseVariant || (await lstatOrUndefined(ctx, target)) === undefined) return true;
+  return policy.force;
 };
 
 // Refuse moving both a directory and something inside it (`mv a a/b dir`) — the
