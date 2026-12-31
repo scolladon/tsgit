@@ -202,15 +202,16 @@ describe('createSubmoduleMover', () => {
           gitmodulesRow('one', 'sub'),
           staged,
         );
-        const sut = createSubmoduleMover(logged, source);
+        const mover = createSubmoduleMover(logged, source);
+        const sut = mover.follow;
 
         // Act
-        await sut.follow(move('sub', 'sub2'));
+        await sut(move('sub', 'sub2'));
 
         // Assert
         expect(await ctx.fs.exists(workPath(ctx, '.gitmodules'))).toBe(false);
         expect(warnings).toEqual([]);
-        expect(sut.editedGitmodules()).toBe(false);
+        expect(mover.editedGitmodules()).toBe(false);
       });
     });
   });
@@ -225,10 +226,11 @@ describe('createSubmoduleMover', () => {
           await unmergeEntry(ctx, '.gitmodules');
         };
         const { ctx, logged, source } = await withMover(text, conflicted);
-        const sut = createSubmoduleMover(logged, source);
+        const mover = createSubmoduleMover(logged, source);
+        const sut = mover.follow;
 
         // Act
-        const result = await refusalData(() => sut.follow(move('sub', 'sub2')));
+        const result = await refusalData(() => sut(move('sub', 'sub2')));
 
         // Assert
         expect(result).toEqual({ code: 'GITMODULES_UNMERGED' });
@@ -243,10 +245,11 @@ describe('createSubmoduleMover', () => {
         // Arrange
         const text = gitmodulesRow('one', 'sub') + gitmodulesRow('x', 'x', '\tupdate = bogus\n');
         const { ctx, logged, source } = await withMover(text);
-        const sut = createSubmoduleMover(logged, source);
+        const mover = createSubmoduleMover(logged, source);
+        const sut = mover.follow;
 
         // Act
-        const result = await refusalData(() => sut.follow(move('sub', 'sub2')));
+        const result = await refusalData(() => sut(move('sub', 'sub2')));
 
         // Assert
         expect(result).toEqual({
@@ -265,17 +268,18 @@ describe('createSubmoduleMover', () => {
         // Arrange
         const text = gitmodulesRow('one', 'elsewhere');
         const { ctx, logged, warnings, source } = await withMover(text);
-        const sut = createSubmoduleMover(logged, source);
+        const mover = createSubmoduleMover(logged, source);
+        const sut = mover.follow;
 
         // Act
-        await sut.follow(move('sub', 'sub2'));
+        await sut(move('sub', 'sub2'));
 
         // Assert
         expect(warnings).toEqual([
           ['.gitmodules has no section for the path of a moved submodule', { path: 'sub' }],
         ]);
         expect(await gitmodulesText(ctx)).toBe(text);
-        expect(sut.editedGitmodules()).toBe(false);
+        expect(mover.editedGitmodules()).toBe(false);
       });
     });
   });
@@ -286,10 +290,11 @@ describe('createSubmoduleMover', () => {
         // Arrange
         const text = gitmodulesRow('one', 'sub');
         const { ctx, logged, warnings, source } = await withMover(text, lockedFor('0'));
-        const sut = createSubmoduleMover(logged, source);
+        const mover = createSubmoduleMover(logged, source);
+        const sut = mover.follow;
 
         // Act
-        await sut.follow(move('sub', 'sub2'));
+        await sut(move('sub', 'sub2'));
 
         // Assert
         expect(warnings).toEqual([
@@ -307,7 +312,7 @@ describe('createSubmoduleMover', () => {
           ],
         ]);
         expect(await gitmodulesText(ctx)).toBe(text);
-        expect(sut.editedGitmodules()).toBe(false);
+        expect(mover.editedGitmodules()).toBe(false);
       });
     });
   });
@@ -317,10 +322,11 @@ describe('createSubmoduleMover', () => {
       it('Then it throws CONFIG_BAD_NUMERIC_VALUE', async () => {
         // Arrange
         const { logged, source } = await withMover(gitmodulesRow('one', 'sub'), lockedFor('abc'));
-        const sut = createSubmoduleMover(logged, source);
+        const mover = createSubmoduleMover(logged, source);
+        const sut = mover.follow;
 
         // Act
-        const result = await refusalData(() => sut.follow(move('sub', 'sub2')));
+        const result = await refusalData(() => sut(move('sub', 'sub2')));
 
         // Assert
         expect(result).toMatchObject({
@@ -337,12 +343,13 @@ describe('createSubmoduleMover', () => {
         // Arrange
         const text = gitmodulesRow('one', 'sub') + gitmodulesRow('two', 'other');
         const { ctx, logged, warnings, source } = await withMover(text);
-        const sut = createSubmoduleMover(logged, source);
-        await sut.follow(move('sub', 'sub2'));
+        const mover = createSubmoduleMover(logged, source);
+        const sut = mover.follow;
+        await sut(move('sub', 'sub2'));
         await ctx.fs.writeUtf8(workPath(ctx, '.gitmodules'), '');
 
         // Act
-        await sut.follow(move('other', 'other2'));
+        await sut(move('other', 'other2'));
 
         // Assert
         expect(warnings).toEqual([]);
@@ -531,10 +538,11 @@ describe('createSubmoduleMover over a new place that does not exist', () => {
         await ctx.fs.mkdir(workPath(ctx, 'a/b'));
         await ctx.fs.symlink('a/b', workPath(ctx, 'lk'));
         const repository = await connectedRepository(ctx, SUB);
-        const sut = createSubmoduleMover(logged, source);
+        const mover = createSubmoduleMover(logged, source);
+        const sut = mover.follow;
 
         // Act
-        await sut.follow({ ...move('sub', 'lk/zz/y'), repository });
+        await sut({ ...move('sub', 'lk/zz/y'), repository });
 
         // Assert
         expect(await ctx.fs.readUtf8(workPath(ctx, 'a/b/zz/y/.git'))).toBe(
@@ -550,10 +558,11 @@ describe('createSubmoduleMover over a new place that does not exist', () => {
       it('Then no directory is made', async () => {
         // Arrange
         const { ctx, logged, source } = await withMover(gitmodulesRow('one', 'sub'));
-        const sut = createSubmoduleMover(logged, source);
+        const mover = createSubmoduleMover(logged, source);
+        const sut = mover.follow;
 
         // Act
-        await sut.follow(move('sub', 'zz/y'));
+        await sut(move('sub', 'zz/y'));
 
         // Assert
         expect(await ctx.fs.exists(workPath(ctx, 'zz'))).toBe(false);
@@ -832,10 +841,11 @@ describe('createSubmoduleMover over nested submodules', () => {
         await ctx.fs.symlink('a/b', workPath(ctx, 'lk'));
         const repository = await connectedRepository(ctx, SUB);
         await ctx.fs.rename(workPath(ctx, 'sub'), workPath(ctx, 'a/b/sub'));
-        const sut = createSubmoduleMover(logged, source);
+        const mover = createSubmoduleMover(logged, source);
+        const sut = mover.follow;
 
         // Act
-        await sut.follow({ ...move('sub', 'lk/sub'), repository });
+        await sut({ ...move('sub', 'lk/sub'), repository });
 
         // Assert
         expect(await nestedDotGit(ctx, 'a/b/sub/d/in')).toBe(
@@ -932,10 +942,11 @@ describe('createSubmoduleMover over nested submodules', () => {
         const repository = await connectedRepository(guarded, SUB);
         await ctx.fs.mkdir(workPath(ctx, 'e'));
         await ctx.fs.rename(workPath(ctx, 'sub'), workPath(ctx, 'e/sub'));
-        const sut = createSubmoduleMover(guarded, source);
+        const mover = createSubmoduleMover(guarded, source);
+        const sut = mover.follow;
 
         // Act
-        await sut.follow({ ...move('sub', 'e/sub'), repository });
+        await sut({ ...move('sub', 'e/sub'), repository });
 
         // Assert
         expect(await nestedDotGit(ctx)).toBe(DEEPER_POINTER);
