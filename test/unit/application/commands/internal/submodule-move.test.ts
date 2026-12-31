@@ -572,6 +572,22 @@ const addThirdLevel: Arrange = async (ctx) => {
   await activate(nested, 'in');
 };
 
+/** `sub` holds the nested submodule `outer/in`, active, its directory in `modules/outer/in`. */
+const slashNested = (arrange: Arrange = asCommitted): Arrange =>
+  holdingNested({ path: 'outer/in' }, async (ctx) => {
+    await activate(childOf(ctx), 'outer/in');
+    await arrange(ctx);
+  });
+
+/** A repository at the leading part of the name `outer/in`. */
+const repositoryAtLeadingPart: Arrange = async (ctx) => {
+  const leading = `${moduleDir(ctx)}/modules/outer`;
+  await init(deriveGitlinkContext(childOf(ctx), leading, 'other' as FilePath));
+};
+
+const slashModuleConfig = (ctx: Context): Promise<string> =>
+  ctx.fs.readUtf8(`${moduleDir(ctx)}/modules/outer/in/config`);
+
 const nestedDotGit = (ctx: Context, at = 'e/sub/in'): Promise<string> =>
   ctx.fs.readUtf8(workPath(ctx, `${at}/.git`));
 
@@ -786,6 +802,80 @@ describe('createSubmoduleMover over nested submodules', () => {
         );
         expect(await ctx.fs.readUtf8(`${moduleDir(ctx)}/modules/d/in/config`)).toContain(
           'worktree = ../../../../../../a/b/sub/d/in',
+        );
+      });
+    });
+  });
+
+  describe('Given a nested submodule whose module directory lies inside another one', () => {
+    describe('When the outer one moves one level deeper', () => {
+      it('Then it throws SUBMODULE_GIT_DIR_NESTED naming both and the nested pointers are as they were', async () => {
+        // Arrange
+        const arrange = slashNested(repositoryAtLeadingPart);
+        const { ctx, mover, move: moved } = await renamedSubmodule('e/sub', arrange);
+        const config = await slashModuleConfig(ctx);
+        const sut = mover.follow;
+
+        // Act
+        const result = await refusalData(() => sut(moved));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'SUBMODULE_GIT_DIR_NESTED',
+          name: 'outer/in',
+          inside: 'outer',
+        });
+        expect(await nestedDotGit(ctx, 'e/sub/outer/in')).toBe(
+          'gitdir: ../../../.git/modules/sub/modules/outer/in\n',
+        );
+        expect(await slashModuleConfig(ctx)).toBe(config);
+      });
+    });
+  });
+
+  describe('Given a nested submodule inside another one, both its directories gone', () => {
+    describe('When the outer one moves one level deeper', () => {
+      it('Then it refuses and makes neither directory', async () => {
+        // Arrange
+        const arrange = slashNested(async (ctx) => {
+          await repositoryAtLeadingPart(ctx);
+          await ctx.fs.rmRecursive(workPath(ctx, 'sub/outer'));
+          await ctx.fs.rmRecursive(`${moduleDir(ctx)}/modules/outer/in`);
+        });
+        const { ctx, mover, move: moved } = await renamedSubmodule('e/sub', arrange);
+        const sut = mover.follow;
+
+        // Act
+        const result = await refusalData(() => sut(moved));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'SUBMODULE_GIT_DIR_NESTED',
+          name: 'outer/in',
+          inside: 'outer',
+        });
+        expect(await ctx.fs.exists(workPath(ctx, 'e/sub/outer'))).toBe(false);
+        expect(await ctx.fs.exists(`${moduleDir(ctx)}/modules/outer/in`)).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a nested name with a slash and no repository at its leading part', () => {
+    describe('When the outer one moves one level deeper', () => {
+      it('Then both pointers of the nested one name the new place', async () => {
+        // Arrange
+        const { ctx, mover, move: moved } = await renamedSubmodule('e/sub', slashNested());
+        const sut = mover.follow;
+
+        // Act
+        await sut(moved);
+
+        // Assert
+        expect(await nestedDotGit(ctx, 'e/sub/outer/in')).toBe(
+          'gitdir: ../../../../.git/modules/sub/modules/outer/in\n',
+        );
+        expect(await slashModuleConfig(ctx)).toContain(
+          'worktree = ../../../../../../e/sub/outer/in',
         );
       });
     });

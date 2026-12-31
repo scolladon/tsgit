@@ -30,9 +30,10 @@ import { openRepository } from '../../src/index.node.js';
 import type { Context } from '../../src/ports/context.js';
 import { GIT_AVAILABLE, runGit } from './interop-helpers.js';
 import { POSIX } from './merge-twin-fixtures.js';
-import { write } from './rebase-patch-fixtures.js';
+import { gitlink, write } from './rebase-patch-fixtures.js';
 import {
   embedded,
+  FIRST,
   innerDotGits,
   nestedEmbeddedIn,
   nestedIn,
@@ -599,6 +600,28 @@ const innerEmbedded: Seed = (dir) => {
 const innerLeadingOut: Seed = (dir) => {
   renameSync(path.join(dir, 'nest/inner'), path.join(path.dirname(dir), 'outside'));
   symlinkSync('../../outside', path.join(dir, 'nest/inner'));
+};
+
+/**
+ * `nest` holds `x` at `p` and `x/y` at `q`, the repository of the second inside that of the first.
+ * git makes no such layout: `x/y` is cloned under another name, then renamed.
+ */
+const moduleInsideAnother: Seed = (dir) => {
+  updated(dir, [own('nest')]);
+  const nest = path.join(dir, 'nest');
+  write(nest, '.gitmodules', row('x', 'p') + row('z', 'q'));
+  theirs(nest, 'add', '.gitmodules');
+  for (const at of ['p', 'q']) gitlink(nest, at, FIRST);
+  theirs(nest, 'commit', '-q', '-m', 'nested');
+  theirs(nest, 'submodule', '-q', 'update', '--init');
+  const renamed = ['--rename-section', 'submodule.z', 'submodule.x/y'];
+  theirs(nest, 'config', '--file', '.gitmodules', ...renamed);
+  theirs(nest, 'config', ...renamed);
+  const modules = path.join(dir, '.git/modules/nest/modules');
+  renameSync(path.join(modules, 'z'), path.join(modules, 'x/y'));
+  write(nest, 'q/.git', 'gitdir: ../../.git/modules/nest/modules/x/y\n');
+  const config = path.join(modules, 'x/y/config');
+  theirs(dir, 'config', '--file', config, 'core.worktree', '../../../../../../nest/q');
 };
 
 const movingNest = moving([], ['nest'], 'nest2');
@@ -1630,6 +1653,46 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
             '.git = gitdir: ../../.git/modules/nest/modules/inner\n',
             'a = a\n',
           ]);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.each([
+    { given: 'its checkout in place', seed: moduleInsideAnother },
+    {
+      given: 'its checkout gone',
+      seed: (dir: string) => {
+        moduleInsideAnother(dir);
+        without('nest/q')(dir);
+      },
+    },
+  ])('Given a nested submodule whose repository lies inside another one, $given', ({ seed }) => {
+    describe('When mv moves the outer one', () => {
+      it(
+        'Then both tools refuse the inner name and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+          const config = (dir: string): string =>
+            readFileSync(path.join(dir, '.git/modules/nest/modules/x/y/config'), 'utf8');
+
+          // Act
+          const result = await sut(seed, movingNest.args, movingNest.call);
+
+          // Assert
+          const { git, ours } = result;
+          expect(git.exitCodes).toEqual([FATAL]);
+          expect(wordsOfGit(seed, movingNest.args)).toMatch(
+            /^fatal: refusing to create\/use '.*\/\.git\/modules\/nest\/modules\/x\/y' in another submodule's {2}git dir\.$/m,
+          );
+          expect(ours.attempts).toEqual([
+            { error: { code: 'SUBMODULE_GIT_DIR_NESTED', name: 'x/y', inside: 'x' } },
+          ]);
+          expect(ours.state).toEqual(git.state);
+          expect(config(ours.dir)).toBe(config(git.dir));
+          expect(config(ours.dir)).toContain('worktree = ../../../../../../nest/q\n');
         },
         ROW_TIMEOUT,
       );

@@ -17,6 +17,7 @@ import { GITMODULES_EDIT_SKIPPED, GITMODULES_FILE } from './gitmodules-file.js';
 import {
   connectWorkTreeAndGitDir,
   readableCheckout,
+  refuseNestedModuleDir,
   writeThroughDotGit,
 } from './submodule-absorb.js';
 import { isSubmoduleActive } from './submodule-active.js';
@@ -134,6 +135,7 @@ const connectNestedSubmodule = async (
   { repository, path, name }: NestedSubmodule,
 ): Promise<void> => {
   const moduleDir = moduleGitDir(repository, name);
+  await refuseNestedModuleDir(repository, name);
   // git makes both before it connects them: the config is not written into a missing directory.
   await madeIfAbsent(repository, moduleDir);
   await madeIfAbsent(repository, joinPath(requireWorkTree(repository, COMMAND), path));
