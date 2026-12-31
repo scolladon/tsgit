@@ -251,14 +251,9 @@ const removeAbandonedSources = async (
   }
 };
 
-/**
- * The index as read: its entries, the merged ones by path, the first entry of each unmerged path,
- * and its own mtime, the racy test's reference.
- */
+/** The index as read, its merged entries still to be rewritten. */
 interface IndexAsRead extends MoveIndex {
-  readonly read: ReadonlyArray<IndexEntry>;
   readonly byPath: Map<IndexPathKey, StageZeroEntry>;
-  readonly indexMtime: GitIndex['indexMtime'];
 }
 
 const NO_INDEX: Pick<GitIndex, 'entries' | 'indexMtime'> = { entries: [] };

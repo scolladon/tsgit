@@ -9,15 +9,22 @@
  *   unique:         what a move of a submodule refuses, skips and answers, as canonical git mv
  *   interopSurface: mv
  */
-import { rmSync, symlinkSync } from 'node:fs';
+import { appendFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type MvOptions, mv } from '../../src/application/commands/mv.js';
 import type { Context } from '../../src/ports/context.js';
-import { GIT_AVAILABLE } from './interop-helpers.js';
+import { GIT_AVAILABLE, runGit } from './interop-helpers.js';
 import { POSIX } from './merge-twin-fixtures.js';
 import { write } from './rebase-patch-fixtures.js';
-import { removeSites, runBoth, type Sub, theirs, updated } from './submodule-gitfile-fixtures.js';
+import {
+  removeSites,
+  runBoth,
+  type Sub,
+  spawnGit,
+  theirs,
+  updated,
+} from './submodule-gitfile-fixtures.js';
 
 const ROW_TIMEOUT = 60_000;
 const DONE = 0;
@@ -52,10 +59,10 @@ const superproject: Seed = (dir) => {
 };
 
 const then =
-  (step: Seed): Seed =>
+  (...steps: ReadonlyArray<Seed>): Seed =>
   (dir) => {
     superproject(dir);
-    step(dir);
+    for (const step of steps) step(dir);
   };
 
 const without =
@@ -76,6 +83,45 @@ const linkInPlaceOf =
     without(at)(dir);
     symlinkSync('keep', path.join(dir, at));
   };
+
+const editedGitmodules: Seed = (dir) => appendFileSync(path.join(dir, '.gitmodules'), '# x\n');
+
+const gitfileReading =
+  (at: string, text: string): Seed =>
+  (dir) =>
+    writeFileSync(path.join(dir, at, '.git'), text);
+
+const leadingNowhere = (at: string): Seed => gitfileReading(at, 'gitdir: nowhere\n');
+
+const gitmodulesAsALink: Seed = (dir) => {
+  rmSync(path.join(dir, '.gitmodules'));
+  symlinkSync('a', path.join(dir, '.gitmodules'));
+};
+
+const gitmodulesIntentToAdd: Seed = (dir) => {
+  theirs(dir, 'rm', '-q', '--cached', '.gitmodules');
+  theirs(dir, 'add', '-N', '.gitmodules');
+};
+
+/** The three stages of a conflicted gitlink, as a stopped merge leaves them. */
+const unmerged =
+  (at: string): Seed =>
+  (dir) => {
+    const id = theirs(dir, 'rev-parse', `:${at}`).trim();
+    const stages = [1, 2, 3].map((stage) => `160000 ${id} ${stage}\t${at}\n`).join('');
+    runGit(['-C', dir, 'update-index', '--index-info'], {
+      input: `0 ${'0'.repeat(id.length)}\t${at}\n${stages}`,
+    });
+  };
+
+/** `d` holds a file and one submodule, so moving `d` without it follows no submodule. */
+const oneSubmoduleInADirectory: Seed = (dir) => {
+  updated(dir, [own('d/s1')]);
+  write(dir, 'd/f', 'f\n');
+  theirs(dir, 'add', 'd/f');
+  theirs(dir, 'commit', '-q', '-m', 'files');
+  unmerged('d/s1')(dir);
+};
 
 /** `p` holds one submodule and nothing else; `lk` is a link to a directory. */
 const onlyASubmoduleBesideALink: Seed = (dir) => {
@@ -126,6 +172,66 @@ const agree = (when: string, rows: ReadonlyArray<Row>): void => {
           // Assert
           const { git, ours } = result;
           expect(git.exitCodes).toEqual([exit]);
+          expect(ours.attempts).toEqual([answer]);
+          expect(ours.state).toEqual(git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+};
+
+interface Refusal {
+  readonly answer: object;
+  readonly stderr: string;
+}
+
+interface RefusedRow extends Omit<Row, 'exit' | 'answer'>, Refusal {}
+
+const stageFirst: Refusal = {
+  answer: { error: { code: 'GITMODULES_NOT_STAGED' } },
+  stderr: 'fatal: Please stage your changes to .gitmodules or stash them to proceed',
+};
+
+/** git's line for a refused pair, rebuilt from the fields tsgit answers. */
+const ofPair = (words: string, code: string, source: string, destination: string): Refusal => ({
+  answer: refused(code, source, destination),
+  stderr: `fatal: ${words}, source=${source}, destination=${destination}`,
+});
+
+const badSource = (source: string, destination: string): Refusal =>
+  ofPair('bad source', 'MV_BAD_SOURCE', source, destination);
+
+const taken = (source: string, destination: string): Refusal =>
+  ofPair('destination already exists', 'MV_DESTINATION_EXISTS', source, destination);
+
+const leadsNowhere = (at: string): Refusal => ({
+  answer: { error: { code: 'GITFILE_NOT_A_REPOSITORY', path: at } },
+  stderr: `fatal: gitfile does not point to a valid repository: ${at}`,
+});
+
+const malformed = (at: string): Refusal => ({
+  answer: { error: { code: 'NOT_A_REPOSITORY', path: at } },
+  stderr: `fatal: invalid gitfile format: ${at}`,
+});
+
+const refuses = (rows: ReadonlyArray<RefusedRow>): void => {
+  describe.each(rows)('Given $given', ({ seed, args, call, answer, stderr }) => {
+    describe('When mv refuses it', () => {
+      it(
+        'Then both tools refuse alike and move nothing',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, args, call);
+
+          // Assert
+          const { git, ours } = result;
+          expect(git.exitCodes).toEqual([FATAL]);
+          // A refusal changes nothing, so git says it again.
+          expect(spawnGit(git.dir, args).stderr).toContain(stderr);
           expect(ours.attempts).toEqual([answer]);
           expect(ours.state).toEqual(git.state);
         },
@@ -260,4 +366,257 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
       answer: answered([['sub', 'sub2']]),
     },
   ]);
+
+  refuses([
+    {
+      given: 'an edited .gitmodules and a named submodule (row D1)',
+      seed: then(editedGitmodules),
+      ...moving([], ['sub'], 'sub2'),
+      ...stageFirst,
+    },
+    {
+      given: 'an edited .gitmodules and a submodule inside a directory (row D1, member)',
+      seed: then(editedGitmodules),
+      ...moving([], ['d'], 'e'),
+      ...stageFirst,
+    },
+    {
+      given: 'an edited .gitmodules under skipErrors (row D1, -k)',
+      seed: then(editedGitmodules),
+      ...moving(['-k'], ['a', 'sub'], 'keep', { skipErrors: true }),
+      ...stageFirst,
+    },
+    {
+      given: 'an edited .gitmodules under force (row D1, -f)',
+      seed: then(editedGitmodules),
+      ...moving(['-f'], ['sub'], 'sub2', { force: true }),
+      ...stageFirst,
+    },
+    {
+      given: 'an edited .gitmodules and a dry run (row D1, -n)',
+      seed: then(editedGitmodules),
+      ...dryRun('sub', 'sub2'),
+      ...stageFirst,
+    },
+    {
+      given: 'a link standing where .gitmodules is tracked (row T2)',
+      seed: then(gitmodulesAsALink),
+      ...moving([], ['sub'], 'sub2'),
+      ...stageFirst,
+    },
+    {
+      given: 'a .gitmodules only intended to be added (row T3)',
+      seed: then(gitmodulesIntentToAdd),
+      ...moving([], ['sub'], 'sub2'),
+      ...stageFirst,
+    },
+    {
+      given: 'an edited .gitmodules and an absent submodule (row E4, bad source)',
+      seed: then(editedGitmodules, without('sub')),
+      ...moving([], ['sub'], 'sub2'),
+      ...badSource('sub', 'sub2'),
+    },
+    {
+      given: 'an edited .gitmodules and a move into itself (row E4)',
+      seed: then(editedGitmodules),
+      ...moving([], ['sub'], 'sub/x'),
+      ...ofPair('can not move directory into itself', 'MV_INTO_SELF', 'sub', 'sub/x'),
+    },
+    {
+      given: 'an edited .gitmodules and a taken target (row E4)',
+      seed: then(editedGitmodules),
+      ...moving([], ['sub'], 'a'),
+      ...taken('sub', 'a'),
+    },
+    {
+      given: 'an edited .gitmodules and a target whose parent is missing (row E4)',
+      seed: then(editedGitmodules),
+      ...moving([], ['sub'], 'zz/y'),
+      ...stageFirst,
+    },
+    {
+      given: 'a .git file that names nothing (row G4)',
+      seed: then(leadingNowhere('sub')),
+      ...moving([], ['sub'], 'sub2'),
+      ...leadsNowhere('sub/.git'),
+    },
+    {
+      given: 'a .git file that names nothing inside a directory (row G4, member)',
+      seed: then(leadingNowhere('d/s1')),
+      ...moving([], ['d'], 'e'),
+      ...leadsNowhere('d/s1/.git'),
+    },
+    {
+      given: 'a .git file that names nothing under skipErrors (row G4, -k)',
+      seed: then(leadingNowhere('sub')),
+      ...moving(['-k'], ['sub'], 'sub2', { skipErrors: true }),
+      ...leadsNowhere('sub/.git'),
+    },
+    {
+      given: 'a malformed .git file (row G4)',
+      seed: then(gitfileReading('sub', 'junk\n')),
+      ...moving([], ['sub'], 'sub2'),
+      ...malformed('sub/.git'),
+    },
+    {
+      given: 'a malformed .git file inside a directory (row G4, member, -k)',
+      seed: then(gitfileReading('d/s1', 'junk\n')),
+      ...moving(['-k'], ['d'], 'e', { skipErrors: true }),
+      ...malformed('d/s1/.git'),
+    },
+    {
+      given: 'an unmerged gitlink (row M1)',
+      seed: then(unmerged('sub')),
+      ...moving([], ['sub'], 'sub2'),
+      answer: refused('MV_SOURCE_CONFLICTED', 'sub', 'sub2'),
+      stderr: 'fatal: source directory is empty, source=sub, destination=sub2',
+    },
+    {
+      given: 'an unmerged gitlink inside a directory (row M1, member)',
+      seed: oneSubmoduleInADirectory,
+      ...moving([], ['d'], 'e'),
+      answer: refused('MV_SOURCE_CONFLICTED', 'd/s1', 'e/s1'),
+      stderr: 'fatal: source directory is empty, source=d/s1, destination=e/s1',
+    },
+    {
+      given: 'a broken .git file named before an absent source (row O)',
+      seed: then(leadingNowhere('sub')),
+      ...moving([], ['sub', 'nosuch'], 'keep'),
+      ...leadsNowhere('sub/.git'),
+    },
+    {
+      given: 'a broken .git file named after an absent source (row O)',
+      seed: then(leadingNowhere('sub')),
+      ...moving([], ['nosuch', 'sub'], 'keep'),
+      ...badSource('nosuch', 'keep/nosuch'),
+    },
+    {
+      given: 'a broken .git file before an absent source, skipErrors (row O, -k)',
+      seed: then(leadingNowhere('sub')),
+      ...moving(['-k'], ['sub', 'nosuch'], 'keep', { skipErrors: true }),
+      ...leadsNowhere('sub/.git'),
+    },
+    {
+      given: 'a broken .git file after an absent source, skipErrors (row O, -k)',
+      seed: then(leadingNowhere('sub')),
+      ...moving(['-k'], ['nosuch', 'sub'], 'keep', { skipErrors: true }),
+      ...leadsNowhere('sub/.git'),
+    },
+    {
+      given: 'a broken .git file before an absent member (row O, member)',
+      seed: then(leadingNowhere('d/s1'), without('d/s2')),
+      ...moving([], ['d'], 'e'),
+      ...leadsNowhere('d/s1/.git'),
+    },
+    {
+      given: 'a broken .git file before an absent member, skipErrors (row O, -k)',
+      seed: then(leadingNowhere('d/s1'), without('d/s2')),
+      ...moving(['-k'], ['d'], 'e', { skipErrors: true }),
+      ...leadsNowhere('d/s1/.git'),
+    },
+    {
+      given: 'a broken .git file after an absent member (row O, member)',
+      seed: then(without('d/s1'), leadingNowhere('d/s2')),
+      ...moving([], ['d'], 'e'),
+      ...badSource('d/s1', 'e/s1'),
+    },
+    {
+      given: 'a broken .git file after an absent member, skipErrors (row O, -k)',
+      seed: then(without('d/s1'), leadingNowhere('d/s2')),
+      ...moving(['-k'], ['d'], 'e', { skipErrors: true }),
+      ...leadsNowhere('d/s2/.git'),
+    },
+    {
+      given: 'an edited .gitmodules before an absent source (row O)',
+      seed: then(editedGitmodules),
+      ...moving([], ['sub', 'nosuch'], 'keep'),
+      ...stageFirst,
+    },
+    {
+      given: 'an edited .gitmodules after an absent source (row O)',
+      seed: then(editedGitmodules),
+      ...moving([], ['nosuch', 'sub'], 'keep'),
+      ...badSource('nosuch', 'keep/nosuch'),
+    },
+    {
+      given: 'an edited .gitmodules before an absent source, skipErrors (row O, -k)',
+      seed: then(editedGitmodules),
+      ...moving(['-k'], ['sub', 'nosuch'], 'keep', { skipErrors: true }),
+      ...stageFirst,
+    },
+    {
+      given: 'an edited .gitmodules after an absent source, skipErrors (row O, -k)',
+      seed: then(editedGitmodules),
+      ...moving(['-k'], ['nosuch', 'sub'], 'keep', { skipErrors: true }),
+      ...stageFirst,
+    },
+    {
+      given: 'an edited .gitmodules and an absent later member (row O)',
+      seed: then(editedGitmodules, without('d/s2')),
+      ...moving([], ['d'], 'e'),
+      ...stageFirst,
+    },
+    {
+      given: 'an edited .gitmodules and an absent later member, skipErrors (row O, -k)',
+      seed: then(editedGitmodules, without('d/s2')),
+      ...moving(['-k'], ['d'], 'e', { skipErrors: true }),
+      ...stageFirst,
+    },
+    {
+      given: 'an edited .gitmodules and an absent earlier member (row O)',
+      seed: then(editedGitmodules, without('d/s1')),
+      ...moving([], ['d'], 'e'),
+      ...badSource('d/s1', 'e/s1'),
+    },
+    {
+      given: 'an edited .gitmodules and an absent earlier member, skipErrors (row O, -k)',
+      seed: then(editedGitmodules, without('d/s1')),
+      ...moving(['-k'], ['d'], 'e', { skipErrors: true }),
+      ...stageFirst,
+    },
+  ]);
+
+  agree('mv skips or passes over an unmerged gitlink', [
+    {
+      given: 'an unmerged gitlink under skipErrors (row M1, -k)',
+      seed: then(unmerged('sub')),
+      ...moving(['-k'], ['sub'], 'sub2', { skipErrors: true }),
+      exit: DONE,
+      answer: answered([], [['sub', 'conflicted']]),
+    },
+    {
+      given: 'an unmerged gitlink inside a directory under skipErrors (row M1, -k)',
+      seed: oneSubmoduleInADirectory,
+      ...moving(['-k'], ['d'], 'e', { skipErrors: true }),
+      exit: DONE,
+      answer: answered([['d/f', 'e/f']], [['d/s1', 'conflicted']]),
+    },
+  ]);
+
+  describe('Given the index is locked (row H3)', () => {
+    describe('When mv names a submodule', () => {
+      it(
+        'Then both tools refuse and move nothing',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+          const locked = then((dir) => write(dir, '.git/index.lock', ''));
+          const { args, call } = moving([], ['sub'], 'sub2');
+
+          // Act
+          const result = await sut(locked, args, call);
+
+          // Assert
+          const { git, ours } = result;
+          expect(git.exitCodes).toEqual([FATAL]);
+          expect(spawnGit(git.dir, args).stderr).toContain("index.lock': File exists.");
+          expect(ours.attempts).toEqual([
+            { error: expect.objectContaining({ code: 'RESOURCE_LOCKED' }) },
+          ]);
+          expect(ours.state).toEqual(git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 });

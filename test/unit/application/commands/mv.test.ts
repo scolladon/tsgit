@@ -27,7 +27,7 @@ import {
   withIndexGoneAtRead,
 } from './add-index-fixtures.js';
 import { asBareContext, seedRepo, snapshotFiles } from './fixtures.js';
-import { withSubmodule } from './submodule-fixtures.js';
+import { type SubmoduleFixture, unmergeEntry, withSubmodule } from './submodule-fixtures.js';
 
 const MS_PER_SECOND = 1000;
 const STAGED_AT_MS = 1_700_000_000_000;
@@ -4200,6 +4200,508 @@ describe('mv — a submodule as a source', () => {
           ],
           skipped: [],
         });
+      });
+    });
+  });
+});
+
+/** A populated submodule whose `.gitmodules` was edited after it was staged. */
+const withEditedGitmodules = async (path = 'sub'): Promise<SubmoduleFixture> => {
+  const fixture = await withSubmodule(path);
+  const staged = `[submodule "${path}"]\n\tpath = ${path}\n\turl = ../up\n`;
+  await fixture.ctx.fs.writeUtf8(work(fixture.ctx, '.gitmodules'), staged);
+  await add(fixture.ctx, ['.gitmodules']);
+  await fixture.ctx.fs.writeUtf8(work(fixture.ctx, '.gitmodules'), `${staged}# edited\n`);
+  return fixture;
+};
+
+/** A populated submodule whose `.git` file names nothing. */
+const withBrokenGitfile = async (path = 'sub'): Promise<SubmoduleFixture> => {
+  const fixture = await withSubmodule(path);
+  await fixture.ctx.fs.writeUtf8(work(fixture.ctx, `${path}/.git`), 'gitdir: nowhere\n');
+  return fixture;
+};
+
+/** `ctx` over a disk that throws when a `.gitmodules` or a `.git` below the root is asked for. */
+const refusingSubmoduleFiles = (ctx: Context): Context => {
+  const refused = (path: unknown): boolean =>
+    typeof path === 'string' &&
+    (path.endsWith('/.gitmodules') ||
+      (path.endsWith('/.git') && path !== `${ctx.layout.workDir}/.git`));
+  const fs = new Proxy(ctx.fs, {
+    get: (target, property) => {
+      const member: unknown = Reflect.get(target, property);
+      if (typeof member !== 'function') return member;
+      return (...args: ReadonlyArray<unknown>): unknown => {
+        if (refused(args[0])) throw new Error(`asked for ${String(args[0])}`);
+        return Reflect.apply(member, target, args);
+      };
+    },
+  });
+  return { ...ctx, fs };
+};
+
+describe('mv — the refusals of a submodule', () => {
+  describe('Given an unmerged gitlink with its directory on disk', () => {
+    describe('When mv names it', () => {
+      it('Then it throws MV_SOURCE_CONFLICTED naming the pair', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await unmergeEntry(ctx, 'sub');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['sub'], 'sub2'), 'MV_SOURCE_CONFLICTED');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_SOURCE_CONFLICTED',
+          source: 'sub',
+          destination: 'sub2',
+        });
+        expect(await exists(ctx, 'sub')).toBe(true);
+      });
+    });
+
+    describe('When mv names it with skipErrors', () => {
+      it('Then it is skipped as conflicted', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await unmergeEntry(ctx, 'sub');
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['sub'], 'sub2', { skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [], skipped: [{ source: 'sub', reason: 'conflicted' }] });
+        expect(await exists(ctx, 'sub')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given an unmerged path whose first stage is a file and whose others are gitlinks', () => {
+    describe('When mv names it', () => {
+      it('Then it throws MV_SOURCE_CONFLICTED', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await unmergeEntry(ctx, 'sub', { 1: FILE_MODE.REGULAR });
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['sub'], 'sub2'), 'MV_SOURCE_CONFLICTED');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_SOURCE_CONFLICTED',
+          source: 'sub',
+          destination: 'sub2',
+        });
+      });
+    });
+  });
+
+  describe('Given an unmerged file with a directory in its place, beside a gitlink', () => {
+    describe('When mv names the file', () => {
+      it('Then it throws MV_BAD_SOURCE', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await unmergeEntry(ctx, 'k');
+        await ctx.fs.rm(work(ctx, 'k'));
+        await ctx.fs.mkdir(work(ctx, 'k'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['k'], 'k2'), 'MV_BAD_SOURCE');
+
+        // Assert
+        expect(error.data).toEqual({ code: 'MV_BAD_SOURCE', source: 'k', destination: 'k2' });
+      });
+    });
+  });
+
+  describe('Given an unmerged gitlink inside a directory, beside a file', () => {
+    describe('When mv names the directory', () => {
+      it('Then it throws MV_SOURCE_CONFLICTED naming the gitlink', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule('p/sub');
+        await unmergeEntry(ctx, 'p/sub');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['p'], 'q'), 'MV_SOURCE_CONFLICTED');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_SOURCE_CONFLICTED',
+          source: 'p/sub',
+          destination: 'q/sub',
+        });
+      });
+    });
+
+    describe('When mv names the directory with skipErrors', () => {
+      it('Then the gitlink stays in the index and the file moves', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule('p/sub');
+        await ctx.fs.writeUtf8(work(ctx, 'p/f'), 'f\n');
+        await add(ctx, ['p/f']);
+        await unmergeEntry(ctx, 'p/sub');
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['p'], 'q', { skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [{ from: 'p/f', to: 'q/f' }],
+          skipped: [{ source: 'p/sub', reason: 'conflicted' }],
+        });
+        expect(await stagesOfIndex(ctx)).toEqual(['k@0', 'p/sub@1', 'p/sub@2', 'p/sub@3', 'q/f@0']);
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited after it was staged', () => {
+    describe('When mv renames the submodule', () => {
+      it('Then it throws GITMODULES_NOT_STAGED and nothing moves', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'sub2', {}),
+          'GITMODULES_NOT_STAGED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+        expect(await exists(ctx, 'sub')).toBe(true);
+        expect(await exists(ctx, 'sub2')).toBe(false);
+      });
+    });
+
+    describe('When mv renames it with skipErrors', () => {
+      it('Then it throws GITMODULES_NOT_STAGED and nothing moves', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'sub2', { skipErrors: true }),
+          'GITMODULES_NOT_STAGED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+        expect(await exists(ctx, 'sub')).toBe(true);
+        expect(await exists(ctx, 'sub2')).toBe(false);
+      });
+    });
+
+    describe('When mv renames it with force', () => {
+      it('Then it throws GITMODULES_NOT_STAGED and nothing moves', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'sub2', { force: true }),
+          'GITMODULES_NOT_STAGED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+        expect(await exists(ctx, 'sub')).toBe(true);
+        expect(await exists(ctx, 'sub2')).toBe(false);
+      });
+    });
+
+    describe('When mv renames it with dryRun', () => {
+      it('Then it throws GITMODULES_NOT_STAGED and nothing moves', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'sub2', { dryRun: true }),
+          'GITMODULES_NOT_STAGED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+        expect(await exists(ctx, 'sub')).toBe(true);
+        expect(await exists(ctx, 'sub2')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and a submodule inside a directory', () => {
+    describe('When mv renames the directory', () => {
+      it('Then it throws GITMODULES_NOT_STAGED and nothing moves', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules('p/sub');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['p'], 'q'), 'GITMODULES_NOT_STAGED');
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+        expect(await exists(ctx, 'p/sub')).toBe(true);
+        expect(await exists(ctx, 'q')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and a target that exists', () => {
+    describe('When mv names the submodule', () => {
+      it('Then it throws MV_DESTINATION_EXISTS', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['sub'], 'k'), 'MV_DESTINATION_EXISTS');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_DESTINATION_EXISTS',
+          source: 'sub',
+          destination: 'k',
+        });
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and a target whose parent is missing', () => {
+    describe('When mv names the submodule', () => {
+      it('Then it throws GITMODULES_NOT_STAGED', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['sub'], 'zz/y'), 'GITMODULES_NOT_STAGED');
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and an absent source after the submodule', () => {
+    describe('When mv names both', () => {
+      it('Then it throws GITMODULES_NOT_STAGED', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        await ctx.fs.mkdir(work(ctx, 'keep'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub', 'nosuch'], 'keep'),
+          'GITMODULES_NOT_STAGED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and an absent source beside the submodule', () => {
+    describe('When mv names both with skipErrors', () => {
+      it('Then it still throws GITMODULES_NOT_STAGED', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        await ctx.fs.mkdir(work(ctx, 'keep'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['nosuch', 'sub'], 'keep', { skipErrors: true }),
+          'GITMODULES_NOT_STAGED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and an absent source before the submodule', () => {
+    describe('When mv names both', () => {
+      it('Then it throws MV_BAD_SOURCE', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        await ctx.fs.mkdir(work(ctx, 'keep'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['nosuch', 'sub'], 'keep'), 'MV_BAD_SOURCE');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_BAD_SOURCE',
+          source: 'nosuch',
+          destination: 'keep/nosuch',
+        });
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and an absent member after the gitlink', () => {
+    describe('When mv names the directory', () => {
+      it('Then it throws GITMODULES_NOT_STAGED', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules('p/sub');
+        await ctx.fs.writeUtf8(work(ctx, 'p/z'), 'f\n');
+        await add(ctx, ['p/z']);
+        await ctx.fs.rm(work(ctx, 'p/z'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['p'], 'q'), 'GITMODULES_NOT_STAGED');
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and an absent member before the gitlink', () => {
+    describe('When mv names the directory', () => {
+      it('Then it throws MV_BAD_SOURCE naming the member', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules('p/sub');
+        await ctx.fs.writeUtf8(work(ctx, 'p/a'), 'f\n');
+        await add(ctx, ['p/a']);
+        await ctx.fs.rm(work(ctx, 'p/a'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['p'], 'q'), 'MV_BAD_SOURCE');
+
+        // Assert
+        expect(error.data).toEqual({ code: 'MV_BAD_SOURCE', source: 'p/a', destination: 'q/a' });
+      });
+    });
+  });
+
+  describe('Given a .git file that names nothing', () => {
+    describe('When mv names the submodule with skipErrors', () => {
+      it('Then it throws GITFILE_NOT_A_REPOSITORY', async () => {
+        // Arrange
+        const { ctx } = await withBrokenGitfile();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'sub2', { skipErrors: true }),
+          'GITFILE_NOT_A_REPOSITORY',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITFILE_NOT_A_REPOSITORY', path: 'sub/.git' });
+      });
+    });
+  });
+
+  describe('Given a .git file that names nothing inside a directory', () => {
+    describe('When mv names the directory with skipErrors', () => {
+      it('Then it throws GITFILE_NOT_A_REPOSITORY', async () => {
+        // Arrange
+        const { ctx } = await withBrokenGitfile('p/sub');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['p'], 'q', { skipErrors: true }),
+          'GITFILE_NOT_A_REPOSITORY',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITFILE_NOT_A_REPOSITORY', path: 'p/sub/.git' });
+      });
+    });
+  });
+
+  describe('Given a .git file that names nothing and an absent later source', () => {
+    describe('When mv names both', () => {
+      it('Then it throws GITFILE_NOT_A_REPOSITORY', async () => {
+        // Arrange
+        const { ctx } = await withBrokenGitfile();
+        await ctx.fs.mkdir(work(ctx, 'keep'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub', 'nosuch'], 'keep'),
+          'GITFILE_NOT_A_REPOSITORY',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITFILE_NOT_A_REPOSITORY', path: 'sub/.git' });
+      });
+    });
+  });
+
+  describe('Given a .git file that names nothing and an absent later member', () => {
+    describe('When mv names the directory', () => {
+      it('Then it throws GITFILE_NOT_A_REPOSITORY', async () => {
+        // Arrange
+        const { ctx } = await withBrokenGitfile('p/sub');
+        await ctx.fs.writeUtf8(work(ctx, 'p/z'), 'z\n');
+        await add(ctx, ['p/z']);
+        await ctx.fs.rm(work(ctx, 'p/z'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['p'], 'q'), 'GITFILE_NOT_A_REPOSITORY');
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITFILE_NOT_A_REPOSITORY', path: 'p/sub/.git' });
+      });
+    });
+  });
+
+  describe('Given an edited .gitmodules and a disk that throws when a submodule file is asked for', () => {
+    describe('When mv renames a file', () => {
+      it('Then it moves', async () => {
+        // Arrange
+        const fixture = await withEditedGitmodules();
+        await fixture.ctx.fs.writeUtf8(work(fixture.ctx, 'd/f'), 'f\n');
+        await add(fixture.ctx, ['d/f']);
+        const ctx = refusingSubmoduleFiles(fixture.ctx);
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['k'], 'k2');
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'k', to: 'k2' }], skipped: [] });
+      });
+    });
+
+    describe('When mv renames a directory without a submodule', () => {
+      it('Then it moves', async () => {
+        // Arrange
+        const fixture = await withEditedGitmodules();
+        await fixture.ctx.fs.writeUtf8(work(fixture.ctx, 'd/f'), 'f\n');
+        await add(fixture.ctx, ['d/f']);
+        const ctx = refusingSubmoduleFiles(fixture.ctx);
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'e');
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'd/f', to: 'e/f' }], skipped: [] });
       });
     });
   });

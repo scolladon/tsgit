@@ -12,11 +12,12 @@ import {
   mvSourceNotTracked,
 } from '../../../domain/commands/error.js';
 import { dirname, TsgitError } from '../../../domain/error.js';
-import type { IndexEntry } from '../../../domain/git-index/index.js';
-import type { IndexPathKey } from '../../../domain/git-index/index-path-key.js';
+import type { GitIndex, IndexEntry } from '../../../domain/git-index/index.js';
 import {
   escapedPathOf,
   hasBytePrefix,
+  type IndexPathKey,
+  indexPathKey,
   isLossy,
   keyOfPath,
   pathBytesOf,
@@ -33,12 +34,14 @@ import type { Context } from '../../../ports/context.js';
 import { readConfig } from '../../primitives/config-read.js';
 import { joinPathSegment } from '../../primitives/internal/join-path-segment.js';
 import { joinPath } from '../../primitives/internal/join-working-tree-path.js';
+import { lazily } from '../../primitives/internal/lazily.js';
 import {
   beyondSymlink,
   createLeadingPathScanner,
   type LeadingPathScanner,
 } from '../../primitives/internal/symlinked-leading-path.js';
 import type { MvOptions, MvSkipped, MvSkipReason } from '../mv.js';
+import { assertGitmodulesStaged } from './gitmodules-file.js';
 import { requireWorkTree } from './repo-state.js';
 import { connectedRepository, type GitlinkMove } from './submodule-move.js';
 
@@ -59,8 +62,8 @@ interface PlanItem {
   readonly gitlinks: ReadonlyArray<GitlinkMove>;
 }
 
-/** A named source that passed its own checks; its members are not looked at yet. */
-type NamedSource =
+/** A named source the index tracks and the disk matches. */
+type TrackedNamed =
   | {
       readonly kind: 'file' | 'submodule';
       readonly source: FilePath;
@@ -73,6 +76,15 @@ type NamedSource =
       readonly target: FilePath;
       readonly members: ReadonlyArray<IndexEntry>;
     };
+
+type DirectorySource = Extract<TrackedNamed, { readonly kind: 'directory' }>;
+
+/** A named source that passed its own checks; its members are not looked at yet. */
+type NamedSource =
+  | DirectorySource
+  | (Exclude<TrackedNamed, DirectorySource> & {
+      readonly gitlinks: ReadonlyArray<GitlinkMove>;
+    });
 
 interface RefusedSource {
   readonly skip: PlanSkipReason;
@@ -131,12 +143,17 @@ export const planUnderLock = async (
   if (mode.kind === 'rename' && sources.length > 1) {
     throw mvDestinationNotDirectory(firstSource, destination as FilePath);
   }
-  const policy = await destinationPolicyOf(ctx, opts);
+  const policy = await planPolicyOf(ctx, index, opts);
   return buildPlan(ctx, index, sources, mode, opts, policy);
 };
 
-/** What a move is planned against: the merged entries and the unmerged paths. */
+/**
+ * What a move is planned against: the entries as read, the merged ones by path, the first of each
+ * unmerged path, and the mtime of the index, the racy test's reference.
+ */
 interface MoveIndex {
+  readonly read: ReadonlyArray<IndexEntry>;
+  readonly indexMtime: GitIndex['indexMtime'];
   readonly byPath: ReadonlyMap<IndexPathKey, StageZeroEntry>;
   readonly unmerged: ReadonlyMap<IndexPathKey, IndexEntry>;
 }
@@ -173,7 +190,7 @@ const buildPlan = async (
   sources: ReadonlyArray<FilePath>,
   mode: DestinationMode,
   opts: MvOptions,
-  policy: DestinationPolicy,
+  policy: PlanPolicy,
 ): Promise<Plan> => {
   const checked: Array<NamedSource | RefusedSource> = [];
   for (const source of sources) {
@@ -203,30 +220,26 @@ const settleSource = async (
   ctx: Context,
   checked: NamedSource | RefusedSource,
   opts: MvOptions,
-  policy: DestinationPolicy,
+  policy: PlanPolicy,
 ): Promise<SourceOutcome> => {
   if ('skip' in checked) {
     return { skipped: [{ source: checked.source, reason: checked.skip }] };
   }
   if (checked.kind === 'directory') return planMembers(ctx, checked, opts, policy);
-  const { kind, source, target, entry } = checked;
-  const moved = kind === 'submodule' ? [entry] : [];
-  const gitlinks = await gitlinkMovesOf(ctx, moved, source, target);
+  const { kind, source, target, entry, gitlinks } = checked;
   return { item: { kind, source, target, entries: [entry], retained: [], gitlinks }, skipped: [] };
 };
 
-const gitlinkMovesOf = async (
+// git dies on either of these, whatever `skipErrors` says. An unmerged gitlink, which it can skip,
+// is refused before.
+const checkedGitlinkMove = async (
   ctx: Context,
-  entries: ReadonlyArray<StageZeroEntry>,
-  source: FilePath,
-  target: FilePath,
-): Promise<ReadonlyArray<GitlinkMove>> => {
-  const moves: GitlinkMove[] = [];
-  for (const entry of entries) {
-    const to = repath(entry, source, target);
-    moves.push({ from: entry.path, to, repository: await connectedRepository(ctx, entry.path) });
-  }
-  return moves;
+  policy: PlanPolicy,
+  from: FilePath,
+  to: FilePath,
+): Promise<GitlinkMove> => {
+  await policy.assertStaged();
+  return { from, to, repository: await connectedRepository(ctx, from) };
 };
 
 // A tracked path is separated by `/` alone: a backslash is part of the name.
@@ -243,7 +256,7 @@ const checkNamedSource = async (
   source: FilePath,
   target: FilePath,
   opts: MvOptions,
-  policy: DestinationPolicy,
+  policy: PlanPolicy,
 ): Promise<NamedSource | RefusedSource> => {
   const refused = (skip: PlanSkipReason): RefusedSource => ({ skip, source, target });
   // git's `lstat` of the source fails before it consults the index.
@@ -256,9 +269,22 @@ const checkNamedSource = async (
   const named = checkTrackedSource(index, stat, source, target, opts);
   if ('skip' in named) return named;
   if (target.endsWith('/')) return refused('destination-directory-missing');
-  // git tests the destination of files only; a taken one was refused above for a directory.
-  if (named.kind !== 'file') return named;
-  return (await refuseFileDestination(ctx, { source, target, policy })) ?? named;
+  return checkByKind(ctx, named, policy);
+};
+
+// git tests the destination of files only; a taken one was refused above for a directory.
+const checkByKind = async (
+  ctx: Context,
+  named: TrackedNamed,
+  policy: PlanPolicy,
+): Promise<NamedSource | RefusedSource> => {
+  if (named.kind === 'directory') return named;
+  const { kind, source, target } = named;
+  if (kind === 'submodule') {
+    return { ...named, gitlinks: [await checkedGitlinkMove(ctx, policy, source, target)] };
+  }
+  const refused = await refuseFileDestination(ctx, { source, target, policy });
+  return refused ?? { ...named, gitlinks: [] };
 };
 
 const checkTrackedSource = (
@@ -267,7 +293,7 @@ const checkTrackedSource = (
   source: FilePath,
   target: FilePath,
   opts: MvOptions,
-): NamedSource | RefusedSource => {
+): TrackedNamed | RefusedSource => {
   const refused = (skip: PlanSkipReason): RefusedSource => ({ skip, source, target });
   const classified = classifySource(index, source);
   // A plain directory without a tracked member is "empty" to git; a link or a file is just untracked.
@@ -275,6 +301,7 @@ const checkTrackedSource = (
     return refused(stat.isDirectory ? 'source-directory-empty' : 'source-not-tracked');
   }
   if (isDirectoryAtFile(stat, classified)) throw mvBadSource(source, target);
+  if (isUnmergedGitlink(index, source)) return refused('conflicted');
   const submodule = submoduleSourceOf(stat, classified, source, target);
   if (submodule !== undefined) return submodule;
   if (!matchesKind(stat, classified.kind)) return refused('bad-source');
@@ -285,13 +312,22 @@ const checkTrackedSource = (
 const isDirectoryAtFile = (stat: DiskStat, { kind, entries }: TrackedSource): boolean =>
   stat.isDirectory && kind === 'file' && isMergedFile(entries[0]);
 
+// git finds no merged entry there, and reads the directory in its place as an empty one.
+const isUnmergedGitlink = ({ read }: MoveIndex, source: FilePath): boolean => {
+  const key = keyOfPath(source);
+  return read.some(
+    (entry) =>
+      !isStageZero(entry) && entry.mode === FILE_MODE.GITLINK && indexPathKey(entry) === key,
+  );
+};
+
 // A gitlink with anything but a directory on disk moves as a file.
 const submoduleSourceOf = (
   stat: DiskStat,
   { kind, entries: [entry] }: TrackedSource,
   source: FilePath,
   target: FilePath,
-): NamedSource | undefined =>
+): TrackedNamed | undefined =>
   stat.isDirectory && kind === 'file' && isStageZero(entry) && entry.mode === FILE_MODE.GITLINK
     ? { kind: 'submodule', source, target, entry }
     : undefined;
@@ -301,7 +337,7 @@ const namedSourceOf = (
   { kind, entries }: TrackedSource,
   source: FilePath,
   target: FilePath,
-): NamedSource | undefined => {
+): TrackedNamed | undefined => {
   if (kind === 'directory') return { kind, source, target, members: inIndexOrder(entries) };
   const [entry] = entries;
   return isStageZero(entry) ? { kind, source, target, entry } : undefined;
@@ -382,41 +418,64 @@ const faultOf = (member: IndexEntry, facts: MemberFacts): MemberFault | undefine
   return undefined;
 };
 
-type DirectorySource = Extract<NamedSource, { readonly kind: 'directory' }>;
-
 const memberFactsOf = async (
   ctx: Context,
   members: ReadonlyArray<IndexEntry>,
   source: FilePath,
   target: FilePath,
-  policy: DestinationPolicy,
+  policy: PlanPolicy,
 ): Promise<MemberFacts> => ({
   presence: await presenceOfMembers(ctx, members),
   beyondLink: await destinationBeyondSymlink(ctx, policy.scanner, target),
   isTargetClaimed: (member) => policy.claimed.has(repath(member, source, target)),
 });
 
+interface MemberChecks {
+  readonly faults: ReadonlyMap<IndexEntry, MemberFault | undefined>;
+  readonly isGitlink: (member: IndexEntry) => boolean;
+}
+
 const planMembers = async (
   ctx: Context,
-  { kind, source, target, members }: DirectorySource,
+  directory: DirectorySource,
   opts: MvOptions,
-  policy: DestinationPolicy,
+  policy: PlanPolicy,
 ): Promise<SourceOutcome> => {
+  const { kind, source, target, members } = directory;
   const facts = await memberFactsOf(ctx, members, source, target, policy);
   const faults = new Map(members.map((member) => [member, faultOf(member, facts)]));
-  const skipped = members.flatMap((member) =>
-    reportFault(faults.get(member), member, source, target, opts),
-  );
+  const isGitlink = (member: IndexEntry): boolean => isCheckedOutGitlink(member, facts.presence);
+  const checks = { faults, isGitlink };
+  const { skipped, gitlinks } = await takeInOrder(ctx, directory, checks, opts, policy);
   // The rules fault every member that is unmerged or not addressable.
   const isSound = (member: IndexEntry): member is StageZeroEntry =>
     faults.get(member) === undefined;
   const entries = members.filter(isSound);
   const retained = members.filter((member) => !isSound(member));
-  const isGitlink = (entry: StageZeroEntry): boolean => isCheckedOutGitlink(entry, facts.presence);
-  const files = entries.filter((entry) => !isGitlink(entry));
-  for (const file of files) policy.claimed.add(repath(file, source, target));
-  const gitlinks = await gitlinkMovesOf(ctx, entries.filter(isGitlink), source, target);
+  for (const file of entries.filter((entry) => !isGitlink(entry))) {
+    policy.claimed.add(repath(file, source, target));
+  }
   return { item: { kind, source, target, entries, retained, gitlinks }, skipped };
+};
+
+// git takes the members one by one: the first it dies on, for whichever reason, is the one reported.
+const takeInOrder = async (
+  ctx: Context,
+  { source, target, members }: DirectorySource,
+  { faults, isGitlink }: MemberChecks,
+  opts: MvOptions,
+  policy: PlanPolicy,
+): Promise<{ readonly skipped: MvSkipped[]; readonly gitlinks: GitlinkMove[] }> => {
+  const skipped: MvSkipped[] = [];
+  const gitlinks: GitlinkMove[] = [];
+  for (const member of members) {
+    const fault = faults.get(member);
+    skipped.push(...reportFault(fault, member, source, target, opts));
+    if (fault !== undefined || !isGitlink(member)) continue;
+    const to = repath(member, source, target);
+    gitlinks.push(await checkedGitlinkMove(ctx, policy, member.path, to));
+  }
+  return { skipped, gitlinks };
 };
 
 const reportFault = (
@@ -482,7 +541,7 @@ const isAddressable = (entry: IndexEntry): boolean => !isLossy(entry);
 interface DestinationCheck {
   readonly source: FilePath;
   readonly target: FilePath;
-  readonly policy: DestinationPolicy;
+  readonly policy: PlanPolicy;
 }
 
 const refuseFileDestination = async (
@@ -566,20 +625,27 @@ const matchesKind = (stat: DiskStat, kind: 'file' | 'directory'): boolean => {
   return stat.isFile || stat.isSymbolicLink;
 };
 
-interface DestinationPolicy {
+interface PlanPolicy {
   readonly force: boolean;
   readonly ignoreCase: boolean;
   readonly scanner: LeadingPathScanner;
   /** The targets of the files and members accepted so far; a directory's own is not one. */
   readonly claimed: Set<FilePath>;
+  /** git looks at `.gitmodules` once, for the first gitlink that gets that far. */
+  readonly assertStaged: () => Promise<void>;
 }
 
-// One per call: the config does not change under the index lock.
-const destinationPolicyOf = async (ctx: Context, opts: MvOptions): Promise<DestinationPolicy> => ({
+// One per call: neither the config nor the index changes under the index lock.
+const planPolicyOf = async (
+  ctx: Context,
+  { read, indexMtime }: MoveIndex,
+  opts: MvOptions,
+): Promise<PlanPolicy> => ({
   force: opts.force === true,
   ignoreCase: (await readConfig(ctx)).core?.ignoreCase === true,
   scanner: createLeadingPathScanner(ctx),
   claimed: new Set(),
+  assertStaged: lazily(() => assertGitmodulesStaged(ctx, { entries: read, indexMtime })),
 });
 
 // Only the disk takes a target: what the index alone holds there has no file to lose.
@@ -587,7 +653,7 @@ const destinationFree = async (
   ctx: Context,
   source: FilePath,
   target: FilePath,
-  policy: DestinationPolicy,
+  policy: PlanPolicy,
 ): Promise<boolean> => {
   // Git's escape: a file whose target is its own case variant is the same path on a
   // case-insensitive store. A directory or a submodule has no such escape, nor `force`.

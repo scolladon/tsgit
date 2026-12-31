@@ -14,11 +14,11 @@ import { seedIndex } from '../add-index-fixtures.js';
 import { withSubmodule, workPath } from '../submodule-fixtures.js';
 
 const moveIndexOf = async (ctx: Context): Promise<MoveIndex> => {
-  const { entries } = await readIndex(ctx);
+  const { entries, indexMtime } = await readIndex(ctx);
   const byPath = new Map(
     entries.map((entry) => [indexPathKey(entry), entry as StageZeroEntry] as const),
   );
-  return { byPath, unmerged: new Map() };
+  return { read: entries, indexMtime, byPath, unmerged: new Map() };
 };
 
 const planned = async (ctx: Context, source: string, destination: string) => {
