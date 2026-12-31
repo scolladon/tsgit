@@ -524,19 +524,13 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit mv(['sub'], 'new') -> {"moved":[{"from":"sub","to":"new"}],"skipped":[]}; warning; path = sub; status "R  sub -> new"
   ```
 
-- **(submodule, `.gitmodules` is a directory)** A directory at `.gitmodules` refuses every reader of the file, where git warns and goes on — pinned against git 2.56.1. With the file removed from the index and a directory in its place, git `mv sub new` exits 0 with `unable to access '.gitmodules': Is a directory` and `Could not find section in .gitmodules where path=sub`, and `status` exits 0 with the first warning. tsgit `status` throws `PERMISSION_DENIED`, and `mv` throws it after the rename, the index unwritten. With the file still tracked, git `mv` and `rm` refuse `Please stage your changes` with nothing done. tsgit `rm` throws `PERMISSION_DENIED` with nothing removed, while `mv` renames `sub` first and then throws it. Locus: `readWorkingGitmodules` in `src/application/commands/internal/submodule-state.ts`, and `assertGitmodulesStaged` in `src/application/commands/internal/gitmodules-file.ts`. Not folded: every reader of `.gitmodules`.
+- **(submodule, `.gitmodules` is an untracked directory)** An untracked directory at `.gitmodules` refuses every reader of the file, where git warns and goes on — pinned against git 2.56.1. With the file removed from the index and a directory in its place, git `mv sub new` exits 0 with `unable to access '.gitmodules': Is a directory` and `Could not find section in .gitmodules where path=sub`, and `status` exits 0 with the first warning. tsgit `status` throws `PERMISSION_DENIED`, and `mv` throws it after the rename, the index unwritten. With the file still tracked, both refuse with nothing done. Locus: `readWorkingGitmodules` in `src/application/commands/internal/submodule-state.ts`. Not folded: every reader of `.gitmodules`.
   ```
   untracked: git rm --cached .gitmodules; rm .gitmodules; mkdir .gitmodules
   git mv sub new           -> rc=0, two warnings; index: new
   git status --porcelain   -> rc=0, one warning
   tsgit status()           -> PERMISSION_DENIED {"path":"<tmp>/.gitmodules"}
   tsgit mv(['sub'], 'new') -> PERMISSION_DENIED; disk: new; index: sub
-
-  tracked: rm .gitmodules; mkdir .gitmodules
-  git mv sub new           -> rc=128 "Please stage your changes to .gitmodules or stash them to proceed"; disk: sub
-  git rm sub               -> rc=128, same words
-  tsgit mv(['sub'], 'new') -> PERMISSION_DENIED; disk: new; index: sub
-  tsgit rm(['sub'])        -> PERMISSION_DENIED; disk: sub; index: sub
   ```
 
 - **(isIgnored)** `isIgnored` refuses an absolute path that lies inside the work tree, where `git check-ignore` answers it — deliberate (R-1280), pinned against git 2.56.1, both `core.ignorecase` values. With a root `.gitignore` holding `/*`, git answers `<repo>/top.log` as `top.log` and reports `.gitignore:1:/*`. tsgit `isIgnored(ctx, [{ path: '<repo>/top.log' }])` throws `PATHSPEC_OUTSIDE_REPO` (`src/application/primitives/is-ignored.ts`, `judgedPathOf`): a `FilePath` is work-tree-relative and the library refuses a leading `/` wherever it validates one. An absolute path outside the work tree is refused by both. Before the refusal the path was matched as typed and answered "not ignored" here.

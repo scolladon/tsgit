@@ -8,7 +8,7 @@ import { type FileMode, indexModeFromStat } from '../../../domain/objects/file-m
 import type { FilePath, ObjectId } from '../../../domain/objects/object-id.js';
 import { gitmodulesNotStaged } from '../../../domain/submodule/error.js';
 import type { Context } from '../../../ports/context.js';
-import { compareWorkingTreeDelta } from '../../primitives/compare-working-tree-entry.js';
+import { compareAndRefresh, scopeOf } from '../../primitives/compare-working-tree-entry.js';
 import { convertToGit } from '../../primitives/internal/convert-blob.js';
 import { lstatIfPresent } from '../../primitives/internal/fs-probes.js';
 import { indexEntryFromStat } from '../../primitives/internal/index-entry-from-stat.js';
@@ -39,8 +39,11 @@ export const assertGitmodulesStaged = async (ctx: Context, index: IndexState): P
   // git takes a skip-worktree entry as up to date, whatever stands on disk.
   if (staged === undefined || staged.flags.skipWorktree) return;
   const provider = await buildCheckinAttributeProvider(ctx);
-  const { status } = await compareWorkingTreeDelta(ctx, staged, provider, index.indexMtime);
-  if (status === 'modified' || status === 'type-changed') throw gitmodulesNotStaged();
+  const scope = scopeOf(provider, index.indexMtime);
+  const { delta, directoryInPlace } = await compareAndRefresh(ctx, staged, scope);
+  if (directoryInPlace === true || delta.status === 'modified' || delta.status === 'type-changed') {
+    throw gitmodulesNotStaged();
+  }
 };
 
 /**

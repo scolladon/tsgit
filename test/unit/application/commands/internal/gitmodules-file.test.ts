@@ -47,6 +47,12 @@ const linkOver = async ({ ctx, index }: Staged): Promise<Staged> => {
   return { ctx, index };
 };
 
+const directoryInPlace = async ({ ctx, index }: Staged): Promise<Staged> => {
+  await ctx.fs.rm(workPath(ctx, '.gitmodules'));
+  await ctx.fs.mkdir(workPath(ctx, '.gitmodules'));
+  return { ctx, index };
+};
+
 const intentToAdd = async ({ ctx, index }: Staged): Promise<Staged> => ({
   ctx,
   index: mapGitmodules(index, (entry) => ({
@@ -116,6 +122,7 @@ describe('internal/gitmodules-file', () => {
   describe.each([
     { given: 'an edited .gitmodules', arrange: edit },
     { given: 'a link over the staged .gitmodules', arrange: linkOver },
+    { given: 'a directory in place of the tracked .gitmodules', arrange: directoryInPlace },
     { given: 'an intent-to-add entry for .gitmodules', arrange: intentToAdd },
   ])('Given $given', ({ arrange }) => {
     describe('When assertGitmodulesStaged runs', () => {

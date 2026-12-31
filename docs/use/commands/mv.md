@@ -145,9 +145,10 @@ for the path, when its lock is held, or when the section holds `path` twice. In 
 (see [known divergences](../../known-divergences.md)).
 
 Before anything moves, `mv` refuses a working `.gitmodules` that differs by content from its staged
-entry (`GITMODULES_NOT_STAGED`), and a `.git` file that leads to no repository. A skip-worktree
-entry is taken as up to date. `force` and `dryRun` meet both refusals. `skipErrors` does not cover
-them, nor any write refused after a rename. It does collect an unmerged gitlink (`'conflicted'`).
+entry, or a link or a directory in its place (`GITMODULES_NOT_STAGED`), and a `.git` file that leads
+to no repository. A skip-worktree entry is taken as up to date. `force` and `dryRun` meet both
+refusals. `skipErrors` does not cover them, nor any write refused after a rename. It does collect an
+unmerged gitlink (`'conflicted'`).
 
 ## Skipping errors deletes data as git does
 
@@ -229,7 +230,7 @@ A submodule adds these refusals.
 
 While planning, nothing moved, under `skipErrors` and `dryRun` too:
 
-- `GITMODULES_NOT_STAGED` — the working `.gitmodules` differs by content from its staged entry.
+- `GITMODULES_NOT_STAGED` — the working `.gitmodules` differs by content from its staged entry, or a link or a directory stands in its place.
 - `GITFILE_NOT_A_REPOSITORY { path }` — the `.git` file names no repository.
 - `GITFILE_TOO_LARGE { path }` — the `.git` file is over 1 MiB.
 - `NOT_A_REPOSITORY { path }` — the `.git` file is malformed.

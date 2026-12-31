@@ -122,6 +122,11 @@ const gitmodulesAsALink: Seed = (dir) => {
   symlinkSync('a', path.join(dir, '.gitmodules'));
 };
 
+const gitmodulesAsADirectory: Seed = (dir) => {
+  rmSync(path.join(dir, '.gitmodules'));
+  mkdirSync(path.join(dir, '.gitmodules'));
+};
+
 const gitmodulesIntentToAdd: Seed = (dir) => {
   theirs(dir, 'rm', '-q', '--cached', '.gitmodules');
   theirs(dir, 'add', '-N', '.gitmodules');
@@ -817,6 +822,18 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
       given: 'a link standing where .gitmodules is tracked (row T2)',
       seed: then(gitmodulesAsALink),
       ...moving([], ['sub'], 'sub2'),
+      ...stageFirst,
+    },
+    {
+      given: 'an empty directory standing where .gitmodules is tracked (row T2, directory)',
+      seed: then(gitmodulesAsADirectory),
+      ...moving([], ['sub'], 'sub2'),
+      ...stageFirst,
+    },
+    {
+      given: 'a filled directory in place of .gitmodules, a member moved (row T2, member)',
+      seed: then(gitmodulesAsADirectory, (dir) => write(dir, '.gitmodules/f', 'f\n')),
+      ...moving([], ['d'], 'e'),
       ...stageFirst,
     },
     {

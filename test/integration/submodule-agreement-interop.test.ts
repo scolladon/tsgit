@@ -753,6 +753,11 @@ const linkedGitmodules: Seed = (dir) => {
   symlinkSync('held', path.join(dir, '.gitmodules'));
 };
 
+const gitmodulesAsADirectory: Seed = (dir) => {
+  rmSync(path.join(dir, '.gitmodules'));
+  mkdirSync(path.join(dir, '.gitmodules'));
+};
+
 /** `.gitmodules` edited on disk under a skip-worktree entry: git takes it as up to date. */
 const editedUnderSkipWorktree: Seed = (dir) => {
   theirs(dir, 'update-index', '--skip-worktree', '.gitmodules');
@@ -815,6 +820,13 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('rm of a submodule agreement', () => {
     {
       given: 'a link over the tracked .gitmodules',
       seed: inDir(updatedWith(A), linkedGitmodules),
+      ...RM_A,
+      exit: FATAL,
+      refusal: { code: 'GITMODULES_NOT_STAGED' },
+    },
+    {
+      given: 'a directory in place of the tracked .gitmodules',
+      seed: inDir(updatedWith(A), gitmodulesAsADirectory),
       ...RM_A,
       exit: FATAL,
       refusal: { code: 'GITMODULES_NOT_STAGED' },
