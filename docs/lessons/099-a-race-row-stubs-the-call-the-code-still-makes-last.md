@@ -11,7 +11,7 @@ evidence:
 source: { run: add-unreadable-index-refusal, phase: review, date: 2026-12-28 }
 status: active
 supersedes: []
-last-verified: 2026-12-28
+last-verified: 2026-12-31
 ---
 # 099 — A race row stubs the call the code still makes last
 

@@ -13,7 +13,7 @@ evidence:
 source: { run: checkout-branch-on-unborn-head, phase: decisions, date: 2026-11-17 }
 status: active
 supersedes: []
-last-verified: 2026-12-30
+last-verified: 2026-12-31
 ---
 # 042 — A probe on macOS sets core.ignorecase explicitly
 

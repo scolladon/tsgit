@@ -10,7 +10,7 @@ evidence:
 source: { run: control-character-paths, phase: validation, date: 2026-12-30 }
 status: active
 supersedes: []
-last-verified: 2026-12-30
+last-verified: 2026-12-31
 ---
 # 105 — A transport fault in a unit test waits for the real retries
 
