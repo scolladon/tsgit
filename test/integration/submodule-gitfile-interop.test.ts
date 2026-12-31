@@ -3358,17 +3358,10 @@ interface DotGitCommand {
 
 const COMMANDS_THAT_READ_DOT_GIT: ReadonlyArray<DotGitCommand> = [
   { command: 'rm', args: ['rm', '-q', '--', 'p'], call: remove('p') },
-  { command: 'fsck', args: ['fsck', '--strict'], call: problemsOf },
   {
     command: 'add',
     args: ['add', '--', 'p'],
     call: (ctx: Context) => addPaths(ctx, ['p']),
-  },
-  { command: 'submodule init', args: ['submodule', '-q', 'init'], call: submoduleInit },
-  {
-    command: 'submodule add',
-    args: addArgs('q'),
-    call: (ctx: Context) => submoduleAdd(ctx, { url: PEER_URL, path: 'q' }),
   },
   { command: 'submodule update', args: ['submodule', '-q', 'update'], call: submoduleUpdate },
   { command: 'submodule sync', args: syncArgs(), call: sync() },

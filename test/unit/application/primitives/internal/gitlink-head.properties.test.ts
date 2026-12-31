@@ -85,6 +85,9 @@ const headTheKernelOpens = (spelled: string): string | undefined => {
   }
 };
 
+/** `r/k` is a file and `r/x` a repository: the text leads there, the kernel does not. */
+const OUT_OF_A_FILE = { absolute: false, spelled: 'r/k/../x' };
+
 const pointerArb = fc
   .tuple(
     fc.boolean(),
@@ -194,7 +197,7 @@ describe.skipIf(process.platform === 'win32')('a gitdir line', () => {
             const expected = headTheKernelOpens(absolute ? pointer : `${root}/p/${pointer}`);
             expect(head).toBe(expected);
           }),
-          { numRuns: NUM_RUNS },
+          { numRuns: NUM_RUNS, examples: [[OUT_OF_A_FILE]] },
         );
       });
     });

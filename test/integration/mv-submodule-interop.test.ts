@@ -1962,15 +1962,21 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
     {
       given: 'a nested .git linked to its HEAD',
       spoil: linkedToVictim('nest/inner/.git', 'HEAD'),
+      refusedAt: 'nest2/inner/.git',
     },
-    { given: 'a nested path linked to it', spoil: linkedToVictim('nest/inner', '.') },
+    {
+      given: 'a nested path linked to it',
+      spoil: linkedToVictim('nest/inner', '.'),
+      refusedAt: 'nest2/inner/.git',
+    },
     {
       given: 'the config of the moved one linked to its config',
       spoil: linkedToVictim('.git/modules/nest/config', 'config'),
+      refusedAt: '../outside/.git/config',
     },
   ])(
     'Given a commondir that names a repository outside and $given (row W1, active)',
-    ({ spoil }) => {
+    ({ spoil, refusedAt }) => {
       describe('When mv moves the outer one', () => {
         it(
           'Then git writes in that repository and tsgit refuses without writing there',
@@ -1987,8 +1993,22 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
             const { git, ours } = result;
             expect(git.exitCodes).toEqual([DONE]);
             expect(victimState(git.dir)).not.toEqual(victimState(untouched.git.dir));
-            expect(ours.attempts).toEqual([{ error: denied }]);
+            expect(ours.attempts).toEqual([
+              { error: { code: 'PERMISSION_DENIED', path: path.join(ours.dir, refusedAt) } },
+            ]);
             expect(victimState(ours.dir)).toEqual(victimState(untouched.ours.dir));
+            expect([existsSync(`${ours.dir}/nest`), existsSync(`${ours.dir}/nest2`)]).toEqual([
+              false,
+              true,
+            ]);
+            expect(readFileSync(path.join(ours.dir, 'nest2/.git'), 'utf8')).toBe(
+              'gitdir: ../.git/modules/nest\n',
+            );
+            expect(
+              readFileSync(path.join(ours.dir, '.git/modules/nest/modules/inner/config'), 'utf8'),
+            ).toContain('\tworktree = ../../../../../nest/inner\n');
+            expect(readFileSync(gitmodulesAt(ours.dir), 'utf8')).toContain('\tpath = nest2\n');
+            expect(theirs(ours.dir, 'diff', '--cached', '--name-only')).toBe('');
           },
           ROW_TIMEOUT,
         );

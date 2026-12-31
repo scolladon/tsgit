@@ -130,7 +130,6 @@ const follow = async (probe: AlternatePathProbe, walk: Walk, link: string): Prom
 
 const climb = (walk: Walk): void => {
   walk.climbsOutOfAFile ||= walk.atFile;
-  walk.atFile = false;
   walk.names.pop();
 };
 

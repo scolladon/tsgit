@@ -1087,6 +1087,25 @@ describe('a nested repository whose commondir and HEAD git reads in bounded buff
     });
   });
 
+  describe('Given a commondir that loops, in a directory with objects and refs of its own', () => {
+    describe('When the checkout is probed', () => {
+      it('Then it is broken, the directory does not stand in for the common one', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { gitDir } = await layOutLinked(ctx, 'loop\n');
+        await layOutRepository(ctx, `${gitDir}/admin`, ADMIN_COMMIT);
+        await ctx.fs.symlink('loop', `${gitDir}/admin/loop`);
+        const sut = probeGitlinkCheckout;
+
+        // Act
+        const result = await sut(ctx, SUB);
+
+        // Assert
+        expect(result).toEqual({ kind: 'broken', via: 'gitfile', shown: 'sub/.git' });
+      });
+    });
+  });
+
   describe('Given a commondir that opens with a NUL', () => {
     describe('When the gitlink head is asked', () => {
       it('Then the admin dir is the common dir', async () => {

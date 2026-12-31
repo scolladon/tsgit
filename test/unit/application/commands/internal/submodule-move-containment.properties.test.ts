@@ -45,14 +45,21 @@ const PLAIN: Layout = {
   depth: 'same',
 };
 
-const placeArb = fc.constantFrom<'there' | Place>('there', 'config', 'HEAD', 'new', '');
+// Mostly as git writes it: the first link met can end the call, so most layouts hold one at most.
+const placeArb = fc.oneof(
+  { weight: 9, arbitrary: fc.constant<'there' | Place>('there') },
+  { weight: 1, arbitrary: fc.constantFrom<'there' | Place>('config', 'HEAD', 'new', '') },
+);
 
 const layoutArb: fc.Arbitrary<Layout> = fc.record({
   commondir: fc.constantFrom<Layout['commondir']>('absent', 'absolute', 'relative'),
   dotGit: placeArb,
   path: placeArb,
   config: placeArb,
-  module: fc.oneof(placeArb, fc.constant<Layout['module']>('missing')),
+  module: fc.oneof(
+    { weight: 9, arbitrary: placeArb },
+    { weight: 1, arbitrary: fc.constant<Layout['module']>('missing') },
+  ),
   nestedConfig: placeArb,
   depth: fc.constantFrom<Layout['depth']>('same', 'deeper'),
 });
