@@ -383,6 +383,34 @@ describe.skipIf(!GIT_AVAILABLE)('mv porcelain interop', () => {
         await expectTwins();
       });
     });
+
+    describe('When git mv -f and repo.mv with force run it', () => {
+      it('Then both refuse naming the second file and move nothing', async () => {
+        // Arrange
+        await seedNamed(['a', 'x/a', 'keep/k']);
+        const stageBefore = lsStage(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-f', 'a', 'x/a', 'keep']);
+        const data = await outcomeOf(() => repo.mv(['a', 'x/a'], 'keep', { force: true }));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain(
+          fatalLine('multiple sources for the same target', {
+            source: 'x/a',
+            destination: 'keep/a',
+          }),
+        );
+        expect(data).toEqual({
+          code: 'MV_MULTIPLE_SOURCES_SAME_TARGET',
+          source: 'x/a',
+          destination: 'keep/a',
+        });
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        await expectTwins();
+      });
+    });
   });
 
   describe('Given two directories without a common name for one target (row J2)', () => {

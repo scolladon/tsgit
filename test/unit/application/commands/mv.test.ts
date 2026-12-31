@@ -973,6 +973,24 @@ describe('mv', () => {
       });
     });
 
+    describe('When mv with force', () => {
+      it('Then it still throws MV_MULTIPLE_SOURCES_SAME_TARGET naming the second file', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'x/f.txt': '1', 'y/f.txt': '2', 'dir/keep.txt': 'k' });
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['x/f.txt', 'y/f.txt'], 'dir', { force: true }),
+          'MV_MULTIPLE_SOURCES_SAME_TARGET',
+        );
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'y/f.txt', destination: 'dir/f.txt' });
+        expect(await stagesOfIndex(ctx)).toEqual(['dir/keep.txt@0', 'x/f.txt@0', 'y/f.txt@0']);
+      });
+    });
+
     describe('When mv with skipErrors', () => {
       it('Then the first moves and the second is skipped as a shared target', async () => {
         // Arrange
