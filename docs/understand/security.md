@@ -64,8 +64,13 @@ runner's platform.
 
 - Ref CRUD (`recordRefUpdate`) — under `.git/refs/<name>.lock`
 - Index updates (`commit`, `add`, `reset --mixed`, `checkout`, `merge`) — under `.git/index.lock`
+- Config writes (`config`, `config.worktree`, `.gitmodules`, and the global and system files where the adapter reaches them) — under `<file>.lock`
 
 A `RESOURCE_LOCKED` error fires when another writer holds the lock. Stale-lock breaking is repository-environment policy: set `breakStaleLockMs` once on `openRepository({ config })` and every index acquisition honours it. Left unset (the default), tsgit never auto-breaks a lock — faithful to git.
+
+A config write is the one that waits: up to `core.configLockTimeout` (1000 ms by default, `0` for one try, negative for no limit), then `RESOURCE_LOCKED`. `breakStaleLockMs` concerns the index only; a config lock is never broken. The calls of one repository object on one file queue in front of the lock.
+
+**Browser limit.** OPFS has no exclusive create: the adapter looks, then creates. One repository object loses no config write, because its calls queue. Two repository objects, or two tabs, can still both take a lock and lose a write, as with every other lock there.
 
 ## TLS & SSRF guards (Node HTTP)
 

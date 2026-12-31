@@ -63,6 +63,7 @@ interface WorktreeRemoveResult { readonly path: FilePath; readonly id: string; }
   per-worktree index are materialised, the admin pointer files
   (`HEAD`/`commondir`/`gitdir`/`ORIG_HEAD`/`logs/HEAD`) and the worktree `.git`
   gitfile are written byte-for-byte to git's format.
+- **A held config lock and a tracking branch.** When `add` creates a branch that records an upstream, a held config lock refuses `RESOURCE_LOCKED`: the branch exists without its upstream, and no worktree is added.
 - **`list`** — the main worktree first, then linked worktrees sorted by
   the bytes of their path, ASCII case folded when `core.ignoreCase` is true.
   The main entry's path is always derived from the common dir (a trailing
