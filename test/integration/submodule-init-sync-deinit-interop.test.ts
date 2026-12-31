@@ -243,12 +243,14 @@ const linkGitmodules = (dir: string): void => {
 
 const GITMODULES_FAULTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/could not lock config file/, 'lock'],
+  [/has multiple values/, 'several'],
   [/invalid path '\.gitmodules'/, 'invalid path'],
   [/bad numeric config value/, 'bad number'],
 ];
 
 const TSGIT_GITMODULES_FAULTS: Readonly<Record<string, string>> = {
   RESOURCE_LOCKED: 'lock',
+  CONFIG_MULTIPLE_VALUES: 'several',
   INVALID_INDEX_ENTRY: 'invalid path',
   CONFIG_BAD_NUMERIC_VALUE: 'bad number',
 };
@@ -264,6 +266,16 @@ const ADD_PLAIN: GitmodulesVerb = {
   args: ['submodule', 'add', '-q', PEER_URL, 'plain'],
   ours: (ctx) =>
     submoduleAdd({ ...ctx, transport: backendTransport(base) }, { url: PEER_URL, path: 'plain' }),
+};
+
+const ADD_BRANCH: GitmodulesVerb = {
+  label: 'add with a branch',
+  args: ['submodule', 'add', '-q', '-b', 'main', PEER_URL, 'plain'],
+  ours: (ctx) =>
+    submoduleAdd(
+      { ...ctx, transport: backendTransport(base) },
+      { url: PEER_URL, path: 'plain', branch: 'main' },
+    ),
 };
 
 const RM_SUB: GitmodulesVerb = {
@@ -309,10 +321,25 @@ const GITMODULES_ROWS: ReadonlyArray<{
   readonly state: string;
   readonly verb: GitmodulesVerb;
   readonly prepare: (dir: string) => void;
-}> = [ADD_PLAIN, RM_SUB].flatMap((verb) => [
-  { state: '.gitmodules.lock held', verb, prepare: (dir) => holdLockOf(gitmodulesOf(dir)) },
-  { state: 'an untracked .gitmodules that is a link', verb, prepare: linkGitmodules },
-]);
+}> = [
+  ...[ADD_PLAIN, RM_SUB].flatMap((verb) => [
+    {
+      state: '.gitmodules.lock held',
+      verb,
+      prepare: (dir: string) => holdLockOf(gitmodulesOf(dir)),
+    },
+    { state: 'an untracked .gitmodules that is a link', verb, prepare: linkGitmodules },
+  ]),
+  ...['path = plain', 'url = /second', 'branch = second'].map((second) => ({
+    state: `a row of the name with a second ${second}`,
+    verb: ADD_BRANCH,
+    prepare: (dir: string) =>
+      appendFileSync(
+        gitmodulesOf(dir),
+        `[submodule "plain"]\n\tpath = plain\n\turl = /first\n\tbranch = first\n\t${second}\n`,
+      ),
+  })),
+];
 
 const INIT: GitmodulesVerb = {
   label: 'init',

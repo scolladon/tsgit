@@ -206,6 +206,7 @@ The ledger row "config writes over several values" sits in functions this change
 | `extensions.worktreeConfig`, twice `false` | exit 1, unchanged | first replaced | refused |
 | `init` over `core.bare` twice | exit 128, config unchanged | first replaced | refused |
 | `submodule.init`, `active`; `submodule.add`, url | exit 0, a warning, both kept | first replaced | returns, a warning |
+| `submodule.add`, `path`, `url` or `branch` of the row in `.gitmodules` | exit 128: both values kept, the keys before it written, gitlink staged, `.gitmodules` not staged | first replaced, staged | refused, the same |
 | `branch.create`, `branch.n.remote` | exit 0, a warning; both kept, `merge` written | first replaced | returns, a warning |
 | `branch.create`, `branch.n.merge` | exit 0, a warning; both kept, the new one **added** | both dropped | returns, a warning |
 

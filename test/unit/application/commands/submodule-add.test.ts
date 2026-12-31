@@ -1458,6 +1458,42 @@ describe('submodule add over a locked .gitmodules', () => {
   });
 });
 
+describe('submodule add over a .gitmodules key held twice', () => {
+  const ROW = '[submodule "libs/sub"]\n\tpath = libs/sub\n\turl = one\n\tbranch = one\n';
+  const REWRITTEN = ROW.replace('url = one', `url = ${SUB_URL}`);
+
+  describe.each([
+    { key: 'path', second: 'libs/sub', kept: ROW },
+    { key: 'url', second: 'two', kept: ROW },
+    { key: 'branch', second: 'two', kept: REWRITTEN },
+  ])('Given a second $key in the row of the name', ({ key, second, kept }) => {
+    describe('When add runs with a branch', () => {
+      it('Then it refuses with both values kept, the keys before them written and nothing of it staged', async () => {
+        // Arrange
+        const { ctx, remote } = await seedSuper();
+        const file = inWork(ctx, '.gitmodules');
+        const doubled = `\t${key} = ${second}\n`;
+        await ctx.fs.writeUtf8(file, `${ROW}${doubled}`);
+        const sut = submoduleAdd;
+
+        // Act
+        const result = await refusalOf(sut(ctx, { url: SUB_URL, path: TARGET, branch: 'main' }));
+
+        // Assert
+        expect(result).toMatchObject({
+          code: 'CONFIG_MULTIPLE_VALUES',
+          key: `submodule.${TARGET}.${key}`,
+          count: 2,
+          requested: 'overwrite',
+        });
+        expect(await ctx.fs.readUtf8(file)).toBe(`${kept}${doubled}`);
+        expect(await gitlinkOf(ctx, TARGET)).toBe(remote.commits.get('main'));
+        expect(await pathsIn(ctx)).toEqual(['README', TARGET]);
+      });
+    });
+  });
+});
+
 const NO_WAIT = '[core]\n\tconfigLockTimeout = 0\n';
 const BAD_TIMEOUT = '[core]\n\tconfigLockTimeout = abc\n';
 

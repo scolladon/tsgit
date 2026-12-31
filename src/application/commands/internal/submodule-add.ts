@@ -31,7 +31,6 @@ import { isUnsafeSubmoduleName } from '../../../domain/submodule/name.js';
 import type { Context } from '../../../ports/context.js';
 import { readConfig } from '../../primitives/config-read.js';
 import { warnPastConfigFault } from '../../primitives/internal/config-fault.js';
-import { editConfigFile } from '../../primitives/internal/config-lock.js';
 import { lstatIfReachable } from '../../primitives/internal/fs-probes.js';
 import { indexEntryFromStat } from '../../primitives/internal/index-entry-from-stat.js';
 import { acquireIndexLock } from '../../primitives/internal/index-lock.js';
@@ -46,7 +45,7 @@ import { readIndex } from '../../primitives/read-index.js';
 import { loadSparseLookup } from '../../primitives/read-sparse-checkout.js';
 import { getRefStore } from '../../primitives/ref-store.js';
 import { resolveRef } from '../../primitives/resolve-ref.js';
-import { applyConfigOpInText, updateConfigOperations } from '../../primitives/update-config.js';
+import { updateConfigFileEntries, updateConfigOperations } from '../../primitives/update-config.js';
 import { add } from '../add.js';
 import { checkout } from '../checkout.js';
 import { HEAD } from './replay-sequence.js';
@@ -195,6 +194,7 @@ const assertAddTarget = async (
 /**
  * Write the `.gitmodules` `[submodule "<name>"]` block (`path`, `url`, optional
  * `branch`). End-of-section insertion preserves forward order: `path`→`url`→`branch`.
+ * As git does, one held several times refuses once those before it are written.
  */
 const writeGitmodulesEntry = async (
   ctx: Context,
@@ -204,7 +204,7 @@ const writeGitmodulesEntry = async (
   const file = joinPath(workDir, GITMODULES_FILE);
   const ordered = [setSubmoduleOp(name, 'path', path), setSubmoduleOp(name, 'url', rawUrl)];
   if (branch !== undefined) ordered.push(setSubmoduleOp(name, 'branch', branch));
-  await editConfigFile(ctx, file, (text) => ordered.reduce(applyConfigOpInText, text));
+  await updateConfigFileEntries(ctx, file, ordered);
 };
 
 /** The entries once `entry` is among them: it takes its path, and that of a file it now stands below. */
