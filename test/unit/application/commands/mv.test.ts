@@ -858,6 +858,65 @@ describe('mv', () => {
     });
   });
 
+  describe('Given a directory and a destination whose parent is absent', () => {
+    describe('When mv with dryRun', () => {
+      it('Then the moves are answered', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f', 'd/g': 'g' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'zz/y', { dryRun: true });
+
+        // Assert
+        expect(result.moved).toEqual([
+          { from: 'd/f', to: 'zz/y/f' },
+          { from: 'd/g', to: 'zz/y/g' },
+        ]);
+        expect(await stagesOfIndex(ctx)).toEqual(['d/f@0', 'd/g@0']);
+      });
+    });
+
+    describe('When mv without options', () => {
+      it('Then it is refused naming the pair and nothing moves', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f' });
+        const sut = mv;
+
+        // Act
+        const err = await captureError(() => sut(ctx, ['d'], 'zz/y'));
+
+        // Assert
+        expect(err?.data).toEqual({
+          code: 'MV_DESTINATION_DIRECTORY_MISSING',
+          source: 'd',
+          destination: 'zz/y',
+        });
+        expect(await readWork(ctx, 'd/f')).toBe('f');
+        expect(await exists(ctx, 'zz')).toBe(false);
+        expect(await stagesOfIndex(ctx)).toEqual(['d/f@0']);
+      });
+    });
+
+    describe('When mv with skipErrors', () => {
+      it('Then the index moves, the directory is deleted and it is skipped as rename-failed', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'zz/y', { skipErrors: true });
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'd/f', to: 'zz/y/f' }]);
+        expect(result.skipped).toEqual([{ source: 'd', reason: 'rename-failed' }]);
+        expect(await stagesOfIndex(ctx)).toEqual(['zz/y/f@0']);
+        expect(await exists(ctx, 'd')).toBe(false);
+        expect(await exists(ctx, 'zz')).toBe(false);
+      });
+    });
+  });
+
   describe('Given two sources mapping to the same target', () => {
     describe('When mv', () => {
       it('Then throws MV_MULTIPLE_SOURCES_SAME_TARGET', async () => {

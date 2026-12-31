@@ -437,12 +437,7 @@ const refuseDestination = async (
     if (kind === 'directory') return undefined;
     return { skip: 'destination-beyond-symlink', source, target };
   }
-  // `dirname` of a validated path is a prefix of it — still a valid repo path.
-  const parent = dirname(target) as FilePath;
-  // Stryker disable next-line StringLiteral: equivalent — parent is never this literal, and when parent === '' the work-tree root makes isDirectoryOnDisk('') true, so any comparison literal takes the same no-throw path (the `!== ''` short-circuit only spares a redundant lstat)
-  if (parent !== '' && !(await isDirectoryOnDisk(ctx, parent))) {
-    throw mvDestinationDirectoryMissing(source, target);
-  }
+  if (kind === 'file') await assertParentDirectory(ctx, source, target);
   if (await destinationFree(ctx, source, target, kind, policy)) return undefined;
   return { skip: 'destination-exists', source, target };
 };
@@ -601,6 +596,19 @@ const statOrUndefined = async (
 const isDirectoryOnDisk = async (ctx: Context, path: FilePath): Promise<boolean> => {
   // `stat` follows the parent's own link, as `rename(2)` does.
   return (await statOrUndefined(ctx, path))?.isDirectory === true;
+};
+
+export const assertParentDirectory = async (
+  ctx: Context,
+  source: FilePath,
+  target: FilePath,
+): Promise<void> => {
+  // `dirname` of a validated path is a prefix of it — still a valid repo path.
+  const parent = dirname(target) as FilePath;
+  // Stryker disable next-line StringLiteral: equivalent — parent is never this literal, and when parent === '' the work-tree root makes isDirectoryOnDisk('') true, so any comparison literal takes the same no-throw path (the `!== ''` short-circuit only spares a redundant lstat)
+  if (parent !== '' && !(await isDirectoryOnDisk(ctx, parent))) {
+    throw mvDestinationDirectoryMissing(source, target);
+  }
 };
 
 export type { MoveIndex, Plan, PlanItem };

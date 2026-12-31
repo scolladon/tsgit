@@ -41,6 +41,7 @@ import { readIndex } from '../primitives/read-index.js';
 import { readStatCheck } from '../primitives/read-stat-check.js';
 import { acquireIndexLock } from './internal/index-update.js';
 import {
+  assertParentDirectory,
   classifySource,
   lstatOrUndefined,
   type MoveIndex,
@@ -195,6 +196,9 @@ const renameEach = async (
 };
 
 const renameOrThrow = async (ctx: Context, item: PlanItem): Promise<'renamed'> => {
+  // git meets a directory's missing parent only at the rename; a file's was refused while
+  // planning. Asked here because a port's `rename` makes missing parents.
+  if (item.kind !== 'file') await assertParentDirectory(ctx, item.source, item.target);
   await renameInWorkingTree(ctx, item.source, item.target);
   return 'renamed';
 };

@@ -305,6 +305,59 @@ describe.skipIf(!GIT_AVAILABLE)('mv porcelain interop', () => {
     });
   });
 
+  describe('Given a tracked directory and a destination whose parent is missing (row F6)', () => {
+    const tracked = [
+      { path: 'keep/x', content: 'x\n' },
+      { path: 'keep/y', content: 'y\n' },
+    ];
+
+    describe('When git mv -k and repo.mv skip errors renaming it', () => {
+      it('Then both move it in the index, delete it and leave nothing at the destination', async () => {
+        // Arrange
+        await seed(tracked);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'keep', 'zz/y']);
+        const result = await repo.mv(['keep'], 'zz/y', { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([
+          { from: 'keep/x', to: 'zz/y/x' },
+          { from: 'keep/y', to: 'zz/y/y' },
+        ]);
+        expect(result.skipped).toEqual([{ source: 'keep', reason: 'rename-failed' }]);
+        expect(snapshot(pair.ours)).toEqual(snapshot(pair.peer));
+        expect(await diskEntries(pair.ours)).toEqual([]);
+        expect(await diskEntries(pair.peer)).toEqual([]);
+      });
+    });
+
+    describe('When git mv -n and repo.mv dry-run it', () => {
+      it('Then both answer the move and change nothing', async () => {
+        // Arrange
+        await seed(tracked);
+        const stageBefore = lsStage(pair.ours);
+        const diskBefore = await diskEntries(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-n', 'keep', 'zz/y']);
+        const result = await repo.mv(['keep'], 'zz/y', { dryRun: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([
+          { from: 'keep/x', to: 'zz/y/x' },
+          { from: 'keep/y', to: 'zz/y/y' },
+        ]);
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        expect(lsStage(pair.peer)).toBe(stageBefore);
+        expect(await diskEntries(pair.ours)).toEqual(diskBefore);
+        expect(await diskEntries(pair.peer)).toEqual(diskBefore);
+      });
+    });
+  });
+
   describe.each([
     {
       label: 'an absent source and an absent destination with a final slash (row Y10)',
