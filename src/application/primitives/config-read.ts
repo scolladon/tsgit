@@ -695,11 +695,9 @@ export const __resetConfigCacheForTests = (): void => {
  * scoped-sections cache, or test code that seeds config with a raw
  * `ctx.fs.writeUtf8` and calls only this invalidator — still observes a
  * fresh scoped read next time, rather than a same-tick-frozen stat
- * indefinitely masking the rewrite there too. Every config writer ALSO calls
- * `invalidateScopedConfigCache` directly (see `update-config.ts` and
- * `update-config-sections.ts`); that explicit call still matters — it is
- * what lets a caller invalidate the scoped cache WITHOUT touching this one
- * (not needed today, but the pairing is not required to only run one way).
+ * indefinitely masking the rewrite there too. Every config writer goes
+ * through `changeConfigFile` (`internal/config-lock.ts`), which makes this one
+ * call once the new file is renamed into place.
  */
 export const invalidateConfigCache = (ctx: Context): void => {
   cache.delete(ctx.session);

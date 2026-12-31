@@ -265,10 +265,9 @@ const safeReadScopeOrSkip = async (
  * detection: a second call with the same `(session, gitDir, scope)` whose
  * scope file is unchanged on disk shares the in-flight promise of the
  * first. `invalidateConfigCache(ctx)` (from `config-read.ts`) DELEGATES to
- * `invalidateScopedConfigCache`, so it drops these entries too — callers
- * that write the config file should still call `invalidateScopedConfigCache(ctx)`
- * directly as well, for a same-tick rewrite the mtime check cannot
- * distinguish from no change at all.
+ * `invalidateScopedConfigCache`, so it drops these entries too — a caller
+ * that writes the config file itself should call either one, for a same-tick
+ * rewrite the mtime check cannot distinguish from no change at all.
  *
  * In the merged-read path (`scope` omitted), scopes that are unavailable on
  * the current adapter (`CONFIG_SCOPE_NOT_AVAILABLE`, `CONFIG_SYSTEM_PATH_UNRESOLVED`)
