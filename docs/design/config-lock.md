@@ -152,6 +152,8 @@ Measured in proto on APFS, `config.set` with distinct keys, kept / asked:
 
 In the race git lost its one-second wait once in 60 and said so. One `set` goes from 0.17 ms to 0.44 ms: the price of the lock, the mode and the rename. No config write is on a hot path.
 
+A batch is folded under the lock, one scan of the text per operation. `remote.rename` over 1000 branches of one remote therefore holds the lock for about 1 s, the default wait, so another writer can be refused at that size. At 500 branches it is about 0.6 s. The whole call takes as long as before the lock.
+
 ### Each command under a held lock
 
 "config" is `.git/config.lock`, "module" is `.git/modules/<name>/config.lock`. Today every row returns and writes. "Refused" is `RESOURCE_LOCKED`.

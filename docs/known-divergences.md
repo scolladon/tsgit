@@ -1114,6 +1114,14 @@ A well-formed repository, but a configuration, layout or argument shape few call
   config a.b 1                              exit 128, bad numeric value  written
   ```
 
+- **(config, old-style section headers)** A write to a key whose subsection has an upper-case letter does not go into an old-style `[a.b]` section, where git's does — pre-existing, pinned against git 2.56.1. git compares such a header without case when it looks for the place of a write, and with case when it reads. So it writes a value it cannot read back. tsgit adds a `[a "B"]` section, and the value reads back in both tools. Locus: `matchesTarget` in `src/application/primitives/update-config.ts`. Not folded: git's result loses the value.
+  ```
+  config holds "[A.B]"; set a.B.k v
+                          git                                   tsgit
+  config                  [A.B] / k = v                         [A.B] / [a "B"] / k = v
+  get a.B.k               no value                              v
+  ```
+
 - **(ref names too long for a path)** `clone`, `packRefs`, `push` and `fetch` throw `PATH_TOO_LONG` on a valid ref name the file system cannot hold, where git keeps it in `packed-refs` and pushes it — pre-existing, pinned against git 2.56.1 (macOS). It takes a component of about 255 bytes, on a reftable remote or already packed. `clone` leaves no repository; `packRefs` packs nothing. git's push fails to write the tracking ref, says so, and exits 0. Both tools refuse the fetch, but tsgit has already moved the tracking refs before the long one, where git moves none. Locus: `applyRefUpdates` and `packRefs` in `src/application/primitives/ref-store.ts`, where `importPacked` does what git's clone does for raw names; `src/application/commands/push.ts`. Not folded: out of scope.
   ```
   L = refs/heads/ followed by 300 x
