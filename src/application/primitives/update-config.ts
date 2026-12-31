@@ -368,7 +368,10 @@ const foldOperation = (
   return { ...state, text: operationInText(state.text, op, path) };
 };
 
-/** `ops` one after the other, as git writes them: the first refusal ends the run. */
+/**
+ * `ops` one after the other, as git writes them: the first refusal ends the run. A write that makes
+ * the text unreadable for the next one throws instead, so that such a text never reaches the file.
+ */
 const foldOperations = (
   original: string,
   path: string,

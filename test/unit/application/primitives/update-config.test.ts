@@ -6098,18 +6098,19 @@ describe('updateConfigOperations over a text its own first write makes unreadabl
   const MARK_ALONE = '\uFEFF';
   const setZ = { kind: 'set', section: 'c', key: 'z', value: 'v' } as const;
   const second = { section: 'a', key: 'k' } as const;
+  const SECOND_WRITES: ReadonlyArray<{ readonly label: string; readonly op: ConfigOperation }> = [
+    { label: 'a set', op: { ...second, kind: 'set', value: '#h' } },
+    { label: 'an appended entry', op: { ...second, kind: 'appendEntry', value: '#h' } },
+    { label: 'a removal', op: { ...second, kind: 'removeEntry' } },
+    {
+      label: 'a removal that keeps a doubled key',
+      op: { ...second, kind: 'removeEntry', whenDoubled: 'keep' },
+    },
+  ];
 
   describe('Given a config that is a byte order mark alone', () => {
-    describe.each<{ readonly label: string; readonly op: ConfigOperation }>([
-      { label: 'a set', op: { ...second, kind: 'set', value: '#h' } },
-      { label: 'an appended entry', op: { ...second, kind: 'appendEntry', value: '#h' } },
-      { label: 'a removal', op: { ...second, kind: 'removeEntry' } },
-      {
-        label: 'a removal that keeps a doubled key',
-        op: { ...second, kind: 'removeEntry', whenDoubled: 'keep' },
-      },
-    ])('When $label follows a first set', ({ op }) => {
-      it('Then the refusal names the file, which stays as it was', async () => {
+    describe.each(SECOND_WRITES)('When $label follows a first set', ({ op }) => {
+      it('Then the refusal names the file and nothing is written', async () => {
         // Arrange
         const ctx = createMemoryContext();
         await seed(ctx, MARK_ALONE);

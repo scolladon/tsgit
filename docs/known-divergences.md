@@ -1122,6 +1122,13 @@ A well-formed repository, but a configuration, layout or argument shape few call
   get a.B.k               no value                              v
   ```
 
+- **(config, a byte order mark alone)** Several writes in one call over a config that holds a byte order mark and nothing else write nothing, where git writes the first — pre-existing, pinned against git 2.56.1. The first entry goes in front of the mark, so the second write cannot parse the text. Both tools refuse on line 3. git leaves a file that no command can read; tsgit leaves it as it was. Locus: `foldOperations` in `src/application/primitives/update-config.ts`. Not folded: git's result breaks the repository.
+  ```
+  .git/config is EF BB BF; remote add origin /x
+  git     exit 128, bad config line 3       [remote "origin"] / url = /x / EF BB BF
+  tsgit   CONFIG_PARSE_ERROR, line 3        EF BB BF
+  ```
+
 - **(ref names too long for a path)** `clone`, `packRefs`, `push` and `fetch` throw `PATH_TOO_LONG` on a valid ref name the file system cannot hold, where git keeps it in `packed-refs` and pushes it — pre-existing, pinned against git 2.56.1 (macOS). It takes a component of about 255 bytes, on a reftable remote or already packed. `clone` leaves no repository; `packRefs` packs nothing. git's push fails to write the tracking ref, says so, and exits 0. Both tools refuse the fetch, but tsgit has already moved the tracking refs before the long one, where git moves none. Locus: `applyRefUpdates` and `packRefs` in `src/application/primitives/ref-store.ts`, where `importPacked` does what git's clone does for raw names; `src/application/commands/push.ts`. Not folded: out of scope.
   ```
   L = refs/heads/ followed by 300 x
