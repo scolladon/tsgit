@@ -130,6 +130,15 @@ const moved = async (
 const nestedPointer = (open: Context): Promise<string> =>
   open.fs.readUtf8(workPath(open, 'e/sub/in/.git'));
 
+const LINKED_INTO_THE_REPOSITORY: ReadonlyArray<{
+  readonly given: string;
+  readonly layout: Partial<Layout>;
+}> = [
+  { given: 'whose nested .git is a link to its config', layout: { dotGit: 'config' } },
+  { given: 'whose nested path is a link to it', layout: { path: '' } },
+  { given: 'whose own config is a link to its config', layout: { config: 'config' } },
+];
+
 describe('createSubmoduleMover beside a repository its commondir names', () => {
   describe('Given an arbitrary layout of a moved submodule', () => {
     describe('When it follows the move', () => {
@@ -153,27 +162,26 @@ describe('createSubmoduleMover beside a repository its commondir names', () => {
     });
   });
 
-  describe.each<{ readonly given: string; readonly layout: Partial<Layout> }>([
-    { given: 'whose nested .git is a link to its config', layout: { dotGit: 'config' } },
-    { given: 'whose nested path is a link to it', layout: { path: '' } },
-    { given: 'whose own config is a link to its config', layout: { config: 'config' } },
-  ])('Given a submodule with a commondir, $given', ({ layout }) => {
-    describe('When it follows the move', () => {
-      it('Then it throws PERMISSION_DENIED and the repository keeps every byte', async () => {
-        // Arrange
-        const disk = confinedDisk();
-        await layOut(disk, { ...PLAIN, ...layout });
-        const before = await listing(disk.open.fs, disk.outside('victim'));
+  describe.each(LINKED_INTO_THE_REPOSITORY)(
+    'Given a submodule with a commondir, $given',
+    ({ layout }) => {
+      describe('When it follows the move', () => {
+        it('Then it throws PERMISSION_DENIED and the repository keeps every byte', async () => {
+          // Arrange
+          const disk = confinedDisk();
+          await layOut(disk, { ...PLAIN, ...layout });
+          const before = await listing(disk.open.fs, disk.outside('victim'));
 
-        // Act
-        const result = await moved(disk, 'same');
+          // Act
+          const result = await moved(disk, 'same');
 
-        // Assert
-        expect(result).toMatchObject({ code: 'PERMISSION_DENIED' });
-        expect(await listing(disk.open.fs, disk.outside('victim'))).toEqual(before);
+          // Assert
+          expect(result).toMatchObject({ code: 'PERMISSION_DENIED' });
+          expect(await listing(disk.open.fs, disk.outside('victim'))).toEqual(before);
+        });
       });
-    });
-  });
+    },
+  );
 
   describe('Given a submodule whose git directory holds a commondir and no objects', () => {
     describe('When it follows the move', () => {
