@@ -29,30 +29,25 @@ import {
   isLossy,
   keyOfPath,
 } from '../../domain/git-index/index-path-key.js';
-import { NO_PARSER_OFFSET } from '../../domain/git-index/path-validator.js';
 import {
   type ResolveUndoRecord,
   resolveUndoRecordOf,
 } from '../../domain/git-index/resolve-undo.js';
 import type { StatCheck } from '../../domain/git-index/stat-check.js';
 import { emptyPathspec } from '../../domain/index.js';
-import { encodeEscaped } from '../../domain/objects/encoding.js';
 import type { ExecutableBitTrust } from '../../domain/objects/file-mode.js';
 import { FILE_MODE } from '../../domain/objects/index.js';
-import type { FilePath, ObjectId } from '../../domain/objects/object-id.js';
+import type { FilePath } from '../../domain/objects/object-id.js';
 import { MATCH_LEVEL, type MatchLevel } from '../../domain/pathspec/wildcard.js';
-import { gitmodulesNotStaged, gitmodulesUnmerged } from '../../domain/submodule/error.js';
+import { gitmodulesUnmerged } from '../../domain/submodule/error.js';
 import type { Context } from '../../ports/context.js';
 import {
   compareAndRefresh,
-  compareWorkingTreeDelta,
   isWorkingTreeModified,
 } from '../primitives/compare-working-tree-entry.js';
 import { warnPastConfigFault } from '../primitives/internal/config-fault.js';
 import { editConfigFile } from '../primitives/internal/config-lock.js';
 import { lstatIfPresent } from '../primitives/internal/fs-probes.js';
-import { indexEntryFromStat } from '../primitives/internal/index-entry-from-stat.js';
-import { indexPathRulesOf } from '../primitives/internal/index-path-rules.js';
 import { joinPath } from '../primitives/internal/join-working-tree-path.js';
 import { pruneEmptiedDirectories } from '../primitives/internal/prune-emptied-directories.js';
 import type { AttributeProvider } from '../primitives/internal/read-gitattributes.js';
@@ -71,7 +66,12 @@ import { readHeadTreeEscaped } from '../primitives/read-head-tree.js';
 import { readIndex } from '../primitives/read-index.js';
 import { readStatCheck } from '../primitives/read-stat-check.js';
 import { removeConfigSectionInText } from '../primitives/update-config-sections.js';
-import { writeObject } from '../primitives/write-object.js';
+import {
+  assertGitmodulesStaged,
+  GITMODULES_EDIT_SKIPPED,
+  GITMODULES_FILE,
+  stagedGitmodules,
+} from './internal/gitmodules-file.js';
 import { acquireIndexLock } from './internal/index-update.js';
 import {
   type PositivePathspec,
@@ -90,9 +90,6 @@ import { validateRows } from './internal/submodule-rows.js';
 import { readRecordedGitmodules, readWorkingGitmodules } from './internal/submodule-state.js';
 import { removeDirectory, removeFile } from './internal/working-tree.js';
 import { BEFORE_REMOVAL, statusForDirtyCheck } from './status.js';
-
-const GITMODULES_FILE = '.gitmodules' as FilePath;
-const GITMODULES_EDIT_SKIPPED = '.gitmodules could not be edited and is left as it stands';
 
 export interface RmOptions {
   readonly cached?: boolean;
@@ -174,7 +171,9 @@ export const guardRemoval = async (
   removed: ReadonlyArray<IndexEntry>,
   opts: RmOptions,
 ): Promise<Gitmodules> => {
-  await enforceGitmodulesStaged(ctx, index.entries, index.indexMtime, removed);
+  if (removed.some((entry) => entry.mode === FILE_MODE.GITLINK)) {
+    await assertGitmodulesStaged(ctx, index);
+  }
   const scanner = createLeadingPathScanner(ctx);
   const gitlinks = removed.filter(isGitlinkEntry).map((entry) => entry.path);
   const gitmodules = await readGitmodules(ctx, workDir, index.entries, gitlinks, opts);
@@ -208,9 +207,16 @@ interface Gitmodules {
   readonly rows: ReadonlyArray<GitmodulesRow>;
   /** git's `Cannot change unmerged .gitmodules`: a working file the index holds unmerged, refused once a submodule's directory went. */
   readonly refusesEdit: boolean;
+  /** The stage-0 entry of the file in the index as read. */
+  readonly staged: IndexEntry | undefined;
 }
 
-const NOTHING_TO_EDIT: Gitmodules = { text: undefined, rows: [], refusesEdit: false };
+const NOTHING_TO_EDIT: Gitmodules = {
+  text: undefined,
+  rows: [],
+  refusesEdit: false,
+  staged: undefined,
+};
 
 /**
  * `.gitmodules` as git consults it when a gitlink leaves the working tree: the rows from the
@@ -228,12 +234,13 @@ const readGitmodules = async (
   const unmerged = entries.some((entry) => entry.path === GITMODULES_FILE && !isStageZero(entry));
   if (unmerged) {
     const present = await ctx.fs.exists(joinPath(workDir, GITMODULES_FILE));
-    return { text: undefined, rows: [], refusesEdit: present };
+    return { ...NOTHING_TO_EDIT, refusesEdit: present };
   }
   const text = await readWorkingGitmodules(ctx, workDir);
   const rows =
     text === undefined ? await readRecordedGitmodules(ctx, entries) : parseWorkingGitmodules(text);
-  return { text, rows, refusesEdit: false };
+  const staged = entries.find((entry) => entry.path === GITMODULES_FILE);
+  return { text, rows, refusesEdit: false, staged };
 };
 
 /** The files met since the previous submodule, and the submodule that ends them; the last run has none. */
@@ -299,24 +306,6 @@ const removeSubmodule = async (ctx: Context, workDir: string, path: FilePath): P
 };
 
 /**
- * git refuses to touch a gitlink while the working `.gitmodules` differs by content from
- * its staged entry: the section edit would otherwise stage changes nobody reviewed.
- */
-const enforceGitmodulesStaged = async (
-  ctx: Context,
-  entries: ReadonlyArray<IndexEntry>,
-  indexMtime: GitIndex['indexMtime'],
-  removed: ReadonlyArray<IndexEntry>,
-): Promise<void> => {
-  if (!removed.some((entry) => entry.mode === FILE_MODE.GITLINK)) return;
-  const staged = entries.find((entry) => isStageZero(entry) && entry.path === GITMODULES_FILE);
-  if (staged === undefined) return;
-  const provider = await buildCheckinAttributeProvider(ctx);
-  const delta = await compareWorkingTreeDelta(ctx, staged, provider, indexMtime);
-  if (delta.status === 'modified') throw gitmodulesNotStaged();
-};
-
-/**
  * git drops the `.gitmodules` section of each removed submodule and stages the result;
  * a file without a matching section is left alone, and so is an absent one.
  */
@@ -324,7 +313,7 @@ const dropGitmodulesSections = async (
   ctx: Context,
   workDir: string,
   gitlinks: ReadonlyArray<IndexEntry>,
-  { text, rows }: Gitmodules,
+  { text, rows, staged }: Gitmodules,
 ): Promise<IndexEntry | undefined> => {
   const sections = gitlinks.flatMap(({ path }) => gitmodulesRowAt(rows, path) ?? []);
   if (text === undefined || sections.length === 0) return undefined;
@@ -332,24 +321,8 @@ const dropGitmodulesSections = async (
   const edit = await warnPastConfigFault(ctx, GITMODULES_EDIT_SKIPPED, () =>
     editConfigFile(ctx, file, (current) => sections.reduce(removeSection, current)),
   );
-  const edited = edit?.after;
-  if (edited === undefined) return undefined;
-  await assertNotLinked(ctx, file);
-  const id = (await writeObject(ctx, {
-    type: 'blob',
-    id: '' as ObjectId,
-    content: encodeEscaped(edited),
-  })) as ObjectId;
-  return indexEntryFromStat(await ctx.fs.lstat(file), FILE_MODE.REGULAR, id, GITMODULES_FILE);
-};
-
-/**
- * The edit followed the link, so what would be staged is a regular file. git refuses the
- * path instead, its index untouched.
- */
-const assertNotLinked = async (ctx: Context, file: string): Promise<void> => {
-  if (!(await ctx.fs.lstat(file)).isSymbolicLink) return;
-  indexPathRulesOf(ctx).validateIndexPath(GITMODULES_FILE, NO_PARSER_OFFSET, FILE_MODE.SYMLINK);
+  if (edit?.after === undefined) return undefined;
+  return stagedGitmodules(ctx, staged);
 };
 
 const removeSection = (text: string, row: GitmodulesRow): string =>

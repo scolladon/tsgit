@@ -14,6 +14,7 @@ import {
   readIndex,
 } from '../../../../src/application/primitives/read-index.js';
 import { MAX_GITMODULES_BYTES } from '../../../../src/application/primitives/types.js';
+import { updateConfigEntries } from '../../../../src/application/primitives/update-config.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import {
   rmLocalModifications,
@@ -1966,6 +1967,34 @@ const blobIdOf = (ctx: Context, text: string): Promise<ObjectId> =>
 
 const indexIdOf = async (ctx: Context, path: string): Promise<ObjectId | undefined> =>
   (await readIndex(ctx)).entries.find((e) => e.path === path)?.id;
+
+describe('Given core.fileMode = false and a .gitmodules staged as executable', () => {
+  describe('When rm names the submodule', () => {
+    it('Then the edited .gitmodules stays executable in the index', async () => {
+      // Arrange
+      const { ctx } = await withStagedGitmodules(GITMODULES_SUB + GITMODULES_SUB2);
+      const index = await readIndex(ctx);
+      const entries = index.entries.map((e) =>
+        e.path === '.gitmodules' ? { ...e, mode: FILE_MODE.EXECUTABLE } : e,
+      );
+      invalidateIndexCache(ctx);
+      await ctx.fs.write(
+        `${ctx.layout.gitDir}/index`,
+        await serializeIndexFixtureAsync({ ...index, entries }, ctx),
+      );
+      await updateConfigEntries(ctx, [{ section: 'core', key: 'filemode', value: 'false' }]);
+      const sut = rm;
+
+      // Act
+      await sut(ctx, ['sub']);
+
+      // Assert
+      const staged = (await readIndex(ctx)).entries.find((e) => e.path === '.gitmodules');
+      expect(staged?.mode).toBe(FILE_MODE.EXECUTABLE);
+      expect(staged?.id).toBe(await blobIdOf(ctx, GITMODULES_SUB2));
+    });
+  });
+});
 
 describe('Given a clean submodule named in the staged .gitmodules', () => {
   describe('When rm names the submodule', () => {
