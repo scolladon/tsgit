@@ -155786,6 +155786,14 @@
 							},
 							{
 								"type": "literal",
+								"value": "destination-directory-missing"
+							},
+							{
+								"type": "literal",
+								"value": "multiple-sources-same-target"
+							},
+							{
+								"type": "literal",
 								"value": "rename-failed"
 							}
 						]

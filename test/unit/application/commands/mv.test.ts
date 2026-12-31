@@ -822,6 +822,25 @@ describe('mv', () => {
       });
     });
 
+    describe('When mv with skipErrors', () => {
+      it('Then the file is skipped as destination-directory-missing', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'a.txt': 'a' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a.txt'], 'missing/', { skipErrors: true });
+
+        // Assert
+        expect(result.moved).toEqual([]);
+        expect(result.skipped).toEqual([
+          { source: 'a.txt', reason: 'destination-directory-missing' },
+        ]);
+        expect(await exists(ctx, 'missing')).toBe(false);
+        expect(await stagesOfIndex(ctx)).toEqual(['a.txt@0']);
+      });
+    });
+
     describe('When mv renames a directory to it', () => {
       it('Then the directory is renamed to the path without the slash', async () => {
         // Arrange
@@ -854,6 +873,25 @@ describe('mv', () => {
         if (err.data.code !== 'MV_DESTINATION_DIRECTORY_MISSING')
           throw new Error('unexpected shape');
         expect(err.data.destination).toBe('sub/b.txt');
+      });
+    });
+
+    describe('When mv with skipErrors', () => {
+      it('Then the file is skipped as destination-directory-missing', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'a.txt': 'a' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a.txt'], 'sub/b.txt', { skipErrors: true });
+
+        // Assert
+        expect(result.moved).toEqual([]);
+        expect(result.skipped).toEqual([
+          { source: 'a.txt', reason: 'destination-directory-missing' },
+        ]);
+        expect(await exists(ctx, 'sub')).toBe(false);
+        expect(await stagesOfIndex(ctx)).toEqual(['a.txt@0']);
       });
     });
   });
@@ -932,6 +970,90 @@ describe('mv', () => {
         if (err.data.code !== 'MV_MULTIPLE_SOURCES_SAME_TARGET')
           throw new Error('unexpected shape');
         expect(err.data.destination).toBe('dir/f.txt');
+      });
+    });
+
+    describe('When mv with skipErrors', () => {
+      it('Then the first moves and the second is skipped as a shared target', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'x/f.txt': '1', 'y/f.txt': '2', 'dir/keep.txt': 'k' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['x/f.txt', 'y/f.txt'], 'dir', { skipErrors: true });
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'x/f.txt', to: 'dir/f.txt' }]);
+        expect(result.skipped).toEqual([
+          { source: 'y/f.txt', reason: 'multiple-sources-same-target' },
+        ]);
+        expect(await readWork(ctx, 'y/f.txt')).toBe('2');
+        expect(await stagesOfIndex(ctx)).toEqual(['dir/f.txt@0', 'dir/keep.txt@0', 'y/f.txt@0']);
+      });
+    });
+  });
+
+  describe('Given two directories without a common name for one target', () => {
+    describe('When mv', () => {
+      it('Then the first is renamed, the second rename is refused and the index stays', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'z/a': 'a', 'x/z/b': 'b', 'keep/k': 'k' });
+        const sut = mv;
+
+        // Act
+        const err = await captureError(() => sut(ctx, ['z', 'x/z'], 'keep'));
+
+        // Assert
+        expect(err?.data).toEqual({ code: 'DIRECTORY_NOT_EMPTY', path: 'x/z' });
+        expect(await readWork(ctx, 'keep/z/a')).toBe('a');
+        expect(await readWork(ctx, 'x/z/b')).toBe('b');
+        expect(await stagesOfIndex(ctx)).toEqual(['keep/k@0', 'x/z/b@0', 'z/a@0']);
+      });
+    });
+  });
+
+  describe('Given two directories with a common name for one target', () => {
+    const tree = { 'z/a': '1', 'x/z/a': '2', 'keep/k': 'k' };
+
+    describe('When mv', () => {
+      it('Then it is refused naming the member of the second and nothing moves', async () => {
+        // Arrange
+        const ctx = await seedAndStage(tree);
+        const sut = mv;
+
+        // Act
+        const err = await captureError(() => sut(ctx, ['z', 'x/z'], 'keep'));
+
+        // Assert
+        expect(err?.data).toEqual({
+          code: 'MV_MULTIPLE_SOURCES_SAME_TARGET',
+          source: 'x/z/a',
+          destination: 'keep/z/a',
+        });
+        expect(await readWork(ctx, 'z/a')).toBe('1');
+        expect(await readWork(ctx, 'x/z/a')).toBe('2');
+        expect(await stagesOfIndex(ctx)).toEqual(['keep/k@0', 'x/z/a@0', 'z/a@0']);
+      });
+    });
+
+    describe('When mv with skipErrors', () => {
+      it('Then the member of the second is skipped, stays staged and keeps its directory', async () => {
+        // Arrange
+        const ctx = await seedAndStage(tree);
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['z', 'x/z'], 'keep', { skipErrors: true });
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'z/a', to: 'keep/z/a' }]);
+        expect(result.skipped).toEqual([
+          { source: 'x/z/a', reason: 'multiple-sources-same-target' },
+          { source: 'x/z', reason: 'rename-failed' },
+        ]);
+        expect(await readWork(ctx, 'keep/z/a')).toBe('1');
+        expect(await readWork(ctx, 'x/z/a')).toBe('2');
+        expect(await stagesOfIndex(ctx)).toEqual(['keep/k@0', 'keep/z/a@0', 'x/z/a@0']);
       });
     });
   });

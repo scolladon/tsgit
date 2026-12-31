@@ -358,6 +358,156 @@ describe.skipIf(!GIT_AVAILABLE)('mv porcelain interop', () => {
     });
   });
 
+  const seedNamed = async (files: ReadonlyArray<string>): Promise<void> =>
+    seed(files.map((file) => ({ path: file, content: `${file}\n` })));
+
+  const expectTwins = async (): Promise<void> => {
+    expect(snapshot(pair.ours)).toEqual(snapshot(pair.peer));
+    expect(await diskEntries(pair.ours)).toEqual(await diskEntries(pair.peer));
+  };
+
+  describe('Given two files bound for one target, errors skipped (row J1)', () => {
+    describe('When git mv -k and repo.mv run it', () => {
+      it('Then both move the first and skip the second', async () => {
+        // Arrange
+        await seedNamed(['a', 'x/a', 'keep/k']);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'a', 'x/a', 'keep']);
+        const result = await repo.mv(['a', 'x/a'], 'keep', { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([{ from: 'a', to: 'keep/a' }]);
+        expect(result.skipped).toEqual([{ source: 'x/a', reason: 'multiple-sources-same-target' }]);
+        await expectTwins();
+      });
+    });
+  });
+
+  describe('Given two directories without a common name for one target (row J2)', () => {
+    const files = ['z/a', 'x/z/b', 'keep/k'];
+
+    describe('When git mv and repo.mv run it', () => {
+      it('Then both rename the first, refuse the second and leave the index', async () => {
+        // Arrange
+        await seedNamed(files);
+        const stageBefore = lsStage(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', 'z', 'x/z', 'keep']);
+        const data = await outcomeOf(() => repo.mv(['z', 'x/z'], 'keep'));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain("fatal: renaming 'x/z' to 'keep/z' failed");
+        expect(data).toEqual({ code: 'DIRECTORY_NOT_EMPTY', path: 'x/z' });
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        expect(lsStage(pair.peer)).toBe(stageBefore);
+        expect(await diskEntries(pair.ours)).toEqual(await diskEntries(pair.peer));
+      });
+    });
+
+    describe('When git mv -k and repo.mv skip errors running it', () => {
+      it('Then both move every member in the index and delete the second directory', async () => {
+        // Arrange
+        await seedNamed(files);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'z', 'x/z', 'keep']);
+        const result = await repo.mv(['z', 'x/z'], 'keep', { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([
+          { from: 'x/z/b', to: 'keep/z/b' },
+          { from: 'z/a', to: 'keep/z/a' },
+        ]);
+        expect(result.skipped).toEqual([{ source: 'x/z', reason: 'rename-failed' }]);
+        await expectTwins();
+      });
+    });
+  });
+
+  describe('Given two directories with a common name for one target (row U2)', () => {
+    const files = ['z/a', 'x/z/a', 'keep/k'];
+
+    describe('When git mv and repo.mv run it', () => {
+      it('Then both refuse naming the member of the second and move nothing', async () => {
+        // Arrange
+        await seedNamed(files);
+        const stageBefore = lsStage(pair.ours);
+        const diskBefore = await diskEntries(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', 'z', 'x/z', 'keep']);
+        const data = await outcomeOf(() => repo.mv(['z', 'x/z'], 'keep'));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain(
+          fatalLine('multiple sources for the same target', {
+            source: 'x/z/a',
+            destination: 'keep/z/a',
+          }),
+        );
+        expect(data).toEqual({
+          code: 'MV_MULTIPLE_SOURCES_SAME_TARGET',
+          source: 'x/z/a',
+          destination: 'keep/z/a',
+        });
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        expect(lsStage(pair.peer)).toBe(stageBefore);
+        expect(await diskEntries(pair.ours)).toEqual(diskBefore);
+        expect(await diskEntries(pair.peer)).toEqual(diskBefore);
+      });
+    });
+
+    describe('When git mv -k and repo.mv skip errors running it', () => {
+      it('Then both move the first and keep the member of the second', async () => {
+        // Arrange
+        await seedNamed(files);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'z', 'x/z', 'keep']);
+        const result = await repo.mv(['z', 'x/z'], 'keep', { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([{ from: 'z/a', to: 'keep/z/a' }]);
+        expect(result.skipped).toEqual([
+          { source: 'x/z/a', reason: 'multiple-sources-same-target' },
+          { source: 'x/z', reason: 'rename-failed' },
+        ]);
+        await expectTwins();
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'a destination whose parent is missing (row L1)', destination: 'zz/y' },
+    { label: 'an absent destination with a final slash (row L1)', destination: 'fresh/' },
+  ])('Given a file and $label, errors skipped', ({ destination }) => {
+    describe('When git mv -k and repo.mv run it', () => {
+      it('Then both skip the file and change nothing', async () => {
+        // Arrange
+        await seedNamed(['a']);
+        const stageBefore = lsStage(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'a', destination]);
+        const result = await repo.mv(['a'], destination, { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([]);
+        expect(result.skipped).toEqual([{ source: 'a', reason: 'destination-directory-missing' }]);
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        await expectTwins();
+      });
+    });
+  });
+
   describe.each([
     {
       label: 'an absent source and an absent destination with a final slash (row Y10)',

@@ -81,6 +81,8 @@ export type MvSkipReason =
   | 'into-self'
   | 'destination-beyond-symlink'
   | 'conflicted'
+  | 'destination-directory-missing'
+  | 'multiple-sources-same-target'
   | 'rename-failed'; // the working-tree rename was refused
 
 export interface MvSkipped {

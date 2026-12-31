@@ -129,9 +129,7 @@ export const planUnderLock = async (
     throw mvDestinationNotDirectory(firstSource, destination as FilePath);
   }
   const policy = await destinationPolicyOf(ctx, opts);
-  const plan = await buildPlan(ctx, index, sources, mode, opts, policy);
-  assertNoTargetCollision(plan.planned);
-  return plan;
+  return buildPlan(ctx, index, sources, mode, opts, policy);
 };
 
 /** What a move is planned against: the merged entries and the unmerged paths. */
@@ -238,7 +236,7 @@ const checkNamedSource = async (
   }
   const named = checkTrackedSource(index, stat, source, target, opts);
   if ('skip' in named) return named;
-  if (target.endsWith('/')) throw mvDestinationDirectoryMissing(source, target);
+  if (target.endsWith('/')) return refused('destination-directory-missing');
   const check = { source, target, kind: named.kind, policy };
   return (await refuseDestination(ctx, check)) ?? named;
 };
@@ -284,6 +282,7 @@ type Presence = 'directory' | 'present' | 'absent';
 interface MemberFacts {
   readonly presence: ReadonlyMap<FilePath, Presence>;
   readonly beyondLink: boolean;
+  readonly isTargetClaimed: (member: IndexEntry) => boolean;
 }
 
 interface MemberFault {
@@ -315,6 +314,9 @@ const directoryAtFile: MemberRule = (member, { presence }) =>
 const unmergedMember: MemberRule = (member) =>
   isStageZero(member) ? undefined : { skip: 'conflicted', under: 'collect' };
 
+const sharedTarget: MemberRule = (member, { isTargetClaimed }) =>
+  isTargetClaimed(member) ? { skip: 'multiple-sources-same-target', under: 'collect' } : undefined;
+
 // Git renames the directory itself through the link and skips each member it
 // cannot place.
 const beyondLinkMember: MemberRule = (_member, { beyondLink }) =>
@@ -326,6 +328,7 @@ const MEMBER_RULES: ReadonlyArray<MemberRule> = [
   absentFromDisk,
   directoryAtFile,
   unmergedMember,
+  sharedTarget,
   beyondLinkMember,
 ];
 
@@ -348,6 +351,7 @@ const planMembers = async (
   const facts = {
     presence: await presenceOfMembers(ctx, members),
     beyondLink: await destinationBeyondSymlink(ctx, policy.scanner, target),
+    isTargetClaimed: (member: IndexEntry) => policy.claimed.has(repath(member, source, target)),
   };
   const faults = new Map(members.map((member) => [member, faultOf(member, facts)]));
   const skipped = members.flatMap((member) =>
@@ -358,6 +362,7 @@ const planMembers = async (
     faults.get(member) === undefined;
   const entries = members.filter(isSound);
   const retained = members.filter((member) => !isSound(member));
+  for (const entry of entries) policy.claimed.add(repath(entry, source, target));
   return { item: { kind, source, target, entries, retained }, skipped };
 };
 
@@ -437,9 +442,25 @@ const refuseDestination = async (
     if (kind === 'directory') return undefined;
     return { skip: 'destination-beyond-symlink', source, target };
   }
-  if (kind === 'file') await assertParentDirectory(ctx, source, target);
-  if (await destinationFree(ctx, source, target, kind, policy)) return undefined;
-  return { skip: 'destination-exists', source, target };
+  if (!(await destinationFree(ctx, source, target, kind, policy))) {
+    return { skip: 'destination-exists', source, target };
+  }
+  if (kind === 'directory') return undefined;
+  if (await isParentMissing(ctx, target)) {
+    return { skip: 'destination-directory-missing', source, target };
+  }
+  return claimTarget(policy.claimed, source, target);
+};
+
+// git notes the target of each file it accepts, and refuses the next one bound for it.
+const claimTarget = (
+  claimed: Set<FilePath>,
+  source: FilePath,
+  target: FilePath,
+): RefusedSource | undefined => {
+  if (claimed.has(target)) return { skip: 'multiple-sources-same-target', source, target };
+  claimed.add(target);
+  return undefined;
 };
 
 // An existing destination is never this refusal: it reports as present or as a
@@ -500,13 +521,16 @@ interface DestinationPolicy {
   readonly force: boolean;
   readonly ignoreCase: boolean;
   readonly scanner: LeadingPathScanner;
+  /** The targets of the files and members accepted so far; a directory's own is not one. */
+  readonly claimed: Set<FilePath>;
 }
 
-// Read once per call: the config does not change under the index lock.
+// One per call: the config does not change under the index lock.
 const destinationPolicyOf = async (ctx: Context, opts: MvOptions): Promise<DestinationPolicy> => ({
   force: opts.force === true,
   ignoreCase: (await readConfig(ctx)).core?.ignoreCase === true,
   scanner: createLeadingPathScanner(ctx),
+  claimed: new Set(),
 });
 
 // Only the disk takes a target: what the index alone holds there has no file to lose.
@@ -543,14 +567,6 @@ const assertNoOverlappingSources = (sources: ReadonlyArray<FilePath>): void => {
   }
 };
 
-const assertNoTargetCollision = (planned: ReadonlyArray<PlanItem>): void => {
-  const seen = new Set<FilePath>();
-  for (const item of planned) {
-    if (seen.has(item.target)) throw mvMultipleSourcesSameTarget(item.source, item.target);
-    seen.add(item.target);
-  }
-};
-
 // `entry.path` is `source` (file) or `${source}/…` (directory member), so the
 // suffix after `source` (possibly empty) reparents onto `target` unchanged.
 export const repath = (entry: IndexEntry, source: FilePath, target: FilePath): FilePath =>
@@ -572,6 +588,10 @@ const refusal = (reason: PlanSkipReason, source: FilePath, target: FilePath): Ts
       return mvIntoSelf(source, target);
     case 'destination-beyond-symlink':
       return mvDestinationBeyondSymlink(source, target);
+    case 'destination-directory-missing':
+      return mvDestinationDirectoryMissing(source, target);
+    case 'multiple-sources-same-target':
+      return mvMultipleSourcesSameTarget(source, target);
   }
 };
 
@@ -598,17 +618,19 @@ const isDirectoryOnDisk = async (ctx: Context, path: FilePath): Promise<boolean>
   return (await statOrUndefined(ctx, path))?.isDirectory === true;
 };
 
+const isParentMissing = async (ctx: Context, target: FilePath): Promise<boolean> => {
+  // `dirname` of a validated path is a prefix of it — still a valid repo path.
+  const parent = dirname(target) as FilePath;
+  // Stryker disable next-line StringLiteral: equivalent — parent is never this literal, and when parent === '' the work-tree root makes isDirectoryOnDisk('') true, so any comparison literal answers the same (the `!== ''` short-circuit only spares a redundant lstat)
+  return parent !== '' && !(await isDirectoryOnDisk(ctx, parent));
+};
+
 export const assertParentDirectory = async (
   ctx: Context,
   source: FilePath,
   target: FilePath,
 ): Promise<void> => {
-  // `dirname` of a validated path is a prefix of it — still a valid repo path.
-  const parent = dirname(target) as FilePath;
-  // Stryker disable next-line StringLiteral: equivalent — parent is never this literal, and when parent === '' the work-tree root makes isDirectoryOnDisk('') true, so any comparison literal takes the same no-throw path (the `!== ''` short-circuit only spares a redundant lstat)
-  if (parent !== '' && !(await isDirectoryOnDisk(ctx, parent))) {
-    throw mvDestinationDirectoryMissing(source, target);
-  }
+  if (await isParentMissing(ctx, target)) throw mvDestinationDirectoryMissing(source, target);
 };
 
 export type { MoveIndex, Plan, PlanItem };

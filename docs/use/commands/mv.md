@@ -41,6 +41,8 @@ type MvSkipReason =
   | 'into-self'
   | 'destination-beyond-symlink'
   | 'conflicted'
+  | 'destination-directory-missing'
+  | 'multiple-sources-same-target'
   | 'rename-failed';
 
 interface MvResult {
@@ -149,9 +151,11 @@ A directory source selects its members by raw path bytes. A lossy member (a non-
 - `MV_DESTINATION_BEYOND_SYMLINK` — a leading directory of an absent destination is a symbolic link, wherever it points (`source` and `destination` name the pair; for a directory, its first member and that member's destination). `force` does not lift it.
 - `PATH_TOO_LONG` — the file system refused a destination as too long; `path` names that destination, repository-relative (inside a directory move, the directory's destination; entry by entry, the leaf's destination). Nothing is moved and the index is unchanged, unless `skipErrors`.
 
-The first five, `MV_SOURCE_CONFLICTED` and `MV_DESTINATION_BEYOND_SYMLINK` are planning refusals and, under `skipErrors`, are collected in
+The first five, `MV_SOURCE_CONFLICTED`, `MV_DESTINATION_BEYOND_SYMLINK`, `MV_DESTINATION_DIRECTORY_MISSING`
+and `MV_MULTIPLE_SOURCES_SAME_TARGET` are planning refusals and, under `skipErrors`, are collected in
 `skipped` under their own reason; a working-tree rename the file system refuses is collected as
-`'rename-failed'`; the rest always throw.
+`'rename-failed'`; the rest always throw. A directory whose destination parent is missing, and two
+directories bound for one target with no member in common, are met at the rename instead.
 
 ## See also
 
