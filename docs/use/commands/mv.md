@@ -126,8 +126,8 @@ The repository is the one the `.git` file names. It keeps its place and its name
 Left alone:
 
 - A moved submodule whose `.git` is a directory, or a link to one: `.gitmodules` is rewritten, the
-  repository is not, and nothing nested is visited. A `.git` link to a pointer file is written
-  through.
+  repository is not, and nothing nested is visited. A `.git` link to a pointer file inside the
+  superproject is written through.
 - A submodule that is not checked out (an empty directory): `.gitmodules` is rewritten.
 - A file or a link standing at the gitlink: it moves as a file, and `.gitmodules` is not read.
 - A nested submodule that is not active, or that has no row in the nested `.gitmodules`.
@@ -245,8 +245,7 @@ After a rename. What was renamed or written stays, and the index is unwritten:
 - `RESOURCE_LOCKED` with `resource: 'config'` — a module's `config.lock` is held. Its `.git` file is already written.
 - `CONFIG_MULTIPLE_VALUES` — a module's config holds `core.worktree` twice.
 - `SUBMODULE_GIT_DIR_NESTED { name, inside }` — the module directory of a nested submodule lies inside the repository of another one. The outer submodule and the nested ones before it are already moved and connected.
-- `PERMISSION_DENIED { path }` — a `.git` file cannot be written: it is read-only, a nested `.git` is a directory, or a nested path leaves the superproject through a link. Also a module's config, or the index of a moved submodule, that cannot be read.
-- `PATHSPEC_OUTSIDE_REPO` (node adapter; `PERMISSION_DENIED` on the memory adapter) — `.git` is a link to a file outside the work tree. git writes through it.
+- `PERMISSION_DENIED { path }` — a `.git` file cannot be written: it is read-only, a nested `.git` is a directory, or `.git` or a nested path leaves the superproject through a link, where git writes beyond it. Also a module's config, or the index of a moved submodule, that cannot be read.
 
 At the staging of `.gitmodules`, every rename and pointer done, the index unwritten:
 

@@ -219,18 +219,33 @@ const usesWorktrees = async (reached: Context): Promise<boolean> => {
   return (await reached.fs.readdir(worktrees)).length > 0;
 };
 
+/** What a file system answers for a path outside its reach: the adapter's code, then the guard's in front of it. */
+const OUT_OF_REACH_CODES: ReadonlySet<string> = new Set([
+  'PERMISSION_DENIED',
+  'PATHSPEC_OUTSIDE_REPO',
+]);
+
 /** Writes the text of the gitfile that leads the checkout at `path` to its repository. */
 type PointerWriter = (ctx: Context, path: FilePath, pointer: string) => Promise<void>;
 
 const writeInCheckout: PointerWriter = (ctx, path, pointer) =>
   writeEscapedText(ctx, dotGitOf(ctx, path), pointer);
 
-/** git writes the gitfile through a `.git` link and leaves the link; only a target the file system reaches is written. */
+/**
+ * git writes the gitfile through a `.git` link and leaves the link. Only a target the file system
+ * reaches is written. The file system alone knows its roots, which a nested repository widens, so
+ * its refusal is the containment check; some refuse while the link is resolved, others at the write.
+ */
 export const writeThroughDotGit: PointerWriter = async (ctx, path, pointer) => {
   const dotGit = dotGitOf(ctx, path);
   const entry = await lstatIfReachable(ctx.fs, dotGit);
-  const target = entry?.isSymbolicLink === true ? await realOrAsGiven(ctx, dotGit) : dotGit;
-  await writeEscapedText(ctx, target, pointer);
+  if (entry?.isSymbolicLink !== true) return writeInCheckout(ctx, path, pointer);
+  try {
+    await writeEscapedText(ctx, await realOrAsGiven(ctx, dotGit), pointer);
+  } catch (err) {
+    const refused = err instanceof TsgitError && OUT_OF_REACH_CODES.has(err.data.code);
+    throw refused ? permissionDenied(dotGit) : err;
+  }
 };
 
 /**

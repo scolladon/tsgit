@@ -8,9 +8,12 @@ import {
 } from '../../../../../src/application/commands/internal/submodule-move.js';
 import { deriveGitlinkContext } from '../../../../../src/application/primitives/internal/submodule-context.js';
 import { readIndex } from '../../../../../src/application/primitives/read-index.js';
+import { unsupportedOperation } from '../../../../../src/domain/error.js';
 import { TsgitError } from '../../../../../src/domain/index.js';
 import type { FilePath } from '../../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
+import type { FileSystem } from '../../../../../src/ports/file-system.js';
+import { wrapFsValidator } from '../../../../../src/repository/wrap-fs-validator.js';
 import { seedIndex } from '../add-index-fixtures.js';
 import {
   embedRepository,
@@ -350,7 +353,11 @@ describe('createSubmoduleMover', () => {
 });
 
 /** A populated submodule already renamed to `to`, with the mover and the move to follow. */
-const renamedSubmodule = async (to: string, arrange: Arrange = asCommitted) => {
+const renamedSubmodule = async (
+  to: string,
+  arrange: Arrange = asCommitted,
+  reach: Reach = asMounted,
+) => {
   const { ctx, logged, source, warnings } = await withMover(gitmodulesRow('one', 'sub'), arrange);
   const repository = await connectedRepository(ctx, SUB);
   await ctx.fs.mkdir(workPath(ctx, 'e/deep'));
@@ -358,10 +365,17 @@ const renamedSubmodule = async (to: string, arrange: Arrange = asCommitted) => {
   return {
     ctx,
     warnings,
-    mover: createSubmoduleMover(logged, source),
+    mover: createSubmoduleMover({ ...logged, fs: reach(ctx) }, source),
     move: { ...move('sub', to), repository },
   };
 };
+
+type Reach = (ctx: Context) => FileSystem;
+
+const asMounted: Reach = ({ fs }) => fs;
+
+/** Judges a path before the adapter does, as the facade makes every file system. */
+const guarded: Reach = ({ fs, layout }) => wrapFsValidator(fs, layout.workDir as string);
 
 const moduleConfig = (ctx: Context): Promise<string> => ctx.fs.readUtf8(`${moduleDir(ctx)}/config`);
 
@@ -410,11 +424,14 @@ describe('createSubmoduleMover over a connected repository', () => {
     });
   });
 
-  describe('Given a .git link whose target lies outside the superproject', () => {
+  describe.each([
+    { given: 'a file system that keeps to its root', reach: asMounted },
+    { given: 'a file system guarded in front of the adapter', reach: guarded },
+  ])('Given a .git link that leads outside the superproject and $given', ({ reach }) => {
     describe('When it follows the move', () => {
-      it('Then it throws PERMISSION_DENIED and writes no core.worktree', async () => {
+      it('Then it throws PERMISSION_DENIED naming .git and writes no core.worktree', async () => {
         // Arrange
-        const { ctx, mover, move: moved } = await renamedSubmodule('e/sub');
+        const { ctx, mover, move: moved } = await renamedSubmodule('e/sub', asCommitted, reach);
         const dotGit = workPath(ctx, 'e/sub/.git');
         await ctx.fs.rm(dotGit);
         await ctx.fs.symlink('../../../outside-pointer', dotGit);
@@ -425,8 +442,32 @@ describe('createSubmoduleMover over a connected repository', () => {
         const result = await refusalData(() => sut(moved));
 
         // Assert
-        expect(result).toMatchObject({ code: 'PERMISSION_DENIED' });
+        expect(result).toEqual({ code: 'PERMISSION_DENIED', path: dotGit });
         expect(await moduleConfig(ctx)).toBe(config);
+      });
+    });
+  });
+
+  describe('Given a .git link whose pointer file the disk has no room for', () => {
+    describe('When it follows the move', () => {
+      it('Then it throws the fault as the file system reports it', async () => {
+        // Arrange
+        const full = unsupportedOperation('filesystem', 'no space left on device');
+        const withoutRoom: Reach = (ctx) =>
+          Object.assign(guarded(ctx), {
+            write: async (file: string, bytes: Uint8Array): Promise<void> => {
+              if (file === workPath(ctx, 'e/sub/ptr')) throw full;
+              await ctx.fs.write(file, bytes);
+            },
+          });
+        const { mover, move: moved } = await renamedSubmodule('e/sub', pointerInside, withoutRoom);
+        const sut = mover.follow;
+
+        // Act
+        const result = await refusalData(() => sut(moved));
+
+        // Assert
+        expect(result).toEqual(full.data);
       });
     });
   });

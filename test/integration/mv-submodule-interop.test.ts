@@ -448,6 +448,17 @@ const dotGitLinkedToAPointer: Seed = (dir) => {
   symlinkSync('ptr', path.join(dir, 'sub/.git'));
 };
 
+const POINTER_OUTSIDE = 'gitdir: ../.git/../.git/modules/sub\n';
+
+/** The pointer file moved beside the superproject, spelled as git does not write it. */
+const dotGitLinkedOutside: Seed = (dir) => {
+  const outside = path.join(path.dirname(dir), 'outside');
+  mkdirSync(outside);
+  writeFileSync(path.join(outside, 'ptr'), POINTER_OUTSIDE);
+  rmSync(path.join(dir, 'sub/.git'));
+  symlinkSync('../../outside/ptr', path.join(dir, 'sub/.git'));
+};
+
 const absolutePointers: Seed = (dir) => {
   gitfileReading('sub', `gitdir: ${dir}/.git/modules/sub\n`)(dir);
   theirs(dir, 'config', '--file', inModule(dir), 'core.worktree', `${dir}/sub`);
@@ -1342,6 +1353,46 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
       'a submodule not active (row R8)',
     ),
   ]);
+
+  describe('Given a .git link to a pointer file outside the superproject (row R3b, outside)', () => {
+    describe('When mv moves the submodule', () => {
+      it(
+        'Then git writes beyond the link and tsgit refuses without writing there',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+          const { args, call } = movingAsOpened(['sub'], 'sub2');
+          const pointerOf = (dir: string): string =>
+            readFileSync(path.join(path.dirname(dir), 'outside/ptr'), 'utf8');
+          const worktreeOf = (dir: string): string =>
+            theirs(dir, 'config', '--file', inModule(dir), 'core.worktree');
+
+          // Act
+          const result = await sut(then(dotGitLinkedOutside), args, call);
+
+          // Assert
+          const { git, ours } = result;
+          expect(git.exitCodes).toEqual([DONE]);
+          expect(pointerOf(git.dir)).toBe('gitdir: ../.git/modules/sub\n');
+          expect(worktreeOf(git.dir)).toBe('../../../sub2\n');
+          expect(ours.attempts).toEqual([
+            { error: { code: 'PERMISSION_DENIED', path: path.join(ours.dir, 'sub2/.git') } },
+          ]);
+          expect(pointerOf(ours.dir)).toBe(POINTER_OUTSIDE);
+          expect(worktreeOf(ours.dir)).toBe('../../../sub\n');
+          expect([existsSync(`${ours.dir}/sub`), existsSync(`${ours.dir}/sub2`)]).toEqual([
+            false,
+            true,
+          ]);
+          expect(readFileSync(path.join(ours.dir, '.gitmodules'), 'utf8')).toContain(
+            '\tpath = sub2\n',
+          );
+          expect(theirs(ours.dir, 'diff', '--cached', '--name-only')).toBe('');
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 
   describe('Given a .git file that names a repository outside the superproject (row R1)', () => {
     describe('When mv moves the submodule', () => {
