@@ -1103,12 +1103,15 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit sparseCheckout.set                  .git/config.worktree   644
   ```
 
-- **(config, global and system files)** With the Node adapter the global and system config files are past its roots: a write there throws `PERMISSION_DENIED` and a read answers empty, so `core.configLockTimeout` set there has no effect — pre-existing, pinned against git 2.56.1 (the global file; the system file from code, not run). Locus: `resolveConfigScopePath` in `src/application/primitives/config-scoped-read.ts` and the root check of `src/adapters/node/node-file-system.ts`. Not folded: it changes what the adapter may reach.
+- **(config, global and system files)** With the Node adapter the global and system config files are past its roots: a write there throws `PERMISSION_DENIED` and a read answers empty, with or without a scope named, so `core.configLockTimeout` set there has no effect — pre-existing, pinned against git 2.56.1 (the global file; the system file from code, not run). At the filing bar, over the net-zero cap (R-1170) of the config-lock run. Locus: `resolveConfigScopePath` and `scopeFileMtimeKey` in `src/application/primitives/config-scoped-read.ts` and the root check of `src/adapters/node/node-file-system.ts`. 32.7 needs the same reader past the roots: weigh this row at its design. Not folded: it changes what the adapter may reach.
   ```
   the global file holds [a] b = 1
                                             git                          tsgit
   config.get a.b, global scope              1                            no value
   config.set a.c 2, global scope            written                      PERMISSION_DENIED
+
+  the global file holds [user] name = N
+  config.get user.name, no scope            N                            no value
 
   the global file holds [core] configLockTimeout = abc
   config a.b 1                              exit 128, bad numeric value  written
