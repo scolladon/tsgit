@@ -71,9 +71,9 @@ async function scopeFileMtimeKey(ctx: Context, path: string): Promise<string> {
  *
  * `invalidateConfigCache(ctx)` (`config-read.ts`) DELEGATES to
  * `invalidateScopedConfigCache` below, so calling it alone invalidates both
- * caches. Every config writer ALSO calls `invalidateScopedConfigCache`
- * directly (see `update-config.ts` and `update-config-sections.ts`); that
- * explicit path still matters — it drops the entry NOW rather than waiting
+ * caches. Every config writer goes through `changeConfigFile`
+ * (`internal/config-lock.ts`), which calls it once the new file is renamed
+ * into place. That call matters: it drops the entry NOW rather than waiting
  * for the next read to pay a stat, and it is the only signal for a
  * same-tick rewrite a millisecond-granularity mtime cannot distinguish from
  * no change at all.

@@ -219,9 +219,8 @@ export const updateCoreConfig = async (
 };
 
 /**
- * Mixed-operation batch entry. Folded over the on-disk text in order in
- * a single write. Use this when `remote` CRUD needs a section-
- * remove paired with branch-referrer key removals in one atomic write.
+ * One change of a batch, of any kind: the changes are folded in order over the
+ * text read under the lock, and written once.
  */
 export type ConfigOperation =
   | {
@@ -445,10 +444,10 @@ const parseIniSectionsForWrite = (
  * (default `'local'`). Re-runs of the same call with a different value
  * overwrite the existing entry in place (preserving comments and surrounding
  * content). A key held several times is not overwritten: throws
- * `CONFIG_MULTIPLE_VALUES` with `requested: 'overwrite'`. The key is validated via `parseConfigKey` (throws
- * `CONFIG_KEY_INVALID` on a malformed input) and the value is validated by
- * `assertValueSafe` (throws `CONFIG_VALUE_INVALID` on a banned control char)
- * BEFORE any I/O — a rejected input never touches the file system.
+ * `CONFIG_MULTIPLE_VALUES` with `requested: 'overwrite'`. The key is validated
+ * via `parseConfigKey` (throws `CONFIG_KEY_INVALID` on a malformed input) and
+ * the value by `assertValueSafe` (throws `CONFIG_VALUE_INVALID` on a banned
+ * control char) BEFORE any I/O — a rejected input never touches the file system.
  *
  * The branding on `ConfigKey` is enforced at the type level; this primitive
  * accepts a raw string and parses it internally so it can be used directly
