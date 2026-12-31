@@ -97,7 +97,7 @@ await repo.mv(['a.txt', 'b.txt'], 'src');
 // Rename a directory (every tracked entry under it is reparented)
 await repo.mv(['old'], 'new');
 
-// Overwrite an existing destination
+// Overwrite a file or a link at the destination
 await repo.mv(['a.txt'], 'keep.txt', { force: true });
 
 // Preview without mutating anything
@@ -133,9 +133,10 @@ Left alone:
 - A nested submodule that is not active, or that has no row in the nested `.gitmodules`.
 - A `.gitmodules` absent from the work tree: nothing is staged.
 
-Two cases copy git into a state its own `status` cannot read. A nested submodule without a row is
+Three cases copy git into a state its own `status` cannot read. A nested submodule without a row is
 left with its old pointers. An active nested submodule that was never cloned still gets a `.git`
-file and a module `config`.
+file and a module `config`. A `.git` file that names a repository inside the moved checkout keeps
+naming its old place, which is made again and holds a `config` alone.
 
 An untracked `.gitmodules` is rewritten and staged.
 
@@ -168,10 +169,11 @@ entry-by-entry adapter, a move failing partway under `skipErrors` also removes w
 destination; without `skipErrors` the partial move stays.
 
 A directory whose destination lies beyond a symbolic link is still renamed through the link: its
-members stay in the index under the source and are reported in `skipped` one by one with reason
-`'destination-beyond-symlink'`, so the work tree then lacks them, as git's does. A file is skipped
-and nothing is written. A destination that already exists behind a link is not this case: it is an
-existing destination, refused as `MV_DESTINATION_EXISTS` or, with `force`, overwritten.
+file members stay in the index under the source and are reported in `skipped` one by one with
+reason `'destination-beyond-symlink'`, so the work tree then lacks them, as git's does. A checked-out
+submodule, a member or named alone, moves through the link and is listed in `moved`. A file is
+skipped and nothing is written. A destination that already exists behind a link is not this case: it is an
+existing destination, refused as `MV_DESTINATION_EXISTS` or, with `force`, overwritten when it is a file or a link.
 
 Index replacement: once the moves are applied, an entry at a leading directory of a new path (a
 file the index holds where a directory is now needed) and every entry beneath a new path (what a
@@ -189,7 +191,7 @@ none in a repository that has none.
 | `source-not-tracked` | it is on disk and not in the index |
 | `source-directory-empty` | it is a directory with no tracked member |
 | `bad-source` | it, or a member, is missing from disk, or cannot be addressed |
-| `destination-exists` | the destination is taken |
+| `destination-exists` | the destination is taken, or a directory stands there under `force` |
 | `into-self` | it would move into itself |
 | `destination-beyond-symlink` | a leading directory of the destination is a symbolic link |
 | `conflicted` | it is unmerged, or a member is |
@@ -212,18 +214,18 @@ A directory source selects its members by raw path bytes. A lossy member (a non-
 - `MV_SOURCE_NOT_TRACKED` — a source present on disk is not in the index.
 - `MV_SOURCE_DIRECTORY_EMPTY` — a source is a directory (not a symbolic link) holding no tracked member: only untracked files, or nothing.
 - `MV_BAD_SOURCE` — a source is missing from the working tree, tracked or not; or a member of a directory source is (a skip-worktree member is not: it moves in the index alone). Also when a directory stands where the index holds a file; that one throws under `skipErrors` too.
-- `MV_DESTINATION_EXISTS` — the destination already exists and `force` was not set (or the source is a directory).
+- `MV_DESTINATION_EXISTS` — the destination already exists and `force` was not set, or the source is a directory or a submodule. `force` overwrites a file or a link only: a directory at the destination still refuses, before anything moves.
 - `MV_INTO_SELF` — a source is moved onto itself or into its own subtree.
 - `MV_DESTINATION_NOT_DIRECTORY` — multiple sources but the destination is not a directory.
 - `MV_DESTINATION_DIRECTORY_MISSING` — the destination's parent is not a directory once symbolic links are followed (`mv` never creates it). Met while planning for a file, and at the rename for a directory or a submodule: sources renamed before it stay moved, the index unwritten.
-- `MV_MULTIPLE_SOURCES_SAME_TARGET` — two files, named or members of a directory, resolve to the same destination path. Nothing is moved.
+- `MV_MULTIPLE_SOURCES_SAME_TARGET` — two files, named or members of a directory, resolve to the same destination path. Nothing is moved. Two named files whose destination exists do not refuse under `force`: the second overwrites the first, and the content of the first is lost.
 - `DIRECTORY_NOT_EMPTY` — a second directory or submodule is bound for a target the first one now fills. The first stays moved; the index is unwritten.
 - `MV_OVERLAPPING_SOURCES` — a source is a directory containing another source (`mv a a/b dir`).
 - `EMPTY_PATHSPEC` — no sources were given.
 - `WORK_TREE_REQUIRED` — the repository has no work tree (bare, or opened without one).
 - `INVALID_INDEX_HEADER` / `INVALID_INDEX_ENTRY` — the index cannot be read (see [`add`](add.md#throws)). Nothing is moved and the index is left as it is. Like a held lock (`RESOURCE_LOCKED`), it is reported before a bad source or destination path.
 - `MV_SOURCE_CONFLICTED` — a source is an unmerged path (conflict stages 1–3), an unmerged gitlink included, or a directory holding one; `source` and `destination` name the pair (for a directory, the first unmerged member and that member's destination). Git refuses it too: resolve the conflict first (`add`, `rm`). Under `skipErrors` it is collected as `'conflicted'`.
-- `MV_DESTINATION_BEYOND_SYMLINK` — a leading directory of an absent destination is a symbolic link, wherever it points (`source` and `destination` name the pair; for a directory, its first member and that member's destination). `force` does not lift it.
+- `MV_DESTINATION_BEYOND_SYMLINK` — a leading directory of an absent destination is a symbolic link, wherever it points (`source` and `destination` name the pair; for a directory, its first member that is not a checked-out submodule and that member's destination). A submodule is never refused this way. `force` does not lift it.
 - `PATH_TOO_LONG` — the file system refused a destination as too long; `path` names that destination, repository-relative (inside a directory move, the directory's destination; entry by entry, the leaf's destination). Nothing is moved and the index is unchanged, unless `skipErrors`.
 
 A submodule adds these refusals.
@@ -245,6 +247,8 @@ After a rename. What was renamed or written stays, and the index is unwritten:
 - `RESOURCE_LOCKED` with `resource: 'config'` — a module's `config.lock` is held. Its `.git` file is already written.
 - `CONFIG_MULTIPLE_VALUES` — a module's config holds `core.worktree` twice.
 - `SUBMODULE_GIT_DIR_NESTED { name, inside }` — the module directory of a nested submodule lies inside the repository of another one. The outer submodule and the nested ones before it are already moved and connected.
+- `FILE_EXISTS { path }` — a file stands where the checkout of an active nested submodule has to be; `path` names the `.git` file that could not be made beneath it.
+- `NOT_A_DIRECTORY { path }` — under `skipErrors`, a file stands on the way to the destination of a directory that holds a submodule.
 - `PERMISSION_DENIED { path }` — a `.git` file cannot be written: it is read-only, a nested `.git` is a directory, or `.git` or a nested path leaves the superproject through a link, where git writes beyond it. Also a module's config, or the index of a moved submodule, that cannot be read.
 
 At the staging of `.gitmodules`, every rename and pointer done, the index unwritten:

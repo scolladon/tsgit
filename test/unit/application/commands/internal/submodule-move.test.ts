@@ -553,6 +553,32 @@ describe('createSubmoduleMover over a new place that does not exist', () => {
     });
   });
 
+  describe('Given a .git file that names a repository in its own checkout', () => {
+    describe('When it follows the move', () => {
+      it('Then the named directory is made again with a config that names the new place', async () => {
+        // Arrange
+        const insideCheckout: Arrange = async (ctx) => {
+          await ctx.fs.rename(moduleDir(ctx), workPath(ctx, 'sub/own'));
+          await ctx.fs.writeUtf8(workPath(ctx, 'sub/.git'), 'gitdir: own\n');
+        };
+        const { ctx, mover, move: moved } = await renamedSubmodule('e/sub', insideCheckout);
+        const sut = mover.follow;
+
+        // Act
+        await sut(moved);
+
+        // Assert
+        expect(await ctx.fs.readUtf8(workPath(ctx, 'e/sub/.git'))).toBe('gitdir: ../../sub/own\n');
+        expect((await ctx.fs.readdir(workPath(ctx, 'sub/own'))).map(({ name }) => name)).toEqual([
+          'config',
+        ]);
+        expect(await ctx.fs.readUtf8(workPath(ctx, 'sub/own/config'))).toBe(
+          '[core]\n\tworktree = ../../e/sub\n',
+        );
+      });
+    });
+  });
+
   describe('Given a gitlink connected to no repository', () => {
     describe('When it follows the move', () => {
       it('Then no directory is made', async () => {

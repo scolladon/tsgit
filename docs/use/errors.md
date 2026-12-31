@@ -139,7 +139,7 @@ Codes are grouped by domain. Within each group, alphabetical.
 | `TREE_ENTRY_LIMIT_EXCEEDED` | `path, limit` | Tree had more than the configured entry cap. |
 | `WORKING_TREE_DIRTY` | `localChanges`, `untracked` | Operation requires a clean working tree (and no `force`), or a conflicting merge whose materialisation would overwrite a tracked-and-modified or untracked path. `localChanges` holds the tracked-dirty paths, `untracked` the untracked-clash paths. |
 | `MV_SOURCE_CONFLICTED` | `source, destination` | `mv` of an unmerged source, or of a directory holding one. Under `skipErrors` it is collected as the skip reason `'conflicted'`. |
-| `WORKING_TREE_FILE_TOO_LARGE` | `path, size, limit` | File exceeds `MAX_WORKING_TREE_BLOB_BYTES` (256 MiB). |
+| `WORKING_TREE_FILE_TOO_LARGE` | `path, size, limit` | File exceeds `MAX_WORKING_TREE_BLOB_BYTES` (256 MiB), or a working `.gitmodules` exceeds `MAX_GITMODULES_BYTES` (1 MiB). |
 | `WORKTREE_FILE_ABSENT` | `path` | Working-tree blame (`worktree: true`) of a tracked path whose file is missing from disk. |
 | `CHECKOUT_NON_COMMIT` | `revision` | `checkout` switch mode where `rev` names a tree. |
 | `CHECKOUT_START_POINT_NOT_COMMIT` | `revision, branch` | `checkout({ createBranch })` whose start point names no revision, so `branch` cannot be created. |

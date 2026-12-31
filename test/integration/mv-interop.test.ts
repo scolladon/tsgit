@@ -361,6 +361,9 @@ describe.skipIf(!GIT_AVAILABLE)('mv porcelain interop', () => {
   const seedNamed = async (files: ReadonlyArray<string>): Promise<void> =>
     seed(files.map((file) => ({ path: file, content: `${file}\n` })));
 
+  const stagedIdOf = (dir: string, file: string): string =>
+    runGit(['-C', dir, 'rev-parse', `:${file}`]);
+
   const expectTwins = async (): Promise<void> => {
     expect(snapshot(pair.ours)).toEqual(snapshot(pair.peer));
     expect(await diskEntries(pair.ours)).toEqual(await diskEntries(pair.peer));
@@ -408,6 +411,125 @@ describe.skipIf(!GIT_AVAILABLE)('mv porcelain interop', () => {
           destination: 'keep/a',
         });
         expect(lsStage(pair.ours)).toBe(stageBefore);
+        await expectTwins();
+      });
+    });
+  });
+
+  describe('Given two files bound for one target that a file holds (row J1f)', () => {
+    const files = ['a', 'x/a', 'keep/a'];
+
+    describe.each([
+      { flags: ['-f'], options: { force: true } },
+      { flags: ['-f', '-k'], options: { force: true, skipErrors: true } },
+    ])('When git mv $flags and repo.mv run it', ({ flags, options }) => {
+      it('Then in both the second overwrites the first', async () => {
+        // Arrange
+        await seedNamed(files);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', ...flags, 'a', 'x/a', 'keep']);
+        const result = await repo.mv(['a', 'x/a'], 'keep', options);
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result).toEqual({
+          moved: [
+            { from: 'a', to: 'keep/a' },
+            { from: 'x/a', to: 'keep/a' },
+          ],
+          skipped: [],
+        });
+        expect(await readFile(path.join(pair.peer, 'keep/a'), 'utf8')).toBe('x/a\n');
+        await expectTwins();
+      });
+    });
+
+    describe('When both run it with the second file edited to the text of the first', () => {
+      it('Then both indexes keep what the second had staged', async () => {
+        // Arrange
+        await seedNamed(files);
+        for (const dir of [pair.ours, pair.peer]) await writeFile(path.join(dir, 'x/a'), 'a\n');
+        const staged = stagedIdOf(pair.ours, 'x/a');
+
+        // Act
+        runGit(['-C', pair.peer, 'mv', '-f', 'a', 'x/a', 'keep']);
+        await repo.mv(['a', 'x/a'], 'keep', { force: true });
+
+        // Assert
+        expect(stagedIdOf(pair.ours, 'keep/a')).toBe(staged);
+        await expectTwins();
+      });
+    });
+
+    describe('When git mv -k and repo.mv with skipErrors run it', () => {
+      it('Then both skip the two files and move nothing', async () => {
+        // Arrange
+        await seedNamed(files);
+        const stageBefore = lsStage(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'a', 'x/a', 'keep']);
+        const result = await repo.mv(['a', 'x/a'], 'keep', { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.skipped).toEqual([
+          { source: 'a', reason: 'destination-exists' },
+          { source: 'x/a', reason: 'destination-exists' },
+        ]);
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        await expectTwins();
+      });
+    });
+  });
+
+  describe('Given two files, the target of the second a directory (row E5)', () => {
+    const files = ['a', 'b', 'keep/b/f'];
+
+    describe.each([
+      { flags: ['-f'], options: { force: true } },
+      { flags: ['-f', '-n'], options: { force: true, dryRun: true } },
+    ])('When git mv $flags and repo.mv run it', ({ flags, options }) => {
+      it('Then both refuse naming the second file and move nothing', async () => {
+        // Arrange
+        await seedNamed(files);
+        const stageBefore = lsStage(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', ...flags, 'a', 'b', 'keep']);
+        const data = await outcomeOf(() => repo.mv(['a', 'b'], 'keep', options));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain(
+          fatalLine('Cannot overwrite', { source: 'b', destination: 'keep/b' }),
+        );
+        expect(data).toEqual({
+          code: 'MV_DESTINATION_EXISTS',
+          source: 'b',
+          destination: 'keep/b',
+        });
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        await expectTwins();
+      });
+    });
+
+    describe('When git mv -f -k and repo.mv run it', () => {
+      it('Then both move the first and skip the second', async () => {
+        // Arrange
+        await seedNamed(files);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-f', '-k', 'a', 'b', 'keep']);
+        const result = await repo.mv(['a', 'b'], 'keep', { force: true, skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result).toEqual({
+          moved: [{ from: 'a', to: 'keep/a' }],
+          skipped: [{ source: 'b', reason: 'destination-exists' }],
+        });
         await expectTwins();
       });
     });

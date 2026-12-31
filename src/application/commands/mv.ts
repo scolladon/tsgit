@@ -58,7 +58,7 @@ import { createSubmoduleMover, type SubmoduleMover } from './internal/submodule-
 import { discardDirectory, renameInWorkingTree } from './internal/working-tree.js';
 
 export interface MvOptions {
-  /** Overwrite an existing destination (a file source only). `-f`. */
+  /** Overwrite a file or a link at the destination, never a directory (a file source only). `-f`. */
   readonly force?: boolean;
   /** Validate and report the plan without touching index or working tree. `-n`. */
   readonly dryRun?: boolean;
@@ -99,9 +99,14 @@ export interface MvResult {
 
 /**
  * Move/rename tracked paths in the index and the working tree, faithful to
- * `git mv`. Each (source → target) pair is validated up front; on any refusal
- * nothing is moved (unless `skipErrors`). Blob ids and modes are copied from the
- * source's index entry — the working file is renamed as-is, never re-hashed.
+ * `git mv`. Every (source → target) pair is checked before anything moves, and a
+ * refusal met there moves nothing. A later step can still refuse: a rename, the
+ * missing parent of a directory or a submodule, `.gitmodules`, a `.git` file or
+ * the config of a submodule. The call then stops there and undoes nothing: what
+ * was renamed or written stays, and the index is not written. `skipErrors` skips
+ * a refused pair instead, but not a refusal over the files of a submodule. Blob
+ * ids and modes are copied from the source's index entry — the working file is
+ * renamed as-is, never re-hashed.
  */
 export const mv = async (
   ctx: Context,
@@ -168,20 +173,25 @@ const writeMovedIndex = async (
   executed: ReadonlyArray<ExecutedItem>,
   mover: SubmoduleMover,
 ): Promise<void> => {
-  const { byPath } = index;
   const moves = executed.filter(movesIndex).flatMap((item) => item.moves);
-  applyToIndex(byPath, moves);
+  applyToIndex(index.byPath, moves);
   const upToDate = await refreshMoved(ctx, index, moves);
   await removeAbandonedSources(ctx, index, executed);
-  await stageEditedGitmodules(ctx, byPath, mover);
+  await stageEditedGitmodules(ctx, index.byPath, mover);
   // git's `SKIP_IF_UNCHANGED`: the index is written only when an entry moved.
-  if (moves.length === 0) return;
-  await lock.commit(
-    rewriteStageZero(index.read, () => Array.from(byPath.values())),
+  if (moves.length > 0) await commitMoved(lock, index, upToDate);
+};
+
+const commitMoved = (
+  lock: IndexLock,
+  { read, byPath }: IndexAsRead,
+  upToDate: ReadonlySet<FilePath>,
+): Promise<void> =>
+  lock.commit(
+    rewriteStageZero(read, () => Array.from(byPath.values())),
     'update',
     { verified: (path) => upToDate.has(path) },
   );
-};
 
 const stageEditedGitmodules = async (
   ctx: Context,
@@ -352,6 +362,8 @@ const refreshMoved = async (
   // Built for the first entry that is compared: a move that compares none reads no policy.
   const scope = lazily(() => refreshScope(ctx, indexMtime));
   for (const { to } of moves) {
+    // Another source has overwritten this one: its entry names a file that is gone.
+    if (byPath.get(indexPathKey(to)) !== to) continue;
     const settled = await settleMoved(ctx, to, scope);
     if (settled === undefined) continue;
     upToDate.add(to.path);

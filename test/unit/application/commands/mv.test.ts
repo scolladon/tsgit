@@ -1030,6 +1030,145 @@ describe('mv', () => {
     });
   });
 
+  describe('Given two sources mapping to one target that a file holds', () => {
+    const tree = { 'x/f.txt': 'one', 'y/f.txt': 'two', 'dir/f.txt': 'old' };
+
+    describe.each([{ skipErrors: false }, { skipErrors: true }])(
+      'When mv with force and skipErrors $skipErrors',
+      ({ skipErrors }) => {
+        it('Then the second overwrites the first and both leave their places', async () => {
+          // Arrange
+          const ctx = await seedAndStage(tree);
+          const second = await indexEntry(ctx, 'y/f.txt');
+          const sut = mv;
+
+          // Act
+          const result = await sut(ctx, ['x/f.txt', 'y/f.txt'], 'dir', { force: true, skipErrors });
+
+          // Assert
+          expect(result).toEqual({
+            moved: [
+              { from: 'x/f.txt', to: 'dir/f.txt' },
+              { from: 'y/f.txt', to: 'dir/f.txt' },
+            ],
+            skipped: [],
+          });
+          expect(await readWork(ctx, 'dir/f.txt')).toBe('two');
+          expect((await indexEntry(ctx, 'dir/f.txt'))?.id).toBe(second?.id);
+          expect(await stagesOfIndex(ctx)).toEqual(['dir/f.txt@0']);
+        });
+      },
+    );
+
+    describe('When mv with force and the second file edited to the text of the first', () => {
+      it('Then the index keeps what the second had staged', async () => {
+        // Arrange
+        const ctx = await seedAndStage(tree);
+        const staged = await indexEntry(ctx, 'y/f.txt');
+        await ctx.fs.writeUtf8(work(ctx, 'y/f.txt'), 'one');
+        const sut = mv;
+
+        // Act
+        await sut(ctx, ['x/f.txt', 'y/f.txt'], 'dir', { force: true });
+
+        // Assert
+        expect(await readWork(ctx, 'dir/f.txt')).toBe('one');
+        expect((await indexEntry(ctx, 'dir/f.txt'))?.id).toBe(staged?.id);
+      });
+    });
+
+    describe('When mv with skipErrors alone', () => {
+      it('Then both are skipped for the taken target and nothing moves', async () => {
+        // Arrange
+        const ctx = await seedAndStage(tree);
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['x/f.txt', 'y/f.txt'], 'dir', { skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [],
+          skipped: [
+            { source: 'x/f.txt', reason: 'destination-exists' },
+            { source: 'y/f.txt', reason: 'destination-exists' },
+          ],
+        });
+        expect(await readWork(ctx, 'dir/f.txt')).toBe('old');
+      });
+    });
+  });
+
+  describe('Given two files, the target of the second a directory', () => {
+    const seedDirectoryAtTarget = async (): Promise<Context> => {
+      const ctx = await seedAndStage({ a: 'a', b: 'b', 'keep/k': 'k' });
+      await ctx.fs.mkdir(work(ctx, 'keep/b'));
+      return ctx;
+    };
+
+    describe.each([{ dryRun: false }, { dryRun: true }])(
+      'When mv with force and dryRun $dryRun',
+      ({ dryRun }) => {
+        it('Then it throws MV_DESTINATION_EXISTS naming the second and moves nothing', async () => {
+          // Arrange
+          const ctx = await seedDirectoryAtTarget();
+          const sut = mv;
+
+          // Act
+          const err = await captureError(() =>
+            sut(ctx, ['a', 'b'], 'keep', { force: true, dryRun }),
+          );
+
+          // Assert
+          expect(err?.data).toEqual({
+            code: 'MV_DESTINATION_EXISTS',
+            source: 'b',
+            destination: 'keep/b',
+          });
+          expect(await readWork(ctx, 'a')).toBe('a');
+          expect(await stagesOfIndex(ctx)).toEqual(['a@0', 'b@0', 'keep/k@0']);
+        });
+      },
+    );
+
+    describe('When mv with force and skipErrors', () => {
+      it('Then the first moves and the second is skipped as a taken destination', async () => {
+        // Arrange
+        const ctx = await seedDirectoryAtTarget();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a', 'b'], 'keep', { force: true, skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [{ from: 'a', to: 'keep/a' }],
+          skipped: [{ source: 'b', reason: 'destination-exists' }],
+        });
+        expect(await readWork(ctx, 'b')).toBe('b');
+      });
+    });
+  });
+
+  describe('Given a file and a link to a directory at its target', () => {
+    describe('When mv with force', () => {
+      it('Then the file takes the place of the link', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a', 'keep/k': 'k', 'far/g': 'g' });
+        await ctx.fs.symlink('../far', work(ctx, 'keep/a'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a'], 'keep', { force: true });
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'a', to: 'keep/a' }]);
+        expect(await readWork(ctx, 'keep/a')).toBe('a');
+        expect((await ctx.fs.lstat(work(ctx, 'keep/a'))).isSymbolicLink).toBe(false);
+      });
+    });
+  });
+
   describe('Given two directories without a common name for one target', () => {
     describe('When mv', () => {
       it('Then the first is renamed, the second rename is refused and the index stays', async () => {

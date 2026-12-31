@@ -100,6 +100,8 @@ const followedInRepository = async (
   if (repository === undefined) return;
   await madeIfAbsent(ctx, joinPath(workDir, to));
   const reached = await repository.context();
+  // A repository inside the checkout was renamed with it: git writes its config at the old place.
+  await madeIfAbsent(reached, reached.layout.gitDir);
   const connected = await connectWorkTreeAndGitDir(ctx, to, reached.layout.gitDir, {
     fs: reached.fs,
     writePointer: writeThroughDotGit,

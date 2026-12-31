@@ -262,14 +262,23 @@ const checkNamedSource = async (
   // git's `lstat` of the source fails before it consults the index.
   const stat = await lstatOrUndefined(ctx, source);
   if (stat === undefined) return refused('bad-source');
-  if (target === source || target.startsWith(`${source}/`)) return refused('into-self');
-  if (stat.isDirectory && (await lstatOrUndefined(ctx, target)) !== undefined) {
-    return refused('destination-exists');
-  }
+  const misplaced = await misplacedReason(ctx, stat, source, target);
+  if (misplaced !== undefined) return refused(misplaced);
   const named = checkTrackedSource(index, stat, source, target, opts);
   if ('skip' in named) return named;
   if (target.endsWith('/')) return refused('destination-directory-missing');
   return checkByKind(ctx, named, policy);
+};
+
+const misplacedReason = async (
+  ctx: Context,
+  { isDirectory }: DiskStat,
+  source: FilePath,
+  target: FilePath,
+): Promise<PlanSkipReason | undefined> => {
+  if (target === source || target.startsWith(`${source}/`)) return 'into-self';
+  if (!isDirectory || (await lstatOrUndefined(ctx, target)) === undefined) return undefined;
+  return 'destination-exists';
 };
 
 // git tests the destination of files only; a taken one was refused above for a directory.
@@ -449,15 +458,31 @@ const planMembers = async (
   const isGitlink = (member: IndexEntry): boolean => isCheckedOutGitlink(member, facts.presence);
   const checks = { faults, isGitlink };
   const { skipped, gitlinks } = await takeInOrder(ctx, directory, checks, opts, policy);
+  const { entries, retained } = partedByFault(members, faults);
+  const files = entries.filter((entry) => !isGitlink(entry));
+  claimFiles(policy, directory, files);
+  return { item: { kind, source, target, entries, retained, gitlinks }, skipped };
+};
+
+const partedByFault = (
+  members: ReadonlyArray<IndexEntry>,
+  faults: MemberChecks['faults'],
+): Pick<PlanItem, 'entries' | 'retained'> => {
   // The rules fault every member that is unmerged or not addressable.
   const isSound = (member: IndexEntry): member is StageZeroEntry =>
     faults.get(member) === undefined;
-  const entries = members.filter(isSound);
-  const retained = members.filter((member) => !isSound(member));
-  for (const file of entries.filter((entry) => !isGitlink(entry))) {
-    policy.claimed.add(repath(file, source, target));
-  }
-  return { item: { kind, source, target, entries, retained, gitlinks }, skipped };
+  return {
+    entries: members.filter(isSound),
+    retained: members.filter((member) => !isSound(member)),
+  };
+};
+
+const claimFiles = (
+  { claimed }: PlanPolicy,
+  { source, target }: DirectorySource,
+  files: ReadonlyArray<IndexEntry>,
+): void => {
+  for (const file of files) claimed.add(repath(file, source, target));
 };
 
 // git takes the members one by one: the first it dies on, for whichever reason, is the one reported.
@@ -550,11 +575,15 @@ const refuseFileDestination = async (
   ctx: Context,
   { source, target, policy }: DestinationCheck,
 ): Promise<RefusedSource | undefined> => {
-  if (await destinationBeyondSymlink(ctx, policy.scanner, target)) {
+  const standing = await lstatOrUndefined(ctx, target);
+  if (standing === undefined && (await beyondSymlink(policy.scanner, target))) {
     return { skip: 'destination-beyond-symlink', source, target };
   }
-  if (!(await destinationFree(ctx, source, target, policy))) {
-    return { skip: 'destination-exists', source, target };
+  // A target that `force` overwrites is not noted, so the next source bound for it overwrites too.
+  if (standing !== undefined && !isCaseVariant(policy, source, target)) {
+    return isOverwritten(policy, standing)
+      ? undefined
+      : { skip: 'destination-exists', source, target };
   }
   if (await isParentMissing(ctx, target)) {
     return { skip: 'destination-directory-missing', source, target };
@@ -650,19 +679,14 @@ const planPolicyOf = async (
   assertStaged: lazily(() => assertGitmodulesStaged(ctx, { entries: read, indexMtime })),
 });
 
-// Only the disk takes a target: what the index alone holds there has no file to lose.
-const destinationFree = async (
-  ctx: Context,
-  source: FilePath,
-  target: FilePath,
-  policy: PlanPolicy,
-): Promise<boolean> => {
-  // Git's escape: a file whose target is its own case variant is the same path on a
-  // case-insensitive store. A directory or a submodule has no such escape, nor `force`.
-  const caseVariant = policy.ignoreCase && asciiLower(source) === asciiLower(target);
-  if (caseVariant || (await lstatOrUndefined(ctx, target)) === undefined) return true;
-  return policy.force;
-};
+// Git's escape: a file whose target is its own case variant is the same path on a
+// case-insensitive store. A directory or a submodule has no such escape, nor `force`.
+const isCaseVariant = ({ ignoreCase }: PlanPolicy, source: FilePath, target: FilePath): boolean =>
+  ignoreCase && asciiLower(source) === asciiLower(target);
+
+// git lets `force` take the place of a file or a link, never of a directory.
+const isOverwritten = ({ force }: PlanPolicy, standing: DiskStat): boolean =>
+  force && matchesKind(standing, 'file');
 
 // Refuse moving both a directory and something inside it (`mv a a/b dir`) — the
 // shared subtree would be relocated twice. Faithful to git's

@@ -35,6 +35,7 @@ import {
   embedded,
   FIRST,
   innerDotGits,
+  type ModuleState,
   nestedEmbeddedIn,
   nestedIn,
   outsideState,
@@ -488,6 +489,22 @@ const repositoryOutside: Seed = (dir) => {
   );
   gitfileReading('sub', 'gitdir: ../../outside/.git\n')(dir);
 };
+
+/** The repository of `sub` kept in a directory `own` of its checkout, the `.git` file naming it. */
+const repositoryInsideCheckout =
+  (pointer: (dir: string) => string): Seed =>
+  (dir) => {
+    superproject(dir);
+    renameSync(path.join(dir, '.git/modules/sub'), path.join(dir, 'sub/own'));
+    theirs(dir, 'config', '--file', path.join(dir, 'sub/own/config'), 'core.worktree', '..');
+    gitfileReading('sub', `gitdir: ${pointer(dir)}\n`)(dir);
+  };
+
+/** Two sites seeded apart hold two indexes of `sub`: an index records the stat of its files. */
+const withoutOwnIndex = (state: ModuleState): ModuleState => ({
+  ...state,
+  workTree: state.workTree.filter((entry) => !entry.startsWith('sub2/own/index ')),
+});
 
 /** One relative path, its mode while the move runs and the mode it gets back. */
 interface Sealed {
@@ -1393,6 +1410,44 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
       );
     });
   });
+
+  describe.each([
+    { given: 'relative', pointer: () => 'own' },
+    { given: 'absolute', pointer: (dir: string) => `${dir}/sub/own` },
+  ])(
+    'Given a $given .git file that names a repository in its own checkout (row R6)',
+    ({ pointer }) => {
+      describe('When mv moves the submodule', () => {
+        it(
+          'Then both tools make the named directory again with a config alone, and status dies',
+          async () => {
+            // Arrange
+            const sut = runBoth;
+            const { args, call } = moving([], ['sub'], 'sub2');
+
+            // Act
+            const result = await sut(repositoryInsideCheckout(pointer), args, call);
+
+            // Assert
+            const { git, ours } = result;
+            expect(git.exitCodes).toEqual([DONE]);
+            expect(ours.attempts).toEqual([answered([['sub', 'sub2']])]);
+            expect(withoutOwnIndex(ours.state)).toEqual(withoutOwnIndex(git.state));
+            expect(ours.state.workTree.filter((entry) => entry.startsWith('sub/'))).toEqual([
+              'sub/',
+              'sub/own/',
+              'sub/own/config = [core]\n\tworktree = ../../sub2\n',
+            ]);
+            expect(readFileSync(path.join(ours.dir, 'sub2/.git'), 'utf8')).toBe(
+              'gitdir: ../sub/own\n',
+            );
+            expect(ours.state.status.exitCode).toBe(FATAL);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
 
   describe('Given a .git file that names a repository outside the superproject (row R1)', () => {
     describe('When mv moves the submodule', () => {
