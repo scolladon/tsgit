@@ -155,6 +155,28 @@ const descend = async (probe: AlternatePathProbe, walk: Walk, segment: string): 
   return undefined;
 };
 
+/** A walk of `input` that has not started. */
+const walkOf = (syntax: GitPathSyntax, input: string, hopLimit: number): Walk => ({
+  syntax,
+  input,
+  limit: isUsableHopLimit(hopLimit) ? hopLimit : DEFAULT_SYMLINK_HOP_LIMIT,
+  // Stryker disable next-line StringLiteral: equivalent — startAt sets root through restartAt before any read, else the walk stops
+  root: '',
+  // Stryker disable next-line ArrayDeclaration: equivalent — restartAt empties names on success, else the walk stops before any use
+  names: [],
+  pending: [],
+  hops: 0,
+  atFile: false,
+  climbsOutOfAFile: false,
+});
+
+/** What a walk with nothing left to resolve found. */
+const resolvedBy = (walk: Walk): RealpathOutcome => ({
+  kind: 'resolved',
+  path: joinedPath(walk.root, walk.names),
+  ...(walk.climbsOutOfAFile ? { climbsOutOfAFile: true } : {}),
+});
+
 /** git's realpath starts a rootless path (a share-less `\\server`) from its cwd. */
 const startAt = (walk: Walk, path: string, cwd: string): boolean => {
   if (restartAt(walk, path)) return true;
@@ -176,29 +198,13 @@ export const realpathOutcome = async (
   cwd: string,
   hopLimit: number = DEFAULT_SYMLINK_HOP_LIMIT,
 ): Promise<RealpathOutcome> => {
-  const walk: Walk = {
-    syntax,
-    input: path,
-    limit: isUsableHopLimit(hopLimit) ? hopLimit : DEFAULT_SYMLINK_HOP_LIMIT,
-    // Stryker disable next-line StringLiteral: equivalent — startAt sets root through restartAt before any read, else the walk stops
-    root: '',
-    // Stryker disable next-line ArrayDeclaration: equivalent — restartAt empties names on success, else the walk stops before any use
-    names: [],
-    pending: [],
-    hops: 0,
-    atFile: false,
-    climbsOutOfAFile: false,
-  };
+  const walk = walkOf(syntax, path, hopLimit);
   if (!startAt(walk, path, cwd)) return stopAt(ROOTLESS, path);
   while (walk.pending.length > 0) {
     const stop = await descend(probe, walk, walk.pending.pop() as string);
     if (stop !== undefined) return stop;
   }
-  return {
-    kind: 'resolved',
-    path: joinedPath(walk.root, walk.names),
-    ...(walk.climbsOutOfAFile ? { climbsOutOfAFile: true } : {}),
-  };
+  return resolvedBy(walk);
 };
 
 /**

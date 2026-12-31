@@ -23,6 +23,7 @@ import { HEAD } from './replay-sequence.js';
 import { assertOperationalRepository, requireWorkTree } from './repo-state.js';
 import {
   connectWorkTreeAndGitDir,
+  realOrAsGiven,
   refuseNestedModuleDir,
   validateSubmodulePath,
 } from './submodule-absorb.js';
@@ -239,6 +240,9 @@ const prepareUpdates = (
     (gitlink) => selectedUpdate(run, gitlink),
   );
 
+// One is read through `.git`, links followed, the other is spelled from the superproject.
+const realGitDirOf = (ctx: Context): Promise<string> => realOrAsGiven(ctx, ctx.layout.gitDir);
+
 /**
  * git's `checkout -f` where `.git` was missing. A repository this call has just cloned is
  * checked out unforced: whatever stands at the path by then is not of its making.
@@ -248,8 +252,8 @@ const checkOutConnected = async (
   child: Context,
   { name, path, id, cloned }: Prepared,
 ): Promise<void> => {
-  const own = deriveSubmoduleCloneContext(ctx, name, path).layout.gitDir;
-  const force = !(cloned && child.layout.gitDir === own);
+  const own = deriveSubmoduleCloneContext(ctx, name, path);
+  const force = !(cloned && (await realGitDirOf(child)) === (await realGitDirOf(own)));
   // Stryker disable next-line BooleanLiteral: equivalent — `id` is a raw commit oid, never a branch name, and checking one out detaches HEAD whatever `detach` says.
   await checkout(child, { rev: id, detach: true, force });
 };
