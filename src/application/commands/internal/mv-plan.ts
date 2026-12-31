@@ -126,7 +126,7 @@ export const planUnderLock = async (
 ): Promise<Plan> => {
   const mode = await resolveDestinationMode(ctx, firstSource, destination, destNoSlash);
   if (mode.kind === 'rename' && sources.length > 1) {
-    throw mvDestinationNotDirectory(firstSource, mode.target);
+    throw mvDestinationNotDirectory(firstSource, destination as FilePath);
   }
   const policy = await destinationPolicyOf(ctx, opts);
   const plan = await buildPlan(ctx, index, sources, mode, opts, policy);
@@ -153,12 +153,11 @@ const resolveDestinationMode = async (
   if (stat?.isDirectory === true) {
     return { kind: 'into-dir', destDir: destNoSlash };
   }
-  if (destination.endsWith('/')) {
-    // A trailing slash forces directory interpretation; the directory is absent.
-    // `destination` (with its slash) is display-only here, never operated on.
-    throw mvDestinationDirectoryMissing(firstSource, destination as FilePath);
-  }
-  return { kind: 'rename', target: destNoSlash };
+  const keepsSlash =
+    destination.endsWith('/') && !(await statOrUndefined(ctx, firstSource))?.isDirectory;
+  // Only a directory can take a new name written with a slash. For anything else git keeps
+  // the slash, so every refusal shows it and the file check refuses it.
+  return { kind: 'rename', target: keepsSlash ? (destination as FilePath) : destNoSlash };
 };
 
 interface Plan {
@@ -239,8 +238,9 @@ const checkNamedSource = async (
   }
   const named = checkTrackedSource(index, stat, source, target, opts);
   if ('skip' in named) return named;
+  if (target.endsWith('/')) throw mvDestinationDirectoryMissing(source, target);
   const check = { source, target, kind: named.kind, policy };
-  return (await refuseDestination(ctx, index, check)) ?? named;
+  return (await refuseDestination(ctx, check)) ?? named;
 };
 
 const checkTrackedSource = (
@@ -430,7 +430,6 @@ interface DestinationCheck {
 
 const refuseDestination = async (
   ctx: Context,
-  index: MoveIndex,
   { source, target, kind, policy }: DestinationCheck,
 ): Promise<RefusedSource | undefined> => {
   if (await destinationBeyondSymlink(ctx, policy.scanner, target)) {
@@ -444,7 +443,7 @@ const refuseDestination = async (
   if (parent !== '' && !(await isDirectoryOnDisk(ctx, parent))) {
     throw mvDestinationDirectoryMissing(source, target);
   }
-  if (await destinationFree(ctx, index, source, target, kind, policy)) return undefined;
+  if (await destinationFree(ctx, source, target, kind, policy)) return undefined;
   return { skip: 'destination-exists', source, target };
 };
 
@@ -515,9 +514,9 @@ const destinationPolicyOf = async (ctx: Context, opts: MvOptions): Promise<Desti
   scanner: createLeadingPathScanner(ctx),
 });
 
+// Only the disk takes a target: what the index alone holds there has no file to lose.
 const destinationFree = async (
   ctx: Context,
-  { byPath, unmerged }: MoveIndex,
   source: FilePath,
   target: FilePath,
   kind: 'file' | 'directory',
@@ -527,9 +526,7 @@ const destinationFree = async (
   // case-insensitive store. A directory source has no such escape.
   const caseVariantOfFile =
     kind === 'file' && policy.ignoreCase && asciiLower(source) === asciiLower(target);
-  const onDisk = !caseVariantOfFile && (await lstatOrUndefined(ctx, target)) !== undefined;
-  const tracked = byPath.has(keyOfPath(target)) || unmerged.has(keyOfPath(target));
-  if (!tracked && !onDisk) return true;
+  if (caseVariantOfFile || (await lstatOrUndefined(ctx, target)) === undefined) return true;
   // `force` overwrites only a file source; a directory source over an existing
   // path is always refused (verified against git: `mv -f dir present-file` fails).
   return kind === 'file' && policy.force;

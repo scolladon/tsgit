@@ -280,6 +280,119 @@ describe.skipIf(!GIT_AVAILABLE)('mv porcelain interop', () => {
     });
   });
 
+  describe('Given a tracked directory and an absent destination with a final slash (row F5)', () => {
+    describe('When git mv and repo.mv run it', () => {
+      it('Then both rename the directory to it', async () => {
+        // Arrange
+        await seed([
+          { path: 'keep/x', content: 'x\n' },
+          { path: 'keep/y', content: 'y\n' },
+        ]);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', 'keep', 'fresh/']);
+        const result = await repo.mv(['keep'], 'fresh/');
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([
+          { from: 'keep/x', to: 'fresh/x' },
+          { from: 'keep/y', to: 'fresh/y' },
+        ]);
+        expect(snapshot(pair.ours)).toEqual(snapshot(pair.peer));
+        expect(await diskEntries(pair.ours)).toEqual(await diskEntries(pair.peer));
+      });
+    });
+  });
+
+  describe.each([
+    {
+      label: 'an absent source and an absent destination with a final slash (row Y10)',
+      args: ['nosuch', 'fresh/'],
+      sources: ['nosuch'],
+      destination: 'fresh/',
+      fatal: 'bad source, source=nosuch, destination=fresh/',
+      named: { code: 'MV_BAD_SOURCE', source: 'nosuch', destination: 'fresh/' },
+    },
+    {
+      label: 'two sources and an absent destination with a final slash (row X1)',
+      args: ['a', 'd', 'fresh/'],
+      sources: ['a', 'd'],
+      destination: 'fresh/',
+      fatal: "destination 'fresh/' is not a directory",
+      named: { code: 'MV_DESTINATION_NOT_DIRECTORY', destination: 'fresh/' },
+    },
+    {
+      label: 'a directory moved onto a file written with a final slash (row F5)',
+      args: ['d', 'a/'],
+      sources: ['d'],
+      destination: 'a/',
+      fatal: 'destination already exists, source=d, destination=a',
+      named: { code: 'MV_DESTINATION_EXISTS', source: 'd', destination: 'a' },
+    },
+    {
+      label: 'a file moved onto its own name with a final slash (row F5)',
+      args: ['a', 'a/'],
+      sources: ['a'],
+      destination: 'a/',
+      fatal: 'can not move directory into itself, source=a, destination=a/',
+      named: { code: 'MV_INTO_SELF', source: 'a', destination: 'a/' },
+    },
+  ])('Given $label', (row) => {
+    describe('When git mv and repo.mv run it', () => {
+      it('Then both refuse it the same way and change nothing', async () => {
+        // Arrange
+        await seed([
+          { path: 'a', content: 'a\n' },
+          { path: 'd/f', content: 'f\n' },
+        ]);
+        const stageBefore = lsStage(pair.ours);
+        const diskBefore = await diskEntries(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', ...row.args]);
+        const data = await outcomeOf(() => repo.mv(row.sources, row.destination));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain(`fatal: ${row.fatal}`);
+        expect(data).toMatchObject(row.named);
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        expect(lsStage(pair.peer)).toBe(stageBefore);
+        expect(await diskEntries(pair.ours)).toEqual(diskBefore);
+        expect(await diskEntries(pair.peer)).toEqual(diskBefore);
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'merged', drift: removedFile('c') },
+    {
+      label: 'unmerged',
+      drift: async (dir: string): Promise<void> => {
+        await unmergedFile('c')(dir);
+        await removedFile('c')(dir);
+      },
+    },
+  ])('Given a $label tracked target absent from disk (row K1)', ({ drift }) => {
+    describe('When git mv and repo.mv move a file onto it without force', () => {
+      it('Then both move it and leave it alone at the target', async () => {
+        // Arrange
+        await seedDrifted(['a', 'c'], drift);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', 'a', 'c']);
+        const result = await repo.mv(['a'], 'c');
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([{ from: 'a', to: 'c' }]);
+        expect(lsStage(pair.ours)).toBe(lsStage(pair.peer));
+        expect(await diskEntries(pair.ours)).toEqual(await diskEntries(pair.peer));
+      });
+    });
+  });
+
   describe('Given a tracked file staged in both repos', () => {
     describe('When repo.mv renames it and git mv renames the peer', () => {
       it('Then the index, tree, and working tree match canonical git', async () => {
@@ -1760,6 +1873,22 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
           });
         },
       );
+
+      describe('When the link is the source and the destination is absent with a slash (row F5)', () => {
+        it('Then git and tsgit rename the link to it', async () => {
+          // Arrange
+          const sut = repo;
+
+          // Act
+          const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', 'inner', 'fresh/']);
+          const result = await sut.mv(['inner'], 'fresh/');
+
+          // Assert
+          expect(gitRun.exitCode).toBe(0);
+          expect(result.moved).toEqual([{ from: 'inner', to: 'fresh' }]);
+          await expectParity();
+        });
+      });
 
       describe('When a dry run moves a directory beyond the link (row Y13)', () => {
         it('Then git and tsgit refuse, and with skipErrors both return and change nothing', async () => {

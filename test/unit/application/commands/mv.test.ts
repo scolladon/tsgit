@@ -821,6 +821,23 @@ describe('mv', () => {
         expect(err.data.destination).toBe('missing/');
       });
     });
+
+    describe('When mv renames a directory to it', () => {
+      it('Then the directory is renamed to the path without the slash', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'missing/');
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'd/f', to: 'missing/f' }]);
+        expect(await readWork(ctx, 'missing/f')).toBe('f');
+        expect(await exists(ctx, 'd')).toBe(false);
+        expect(await stagesOfIndex(ctx)).toEqual(['missing/f@0']);
+      });
+    });
   });
 
   describe('Given a rename whose destination parent directory is absent', () => {
@@ -3165,7 +3182,7 @@ describe('mv — an index holding unmerged paths', () => {
 
   describe('Given an unmerged destination absent from the work tree', () => {
     describe('When mv renames a clean file onto it', () => {
-      it('Then it throws MV_DESTINATION_EXISTS and leaves the stages', async () => {
+      it('Then it moves without force and c is at stage 0', async () => {
         // Arrange
         const ctx = await seedAndStage({ keep: 'k', c: 'c' });
         await leaveUnmerged(ctx, 'c');
@@ -3173,11 +3190,12 @@ describe('mv — an index holding unmerged paths', () => {
         const sut = mv;
 
         // Act
-        const error = await expectError(() => sut(ctx, ['keep'], 'c'), 'MV_DESTINATION_EXISTS');
+        const result = await sut(ctx, ['keep'], 'c');
 
         // Assert
-        expect(error.data).toMatchObject({ source: 'keep', destination: 'c' });
-        expect(await stagesOfIndex(ctx)).toEqual(['c@1', 'c@2', 'c@3', 'keep@0']);
+        expect(result.moved).toEqual([{ from: 'keep', to: 'c' }]);
+        expect(await readWork(ctx, 'c')).toBe('k');
+        expect(await stagesOfIndex(ctx)).toEqual(['c@0']);
       });
     });
   });
@@ -3631,6 +3649,132 @@ describe('mv — named sources and the members of a moved directory', () => {
 
         // Assert
         expect(error.data).toMatchObject({ path: '/repo/d' });
+      });
+    });
+  });
+});
+
+describe('mv — the destination of a move', () => {
+  describe('Given a file and a destination naming it with a final slash', () => {
+    describe('When mv renames a directory onto it', () => {
+      it('Then it throws MV_DESTINATION_EXISTS naming the file without the slash', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a', 'd/f': 'f' });
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['d'], 'a/'), 'MV_DESTINATION_EXISTS');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'd', destination: 'a' });
+        expect(await stagesOfIndex(ctx)).toEqual(['a@0', 'd/f@0']);
+      });
+    });
+  });
+
+  describe('Given an absent source and an absent destination with a final slash', () => {
+    describe('When mv', () => {
+      it('Then it throws MV_BAD_SOURCE naming the destination as written', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a' });
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['nosuch'], 'fresh/'), 'MV_BAD_SOURCE');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'nosuch', destination: 'fresh/' });
+      });
+    });
+  });
+
+  describe('Given two sources and an absent destination with a final slash', () => {
+    describe('When mv', () => {
+      it('Then it throws MV_DESTINATION_NOT_DIRECTORY naming the destination as written', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a', 'd/f': 'f' });
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['d', 'a'], 'fresh/'),
+          'MV_DESTINATION_NOT_DIRECTORY',
+        );
+
+        // Assert
+        expect(error.data).toMatchObject({ destination: 'fresh/' });
+      });
+    });
+  });
+
+  describe('Given a merged tracked destination absent from the work tree', () => {
+    describe('When mv renames a file onto it', () => {
+      it('Then it moves without force', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a', c: 'c' });
+        await ctx.fs.rm(work(ctx, 'c'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a'], 'c');
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'a', to: 'c' }]);
+        expect(await readWork(ctx, 'c')).toBe('a');
+        expect(await stagesOfIndex(ctx)).toEqual(['c@0']);
+      });
+    });
+  });
+
+  describe('Given unmerged entries beneath a target absent from the work tree', () => {
+    describe('When mv renames a file onto it', () => {
+      it('Then they stay and the merged entries beneath it leave', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a', 'T/m': 'm', 'T/u': 'u' });
+        await leaveUnmerged(ctx, 'T/u');
+        await ctx.fs.rmRecursive(work(ctx, 'T'));
+        const sut = mv;
+
+        // Act
+        await sut(ctx, ['a'], 'T');
+
+        // Assert
+        expect(await stagesOfIndex(ctx)).toEqual(['T@0', 'T/u@1', 'T/u@2', 'T/u@3']);
+      });
+    });
+  });
+
+  describe('Given a tracked link to a directory and an absent destination with a final slash', () => {
+    describe('When mv renames the link', () => {
+      it('Then the link takes the new name', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f' });
+        await ctx.fs.symlink('d', work(ctx, 'link'));
+        await add(ctx, ['link']);
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['link'], 'fresh/');
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'link', to: 'fresh' }]);
+        expect(await stagesOfIndex(ctx)).toEqual(['d/f@0', 'fresh@0']);
+      });
+    });
+  });
+
+  describe('Given a file and a destination that is its own name with a final slash', () => {
+    describe('When mv', () => {
+      it('Then it throws MV_INTO_SELF naming the slash form', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a' });
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['a'], 'a/'), 'MV_INTO_SELF');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'a', destination: 'a/' });
       });
     });
   });
