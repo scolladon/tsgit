@@ -234,6 +234,12 @@ Both write after the ref moved (`branchDelete`, `branchRename` in `src/applicati
 
 `remote.remove` and `remote.rename` never touch `branch.<name>.pushRemote` nor `remote.pushDefault`, so a later `push` names a remote that is gone. Both functions are edited here, so both keys follow the remote as in git. git also writes the values of a rename after it has prepared the ref moves and before it commits them; tsgit moves the refs first. The preparation and the move split, with the write between them.
 
+Three points git 2.56.1 settled while this was built:
+
+- `remote.pushDefault` counts when a value in `.git/config` or in `config.worktree` names the remote, and the write goes to `.git/config`. A value from the global or system file alone is left.
+- A rename moves `remote.pushDefault` only when the fetch refspec maps into `refs/remotes/<old>/`. The branch keys move in every case.
+- The branch keys are written in the byte order of the branch names, which decides what a refused one leaves.
+
 ### Rows found while planning
 
 Pinned on git 2.56.1; where a table above says less, these rows stand.
