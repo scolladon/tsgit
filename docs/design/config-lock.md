@@ -49,6 +49,8 @@ Rulings that bind: R-226, R-249, R-1187 (key casing kept), R-1188 (sparse keys i
 | value `abc`, empty or valueless | exit 128 `bad numeric config value`, **also when no lock is held**; reads are not affected |
 | the key held twice | the last one counts |
 | the key in `config.worktree`; in a submodule's own config while the superproject syncs, deinits or updates it | used; ignored, the superproject's counts |
+| no `HOME`: a write; a write or a read of the global file | written, the global file is skipped; exit 128 `$HOME not set` |
+| no `HOME`, `XDG_CONFIG_HOME` names a file that holds `abc` | exit 128 `bad numeric config value` |
 | lock 25 years old, a directory, or a dangling link | held like any other; never broken |
 
 git retries only when the lock exists; any other fault fails at once. Attempt *n* is followed by a wait of n² ms, 1000 ms at most, times 0.75 to 1.25.
