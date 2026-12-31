@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { connectedRepository } from '../../../../../src/application/commands/internal/submodule-move.js';
+import { add } from '../../../../../src/application/commands/add.js';
+import {
+  connectedRepository,
+  createSubmoduleMover,
+} from '../../../../../src/application/commands/internal/submodule-move.js';
+import { readIndex } from '../../../../../src/application/primitives/read-index.js';
 import { TsgitError } from '../../../../../src/domain/index.js';
 import type { FilePath } from '../../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
-import { embedRepository, withSubmodule, workPath } from '../submodule-fixtures.js';
+import { embedRepository, unmergeEntry, withSubmodule, workPath } from '../submodule-fixtures.js';
 
 const SUB = 'sub' as FilePath;
 const moduleDir = (ctx: Context): string => `${ctx.layout.gitDir}/modules/sub`;
@@ -98,6 +103,234 @@ describe('connectedRepository', () => {
           code: 'GITFILE_NOT_A_REPOSITORY',
           path: 'sub/.git',
         });
+      });
+    });
+  });
+});
+
+const gitmodulesRow = (name: string, path: string, extra = ''): string =>
+  `[submodule "${name}"]\n\tpath = ${path}\n\turl = ../up\n${extra}`;
+
+const move = (from: string, to: string) => ({
+  from: from as FilePath,
+  to: to as FilePath,
+  repository: undefined,
+});
+
+/** A superproject holding `text` as its working `.gitmodules`, and the mover over it. */
+const withMover = async (text: string, arrange: Arrange = asCommitted) => {
+  const { ctx } = await withSubmodule();
+  await ctx.fs.writeUtf8(workPath(ctx, '.gitmodules'), text);
+  await arrange(ctx);
+  const warnings: Array<readonly [string, unknown]> = [];
+  const logged: Context = {
+    ...ctx,
+    logger: { warn: (message, context) => void warnings.push([message, context]) },
+  };
+  const source = { workDir: ctx.layout.workDir as string, entries: (await readIndex(ctx)).entries };
+  return { ctx, logged, warnings, source };
+};
+
+const gitmodulesText = (ctx: Context): Promise<string> =>
+  ctx.fs.readUtf8(workPath(ctx, '.gitmodules'));
+
+const refusalData = async (call: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    await call();
+  } catch (error) {
+    return error instanceof TsgitError ? error.data : error;
+  }
+  return expect.unreachable();
+};
+
+const lockedFor =
+  (timeout: string): Arrange =>
+  async (ctx) => {
+    const config = `${ctx.layout.gitDir}/config`;
+    const text = await ctx.fs.readUtf8(config);
+    await ctx.fs.writeUtf8(config, `${text}[core]\n\tconfigLockTimeout = ${timeout}\n`);
+    await ctx.fs.writeUtf8(workPath(ctx, '.gitmodules.lock'), '');
+  };
+
+const EDIT_SKIPPED = '.gitmodules could not be edited and is left as it stands';
+
+describe('createSubmoduleMover', () => {
+  describe('Given a row for the path of the move', () => {
+    describe('When it follows the move', () => {
+      it('Then the path of the row is the new one and the file counts as edited', async () => {
+        // Arrange
+        const { ctx, logged, warnings, source } = await withMover(gitmodulesRow('one', 'sub'));
+        const sut = createSubmoduleMover;
+
+        // Act
+        const result = sut(logged, source);
+        await result.follow(move('sub', 'sub2'));
+
+        // Assert
+        expect(await gitmodulesText(ctx)).toBe(gitmodulesRow('one', 'sub2'));
+        expect(result.editedGitmodules()).toBe(true);
+        expect(warnings).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given no working .gitmodules', () => {
+    describe('When it follows the move', () => {
+      it('Then nothing is written nor logged and it does not count as edited', async () => {
+        // Arrange
+        const staged: Arrange = async (ctx) => {
+          await add(ctx, ['.gitmodules']);
+          await ctx.fs.rm(workPath(ctx, '.gitmodules'));
+        };
+        const { ctx, logged, warnings, source } = await withMover(
+          gitmodulesRow('one', 'sub'),
+          staged,
+        );
+        const sut = createSubmoduleMover(logged, source);
+
+        // Act
+        await sut.follow(move('sub', 'sub2'));
+
+        // Assert
+        expect(await ctx.fs.exists(workPath(ctx, '.gitmodules'))).toBe(false);
+        expect(warnings).toEqual([]);
+        expect(sut.editedGitmodules()).toBe(false);
+      });
+    });
+  });
+
+  describe('Given .gitmodules unmerged in the index', () => {
+    describe('When it follows the move', () => {
+      it('Then it throws GITMODULES_UNMERGED and leaves the file', async () => {
+        // Arrange
+        const text = gitmodulesRow('one', 'sub');
+        const conflicted: Arrange = async (ctx) => {
+          await add(ctx, ['.gitmodules']);
+          await unmergeEntry(ctx, '.gitmodules');
+        };
+        const { ctx, logged, source } = await withMover(text, conflicted);
+        const sut = createSubmoduleMover(logged, source);
+
+        // Act
+        const result = await refusalData(() => sut.follow(move('sub', 'sub2')));
+
+        // Assert
+        expect(result).toEqual({ code: 'GITMODULES_UNMERGED' });
+        expect(await gitmodulesText(ctx)).toBe(text);
+      });
+    });
+  });
+
+  describe('Given a bad update mode in another row', () => {
+    describe('When it follows the move', () => {
+      it('Then it throws INVALID_OPTION naming it and leaves the file', async () => {
+        // Arrange
+        const text = gitmodulesRow('one', 'sub') + gitmodulesRow('x', 'x', '\tupdate = bogus\n');
+        const { ctx, logged, source } = await withMover(text);
+        const sut = createSubmoduleMover(logged, source);
+
+        // Act
+        const result = await refusalData(() => sut.follow(move('sub', 'sub2')));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'submodule.x.update',
+          reason: "invalid value 'bogus'",
+        });
+        expect(await gitmodulesText(ctx)).toBe(text);
+      });
+    });
+  });
+
+  describe('Given no row for the path', () => {
+    describe('When it follows the move', () => {
+      it('Then one warning names it and it does not count as edited', async () => {
+        // Arrange
+        const text = gitmodulesRow('one', 'elsewhere');
+        const { ctx, logged, warnings, source } = await withMover(text);
+        const sut = createSubmoduleMover(logged, source);
+
+        // Act
+        await sut.follow(move('sub', 'sub2'));
+
+        // Assert
+        expect(warnings).toEqual([
+          ['.gitmodules has no section for the path of a moved submodule', { path: 'sub' }],
+        ]);
+        expect(await gitmodulesText(ctx)).toBe(text);
+        expect(sut.editedGitmodules()).toBe(false);
+      });
+    });
+  });
+
+  describe('Given the lock of .gitmodules held', () => {
+    describe('When it follows the move', () => {
+      it('Then one warning tells of it and the file is left, not edited', async () => {
+        // Arrange
+        const text = gitmodulesRow('one', 'sub');
+        const { ctx, logged, warnings, source } = await withMover(text, lockedFor('0'));
+        const sut = createSubmoduleMover(logged, source);
+
+        // Act
+        await sut.follow(move('sub', 'sub2'));
+
+        // Assert
+        expect(warnings).toEqual([
+          [
+            EDIT_SKIPPED,
+            {
+              error: expect.objectContaining({
+                data: {
+                  code: 'RESOURCE_LOCKED',
+                  resource: 'config',
+                  path: workPath(ctx, '.gitmodules.lock'),
+                },
+              }),
+            },
+          ],
+        ]);
+        expect(await gitmodulesText(ctx)).toBe(text);
+        expect(sut.editedGitmodules()).toBe(false);
+      });
+    });
+  });
+
+  describe('Given the lock held and a lock wait that is no number', () => {
+    describe('When it follows the move', () => {
+      it('Then it throws CONFIG_BAD_NUMERIC_VALUE', async () => {
+        // Arrange
+        const { logged, source } = await withMover(gitmodulesRow('one', 'sub'), lockedFor('abc'));
+        const sut = createSubmoduleMover(logged, source);
+
+        // Act
+        const result = await refusalData(() => sut.follow(move('sub', 'sub2')));
+
+        // Assert
+        expect(result).toMatchObject({
+          code: 'CONFIG_BAD_NUMERIC_VALUE',
+          key: 'core.configlocktimeout',
+        });
+      });
+    });
+  });
+
+  describe('Given .gitmodules emptied between the moves of two submodules it names', () => {
+    describe('When it follows the second move', () => {
+      it('Then the second path still counts as known', async () => {
+        // Arrange
+        const text = gitmodulesRow('one', 'sub') + gitmodulesRow('two', 'other');
+        const { ctx, logged, warnings, source } = await withMover(text);
+        const sut = createSubmoduleMover(logged, source);
+        await sut.follow(move('sub', 'sub2'));
+        await ctx.fs.writeUtf8(workPath(ctx, '.gitmodules'), '');
+
+        // Act
+        await sut.follow(move('other', 'other2'));
+
+        // Assert
+        expect(warnings).toEqual([]);
+        expect(await gitmodulesText(ctx)).toBe('[submodule "two"]\n\tpath = other2\n');
       });
     });
   });

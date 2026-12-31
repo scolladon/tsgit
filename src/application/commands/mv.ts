@@ -17,7 +17,7 @@ import {
 import type { GitIndex, IndexEntry } from '../../domain/git-index/index.js';
 import { withPath } from '../../domain/git-index/index-entry.js';
 import type { IndexPathKey } from '../../domain/git-index/index-path-key.js';
-import { indexPathKey } from '../../domain/git-index/index-path-key.js';
+import { indexPathKey, keyOfPath } from '../../domain/git-index/index-path-key.js';
 import { type IndexPathRules, NO_PARSER_OFFSET } from '../../domain/git-index/path-validator.js';
 import {
   isStageZero,
@@ -39,6 +39,7 @@ import { createLeadingPathScanner } from '../primitives/internal/symlinked-leadi
 import { readExecutableBitTrust } from '../primitives/read-executable-bit-trust.js';
 import { readIndex } from '../primitives/read-index.js';
 import { readStatCheck } from '../primitives/read-stat-check.js';
+import { GITMODULES_FILE, stagedGitmodules } from './internal/gitmodules-file.js';
 import { acquireIndexLock } from './internal/index-update.js';
 import {
   assertParentDirectory,
@@ -53,6 +54,7 @@ import {
   repath,
 } from './internal/mv-plan.js';
 import { assertOperationalRepository, requireWorkTree } from './internal/repo-state.js';
+import { createSubmoduleMover, type SubmoduleMover } from './internal/submodule-move.js';
 import { discardDirectory, renameInWorkingTree } from './internal/working-tree.js';
 
 export interface MvOptions {
@@ -144,29 +146,50 @@ const executePlan = async (
   { planned, skipped }: Plan,
   opts: MvOptions,
 ): Promise<MvResult> => {
-  const { byPath } = index;
   const pathRules = indexPathRulesOf(ctx);
   const repathed = planned.map((item) => repathItem(pathRules, item));
-  const executed = await renameEach(ctx, repathed, opts);
-  const indexed = executed.filter(movesIndex);
-  const moves = indexed.flatMap((item) => item.moves);
+  const mover = createSubmoduleMover(ctx, {
+    workDir: requireWorkTree(ctx, 'mv'),
+    entries: index.read,
+  });
+  const executed = await renameEach(ctx, repathed, mover, opts);
+  await writeMovedIndex(ctx, lock, index, executed, mover);
+  return {
+    moved: plannedMoves(executed.filter(movesIndex).map(({ item }) => item)),
+    skipped: [...skipped, ...renameSkipsOf(executed)],
+  };
+};
+
+const writeMovedIndex = async (
+  ctx: Context,
+  lock: IndexLock,
+  index: IndexAsRead,
+  executed: ReadonlyArray<ExecutedItem>,
+  mover: SubmoduleMover,
+): Promise<void> => {
+  const { byPath } = index;
+  const moves = executed.filter(movesIndex).flatMap((item) => item.moves);
   applyToIndex(byPath, moves);
   const upToDate = await refreshMoved(ctx, index, moves);
   await removeAbandonedSources(ctx, index, executed);
+  await stageEditedGitmodules(ctx, byPath, mover);
   // git's `SKIP_IF_UNCHANGED`: the index is written only when an entry moved.
-  if (moves.length > 0) {
-    await lock.commit(
-      rewriteStageZero(index.read, () => Array.from(byPath.values())),
-      'update',
-      {
-        verified: (path) => upToDate.has(path),
-      },
-    );
-  }
-  return {
-    moved: plannedMoves(indexed.map(({ item }) => item)),
-    skipped: [...skipped, ...renameSkipsOf(executed)],
-  };
+  if (moves.length === 0) return;
+  await lock.commit(
+    rewriteStageZero(index.read, () => Array.from(byPath.values())),
+    'update',
+    { verified: (path) => upToDate.has(path) },
+  );
+};
+
+const stageEditedGitmodules = async (
+  ctx: Context,
+  byPath: Map<IndexPathKey, StageZeroEntry>,
+  mover: SubmoduleMover,
+): Promise<void> => {
+  if (!mover.editedGitmodules()) return;
+  const key = keyOfPath(GITMODULES_FILE);
+  byPath.set(key, await stagedGitmodules(ctx, byPath.get(key)));
 };
 
 const repathItem = (pathRules: IndexPathRules, item: PlanItem): RepathedItem => ({
@@ -187,14 +210,26 @@ const repathedEntry = (from: StageZeroEntry, path: FilePath): StageZeroEntry => 
 const renameEach = async (
   ctx: Context,
   repathed: ReadonlyArray<RepathedItem>,
+  mover: SubmoduleMover,
   opts: MvOptions,
 ): Promise<ReadonlyArray<ExecutedItem>> => {
   const run = opts.skipErrors === true ? renameOrSkip : renameOrThrow;
   const executed: ExecutedItem[] = [];
   for (const { item, moves } of repathed) {
-    executed.push({ item, moves, outcome: await run(ctx, item) });
+    const outcome = await run(ctx, item);
+    if (outcome === 'renamed') await followSubmodule(mover, item);
+    executed.push({ item, moves, outcome });
   }
   return executed;
+};
+
+// Outside the rename's `try`: a refusal of the follow is never collected by `skipErrors`.
+const followSubmodule = async (
+  mover: SubmoduleMover,
+  { kind, gitlinks }: PlanItem,
+): Promise<void> => {
+  if (kind !== 'submodule') return;
+  for (const gitlink of gitlinks) await mover.follow(gitlink);
 };
 
 const renameOrThrow = async (ctx: Context, item: PlanItem): Promise<'renamed'> => {

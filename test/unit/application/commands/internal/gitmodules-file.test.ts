@@ -86,6 +86,17 @@ const unmergedOnly = async (staged: Staged): Promise<Staged> => {
   };
 };
 
+const editedUnderSkipWorktree = async (staged: Staged): Promise<Staged> => {
+  const { ctx, index } = await edit(staged);
+  return {
+    ctx,
+    index: mapGitmodules(index, (entry) => ({
+      ...entry,
+      flags: { ...entry.flags, skipWorktree: true },
+    })),
+  };
+};
+
 const entryOf = ({ index }: Staged): IndexEntry =>
   index.entries.find((entry) => entry.path === '.gitmodules') as IndexEntry;
 
@@ -126,6 +137,7 @@ describe('internal/gitmodules-file', () => {
     { given: 'the same bytes written again', arrange: rewrite },
     { given: 'a mode that differs alone', arrange: executable },
     { given: 'no .gitmodules on disk', arrange: removed },
+    { given: 'an edited .gitmodules flagged skip-worktree', arrange: editedUnderSkipWorktree },
     { given: 'no .gitmodules in the index', arrange: unlisted },
     { given: 'an edited .gitmodules the index holds unmerged', arrange: unmergedOnly },
   ])('Given $given', ({ arrange }) => {

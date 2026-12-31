@@ -9,7 +9,18 @@
  *   unique:         what a move of a submodule refuses, skips and answers, as canonical git mv
  *   interopSurface: mv
  */
-import { appendFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type MvOptions, mv } from '../../src/application/commands/mv.js';
@@ -18,7 +29,10 @@ import { GIT_AVAILABLE, runGit } from './interop-helpers.js';
 import { POSIX } from './merge-twin-fixtures.js';
 import { write } from './rebase-patch-fixtures.js';
 import {
+  embedded,
+  registered,
   removeSites,
+  row,
   runBoth,
   type Sub,
   spawnGit,
@@ -103,12 +117,12 @@ const gitmodulesIntentToAdd: Seed = (dir) => {
   theirs(dir, 'add', '-N', '.gitmodules');
 };
 
-/** The three stages of a conflicted gitlink, as a stopped merge leaves them. */
+/** The three stages of a conflicted entry, a gitlink by default, as a stopped merge leaves them. */
 const unmerged =
-  (at: string): Seed =>
+  (at: string, mode = '160000'): Seed =>
   (dir) => {
     const id = theirs(dir, 'rev-parse', `:${at}`).trim();
-    const stages = [1, 2, 3].map((stage) => `160000 ${id} ${stage}\t${at}\n`).join('');
+    const stages = [1, 2, 3].map((stage) => `${mode} ${id} ${stage}\t${at}\n`).join('');
     runGit(['-C', dir, 'update-index', '--index-info'], {
       input: `0 ${'0'.repeat(id.length)}\t${at}\n${stages}`,
     });
@@ -153,6 +167,16 @@ const answered = (
   },
 });
 
+/** What git tells of the submodules and of the index flags, which the compared state does not hold. */
+const readings = (dir: string): ReadonlyArray<object> =>
+  [
+    ['submodule', 'status', '--recursive'],
+    ['ls-files', '-v'],
+  ].map((args) => {
+    const { exitCode, stdout } = spawnGit(dir, args);
+    return { exitCode, stdout };
+  });
+
 const refused = (code: string, source: string, destination: string): object => ({
   error: { code, source, destination },
 });
@@ -174,6 +198,7 @@ const agree = (when: string, rows: ReadonlyArray<Row>): void => {
           expect(git.exitCodes).toEqual([exit]);
           expect(ours.attempts).toEqual([answer]);
           expect(ours.state).toEqual(git.state);
+          expect(readings(ours.dir)).toEqual(readings(git.dir));
         },
         ROW_TIMEOUT,
       );
@@ -240,6 +265,139 @@ const refuses = (rows: ReadonlyArray<RefusedRow>): void => {
     });
   });
 };
+
+/**
+ * git's words for a move it stops partway. The move cannot be run twice in one place, so a third
+ * site is seeded for them.
+ */
+const wordsOfGit = (seed: Seed, args: ReadonlyArray<string>): string => {
+  const site = mkdtempSync(path.join(os.tmpdir(), 'tsgit-mv-stopped-'));
+  try {
+    const dir = path.join(site, 'work');
+    mkdirSync(dir);
+    seed(dir);
+    return spawnGit(dir, args).stderr;
+  } finally {
+    rmSync(site, { recursive: true, force: true });
+  }
+};
+
+const stops = (rows: ReadonlyArray<RefusedRow>): void => {
+  describe.each(rows)('Given $given', ({ seed, args, call, answer, stderr }) => {
+    describe('When mv stops partway', () => {
+      it(
+        'Then both tools refuse alike and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, args, call);
+
+          // Assert
+          const { git, ours } = result;
+          expect(git.exitCodes).toEqual([FATAL]);
+          expect(wordsOfGit(seed, args)).toContain(stderr);
+          expect(ours.attempts).toEqual([answer]);
+          expect(ours.state).toEqual(git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+};
+
+/** A superproject whose submodule `sub` is registered and not checked out. */
+const notCheckedOut =
+  (...steps: ReadonlyArray<Seed>): Seed =>
+  (dir) => {
+    registered(dir, [own('sub')]);
+    for (const step of steps) step(dir);
+  };
+
+const committed =
+  (at: string, text: string): Seed =>
+  (dir) => {
+    write(dir, at, text);
+    theirs(dir, 'add', at);
+    theirs(dir, 'commit', '-q', '-m', at);
+  };
+
+const gitmodulesCommitted = (text: string): Seed => notCheckedOut(committed('.gitmodules', text));
+
+const gitmodulesAt = (dir: string): string => path.join(dir, '.gitmodules');
+
+const configured =
+  (key: string, value: string): Seed =>
+  (dir) =>
+    theirs(dir, 'config', key, value);
+
+const git =
+  (...args: ReadonlyArray<string>): Seed =>
+  (dir) =>
+    theirs(dir, ...args);
+
+const gitmodulesAbsent: Seed = (dir) => rmSync(gitmodulesAt(dir));
+const gitmodulesUnrecorded = git('rm', '-q', '--cached', '.gitmodules');
+const touched: Seed = (dir) => utimesSync(gitmodulesAt(dir), new Date(0), new Date(0));
+const executable: Seed = (dir) => chmodSync(gitmodulesAt(dir), 0o755);
+const excluded: Seed = (dir) =>
+  appendFileSync(path.join(dir, '.git/info/exclude'), '.gitmodules\n');
+const gitmodulesLocked: Seed = (dir) => write(dir, '.gitmodules.lock', '');
+
+const gitmodulesLinkedUntracked: Seed = (dir) => {
+  gitmodulesUnrecorded(dir);
+  renameSync(gitmodulesAt(dir), path.join(dir, 'modules.conf'));
+  symlinkSync('modules.conf', gitmodulesAt(dir));
+};
+
+const dotGitLinked: Seed = (dir) => {
+  updated(dir, [own('sub')]);
+  rmSync(path.join(dir, 'sub/.git'));
+  symlinkSync('../.git/modules/sub', path.join(dir, 'sub/.git'));
+};
+
+const dotGitHoldingNoRepository: Seed = (dir) => {
+  updated(dir, [own('sub')]);
+  rmSync(path.join(dir, 'sub/.git'));
+  write(dir, 'sub/.git/x', 'x\n');
+};
+
+const SECTION = row('sub', 'sub');
+const crlf = (text: string): string => text.replaceAll('\n', '\r\n');
+/** The CRLF file staged, so the index holds its LF blob beside the stat of the CRLF bytes. */
+const underAutocrlfInput = notCheckedOut(
+  configured('core.autocrlf', 'input'),
+  (dir) => writeFileSync(gitmodulesAt(dir), crlf(SECTION)),
+  git('add', '.gitmodules'),
+);
+const withKeep = committed('keep/x', 'x\n');
+
+const movedToSub2: Pick<Row, 'args' | 'call' | 'exit' | 'answer'> = {
+  ...moving([], ['sub'], 'sub2'),
+  exit: DONE,
+  answer: answered([['sub', 'sub2']]),
+};
+
+const stoppedAtSub2 = (answer: object, stderr: string) => ({
+  ...moving([], ['sub'], 'sub2'),
+  answer: { error: answer },
+  stderr,
+});
+
+const newPathRow = (given: string, to: string): Row => ({
+  given: `a new path holding ${given} (shape of the edit)`,
+  seed: notCheckedOut(),
+  ...moving([], ['sub'], to),
+  exit: DONE,
+  answer: answered([['sub', to]]),
+});
+
+const fileShapeRow = (given: string, text: string): Row => ({
+  given: `${given} (shape of the edit)`,
+  seed: gitmodulesCommitted(text),
+  ...movedToSub2,
+});
 
 afterAll(removeSites);
 
@@ -619,4 +777,197 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('mv of a submodule interop', () => {
       );
     });
   });
+
+  agree('mv moves a submodule and settles its .gitmodules', [
+    { given: 'a submodule not checked out (row B1)', seed: notCheckedOut(), ...movedToSub2 },
+    {
+      given: 'a submodule carrying its repository (row C1)',
+      seed: (dir) => embedded(dir, [own('sub')]),
+      ...movedToSub2,
+    },
+    { given: 'a .git link to the module directory (row R3)', seed: dotGitLinked, ...movedToSub2 },
+    {
+      given: 'a .git directory that is no repository (row R5)',
+      seed: dotGitHoldingNoRepository,
+      ...movedToSub2,
+    },
+    { given: 'a touched .gitmodules (row D1t)', seed: notCheckedOut(touched), ...movedToSub2 },
+    {
+      given: 'a .gitmodules made executable (row D1t, mode)',
+      seed: notCheckedOut(executable),
+      ...movedToSub2,
+    },
+    {
+      given: 'a .gitmodules made executable under core.fileMode=false (row D1t)',
+      seed: notCheckedOut(configured('core.fileMode', 'false'), executable),
+      ...movedToSub2,
+    },
+    {
+      given: 'an untracked .gitmodules (row D3)',
+      seed: notCheckedOut(gitmodulesUnrecorded),
+      ...movedToSub2,
+    },
+    {
+      given: 'an untracked and ignored .gitmodules (row D3, ignored)',
+      seed: notCheckedOut(gitmodulesUnrecorded, excluded),
+      ...movedToSub2,
+    },
+    {
+      given: 'a recorded .gitmodules absent from disk (row B4)',
+      seed: notCheckedOut(gitmodulesAbsent),
+      ...movedToSub2,
+    },
+    {
+      given: 'no .gitmodules at all (row B4, unrecorded)',
+      seed: notCheckedOut(gitmodulesUnrecorded, gitmodulesAbsent),
+      ...movedToSub2,
+    },
+    {
+      given: 'no section for the path (row B3)',
+      seed: gitmodulesCommitted(row('other', 'elsewhere')),
+      ...movedToSub2,
+    },
+    {
+      given: 'a skip-worktree .gitmodules absent from disk (row Q1)',
+      seed: notCheckedOut(git('update-index', '--skip-worktree', '.gitmodules'), gitmodulesAbsent),
+      ...movedToSub2,
+    },
+    {
+      given: 'an edited skip-worktree .gitmodules (row Q2)',
+      seed: notCheckedOut(git('update-index', '--skip-worktree', '.gitmodules'), editedGitmodules),
+      ...movedToSub2,
+    },
+    {
+      given: 'an edited assume-unchanged .gitmodules (row Q2, assume-unchanged)',
+      seed: notCheckedOut(
+        git('update-index', '--assume-unchanged', '.gitmodules'),
+        editedGitmodules,
+      ),
+      ...movedToSub2,
+    },
+    {
+      given: 'a bad update mode in another section and a dry run (row P1, -n)',
+      seed: gitmodulesCommitted(`${SECTION}${row('x', 'x', '\tupdate = bogus\n')}`),
+      ...dryRun('sub', 'sub2'),
+      exit: DONE,
+      answer: answered([['sub', 'sub2']]),
+    },
+    {
+      given: 'a CRLF .gitmodules under core.autocrlf=input (row P3)',
+      seed: underAutocrlfInput,
+      ...movedToSub2,
+    },
+    {
+      given: '.gitmodules moved before the submodule (row P5)',
+      seed: notCheckedOut(withKeep),
+      ...moving([], ['.gitmodules', 'sub'], 'keep'),
+      exit: DONE,
+      answer: answered([
+        ['.gitmodules', 'keep/.gitmodules'],
+        ['sub', 'keep/sub'],
+      ]),
+    },
+    {
+      given: '.gitmodules.lock held (row H1)',
+      seed: notCheckedOut(configured('core.configLockTimeout', '0'), gitmodulesLocked),
+      ...movedToSub2,
+    },
+    {
+      given: 'a path held twice in its section',
+      seed: gitmodulesCommitted(`${SECTION}\tpath = sub\n`),
+      ...movedToSub2,
+    },
+    {
+      given: 'a section under a suspicious name',
+      seed: (dir) => registered(dir, [{ name: '../x', path: 'sub' }]),
+      ...movedToSub2,
+    },
+    {
+      given: 'two sections for one path',
+      seed: gitmodulesCommitted(`${row('a', 'sub')}${row('b', 'sub')}`),
+      ...movedToSub2,
+    },
+  ]);
+
+  agree('mv rewrites the path of the section', [
+    newPathRow('a space', 'sub 2'),
+    newPathRow('a number sign', 'sub#2'),
+    newPathRow('a semicolon', 'sub;2'),
+    newPathRow('a quote', 'sub"2'),
+    newPathRow('a backslash', 'sub\\2'),
+    newPathRow('a tab', 'sub\t2'),
+    newPathRow('a leading space', ' sub2'),
+    newPathRow('a trailing space', 'sub2 '),
+    fileShapeRow('a comment on the line of the path', '[submodule "sub"]\n\tpath = sub # c\n'),
+    fileShapeRow('header and key on one line', '[submodule "sub"] path = sub\n'),
+    fileShapeRow('a key in capitals', '[submodule "sub"]\n\tPATH = sub\n'),
+    fileShapeRow('no final newline', '[submodule "sub"]\n\tpath = sub'),
+    fileShapeRow('a continued value', '[submodule "sub"]\n\tpath = su\\\nb\n'),
+  ]);
+
+  stops([
+    {
+      given: 'an unmerged .gitmodules (row D2)',
+      seed: notCheckedOut(unmerged('.gitmodules', '100644')),
+      ...stoppedAtSub2(
+        { code: 'GITMODULES_UNMERGED' },
+        'fatal: Cannot change unmerged .gitmodules',
+      ),
+    },
+    {
+      given: 'a bad update mode in another section (row P1)',
+      seed: gitmodulesCommitted(`${SECTION}${row('x', 'x', '\tupdate = bogus\n')}`),
+      ...stoppedAtSub2(
+        expect.objectContaining({ code: 'INVALID_OPTION', option: 'submodule.x.update' }),
+        'submodule.x.update',
+      ),
+    },
+    {
+      given: 'a key without a value in another section (row P1)',
+      seed: gitmodulesCommitted(`${SECTION}[submodule "x"]\n\tpath\n`),
+      ...stoppedAtSub2(
+        expect.objectContaining({ code: 'CONFIG_MISSING_VALUE' }),
+        'submodule.x.path',
+      ),
+    },
+    {
+      given: 'a malformed line in another section (row P1)',
+      seed: gitmodulesCommitted(`${SECTION}[submodule "x"]\n\t= y\n`),
+      ...stoppedAtSub2(expect.objectContaining({ code: 'CONFIG_PARSE_ERROR' }), 'bad config line'),
+    },
+    {
+      given: 'an untracked link as .gitmodules (row P2)',
+      seed: notCheckedOut(gitmodulesLinkedUntracked),
+      ...stoppedAtSub2(
+        expect.objectContaining({ code: 'INVALID_INDEX_ENTRY' }),
+        "invalid path '.gitmodules'",
+      ),
+    },
+    {
+      given: 'a CRLF .gitmodules under core.safecrlf=true (row P3, safecrlf)',
+      seed: (dir) => {
+        underAutocrlfInput(dir);
+        configured('core.safecrlf', 'true')(dir);
+      },
+      ...stoppedAtSub2(
+        expect.objectContaining({ code: 'EOL_ROUND_TRIP_UNSAFE' }),
+        'CRLF would be replaced by LF in .gitmodules',
+      ),
+    },
+    {
+      given: 'a submodule moved before .gitmodules (row P5)',
+      seed: notCheckedOut(withKeep),
+      ...moving([], ['sub', '.gitmodules'], 'keep'),
+      answer: { error: { code: 'FILE_NOT_FOUND', path: '.gitmodules' } },
+      stderr: "fatal: unable to stat '.gitmodules'",
+    },
+    {
+      given: 'a lock wait that is no number (row R7)',
+      seed: notCheckedOut(configured('core.configLockTimeout', 'abc')),
+      ...stoppedAtSub2(
+        expect.objectContaining({ code: 'CONFIG_BAD_NUMERIC_VALUE' }),
+        'bad numeric config value',
+      ),
+    },
+  ]);
 });

@@ -4706,3 +4706,113 @@ describe('mv — the refusals of a submodule', () => {
     });
   });
 });
+
+const gitmodulesNaming = (path: string): string =>
+  `[submodule "sub"]\n\tpath = ${path}\n\turl = ../up\n`;
+
+/** A populated submodule whose `.gitmodules` row is staged, `extra` after it. */
+const withStagedRow = async (extra = ''): Promise<SubmoduleFixture> => {
+  const fixture = await withSubmodule();
+  await fixture.ctx.fs.writeUtf8(
+    work(fixture.ctx, '.gitmodules'),
+    `${gitmodulesNaming('sub')}${extra}`,
+  );
+  await add(fixture.ctx, ['.gitmodules']);
+  return fixture;
+};
+
+const indexIds = async (ctx: Context): Promise<ReadonlyArray<readonly [string, string]>> =>
+  (await readIndex(ctx)).entries.map((entry) => [entry.path, entry.id] as const);
+
+describe('mv — the .gitmodules of a moved submodule', () => {
+  describe('Given a submodule named alone with its row staged', () => {
+    describe('When mv', () => {
+      it('Then the new text is staged and the index holds the new path', async () => {
+        // Arrange
+        const { ctx } = await withStagedRow();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['sub'], 'sub2');
+
+        // Assert
+        const staged = await indexEntry(ctx, '.gitmodules');
+        const expected = await writeObject(ctx, {
+          type: 'blob',
+          id: '' as ObjectId,
+          content: new TextEncoder().encode(gitmodulesNaming('sub2')),
+        });
+        expect(result).toEqual({ moved: [{ from: 'sub', to: 'sub2' }], skipped: [] });
+        expect(await readWork(ctx, '.gitmodules')).toBe(gitmodulesNaming('sub2'));
+        expect(staged?.id).toBe(expected);
+        expect((await indexIds(ctx)).map(([path]) => path)).toEqual(['.gitmodules', 'k', 'sub2']);
+      });
+    });
+  });
+
+  describe('Given the lock of .gitmodules held', () => {
+    describe('When mv names the submodule', () => {
+      it('Then the submodule moves and .gitmodules keeps its entry', async () => {
+        // Arrange
+        const { ctx } = await withStagedRow();
+        await updateConfigEntries(ctx, [{ section: 'core', key: 'configLockTimeout', value: '0' }]);
+        await ctx.fs.writeUtf8(work(ctx, '.gitmodules.lock'), '');
+        const before = await indexEntry(ctx, '.gitmodules');
+        const sut = mv;
+
+        // Act
+        await sut(ctx, ['sub'], 'sub2');
+
+        // Assert
+        expect(await indexEntry(ctx, '.gitmodules')).toEqual(before);
+        expect(await indexEntry(ctx, 'sub2')).toBeDefined();
+      });
+    });
+  });
+
+  describe('Given a rename that is refused', () => {
+    describe('When mv names the submodule with skipErrors', () => {
+      it('Then .gitmodules is left as it stands', async () => {
+        // Arrange
+        const { ctx } = await withStagedRow();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['sub'], 'zz/y', { skipErrors: true });
+
+        // Assert
+        expect(result.skipped).toEqual([{ source: 'sub', reason: 'rename-failed' }]);
+        expect(await readWork(ctx, '.gitmodules')).toBe(gitmodulesNaming('sub'));
+      });
+    });
+  });
+
+  describe('Given a bad update mode in another row', () => {
+    describe('When mv names the submodule with skipErrors', () => {
+      it('Then it throws, the directory stays renamed and the index is unchanged', async () => {
+        // Arrange
+        const { ctx } = await withStagedRow(
+          '[submodule "x"]\n\tpath = x\n\turl = ../up\n\tupdate = bogus\n',
+        );
+        const before = await indexIds(ctx);
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'sub2', { skipErrors: true }),
+          'INVALID_OPTION',
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'submodule.x.update',
+          reason: "invalid value 'bogus'",
+        });
+        expect(await exists(ctx, 'sub')).toBe(false);
+        expect(await exists(ctx, 'sub2/u')).toBe(true);
+        expect(await indexIds(ctx)).toEqual(before);
+      });
+    });
+  });
+});

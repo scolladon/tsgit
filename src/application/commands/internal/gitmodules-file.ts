@@ -36,7 +36,8 @@ export const assertGitmodulesStaged = async (ctx: Context, index: IndexState): P
   const staged = index.entries.find(
     (entry) => isStageZero(entry) && entry.path === GITMODULES_FILE,
   );
-  if (staged === undefined) return;
+  // git takes a skip-worktree entry as up to date, whatever stands on disk.
+  if (staged === undefined || staged.flags.skipWorktree) return;
   const provider = await buildCheckinAttributeProvider(ctx);
   const { status } = await compareWorkingTreeDelta(ctx, staged, provider, index.indexMtime);
   if (status === 'modified' || status === 'type-changed') throw gitmodulesNotStaged();
