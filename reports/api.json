@@ -169734,31 +169734,23 @@
 									},
 									{
 										"kind": "text",
-										"text": " and calls only this invalidator — still observes a\nfresh scoped read next time, rather than a same-tick-frozen stat\nindefinitely masking the rewrite there too. Every config writer ALSO calls\n"
+										"text": " and calls only this invalidator — still observes a\nfresh scoped read next time, rather than a same-tick-frozen stat\nindefinitely masking the rewrite there too. Every config writer goes\nthrough "
 									},
 									{
 										"kind": "code",
-										"text": "`invalidateScopedConfigCache`"
+										"text": "`changeConfigFile`"
 									},
 									{
 										"kind": "text",
-										"text": " directly (see "
+										"text": " ("
 									},
 									{
 										"kind": "code",
-										"text": "`update-config.ts`"
+										"text": "`internal/config-lock.ts`"
 									},
 									{
 										"kind": "text",
-										"text": " and\n"
-									},
-									{
-										"kind": "code",
-										"text": "`update-config-sections.ts`"
-									},
-									{
-										"kind": "text",
-										"text": "); that explicit call still matters — it is\nwhat lets a caller invalidate the scoped cache WITHOUT touching this one\n(not needed today, but the pairing is not required to only run one way)."
+										"text": "), which makes this one\ncall once the new file is renamed into place."
 									}
 								]
 							},
@@ -174728,15 +174720,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ", so it drops these entries too — callers\nthat write the config file should still call "
-									},
-									{
-										"kind": "code",
-										"text": "`invalidateScopedConfigCache(ctx)`"
-									},
-									{
-										"kind": "text",
-										"text": "\ndirectly as well, for a same-tick rewrite the mtime check cannot\ndistinguish from no change at all.\n\nIn the merged-read path ("
+										"text": ", so it drops these entries too — a caller\nthat writes the config file itself should call either one, for a same-tick\nrewrite the mtime check cannot distinguish from no change at all.\n\nIn the merged-read path ("
 									},
 									{
 										"kind": "code",
@@ -178829,7 +178813,7 @@
 									},
 									{
 										"kind": "text",
-										"text": ". The key is validated via "
+										"text": ". The key is validated\nvia "
 									},
 									{
 										"kind": "code",
@@ -178837,7 +178821,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " (throws\n"
+										"text": " (throws "
 									},
 									{
 										"kind": "code",
@@ -178845,7 +178829,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " on a malformed input) and the value is validated by\n"
+										"text": " on a malformed input) and\nthe value by "
 									},
 									{
 										"kind": "code",
@@ -178861,7 +178845,7 @@
 									},
 									{
 										"kind": "text",
-										"text": " on a banned control char)\nBEFORE any I/O — a rejected input never touches the file system.\n\nThe branding on "
+										"text": " on a banned\ncontrol char) BEFORE any I/O — a rejected input never touches the file system.\n\nThe branding on "
 									},
 									{
 										"kind": "code",
