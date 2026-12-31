@@ -139,6 +139,21 @@ The text of the edit was compared for 20 shapes: comments, CRLF, header and key 
 | S9 | `nest` has a `.git` directory | nothing nested is visited |
 | S10 | active, named `x/y`, and `modules/x` is the repository of another nested submodule | exit 128 `refusing to create/use '…/modules/x/y' in another submodule's git dir`, after `nest` and the nested ones before it are whole; neither its directory nor its module directory is made. tsgit throws `SUBMODULE_GIT_DIR_NESTED` (R-1627). Found while implementing: such a layout is made by hand, git's own `submodule add` refuses it |
 
+### Rows found in review
+
+Pinned against git 2.56.1 by the reviewers' probes and by the session's. "before" is the branch before the review fixes.
+
+| Row | State | git | before |
+|---|---|---|---|
+| J1f | `mv -f a x/a keep`, `keep/a` tracked and on disk | exit 0; `keep/a` holds the bytes of `x/a`; `a` and `x/a` leave the index; the same with `-f -k`. Without `-f`: exit 128 `destination exists, source=a, destination=keep/a`, and `-k` alone moves nothing | threw `MV_MULTIPLE_SOURCES_SAME_TARGET`; under `skipErrors` kept the bytes of `a` |
+| E5 | `mv -f a b keep`, `keep/b` a directory | exit 128 `Cannot overwrite, source=b, destination=keep/b`, nothing moved; `-n` refuses too | moved `a`, then threw `PERMISSION_DENIED`; `dryRun` answered a plan |
+| L2 | the checkout of the moved submodule is a linked worktree: its `.git` file names `worktrees/<id>`, which holds `commondir`; it holds an active nested submodule | the nested `.git` file and `core.worktree` are rewritten; `core.worktree` goes to the config of the named directory | returned; the nested one kept the old place; `git status` exit 128 |
+| R9 | a `gitdir:` value whose `..` follows a symbolic link | the path is resolved as the kernel resolves it, and the repository reached that way is connected | the `..` was collapsed as text, so another repository was connected |
+| R6 | `gitdir: own`, a repository inside the moved checkout | exit 0; `nest2/.git` holds `gitdir: ../nest/own`; `nest/own` is made again and holds a `config` alone | `FILE_NOT_FOUND` after the rename |
+| W1 | `commondir` in the named directory names any repository on disk, and a nested `.git` is a link into it | exit 0, nothing written in that repository | the move wrote the pointer there: its file system reached whatever `commondir` named |
+
+What follows from them: `force` covers a file or a link at the target and nothing else (R-1678), and a target that exists takes no part in the shared-target rule (R-1677). The `gitdir:` line is resolved through the links on its way, in the reader every submodule command shares (R-1679). A move reads through `commondir` and writes in the named directory only (R-1680).
+
 ### Rules `mv` shares between a submodule and any other source
 
 A submodule meets them for the first time, and today each differs from git for a file or a directory as well. All sit in functions this change edits.
