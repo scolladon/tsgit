@@ -1,7 +1,7 @@
 # Design — `mv` moves a submodule
 
 > Brief: `mv` refuses a submodule named alone, and leaves one broken when it moves inside a directory: `.gitmodules`, the `.git` file and `core.worktree` keep the old path (backlog 32.129).
-> Status: self-reviewed ×3
+> Status: self-reviewed ×3 → accepted → implemented; six rows and four rulings added in review
 
 ## Context
 
@@ -279,6 +279,19 @@ Nothing is undone after a refusal, as in git: the index still names the old path
 | warnings | `ctx.logger?.warn` for a missing section and for a refused edit |
 
 The commit is breaking: `fix(mv)!`. Docs: `docs/use/commands/mv.md` (a section on submodules, the two reasons, Throws, the trailing slash, a replaced index entry), `docs/use/commands/rm.md` (mode and conversion), `docs/known-divergences.md`, `reports/api.json`.
+
+### Size caps
+
+Raised on clean builds, three times, as each gate met them: after the last part, and after each of the two review rounds.
+
+| Cap | main | After the change |
+|---|---|---|
+| Browser bundle (no-build) | 414 kB | 415.3 kB, measured 415.24 |
+| Full library | 475 kB | 476.5 kB, measured 476.44 |
+| Chunk `commands-internal` | 121 kB | 123.2 kB, measured 123.11 |
+| Tarball | 1688 KiB | 1689 KiB, measured 1728771 bytes |
+
+The bytes are the follow-up writes of a moved submodule, the planning rules of `mv`, and the pointer reader that resolves a `gitdir:` line as the kernel does: runtime code in every form of the package.
 
 ## Decision candidates
 
