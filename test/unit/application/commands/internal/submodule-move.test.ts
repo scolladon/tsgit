@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createMemoryContext } from '../../../../../src/adapters/memory/memory-adapter.js';
+import { createNodeContext } from '../../../../../src/adapters/node/node-adapter.js';
 import { add } from '../../../../../src/application/commands/add.js';
 import { commit } from '../../../../../src/application/commands/commit.js';
 import { init } from '../../../../../src/application/commands/init.js';
@@ -134,8 +139,8 @@ const move = (from: string, to: string) => ({
 });
 
 /** A superproject holding `text` as its working `.gitmodules`, and the mover over it. */
-const withMover = async (text: string, arrange: Arrange = asCommitted) => {
-  const { ctx } = await withSubmodule();
+const withMover = async (text: string, arrange: Arrange = asCommitted, on?: Context) => {
+  const { ctx } = await withSubmodule('sub', 'sub', on);
   await ctx.fs.writeUtf8(workPath(ctx, '.gitmodules'), text);
   await arrange(ctx);
   const warnings: Array<readonly [string, unknown]> = [];
@@ -284,6 +289,25 @@ describe('createSubmoduleMover', () => {
     });
   });
 
+  describe('Given no row for the path and a logger without a warning level', () => {
+    describe('When it follows the move', () => {
+      it('Then it goes on and does not count as edited', async () => {
+        // Arrange
+        const text = gitmodulesRow('one', 'elsewhere');
+        const { ctx, source } = await withMover(text);
+        const mover = createSubmoduleMover({ ...ctx, logger: {} }, source);
+        const sut = mover.follow;
+
+        // Act
+        await sut(move('sub', 'sub2'));
+
+        // Assert
+        expect(await gitmodulesText(ctx)).toBe(text);
+        expect(mover.editedGitmodules()).toBe(false);
+      });
+    });
+  });
+
   describe('Given the lock of .gitmodules held', () => {
     describe('When it follows the move', () => {
       it('Then one warning tells of it and the file is left, not edited', async () => {
@@ -364,8 +388,10 @@ const renamedSubmodule = async (
   to: string,
   arrange: Arrange = asCommitted,
   reach: Reach = asMounted,
+  on?: Context,
 ) => {
-  const { ctx, logged, source, warnings } = await withMover(gitmodulesRow('one', 'sub'), arrange);
+  const text = gitmodulesRow('one', 'sub');
+  const { ctx, logged, source, warnings } = await withMover(text, arrange, on);
   const repository = await connectedRepository(ctx, SUB);
   await ctx.fs.mkdir(workPath(ctx, 'e/deep'));
   await ctx.fs.rename(workPath(ctx, 'sub'), workPath(ctx, to));
@@ -690,6 +716,26 @@ const writingOnce = (ctx: Context, name: string): Context['fs'] => {
   });
 };
 
+const tempRoots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(tempRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+
+const onDisk = async (): Promise<Context> => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'tsgit-submodule-move-')));
+  tempRoots.push(root);
+  const workDir = path.posix.join(root, 'super');
+  await mkdir(workDir);
+  return createNodeContext({ workDir });
+};
+
+/** What each adapter answers for a write right beneath a file. */
+const WRITES_BENEATH_A_FILE = [
+  { adapter: 'node', superproject: onDisk, code: 'FILE_EXISTS' },
+  { adapter: 'memory', superproject: async () => createMemoryContext(), code: 'NOT_A_DIRECTORY' },
+];
+
 describe('createSubmoduleMover over nested submodules', () => {
   describe('Given an active nested submodule', () => {
     describe('When the outer one moves one level deeper', () => {
@@ -828,6 +874,41 @@ describe('createSubmoduleMover over nested submodules', () => {
       });
     });
   });
+
+  describe.each(WRITES_BENEATH_A_FILE)(
+    'Given a file in the place of an active nested submodule on the $adapter adapter',
+    ({ superproject, code }) => {
+      describe('When the outer one moves one level deeper', () => {
+        it(`Then it throws ${code} naming the nested .git once the outer one is connected`, async () => {
+          // Arrange
+          const occupied = activeNested(undefined, async (ctx) => {
+            await ctx.fs.rmRecursive(workPath(ctx, 'sub/in'));
+            await ctx.fs.writeUtf8(workPath(ctx, 'sub/in'), 'f\n');
+          });
+          const {
+            ctx,
+            mover,
+            move: moved,
+          } = await renamedSubmodule('e/sub', occupied, asMounted, await superproject());
+          const nestedConfig = await nestedModuleConfig(ctx);
+          const sut = mover.follow;
+
+          // Act
+          const result = await refusalData(() => sut(moved));
+
+          // Assert
+          expect(result).toEqual({ code, path: workPath(ctx, 'e/sub/in/.git') });
+          expect(await gitmodulesText(ctx)).toBe(gitmodulesRow('one', 'e/sub'));
+          expect(await ctx.fs.readUtf8(workPath(ctx, 'e/sub/.git'))).toBe(
+            'gitdir: ../../.git/modules/sub\n',
+          );
+          expect(await moduleConfig(ctx)).toContain('worktree = ../../../e/sub');
+          expect(await ctx.fs.readUtf8(workPath(ctx, 'e/sub/in'))).toBe('f\n');
+          expect(await nestedModuleConfig(ctx)).toBe(nestedConfig);
+        });
+      });
+    },
+  );
 
   describe.each([
     { given: 'its path is a link', at: 'e/sub/in', target: '../../../outside' },

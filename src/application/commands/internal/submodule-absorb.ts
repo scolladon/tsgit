@@ -277,7 +277,7 @@ interface ConnectOptions {
   readonly writePointer?: PointerWriter;
   /** What a fault of the `core.worktree` write does; the gitfile's own faults always refuse. */
   readonly configFault?: 'refuse' | 'warn';
-  /** Reaches the repository when it lies outside the superproject. */
+  /** Reaches the repository when it lies outside the superproject, the superproject's own by default. */
   readonly fs?: FileSystem;
   /** The repository whose lock timeout counts, the connecting one by default. */
   readonly settings?: Context;
@@ -312,7 +312,7 @@ export const connectWorkTreeAndGitDir = async (
   {
     writePointer = writeInCheckout,
     configFault = 'refuse',
-    fs,
+    fs = ctx.fs,
     settings = ctx,
   }: ConnectOptions = {},
 ): Promise<Context> => {
@@ -321,7 +321,7 @@ export const connectWorkTreeAndGitDir = async (
   const to = await realOrAsGiven(ctx, moduleDir);
   const pointer = `gitdir: ${relativePathBetween(from, to)}`;
   await writePointer(ctx, path, pointer.endsWith('\n') ? pointer : `${pointer}\n`);
-  const child = deriveGitlinkContext(ctx, moduleDir, path, fs === undefined ? {} : { fs });
+  const child = deriveGitlinkContext(ctx, moduleDir, path, { fs });
   await writeCoreWorktree(settings, child, relativePathBetween(to, from), configFault);
   return child;
 };

@@ -5198,6 +5198,36 @@ describe('mv — the submodules inside a moved directory', () => {
     });
   });
 
+  describe('Given a file on the way to the new place of a directory', () => {
+    describe('When mv with skipErrors', () => {
+      it('Then it throws NOT_A_DIRECTORY naming the first submodule and the directory stays', async () => {
+        // Arrange
+        const ctx = await withTwoInADirectory();
+        await ctx.fs.writeUtf8(work(ctx, 'b'), 'b\n');
+        const before = await indexIds(ctx);
+        const config = await moduleConfigOf(ctx, 's1');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['d'], 'b/c', { skipErrors: true }),
+          'NOT_A_DIRECTORY',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'NOT_A_DIRECTORY', path: work(ctx, 'b/c/s1') });
+        expect(await readWork(ctx, 'b')).toBe('b\n');
+        expect(await readWork(ctx, '.gitmodules')).toBe(
+          `${rowOf('s1', 'b/c/s1')}${rowOf('s2', 'd/s2')}`,
+        );
+        expect(await readWork(ctx, 'd/s1/.git')).toBe('gitdir: ../../.git/modules/s1\n');
+        expect(await moduleConfigOf(ctx, 's1')).toBe(config);
+        expect(await exists(ctx, 'd/s2/u')).toBe(true);
+        expect(await indexIds(ctx)).toEqual(before);
+      });
+    });
+  });
+
   describe('Given a directory holding a skip-worktree submodule that is absent', () => {
     describe('When mv renames it', () => {
       it('Then that gitlink moves in the index and is not followed', async () => {

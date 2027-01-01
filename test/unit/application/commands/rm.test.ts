@@ -1968,20 +1968,25 @@ const blobIdOf = (ctx: Context, text: string): Promise<ObjectId> =>
 const indexIdOf = async (ctx: Context, path: string): Promise<ObjectId | undefined> =>
   (await readIndex(ctx)).entries.find((e) => e.path === path)?.id;
 
+/** Records the staged entry at `path` as executable, whatever stands on disk. */
+const stageAsExecutable = async (ctx: Context, path: string): Promise<void> => {
+  const index = await readIndex(ctx);
+  const entries = index.entries.map((e) =>
+    e.path === path ? { ...e, mode: FILE_MODE.EXECUTABLE } : e,
+  );
+  invalidateIndexCache(ctx);
+  await ctx.fs.write(
+    `${ctx.layout.gitDir}/index`,
+    await serializeIndexFixtureAsync({ ...index, entries }, ctx),
+  );
+};
+
 describe('Given core.fileMode = false and a .gitmodules staged as executable', () => {
   describe('When rm names the submodule', () => {
     it('Then the edited .gitmodules stays executable in the index', async () => {
       // Arrange
       const { ctx } = await withStagedGitmodules(GITMODULES_SUB + GITMODULES_SUB2);
-      const index = await readIndex(ctx);
-      const entries = index.entries.map((e) =>
-        e.path === '.gitmodules' ? { ...e, mode: FILE_MODE.EXECUTABLE } : e,
-      );
-      invalidateIndexCache(ctx);
-      await ctx.fs.write(
-        `${ctx.layout.gitDir}/index`,
-        await serializeIndexFixtureAsync({ ...index, entries }, ctx),
-      );
+      await stageAsExecutable(ctx, '.gitmodules');
       await updateConfigEntries(ctx, [{ section: 'core', key: 'filemode', value: 'false' }]);
       const sut = rm;
 
@@ -1992,6 +1997,32 @@ describe('Given core.fileMode = false and a .gitmodules staged as executable', (
       const staged = (await readIndex(ctx)).entries.find((e) => e.path === '.gitmodules');
       expect(staged?.mode).toBe(FILE_MODE.EXECUTABLE);
       expect(staged?.id).toBe(await blobIdOf(ctx, GITMODULES_SUB2));
+    });
+  });
+});
+
+describe('Given core.fileMode = false and an executable entry before a plain .gitmodules', () => {
+  describe('When rm names the submodule', () => {
+    it('Then the edited .gitmodules stays a plain file in the index', async () => {
+      // Arrange
+      const { ctx } = await withStagedGitmodules(GITMODULES_SUB + GITMODULES_SUB2);
+      await ctx.fs.writeUtf8(work(ctx, '.a'), 'a\n');
+      await add(ctx, ['.a']);
+      await stageAsExecutable(ctx, '.a');
+      await updateConfigEntries(ctx, [{ section: 'core', key: 'filemode', value: 'false' }]);
+      const sut = rm;
+
+      // Act
+      await sut(ctx, ['sub']);
+
+      // Assert
+      const { entries } = await readIndex(ctx);
+      expect(entries.map(({ path, mode }) => [path, mode])).toEqual([
+        ['.a', FILE_MODE.EXECUTABLE],
+        ['.gitmodules', FILE_MODE.REGULAR],
+        ['k', FILE_MODE.REGULAR],
+      ]);
+      expect(await indexIdOf(ctx, '.gitmodules')).toBe(await blobIdOf(ctx, GITMODULES_SUB2));
     });
   });
 });
@@ -3299,16 +3330,21 @@ describe('Given two names at the path of the submodule in the staged .gitmodules
   });
 });
 
-/** The staged submodule fixture, `.gitmodules.lock` held and `timeout` as the lock wait. */
-const withHeldGitmodulesLock = async (timeout: string): Promise<{ ctx: Context; lock: string }> => {
-  const { ctx } = await withStagedGitmodules(GITMODULES_SUB);
+/** Holds `.gitmodules.lock` with `timeout` as the lock wait; the lock's path. */
+const holdGitmodulesLock = async (ctx: Context, timeout: string): Promise<string> => {
   const config = `${ctx.layout.gitDir}/config`;
   const text = await ctx.fs.readUtf8(config);
   await ctx.fs.writeUtf8(config, `${text}[core]\n\tconfigLockTimeout = ${timeout}\n`);
   invalidateConfigCache(ctx);
   const lock = work(ctx, '.gitmodules.lock');
   await ctx.fs.writeUtf8(lock, '');
-  return { ctx, lock };
+  return lock;
+};
+
+/** The staged submodule fixture, `.gitmodules.lock` held and `timeout` as the lock wait. */
+const withHeldGitmodulesLock = async (timeout: string): Promise<{ ctx: Context; lock: string }> => {
+  const { ctx } = await withStagedGitmodules(GITMODULES_SUB);
+  return { ctx, lock: await holdGitmodulesLock(ctx, timeout) };
 };
 
 const EDIT_SKIPPED = '.gitmodules could not be edited and is left as it stands';
@@ -3359,6 +3395,26 @@ describe('Given a submodule to remove and .gitmodules.lock held', () => {
 
       // Assert
       expect(result.removed).toEqual(['sub']);
+    });
+  });
+});
+
+describe('Given an untracked .gitmodules and .gitmodules.lock held', () => {
+  describe('When rm names the submodule', () => {
+    it('Then it removes the submodule and .gitmodules stays untracked', async () => {
+      // Arrange
+      const { ctx } = await withCommittedSubmodule();
+      await ctx.fs.writeUtf8(work(ctx, '.gitmodules'), GITMODULES_SUB);
+      await holdGitmodulesLock(ctx, '0');
+      const sut = rm;
+
+      // Act
+      const result = await sut(ctx, ['sub']);
+
+      // Assert
+      expect(result.removed).toEqual(['sub']);
+      expect((await readIndex(ctx)).entries.map(({ path }) => path)).toEqual(['k']);
+      expect(await ctx.fs.readUtf8(work(ctx, '.gitmodules'))).toBe(GITMODULES_SUB);
     });
   });
 });

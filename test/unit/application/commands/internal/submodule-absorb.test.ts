@@ -10,6 +10,7 @@ import {
   isEmptyDirectory,
   readableCheckout,
   validateSubmodulePath,
+  writeThroughDotGit,
 } from '../../../../../src/application/commands/internal/submodule-absorb.js';
 import { status } from '../../../../../src/application/commands/status.js';
 import { deriveGitlinkContext } from '../../../../../src/application/primitives/internal/submodule-context.js';
@@ -21,6 +22,7 @@ import type { IndexEntry } from '../../../../../src/domain/git-index/index.js';
 import type { FilePath } from '../../../../../src/domain/objects/index.js';
 import { resolveWorktreePath } from '../../../../../src/domain/worktree/resolve-path.js';
 import type { Context } from '../../../../../src/ports/context.js';
+import { wrapFsValidator } from '../../../../../src/repository/wrap-fs-validator.js';
 import { NO_WAIT, refusalOf } from '../../config-lock-fixtures.js';
 import { seedIndex } from '../add-index-fixtures.js';
 import {
@@ -1270,6 +1272,34 @@ describe('connectWorkTreeAndGitDir', () => {
         // Assert
         expect(await ctx.fs.readUtf8(work(ctx, 'a/b/.git'))).toBe('gitdir: ../.git/modules/sub\n');
         expect(await ctx.fs.readUtf8(`${moduleDir}/config`)).toContain('worktree = ../../../lnk');
+      });
+    });
+  });
+});
+
+/** `ctx` with its work tree at the link `lk`, over a file system guarded by that spelling. */
+const reachedThroughLink = async (ctx: Context): Promise<Context> => {
+  await ctx.fs.mkdir(work(ctx, 'real'));
+  await ctx.fs.symlink('real', work(ctx, 'lk'));
+  const workDir = work(ctx, 'lk');
+  return { ...ctx, fs: wrapFsValidator(ctx.fs, workDir), layout: { ...ctx.layout, workDir } };
+};
+
+describe('writeThroughDotGit', () => {
+  describe('Given a work tree reached through a link and a plain .git file', () => {
+    describe('When the pointer is written', () => {
+      it('Then the .git file holds it', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const linked = await reachedThroughLink(ctx);
+        await ctx.fs.writeUtf8(work(ctx, 'real/sub/.git'), 'gitdir: ../old\n');
+        const sut = writeThroughDotGit;
+
+        // Act
+        await sut(linked, 'sub' as FilePath, 'gitdir: ../new\n');
+
+        // Assert
+        expect(await ctx.fs.readUtf8(work(ctx, 'real/sub/.git'))).toBe('gitdir: ../new\n');
       });
     });
   });

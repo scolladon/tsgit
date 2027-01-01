@@ -13,6 +13,7 @@ import { FILE_MODE } from '../../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
 import { withExecutableWorkFile } from '../../../support/executable-work-file.js';
 import { refusalOf } from '../../config-lock-fixtures.js';
+import { asBareContext } from '../fixtures.js';
 import { withSubmodule, workPath } from '../submodule-fixtures.js';
 
 const TEXT = '[submodule "sub"]\n\tpath = sub\n\turl = ../up\n';
@@ -251,6 +252,31 @@ describe('internal/gitmodules-file stagedGitmodules', () => {
     });
   });
 
+  describe('Given CRLF bytes under core.autocrlf = input and core.safecrlf = true', () => {
+    describe('When stagedGitmodules runs', () => {
+      it('Then it refuses with EOL_ROUND_TRIP_UNSAFE', async () => {
+        // Arrange
+        const { ctx } = await stagedWith();
+        await setCore(ctx, 'autocrlf', 'input');
+        await setCore(ctx, 'safecrlf', 'true');
+        await ctx.fs.writeUtf8(workPath(ctx, '.gitmodules'), CRLF_TEXT);
+        const sut = stagedGitmodules;
+
+        // Act
+        const result = await refusalOf(sut(ctx, undefined));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'EOL_ROUND_TRIP_UNSAFE',
+          path: '.gitmodules',
+          loss: 'crlf-to-lf',
+          crlf: 3,
+          loneLf: 0,
+        });
+      });
+    });
+  });
+
   describe('Given a filter section with a value that is no boolean', () => {
     describe('When stagedGitmodules runs', () => {
       it('Then it refuses the value, attributes naming the filter or not', async () => {
@@ -271,6 +297,22 @@ describe('internal/gitmodules-file stagedGitmodules', () => {
           source: expect.any(String),
           value: 'zz',
         });
+      });
+    });
+  });
+
+  describe('Given a repository without a work tree', () => {
+    describe('When stagedGitmodules runs', () => {
+      it('Then it refuses with WORK_TREE_REQUIRED naming the work tree operation', async () => {
+        // Arrange
+        const { ctx } = await stagedWith();
+        const sut = stagedGitmodules;
+
+        // Act
+        const result = await refusalOf(sut(asBareContext(ctx), undefined));
+
+        // Assert
+        expect(result).toEqual({ code: 'WORK_TREE_REQUIRED', operation: 'workingTree' });
       });
     });
   });
