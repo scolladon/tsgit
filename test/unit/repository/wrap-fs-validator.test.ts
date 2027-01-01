@@ -792,9 +792,9 @@ describe('wrapFsValidator — the optional atomicRename capability', () => {
     });
   });
 
-  describe('Given an adapter without atomicRename, as the browser adapter is', () => {
+  describe('Given an adapter without atomicRename', () => {
     describe('When the wrapper is built', () => {
-      it('Then the wrapper exposes no atomicRename either, so callers keep their degraded path', () => {
+      it('Then the wrapper exposes no atomicRename either, so callers fall back to rename', () => {
         // Arrange
         const fs = stubFs();
 

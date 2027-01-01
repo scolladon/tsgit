@@ -296,9 +296,9 @@ const randomTmpSuffix = (): string => {
 };
 
 /** Renames `tmpPath` into `finalPath`, preferring the platform's atomic
- *  replace where available and falling back to plain `rename` where it is
- *  not (OPFS) — see `ports/file-system.ts`'s `atomicRename` doc. Both
- *  replace an existing file at `finalPath`, which is exactly what a
+ *  replace where available and falling back to plain `rename` where an
+ *  adapter does not provide it — see `ports/file-system.ts`'s `atomicRename`
+ *  doc. Both replace an existing file at `finalPath`, which is exactly what a
  *  same-sha rewrite needs. */
 const renameIntoPlace = async (ctx: Context, tmpPath: string, finalPath: string): Promise<void> => {
   const rename = ctx.fs.atomicRename ?? ctx.fs.rename;

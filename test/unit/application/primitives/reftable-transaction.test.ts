@@ -107,16 +107,28 @@ async function buildFixtureTable(
   return serializeReftable(refs, logs, options, ctx.compressor.deflate);
 }
 
-/** Reframes a Context onto a `fs` that omits `atomicRename` — the browser
- *  adapter's own shape — while sharing the SAME underlying memory
- *  filesystem instance, so a degraded-path Context and its atomic sibling
- *  observe each other's writes. */
+/** Reframes a Context onto a `fs` that omits `atomicRename` — the shape of a
+ *  consumer's own adapter — while sharing the SAME underlying memory
+ *  filesystem instance, so both Contexts observe each other's writes. */
 function withoutAtomicRename(ctx: Context): Context {
   const { atomicRename: _atomicRename, ...rest } = ctx.fs as FileSystem & {
     readonly atomicRename?: unknown;
   };
   return { ...ctx, fs: rest as FileSystem };
 }
+
+interface HeldLockBody {
+  readonly body: string;
+  readonly bodyOf: (ctx: Context) => Promise<Uint8Array>;
+}
+
+const HELD_LOCK_BODIES: ReadonlyArray<HeldLockBody> = [
+  { body: 'empty', bodyOf: async () => new Uint8Array(0) },
+  {
+    body: 'the bytes of tables.list',
+    bodyOf: (ctx) => ctx.fs.read(tablesListPath(ctx.layout.gitDir)),
+  },
+];
 
 const LOGGING_OFF_CONFIG = '[core]\n  logallrefupdates = false\n';
 
@@ -278,12 +290,9 @@ describe('reftable-transaction', () => {
     });
 
     describe('When the transaction commits, and the fs calls themselves are observed', () => {
-      it('Then the commit takes the atomicRename branch, not the degraded write-then-rm pair', async () => {
-        // Arrange — the on-disk END STATE is identical either way (both
-        // branches leave the same bytes at tables.list), so no assertion on
-        // ref/reflog content can tell the branches apart. Only observing
-        // the fs calls themselves can: kills a mutant that always takes the
-        // degraded path even though `ctx.fs.atomicRename` is available.
+      it('Then the commit goes through atomicRename where the adapter has it', async () => {
+        // Arrange — the on-disk end state is the same whichever member
+        // commits, so only the fs calls tell them apart.
         const ctx = withReftableStorage(createMemoryContext());
         const lockPath = tablesListLockPath(ctx.layout.gitDir);
         const listPath = tablesListPath(ctx.layout.gitDir);
@@ -300,7 +309,7 @@ describe('reftable-transaction', () => {
     });
 
     describe('When the transaction commits through the validating wrapper a repository opens', () => {
-      it('Then the wrapper forwards atomicRename, so the commit still takes the atomic branch', async () => {
+      it('Then the wrapper forwards atomicRename, so the commit still goes through it', async () => {
         // Arrange
         const base = withReftableStorage(createMemoryContext());
         const atomicRenameSpy = vi.spyOn(base.fs, 'atomicRename');
@@ -382,13 +391,7 @@ describe('reftable-transaction', () => {
       });
 
       it('Then a stale lock whose body matches tables.list is still never broken on the atomic path', async () => {
-        // Arrange — commit once so tables.list exists, then stage a lock
-        // whose body is byte-identical to tables.list: exactly the
-        // condition the degraded path (see below) breaks a lock under.
-        // Without this, `tables.list` would never exist and the lock body
-        // would never match it, so `breakStaleLockIfProvable` would return
-        // false via its unrelated catch/bytesEqual arms regardless of the
-        // atomic-path guard actually under test.
+        // Arrange
         const ctx = withReftableStorage(createMemoryContext());
         await applyReftableUpdates(ctx, [
           { kind: 'set', name: ref('refs/heads/a'), id: oid(0x01) },
@@ -408,51 +411,57 @@ describe('reftable-transaction', () => {
     });
   });
 
-  describe('Given the degraded path (no atomicRename) with a stranded lock', () => {
-    describe('When the lock body equals the on-disk tables.list', () => {
-      it('Then the lock is broken and the write proceeds', async () => {
+  describe.each(HELD_LOCK_BODIES)(
+    'Given an adapter without atomicRename and a held lock whose body is $body',
+    ({ bodyOf }) => {
+      describe('When a transaction is attempted', () => {
+        it('Then it refuses REFTABLE_LOCKED and leaves the lock as it was', async () => {
+          // Arrange
+          const ctx = withReftableStorage(createMemoryContext());
+          await applyReftableUpdates(ctx, [
+            { kind: 'set', name: ref('refs/heads/a'), id: oid(0x01) },
+          ]);
+          const lockPath = tablesListLockPath(ctx.layout.gitDir);
+          const held = await bodyOf(ctx);
+          await ctx.fs.writeExclusive(lockPath, held);
+          const consumer = withoutAtomicRename(ctx);
+          const sut = applyReftableUpdates;
+
+          // Act
+          const result = await expectReftableLocked(() =>
+            sut(consumer, [{ kind: 'set', name: ref('refs/heads/b'), id: oid(0x02) }]),
+          );
+
+          // Assert
+          expect(result.reason).toContain(lockPath);
+          expect(await ctx.fs.read(lockPath)).toEqual(held);
+        }, 2000);
+      });
+    },
+  );
+
+  describe('Given an adapter without atomicRename', () => {
+    describe('When the transaction commits', () => {
+      it('Then tables.list is committed through rename and no lock stays', async () => {
         // Arrange
         const ctx = withReftableStorage(createMemoryContext());
-        await applyReftableUpdates(ctx, [
-          { kind: 'set', name: ref('refs/heads/a'), id: oid(0x01) },
-        ]);
-        const listBody = await ctx.fs.read(tablesListPath(ctx.layout.gitDir));
         const lockPath = tablesListLockPath(ctx.layout.gitDir);
-        await ctx.fs.writeExclusive(lockPath, listBody);
-        const degraded = withoutAtomicRename(ctx);
+        const listPath = tablesListPath(ctx.layout.gitDir);
+        const consumer = withoutAtomicRename(ctx);
+        const renameSpy = vi.spyOn(consumer.fs, 'rename');
+        const sut = applyReftableUpdates;
 
         // Act
-        await applyReftableUpdates(degraded, [
-          { kind: 'set', name: ref('refs/heads/b'), id: oid(0x02) },
-        ]);
+        await sut(consumer, [{ kind: 'set', name: ref('refs/heads/a'), id: oid(0x01) }]);
 
         // Assert
+        expect(renameSpy).toHaveBeenCalledWith(lockPath, listPath);
         const store = createReftableRefStore(ctx);
-        expect(await store.resolveDirect(ref('refs/heads/b'))).toEqual({
+        expect(await store.resolveDirect(ref('refs/heads/a'))).toEqual({
           kind: 'direct',
-          id: oid(0x02),
+          id: oid(0x01),
         });
         expect(await ctx.fs.exists(lockPath)).toBe(false);
-      });
-    });
-
-    describe('When the lock body differs from the on-disk tables.list', () => {
-      it('Then it refuses REFTABLE_LOCKED', async () => {
-        // Arrange
-        const ctx = withReftableStorage(createMemoryContext());
-        await applyReftableUpdates(ctx, [
-          { kind: 'set', name: ref('refs/heads/a'), id: oid(0x01) },
-        ]);
-        const lockPath = tablesListLockPath(ctx.layout.gitDir);
-        await ctx.fs.writeExclusive(lockPath, new Uint8Array(0));
-        const degraded = withoutAtomicRename(ctx);
-
-        // Act + Assert
-        await expectReftableLocked(() =>
-          applyReftableUpdates(degraded, [
-            { kind: 'set', name: ref('refs/heads/b'), id: oid(0x02) },
-          ]),
-        );
       });
     });
   });
@@ -2606,68 +2615,7 @@ describe('reftable-transaction', () => {
     });
   });
 
-  describe('Given the degraded path with a stranded lock whose body cannot be read', () => {
-    describe('When a transaction is attempted', () => {
-      it('Then an unreadable lock body refuses REFTABLE_LOCKED rather than hanging or crashing', async () => {
-        // Arrange
-        const ctx = withReftableStorage(createMemoryContext());
-        await applyReftableUpdates(ctx, [
-          { kind: 'set', name: ref('refs/heads/a'), id: oid(0x01) },
-        ]);
-        const lockPath = tablesListLockPath(ctx.layout.gitDir);
-        await ctx.fs.writeExclusive(lockPath, new Uint8Array(0));
-        const degraded = withoutAtomicRename(ctx);
-        const fault = new Error('synthetic read fault on the lock body');
-        const original = degraded.fs.read.bind(degraded.fs);
-        vi.spyOn(degraded.fs, 'read').mockImplementation(async (path: string) => {
-          if (path === lockPath) throw fault;
-          return original(path);
-        });
-
-        // Act + Assert
-        await expectReftableLocked(() =>
-          applyReftableUpdates(degraded, [
-            { kind: 'set', name: ref('refs/heads/b'), id: oid(0x02) },
-          ]),
-        );
-      }, 2000);
-    });
-  });
-
-  describe('Given a stale lock on the degraded path whose body matches tables.list, with the backoff sleep observed', () => {
-    describe('When the lock is broken', () => {
-      it('Then it is broken and retried on the same loop iteration, with no jittered sleep first', async () => {
-        // Arrange
-        const ctx = withReftableStorage(createMemoryContext());
-        await applyReftableUpdates(ctx, [
-          { kind: 'set', name: ref('refs/heads/a'), id: oid(0x01) },
-        ]);
-        const listBody = await ctx.fs.read(tablesListPath(ctx.layout.gitDir));
-        const lockPath = tablesListLockPath(ctx.layout.gitDir);
-        await ctx.fs.writeExclusive(lockPath, listBody);
-        const degraded = withoutAtomicRename(ctx);
-        const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
-
-        try {
-          // Act
-          await applyReftableUpdates(degraded, [
-            { kind: 'set', name: ref('refs/heads/b'), id: oid(0x02) },
-          ]);
-
-          // Assert — a false "not broken" verdict would fall through to the
-          // jittered backoff sleep before retrying.
-          const backoffSleeps = setTimeoutSpy.mock.calls.filter(
-            ([, ms]) => typeof ms === 'number' && ms > 0,
-          );
-          expect(backoffSleeps).toHaveLength(0);
-        } finally {
-          setTimeoutSpy.mockRestore();
-        }
-      });
-    });
-  });
-
-  describe('Given a held lock with no stale-lock signal at all', () => {
+  describe('Given a held lock', () => {
     describe('When a transaction is attempted', () => {
       it('Then the deadline allows more than one retry before refusing', async () => {
         // Arrange

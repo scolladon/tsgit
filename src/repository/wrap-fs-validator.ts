@@ -67,9 +67,9 @@ const guardedPathProbe = <K extends OptionalPathProbe>(
 
 /**
  * `atomicRename` and `renameDirectory` are optional on the port for the same reason: an adapter
- * that omits one (OPFS) has to stay without it behind the wrapper, so lock-file protocols keep
- * their degraded path and directory moves keep their entry-by-entry path there, while an adapter
- * that provides it keeps it. Both paths get `rename`'s guard.
+ * that omits one stays without it behind the wrapper, so lock files are committed through
+ * `rename` and directory moves keep their entry-by-entry path, while an adapter that provides it
+ * keeps it. Both paths get `rename`'s guard.
  */
 const guardedRename =
   (fs: FileSystem, guard: (path: string) => void, rename: FileSystem['rename']) =>

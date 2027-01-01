@@ -36,30 +36,15 @@
  * always had for the files backend, unchanged here and out of scope to
  * close.
  *
- * **The degraded path (no `atomicRename`).** `BrowserFileSystem` omits the
- * capability, so step 9 decomposes into: overwrite `tables.list`, then
- * delete the lock. A crash between those two leaves the transaction
- * COMMITTED with `tables.list.lock` stranded — reads stay correct, but every
- * later write is blocked by a lock the writer itself created, on a platform
- * with no shell to remove it.
- *
- * **Stale-lock recovery — the one sanctioned divergence from git here.** On
- * the atomic path the lock body stays empty, byte-faithful to git, and a
- * stale lock is NEVER broken — `REFTABLE_LOCKED` names the path so a human
- * can act. On the degraded path, step 8 writes the new `tables.list` body
- * into the lock before deleting it, so that body becomes the ownership
- * proof: when acquiring a lock that already exists, its body is compared to
- * the ON-DISK `tables.list` — equal means the commit provably completed and
- * only the `rm` was lost (breaking the lock is then semantically a no-op),
- * unequal is indistinguishable from a live writer and refuses
- * `REFTABLE_LOCKED`. git never reads a lock body and never runs on OPFS, so
- * this non-empty body can never confuse it.
+ * An adapter without `atomicRename` commits through its own `rename`, and a
+ * stop between the steps of that rename leaves `tables.list.lock`, which
+ * refuses the next write with `REFTABLE_LOCKED`, as git does, until someone
+ * removes it.
  */
 
 import { fileNotFound } from '../../domain/error.js';
 import { errorDataCode } from '../../domain/error-data-code.js';
 import type { AuthorIdentity } from '../../domain/objects/author-identity.js';
-import { bytesEqual } from '../../domain/objects/encoding.js';
 import type { ObjectId, RefName } from '../../domain/objects/index.js';
 import { sanitizeReflogMessage } from '../../domain/reflog/reflog-format.js';
 import { shouldAutocreateReflog } from '../../domain/reflog/should-log.js';
@@ -182,7 +167,7 @@ function randomHex8(): string {
     .padStart(8, '0');
 }
 
-// --- Step 1: lock acquisition, with the degraded-path stale-lock rule -----
+// --- Step 1: lock acquisition ---------------------------------------------
 
 async function removeIfPresent(ctx: Context, path: string): Promise<void> {
   try {
@@ -202,38 +187,11 @@ async function tryAcquireLock(ctx: Context, lockPath: string): Promise<boolean> 
   }
 }
 
-/**
- * Degraded-path-only recovery (see module JSDoc). Never breaks a lock on
- * the atomic path — git's own contract: a stale lock is only ever removed
- * by a human.
- */
-async function breakStaleLockIfProvable(
-  ctx: Context,
-  gitDir: string,
-  lockPath: string,
-): Promise<boolean> {
-  if (ctx.fs.atomicRename !== undefined) return false;
-  let lockBody: Uint8Array;
-  let listBody: Uint8Array;
-  try {
-    [lockBody, listBody] = await Promise.all([
-      ctx.fs.read(lockPath),
-      ctx.fs.read(tablesListPath(gitDir)),
-    ]);
-  } catch {
-    return false;
-  }
-  if (!bytesEqual(lockBody, listBody)) return false;
-  await removeIfPresent(ctx, lockPath);
-  return true;
-}
-
 async function acquireStackLock(ctx: Context, gitDir: string): Promise<string> {
   const lockPath = tablesListLockPath(gitDir);
   const deadline = Date.now() + LOCK_RETRY_BUDGET_MS;
   while (true) {
     if (await tryAcquireLock(ctx, lockPath)) return lockPath;
-    if (await breakStaleLockIfProvable(ctx, gitDir, lockPath)) continue;
     if (Date.now() >= deadline) throw reftableLocked(reftableDir(gitDir), `held: ${lockPath}`);
     await sleep(jitteredBackoff());
   }
@@ -878,8 +836,8 @@ function tablesListBody(names: readonly string[]): string {
 }
 
 /** Writes `names` through `lockPath` and commits it over `tables.list` —
- *  the atomic-vs-degraded branching shared by the main write's own commit
- *  (step 9) and auto-compaction's (step 11's own step 7). */
+ *  shared by the main write's own commit (step 9) and auto-compaction's
+ *  (step 11's own step 7). */
 async function commitListBody(
   ctx: Context,
   gitDir: string,
@@ -888,12 +846,8 @@ async function commitListBody(
 ): Promise<void> {
   const body = TEXT_ENCODER.encode(tablesListBody(names));
   await ctx.fs.write(lockPath, body);
-  if (ctx.fs.atomicRename !== undefined) {
-    await ctx.fs.atomicRename(lockPath, tablesListPath(gitDir));
-    return;
-  }
-  await ctx.fs.write(tablesListPath(gitDir), body);
-  await ctx.fs.rm(lockPath);
+  const rename = ctx.fs.atomicRename ?? ctx.fs.rename;
+  await rename(lockPath, tablesListPath(gitDir));
 }
 
 async function commitStackList(ctx: Context, write: StagedStackWrite): Promise<void> {
@@ -1402,7 +1356,7 @@ async function assertForeignStacksExist(
 // --- Top-level orchestration -------------------------------------------------
 
 /** Releases every lock in `locks` NOT already in `consumed` — git's own
- *  `commit_lock_file` semantics: once a lock's rename/write-then-rm has
+ *  `commit_lock_file` semantics: once a lock's rename has
  *  committed the state it guarded, this transaction no longer owns the path,
  *  and a release step that still unlinks it by path can delete a DIFFERENT
  *  writer's lock legitimately acquired there in the meantime. Skipping a
