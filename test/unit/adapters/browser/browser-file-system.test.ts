@@ -1035,13 +1035,62 @@ const lockManager = () => {
   return { locks: { request }, names };
 };
 
-// Two spellings of one name: each pair needs one step of the fold that the others do not.
+// Two spellings of one name: the plain case, then three pairs that each need one step of the
+// fold that the others do not.
 const SPELLINGS: ReadonlyArray<readonly [string, string]> = [
   ['Foo', 'foo'],
   ['\u00e9', 'e\u0301'],
   ['\u00b5', '\u03bc'],
   ['\u00df', '\u1e9e'],
 ];
+
+// A root whose file fails at one step of its creation. As in the engines, an open writable
+// keeps the entry from being removed.
+const rootFailingAt = (
+  step: 'createWritable' | 'write' | 'close' | 'none',
+  fault: unknown,
+  undo: { readonly abort?: unknown; readonly removal?: unknown } = {},
+) => {
+  const entries: string[] = [];
+  let isOpen = false;
+  const failAt = (current: typeof step): void => {
+    if (current === step) throw fault;
+  };
+  const writable = {
+    write: async () => failAt('write'),
+    close: async () => {
+      failAt('close');
+      isOpen = false;
+    },
+    abort: async () => {
+      isOpen = false;
+      if (undo.abort !== undefined) throw undo.abort;
+    },
+  };
+  const handle = {
+    createWritable: async () => {
+      failAt('createWritable');
+      isOpen = true;
+      return writable;
+    },
+  };
+  const root = {
+    getFileHandle: async (name: string, options?: { readonly create?: boolean }) => {
+      if (entries.includes(name)) return handle;
+      if (options?.create !== true) throw rejectionNamed('NotFoundError');
+      entries.push(name);
+      return handle;
+    },
+    removeEntry: async (name: string) => {
+      if (undo.removal !== undefined) throw undo.removal;
+      if (isOpen) throw rejectionNamed('NoModificationAllowedError');
+      entries.splice(entries.indexOf(name), 1);
+    },
+  };
+  return { root: root as unknown as FileSystemDirectoryHandle, entries };
+};
+
+const FILL_STEPS = ['createWritable', 'write', 'close'] as const;
 
 describe('BrowserFileSystem writeExclusive', () => {
   afterEach(() => {
@@ -1215,6 +1264,132 @@ describe('BrowserFileSystem writeExclusive', () => {
       });
     });
   });
+
+  describe.each(FILL_STEPS)('Given a store that fails at %s', (step) => {
+    describe('When creating a file', () => {
+      it('Then that rejection goes out and nothing stays at the path', async () => {
+        // Arrange
+        vi.stubGlobal('navigator', { locks: lockManager().locks });
+        const fault = rejectionNamed('QuotaExceededError');
+        const { root, entries } = rootFailingAt(step, fault);
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.writeExclusive('f', new Uint8Array([1]));
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBe(fault);
+        expect(entries).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a file already at the path', () => {
+    describe('When creating it again', () => {
+      it('Then throws FILE_EXISTS and the file stays', async () => {
+        // Arrange
+        vi.stubGlobal('navigator', { locks: lockManager().locks });
+        const { root, entries } = rootFailingAt('none', undefined);
+        const sut = new BrowserFileSystem(root);
+        await sut.writeExclusive('f', new Uint8Array([1]));
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.writeExclusive('f', new Uint8Array([2]));
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({ code: 'FILE_EXISTS', path: 'f' });
+        expect(entries).toEqual(['f']);
+      });
+    });
+  });
+
+  describe('Given a failed file the store does not remove', () => {
+    describe('When creating it', () => {
+      it('Then an AggregateError carries the rejection, then the one of the removal', async () => {
+        // Arrange
+        vi.stubGlobal('navigator', { locks: lockManager().locks });
+        const fault = rejectionNamed('QuotaExceededError');
+        const removal = rejectionNamed('NoModificationAllowedError');
+        const { root } = rootFailingAt('write', fault, { removal });
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.writeExclusive('f', new Uint8Array([1]));
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(AggregateError);
+        expect((caught as AggregateError).errors).toEqual([fault, removal]);
+        expect((caught as AggregateError).message).toBe(
+          'f could not be written, and its unfinished file could not be removed',
+        );
+      });
+    });
+  });
+
+  describe('Given a failed file that is gone before its removal', () => {
+    describe('When creating it', () => {
+      it('Then the first rejection goes out', async () => {
+        // Arrange
+        vi.stubGlobal('navigator', { locks: lockManager().locks });
+        const fault = rejectionNamed('QuotaExceededError');
+        const removal = rejectionNamed('NotFoundError');
+        const sut = new BrowserFileSystem(rootFailingAt('write', fault, { removal }).root);
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.writeExclusive('f', new Uint8Array([1]));
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBe(fault);
+      });
+    });
+  });
+
+  describe('Given a failed file whose writable does not abort', () => {
+    describe('When creating it', () => {
+      it('Then nothing stays at the path and both rejections go out', async () => {
+        // Arrange
+        vi.stubGlobal('navigator', { locks: lockManager().locks });
+        const fault = rejectionNamed('QuotaExceededError');
+        const abort = rejectionNamed('InvalidStateError');
+        const { root, entries } = rootFailingAt('write', fault, { abort });
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.writeExclusive('f', new Uint8Array([1]));
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(AggregateError);
+        expect((caught as AggregateError).errors).toEqual([fault, abort]);
+        expect(entries).toEqual([]);
+      });
+    });
+  });
 });
 
 // One look at a file: its date, its content, and how its bytes are read.
@@ -1226,14 +1401,13 @@ const fileSeen = (
   const bytes = encode(content);
   const arrayBuffer = async (): Promise<ArrayBuffer> =>
     new Uint8Array(await (readBytes?.() ?? Promise.resolve(bytes))).buffer;
-  const file = {
+  return {
     lastModified,
     size: bytes.length,
     arrayBuffer,
     text: async () => new TextDecoder().decode(await arrayBuffer()),
-    slice: (): unknown => file,
-  };
-  return file as unknown as File;
+    slice: (from: number, to: number) => fileSeen(lastModified, content.slice(from, to), readBytes),
+  } as unknown as File;
 };
 
 const unreadable =
@@ -1290,6 +1464,38 @@ const CHANGED_TWICE: ReadonlyArray<SecondLook> = [
   { difference: 'the size only', lastModified: 1, content: 'three' },
 ];
 
+interface FailureOrder {
+  readonly order: string;
+  readonly looks: () => ReadonlyArray<Look>;
+}
+
+const failing = (lastModified: number): File =>
+  fileSeen(lastModified, 'one', unreadable(rejectionNamed('NotReadableError')));
+
+// Each read that gives its bytes is followed by a look at the file; a read that fails is not.
+const ONE_FAILURE: ReadonlyArray<FailureOrder> = [
+  {
+    order: 'after the change',
+    looks: () => [
+      fileSeen(1, 'one'),
+      fileSeen(2, 'two'),
+      failing(1),
+      fileSeen(1, 'one'),
+      fileSeen(1, 'one'),
+    ],
+  },
+  {
+    order: 'before the change',
+    looks: () => [
+      failing(1),
+      fileSeen(1, 'two'),
+      fileSeen(2, 'one'),
+      fileSeen(2, 'one'),
+      fileSeen(2, 'one'),
+    ],
+  },
+];
+
 interface Lookup {
   readonly name: string;
   readonly invoke: (sut: BrowserFileSystem) => Promise<unknown>;
@@ -1314,6 +1520,7 @@ describe('BrowserFileSystem read of a replaced file', () => {
           const sut = new BrowserFileSystem(
             rootLooking([
               fileSeen(1, 'one', unreadable(rejectionNamed('NotReadableError'))),
+              fileSeen(lastModified, content),
               fileSeen(lastModified, content),
             ]),
           );
@@ -1365,6 +1572,7 @@ describe('BrowserFileSystem read of a replaced file', () => {
               fileSeen(1, 'one', unreadable(rejectionNamed('NotReadableError'))),
               fileSeen(lastModified, content, unreadable(rejectionNamed('NotReadableError'))),
               fileSeen(3, 'last'),
+              fileSeen(3, 'last'),
             ]),
           );
 
@@ -1386,7 +1594,7 @@ describe('BrowserFileSystem read of a replaced file', () => {
       it('Then it gives the file of a second look', async () => {
         // Arrange
         const sut = new BrowserFileSystem(
-          rootLooking([fileSeen(1, 'abcd', short), fileSeen(2, 'full')]),
+          rootLooking([fileSeen(1, 'abcd', short), fileSeen(2, 'full'), fileSeen(2, 'full')]),
         );
 
         // Act
@@ -1488,10 +1696,147 @@ describe('BrowserFileSystem read of a replaced file', () => {
     });
   });
 
+  describe.each(READS)(
+    'Given a file replaced under a read that gives its full length, When $name meets it',
+    ({ invoke }) => {
+      it.each(CHANGED_TWICE)(
+        'Then it gives the new file, which differs by $difference',
+        async ({ lastModified, content }) => {
+          // Arrange
+          const mixed = async (): Promise<Uint8Array> => encode('thr');
+          const sut = new BrowserFileSystem(
+            rootLooking([
+              fileSeen(1, 'one', mixed),
+              fileSeen(lastModified, content),
+              fileSeen(lastModified, content),
+              fileSeen(lastModified, content),
+            ]),
+          );
+
+          // Act
+          const result = await invoke(sut, content.length);
+
+          // Assert
+          expect(result).toBe(content);
+        },
+      );
+    },
+  );
+
+  describe.each(READS)(
+    'Given a file absent for one look after its read, When $name meets it',
+    ({ invoke }) => {
+      it('Then it gives the file found next', async () => {
+        // Arrange
+        const sut = new BrowserFileSystem(
+          rootLooking([
+            fileSeen(1, 'one'),
+            rejectionNamed('NotFoundError'),
+            fileSeen(2, 'two'),
+            fileSeen(2, 'two'),
+          ]),
+        );
+
+        // Act
+        const result = await invoke(sut, 3);
+
+        // Assert
+        expect(result).toBe('two');
+      });
+    },
+  );
+
+  describe.each(READS)(
+    'Given a look after the read that the store refuses, When $name meets it',
+    ({ invoke }) => {
+      it('Then the same rejection goes out', async () => {
+        // Arrange
+        const refusal = rejectionNamed('NotAllowedError');
+        const sut = new BrowserFileSystem(rootLooking([fileSeen(1, 'one'), refusal]));
+
+        // Act
+        let caught: unknown;
+        try {
+          await invoke(sut, 3);
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBe(refusal);
+      });
+    },
+  );
+
+  describe.each(READS)(
+    'Given a file that fails once and changes once, When $name meets it',
+    ({ invoke }) => {
+      it.each(ONE_FAILURE)('Then the failure $order does not go out', async ({ looks }) => {
+        // Arrange
+        const sut = new BrowserFileSystem(rootLooking(looks()));
+
+        // Act
+        const result = await invoke(sut, 3);
+
+        // Assert
+        expect(result).toBe('one');
+      });
+    },
+  );
+
+  describe.each(READS)(
+    'Given a directory that takes the place of the file under the read, When $name meets it',
+    ({ invoke }) => {
+      it('Then it throws FILE_NOT_FOUND, though the old handle gives an empty file', async () => {
+        // Arrange
+        const looks = [fileSeen(1, 'one'), fileSeen(2, ''), fileSeen(2, '')];
+        const held = { getFile: async () => looks.shift() };
+        const getFileHandle = vi
+          .fn()
+          .mockResolvedValueOnce(held)
+          .mockRejectedValue(rejectionNamed('TypeMismatchError'));
+        const sut = new BrowserFileSystem({
+          getFileHandle,
+        } as unknown as FileSystemDirectoryHandle);
+
+        // Act
+        let caught: unknown;
+        try {
+          await invoke(sut, 3);
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({ code: 'FILE_NOT_FOUND', path: 'f' });
+      });
+    },
+  );
+
+  describe('Given a file of six bytes', () => {
+    describe('When readSlice asks for three from the third one on', () => {
+      it('Then it gives those three', async () => {
+        // Arrange
+        const sut = new BrowserFileSystem(
+          rootLooking([fileSeen(1, 'abcdef'), fileSeen(1, 'abcdef')]),
+        );
+
+        // Act
+        const result = await sut.readSlice('f', 2, 3);
+
+        // Assert
+        expect(decoded(result)).toBe('cde');
+      });
+    });
+  });
+
   describe.each(READS)('Given a file seen empty twice, When $name meets it', ({ invoke }) => {
     it('Then it gives no bytes', async () => {
       // Arrange
-      const sut = new BrowserFileSystem(rootLooking([fileSeen(1, ''), fileSeen(1, '')]));
+      const sut = new BrowserFileSystem(
+        rootLooking([fileSeen(1, ''), fileSeen(1, ''), fileSeen(1, '')]),
+      );
 
       // Act
       const result = await invoke(sut, 0);
@@ -1525,7 +1870,7 @@ const MEMBERS = ['rename', 'atomicRename'] as const;
 const MOVE_REFUSALS = [
   { name: 'InvalidModificationError', code: 'PERMISSION_DENIED', path: 'a' },
   { name: 'NoModificationAllowedError', code: 'PERMISSION_DENIED', path: 'a' },
-  { name: 'NotFoundError', code: 'FILE_NOT_FOUND', path: 'a.lock' },
+  { name: 'NotFoundError', code: 'FILE_NOT_FOUND', path: 'a' },
 ] as const;
 
 describe('BrowserFileSystem rename', () => {
@@ -1624,6 +1969,80 @@ describe('BrowserFileSystem rename', () => {
     });
   });
 
+  describe('Given a source gone under the move', () => {
+    describe('When a file is renamed', () => {
+      it('Then throws FILE_NOT_FOUND on the source', async () => {
+        // Arrange
+        const gone = async (): Promise<never> => {
+          throw rejectionNamed('NotFoundError');
+        };
+        const sut = new BrowserFileSystem(rootWithSource({ ...movable(gone), getFile: gone }));
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.rename('a.lock', 'a');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({ code: 'FILE_NOT_FOUND', path: 'a.lock' });
+      });
+    });
+  });
+
+  describe('Given a target directory gone under the move and a source that does not open', () => {
+    describe('When a file is renamed', () => {
+      it('Then throws FILE_NOT_FOUND on the target', async () => {
+        // Arrange
+        const source = movable(async () => {
+          throw rejectionNamed('NotFoundError');
+        });
+        const getFile = async (): Promise<never> => {
+          throw rejectionNamed('NotAllowedError');
+        };
+        const sut = new BrowserFileSystem(rootWithSource({ ...source, getFile }));
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.rename('a.lock', 'a');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({ code: 'FILE_NOT_FOUND', path: 'a' });
+      });
+    });
+  });
+
+  describe('Given a target in a directory that does not exist', () => {
+    describe('When a file is renamed', () => {
+      it('Then the directory is created and the file moved into it', async () => {
+        // Arrange
+        const source = movable(async () => undefined);
+        const created = directory({});
+        const root = Object.assign(rootWithSource(source), {
+          getDirectoryHandle: async (_name: string, options?: { readonly create?: boolean }) => {
+            if (options?.create !== true) throw rejectionNamed('NotFoundError');
+            return created;
+          },
+        });
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        await sut.rename('a.lock', 'new/a');
+
+        // Assert
+        expect(source.move.mock.calls).toEqual([[created, 'a']]);
+      });
+    });
+  });
+
   describe('Given a move that rejects for a cause the adapter does not know', () => {
     describe('When a file is renamed', () => {
       it('Then passes that rejection on', async () => {
@@ -1650,15 +2069,16 @@ describe('BrowserFileSystem rename', () => {
 
   describe('Given a browser that cannot move a file', () => {
     describe('When a file is renamed', () => {
-      it('Then throws UNSUPPORTED_OPERATION and writes nothing', async () => {
+      it('Then throws UNSUPPORTED_OPERATION and creates nothing, the directories of the target included', async () => {
         // Arrange
         const source = { ...fileHandle, createWritable: vi.fn(), move: undefined };
-        const sut = new BrowserFileSystem(rootWithSource(source));
+        const root = rootWithSource(source);
+        const sut = new BrowserFileSystem(root);
 
         // Act
         let caught: unknown;
         try {
-          await sut.rename('a.lock', 'a');
+          await sut.rename('a.lock', 'new/a');
         } catch (err) {
           caught = err;
         }
@@ -1670,6 +2090,7 @@ describe('BrowserFileSystem rename', () => {
           operation: 'rename',
           reason: 'the browser cannot move a file',
         });
+        expect(root.getDirectoryHandle).not.toHaveBeenCalled();
         expect(source.createWritable).not.toHaveBeenCalled();
       });
     });

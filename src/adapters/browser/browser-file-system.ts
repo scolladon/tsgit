@@ -17,7 +17,8 @@ import type {
   WriteOptions,
 } from '../../ports/file-system.js';
 import { underCreateLock } from './create-lock.js';
-import { moveFile } from './move-file.js';
+import { fillNewFile } from './fill-new-file.js';
+import { movable, moveFile } from './move-file.js';
 import { rejectionName } from './rejection-name.js';
 
 export interface BrowserFileSystemOptions {
@@ -37,6 +38,11 @@ const DIRECTORY_HANDLE_CACHE_MAX_ENTRIES = 512;
 type BlobRead =
   | { readonly complete: true; readonly bytes: Uint8Array }
   | { readonly complete: false; readonly cause: unknown };
+
+interface OpenedFile {
+  readonly handle: FileSystemFileHandle;
+  readonly file: File;
+}
 
 export class BrowserFileSystem implements FileSystem {
   constructor(private readonly rootHandle: FileSystemDirectoryHandle) {}
@@ -130,7 +136,7 @@ export class BrowserFileSystem implements FileSystem {
 
   async stat(path: string): Promise<FileStat> {
     try {
-      const file = await this.openFile(path);
+      const { file } = await this.openFile(path);
       return buildFileStat(file.size, file.lastModified, true);
     } catch (err) {
       if (!isFileNotFound(err)) throw err;
@@ -255,7 +261,7 @@ export class BrowserFileSystem implements FileSystem {
   }
 
   rename = async (src: string, dst: string): Promise<void> => {
-    const handle = await this.resolveFileHandle(src, false);
+    const handle = movable(await this.resolveFileHandle(src, false));
     const segments = this.splitPath(dst);
     const directory = await this.walkToParent(segments, true, dst);
     const leaf = leafSegment(segments, dst);
@@ -348,31 +354,32 @@ export class BrowserFileSystem implements FileSystem {
     }
   }
 
-  /** A file replaced or removed under its `File` cannot be read through it: it is looked up
-   *  again. Only two looks in a row at one unchanged file are a fault of the file, and that fault
-   *  goes out. */
+  /** A file replaced under its `File` reads as an error, or as the new bytes at the old length:
+   *  the bytes count only when the file is the same after them, else it is looked up again. Only
+   *  two failed reads in a row of one unchanged file are a fault of the file, and that fault goes
+   *  out. */
   private async readWhileItChanges(path: string, pick: (file: File) => Blob): Promise<Uint8Array> {
-    let previous: File | undefined;
+    let failed: File | undefined;
     while (true) {
-      const file = await this.openFile(path);
+      const { handle, file } = await this.openFile(path);
       const read = await readWhole(pick(file));
-      if (read.complete) return read.bytes;
-      if (previous !== undefined && isSameVersion(previous, file)) throw read.cause;
-      previous = file;
+      if (read.complete && (await isUnchanged(handle, file))) return read.bytes;
+      if (!read.complete && failed !== undefined && isSameVersion(failed, file)) throw read.cause;
+      failed = read.complete ? undefined : file;
     }
   }
 
   /** One engine answers with an empty `File` for a file removed under the look, so an empty one
    *  is looked up twice. */
-  private async openFile(path: string): Promise<File> {
-    const file = await this.lookUpFile(path);
-    return file.size === 0 ? this.lookUpFile(path) : file;
+  private async openFile(path: string): Promise<OpenedFile> {
+    const opened = await this.lookUpFile(path);
+    return opened.file.size === 0 ? this.lookUpFile(path) : opened;
   }
 
-  private async lookUpFile(path: string): Promise<File> {
+  private async lookUpFile(path: string): Promise<OpenedFile> {
     const handle = await this.resolveFileHandle(path, false);
     try {
-      return await handle.getFile();
+      return { handle, file: await handle.getFile() };
     } catch (err) {
       if (isNotFoundRejection(err)) throw fileNotFound(path);
       throw err;
@@ -440,9 +447,7 @@ export class BrowserFileSystem implements FileSystem {
   ): Promise<void> {
     if ((await occupantOf(dir, leaf)) !== 'none') throw fileExists(path);
     const handle = await dir.getFileHandle(leaf, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(data as FileSystemWriteChunkType);
-    await writable.close();
+    await fillNewFile({ directory: dir, leaf, handle }, path, data);
   }
 
   private cacheDirectoryHandle(key: string, handle: FileSystemDirectoryHandle): void {
@@ -512,8 +517,20 @@ function isNotFoundRejection(err: unknown): boolean {
   return rejectionName(err) === 'NotFoundError';
 }
 
+/** One engine dates a file to the second, so two versions of one size within it look the same. */
 function isSameVersion(a: File, b: File): boolean {
   return a.lastModified === b.lastModified && a.size === b.size;
+}
+
+/** Asked of the handle already held, which every engine answers with the file now at the path. A
+ *  file gone is a changed one. */
+async function isUnchanged(handle: FileSystemFileHandle, file: File): Promise<boolean> {
+  try {
+    return isSameVersion(file, await handle.getFile());
+  } catch (err) {
+    if (isNotFoundRejection(err)) return false;
+    throw err;
+  }
 }
 
 async function readWhole(blob: Blob): Promise<BlobRead> {
