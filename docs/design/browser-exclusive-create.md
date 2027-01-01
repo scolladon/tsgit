@@ -386,19 +386,19 @@ The move alone would bring Firefox a failure it does not have. Chromium has it o
 
 ```ts
 private async readWhileItChanges(path: string, pick: (file: File) => Blob): Promise<Uint8Array> {
-  let file = await this.openFile(path);
+  let previous: File | undefined;
   while (true) {
+    const file = await this.openFile(path);
     const read = await readWhole(pick(file));
     if (read.complete) return read.bytes;
-    const next = await this.openFile(path);
-    if (next.lastModified === file.lastModified && next.size === file.size) throw read.cause;
-    file = next;
+    if (previous !== undefined && isSameVersion(previous, file)) throw read.cause;
+    previous = file;
   }
 }
 ```
 
 - `readWhole` gives the bytes, or the cause when the read rejects or comes back shorter than the blob.
-- **No count of attempts.** Each new look answers a file that changed, so a writer made progress. A file that did not change and does not read is a fault, and its own error goes out. Every loop measured ended at the second look.
+- **No count of attempts.** Each new look answers a file that changed, so a writer made progress. Two looks in a row at one unchanged file that does not read are a fault, and its own error goes out. `isSameVersion` compares the date and the size.
 - `openFile` is the lookup and `getFile()`. A `NotFoundError` of `getFile()` is `FILE_NOT_FOUND`. An empty `File` is looked up once more, for WebKit gives one for a removed file.
 - `read` and `readSlice` go through it; `readUtf8` decodes what `read` returns; `stat` takes its `File` from `openFile`.
 
@@ -434,6 +434,20 @@ Ten commits outlast the 100 ms budget in a browser, where git's ten fit in it. T
 | `atomic-write.ts:46`, `:121`, `index-lock.ts:330`, `shallow-file.ts:107` | the commit of each lock is one step |
 | `fetch-pack.ts:375`, `ref-store.ts:1952`, `worktree.ts:374` | the same call; a directory source is still `FILE_NOT_FOUND` in the browser |
 | `wrap-fs-validator.ts:248` | wraps the member: it is there when the repository opens |
+
+### Found while planning
+
+Planning ran the rows against the built library, with parts 1 to 3 in the page. It corrected this design in seven places.
+
+| Where | The design said | What ships |
+|---|---|---|
+| the read loop | give up when the second look has the same date and size, without reading it | read every look; give up only after two failed reads of one unchanged file. Two writes of one size in one millisecond look unchanged: in Chromium the first loop rejected 5, 5 and 7 reads of 200 renames in three runs, the second none in 12. R-1696 holds as written |
+| the row "one page renames, another reads" | with the rename | with the reads: it is red in Chromium before them, in 19 runs of 19, and green after. In Firefox it is a guard |
+| the row "a file replaces a file" | red against the copy | the copy passes it. The row also asserts that the target keeps the date of the source, which `move()` does and the copy does not |
+| the reftable row | a repository built in Node and passed to the page; with the recovery removal | an empty `tables.list` written in the page is enough, and each `tag.create` names its `target`. It goes with the compaction probe: since the rename the browser has `atomicRename` and no longer reaches the recovery |
+| the unit rows that pin the recovery | two | four: the unreadable lock body goes too, and "the lock body differs" joins the new table |
+| the comments that go stale | the port, the module comment, `renameIntoPlace` | also `wrap-fs-validator.ts`, `working-tree.ts`, the doc of `releaseLocksReverse` and two step titles of the spec |
+| `underCreateLock` | generic over what `create` returns | returns nothing: its one caller does |
 
 ### Docs, size
 
