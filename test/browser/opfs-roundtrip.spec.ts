@@ -799,3 +799,79 @@ test.describe('OPFS exclusive create', () => {
     expect(result.filter((round) => !round.includes('ok:staged'))).toEqual([]);
   });
 });
+
+const RENAME_ROUNDS = 200;
+const RENAMED_BYTES = 4096;
+const READ_BOUND = 20_000;
+const WRITER_DONE_KEY = 'opfs-rename-writer-done';
+
+test.describe('OPFS read beside a rename', () => {
+  test.skip(({ browserName }) => browserName === 'webkit', 'OPFS not exposed in Playwright WebKit');
+
+  test('Given one page renaming over a file, When another page reads it, Then every read returns one whole file', async ({
+    readyPage,
+    context,
+  }) => {
+    const otherPage = await context.newPage();
+    await waitForTsgitReady(otherPage);
+    await readyPage.evaluate(
+      async ({ size, doneKey }) => {
+        const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+        const mod = (await import(MODULE_PATH)) as {
+          BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+        };
+        const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
+        localStorage.removeItem(doneKey);
+        await sut.write('rr/t', new Uint8Array(size));
+      },
+      { size: RENAMED_BYTES, doneKey: WRITER_DONE_KEY },
+    );
+
+    const reading = otherPage.evaluate(
+      async ({ size, doneKey, bound }) => {
+        const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+        const mod = (await import(MODULE_PATH)) as {
+          BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+        };
+        const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
+        const rejections: string[] = [];
+        let whole = 0;
+        let torn = 0;
+        for (let i = 0; i < bound && localStorage.getItem(doneKey) === null; i += 1) {
+          try {
+            const bytes = await sut.read('rr/t');
+            if (bytes.length === size && bytes.every((byte) => byte === bytes[0])) whole += 1;
+            else torn += 1;
+          } catch (err) {
+            rejections.push((err as Error).name);
+          }
+        }
+        return { rejections, torn, whole };
+      },
+      { size: RENAMED_BYTES, doneKey: WRITER_DONE_KEY, bound: READ_BOUND },
+    );
+    const writing = readyPage.evaluate(
+      async ({ rounds, size, doneKey }) => {
+        const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+        const mod = (await import(MODULE_PATH)) as {
+          BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+        };
+        const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
+        try {
+          for (let round = 0; round < rounds; round += 1) {
+            await sut.write('rr/t.lock', new Uint8Array(size).fill(round));
+            await sut.rename('rr/t.lock', 'rr/t');
+          }
+        } finally {
+          localStorage.setItem(doneKey, 'done');
+        }
+      },
+      { rounds: RENAME_ROUNDS, size: RENAMED_BYTES, doneKey: WRITER_DONE_KEY },
+    );
+    const [result] = await Promise.all([reading, writing]);
+
+    expect(result.rejections).toEqual([]);
+    expect(result.torn).toBe(0);
+    expect(result.whole).toBeGreaterThan(0);
+  });
+});

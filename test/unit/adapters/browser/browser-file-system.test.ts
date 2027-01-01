@@ -1217,3 +1217,288 @@ describe('BrowserFileSystem writeExclusive', () => {
     });
   });
 });
+
+// One look at a file: its date, its content, and how its bytes are read.
+const fileSeen = (
+  lastModified: number,
+  content: string,
+  readBytes?: () => Promise<Uint8Array>,
+): File => {
+  const bytes = encode(content);
+  const arrayBuffer = async (): Promise<ArrayBuffer> =>
+    new Uint8Array(await (readBytes?.() ?? Promise.resolve(bytes))).buffer;
+  const file = {
+    lastModified,
+    size: bytes.length,
+    arrayBuffer,
+    text: async () => new TextDecoder().decode(await arrayBuffer()),
+    slice: (): unknown => file,
+  };
+  return file as unknown as File;
+};
+
+const unreadable =
+  (rejection: unknown): (() => Promise<Uint8Array>) =>
+  () =>
+    Promise.reject(rejection);
+
+type Look = File | { readonly name: string };
+
+// A root whose file answers one look after the other, and holds no directory.
+const rootLooking = (looks: ReadonlyArray<Look>): FileSystemDirectoryHandle => {
+  const remaining = [...looks];
+  const getFile = async (): Promise<File> => {
+    const look = remaining.shift();
+    if (look === undefined) throw new Error('no look left');
+    if ('arrayBuffer' in look) return look;
+    throw look;
+  };
+  return {
+    getFileHandle: async () => ({ getFile }),
+    getDirectoryHandle: async () => {
+      throw rejectionNamed('NotFoundError');
+    },
+  } as unknown as FileSystemDirectoryHandle;
+};
+
+interface Read {
+  readonly name: string;
+  readonly invoke: (sut: BrowserFileSystem, size: number) => Promise<string>;
+}
+
+const decoded = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
+
+const READS: ReadonlyArray<Read> = [
+  { name: 'read', invoke: async (sut) => decoded(await sut.read('f')) },
+  { name: 'readUtf8', invoke: (sut) => sut.readUtf8('f') },
+  { name: 'readSlice', invoke: async (sut, size) => decoded(await sut.readSlice('f', 0, size)) },
+];
+
+interface SecondLook {
+  readonly difference: string;
+  readonly lastModified: number;
+  readonly content: string;
+}
+
+const SECOND_LOOKS: ReadonlyArray<SecondLook> = [
+  { difference: 'another date', lastModified: 2, content: 'two' },
+  { difference: 'another size', lastModified: 1, content: 'three' },
+  { difference: 'the same date and size', lastModified: 1, content: 'two' },
+];
+
+const CHANGED_TWICE: ReadonlyArray<SecondLook> = [
+  { difference: 'the date only', lastModified: 2, content: 'two' },
+  { difference: 'the size only', lastModified: 1, content: 'three' },
+];
+
+interface Lookup {
+  readonly name: string;
+  readonly invoke: (sut: BrowserFileSystem) => Promise<unknown>;
+}
+
+const LOOKUPS: ReadonlyArray<Lookup> = [
+  ...READS.map(({ name, invoke }) => ({
+    name,
+    invoke: (sut: BrowserFileSystem) => invoke(sut, 0),
+  })),
+  { name: 'stat', invoke: (sut) => sut.stat('f') },
+];
+
+describe('BrowserFileSystem read of a replaced file', () => {
+  describe.each(READS)(
+    'Given a file that stops being readable, When $name meets it',
+    ({ invoke }) => {
+      it.each(SECOND_LOOKS)(
+        'Then it gives the file of a second look with $difference',
+        async ({ lastModified, content }) => {
+          // Arrange
+          const sut = new BrowserFileSystem(
+            rootLooking([
+              fileSeen(1, 'one', unreadable(rejectionNamed('NotReadableError'))),
+              fileSeen(lastModified, content),
+            ]),
+          );
+
+          // Act
+          const result = await invoke(sut, content.length);
+
+          // Assert
+          expect(result).toBe(content);
+        },
+      );
+    },
+  );
+
+  describe.each(READS)('Given a file that never reads, When $name meets it', ({ invoke }) => {
+    it('Then the rejection of the second look at the unchanged file goes out', async () => {
+      // Arrange
+      const first = rejectionNamed('NotReadableError');
+      const second = rejectionNamed('AbortError');
+      const sut = new BrowserFileSystem(
+        rootLooking([
+          fileSeen(1, 'one', unreadable(first)),
+          fileSeen(1, 'one', unreadable(second)),
+        ]),
+      );
+
+      // Act
+      let caught: unknown;
+      try {
+        await invoke(sut, 3);
+      } catch (err) {
+        caught = err;
+      }
+
+      // Assert
+      expect(caught).toBe(second);
+    });
+  });
+
+  describe.each(READS)(
+    'Given a file replaced twice in a row, When $name meets it',
+    ({ invoke }) => {
+      it.each(CHANGED_TWICE)(
+        'Then it gives the third file after looks that differ by $difference',
+        async ({ lastModified, content }) => {
+          // Arrange
+          const sut = new BrowserFileSystem(
+            rootLooking([
+              fileSeen(1, 'one', unreadable(rejectionNamed('NotReadableError'))),
+              fileSeen(lastModified, content, unreadable(rejectionNamed('NotReadableError'))),
+              fileSeen(3, 'last'),
+            ]),
+          );
+
+          // Act
+          const result = await invoke(sut, 4);
+
+          // Assert
+          expect(result).toBe('last');
+        },
+      );
+    },
+  );
+
+  const short = async (): Promise<Uint8Array> => encode('ab');
+
+  describe.each(READS)(
+    'Given a look that gives fewer bytes than its size, When $name meets it',
+    ({ invoke }) => {
+      it('Then it gives the file of a second look', async () => {
+        // Arrange
+        const sut = new BrowserFileSystem(
+          rootLooking([fileSeen(1, 'abcd', short), fileSeen(2, 'full')]),
+        );
+
+        // Act
+        const result = await invoke(sut, 4);
+
+        // Assert
+        expect(result).toBe('full');
+      });
+    },
+  );
+
+  describe.each(READS)(
+    'Given an unchanged file that always reads short, When $name meets it',
+    ({ invoke }) => {
+      it('Then it throws an error that counts the bytes read', async () => {
+        // Arrange
+        const sut = new BrowserFileSystem(
+          rootLooking([fileSeen(1, 'abcd', short), fileSeen(1, 'abcd', short)]),
+        );
+
+        // Act
+        let caught: unknown;
+        try {
+          await invoke(sut, 4);
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(Error);
+        expect(caught).not.toBeInstanceOf(TsgitError);
+        expect((caught as Error).message).toBe('read 2 bytes of 4');
+      });
+    },
+  );
+
+  describe.each(LOOKUPS)(
+    'Given a file removed under the look, When $name meets it',
+    ({ invoke }) => {
+      it('Then it throws FILE_NOT_FOUND carrying the path', async () => {
+        // Arrange
+        const sut = new BrowserFileSystem(rootLooking([rejectionNamed('NotFoundError')]));
+
+        // Act
+        let caught: unknown;
+        try {
+          await invoke(sut);
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({ code: 'FILE_NOT_FOUND', path: 'f' });
+      });
+    },
+  );
+
+  describe.each(LOOKUPS)(
+    'Given an empty file gone at the second look, When $name meets it',
+    ({ invoke }) => {
+      it('Then it throws FILE_NOT_FOUND carrying the path', async () => {
+        // Arrange
+        const sut = new BrowserFileSystem(
+          rootLooking([fileSeen(1, ''), rejectionNamed('NotFoundError')]),
+        );
+
+        // Act
+        let caught: unknown;
+        try {
+          await invoke(sut);
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({ code: 'FILE_NOT_FOUND', path: 'f' });
+      });
+    },
+  );
+
+  describe.each(LOOKUPS)('Given a lookup the store refuses, When $name meets it', ({ invoke }) => {
+    it('Then the same rejection goes out', async () => {
+      // Arrange
+      const refusal = rejectionNamed('NotAllowedError');
+      const sut = new BrowserFileSystem(rootLooking([refusal]));
+
+      // Act
+      let caught: unknown;
+      try {
+        await invoke(sut);
+      } catch (err) {
+        caught = err;
+      }
+
+      // Assert
+      expect(caught).toBe(refusal);
+    });
+  });
+
+  describe.each(READS)('Given a file seen empty twice, When $name meets it', ({ invoke }) => {
+    it('Then it gives no bytes', async () => {
+      // Arrange
+      const sut = new BrowserFileSystem(rootLooking([fileSeen(1, ''), fileSeen(1, '')]));
+
+      // Act
+      const result = await invoke(sut, 0);
+
+      // Assert
+      expect(result).toBe('');
+    });
+  });
+});

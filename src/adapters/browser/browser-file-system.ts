@@ -17,6 +17,7 @@ import type {
   WriteOptions,
 } from '../../ports/file-system.js';
 import { underCreateLock } from './create-lock.js';
+import { rejectionName } from './rejection-name.js';
 
 export interface BrowserFileSystemOptions {
   readonly rootHandle: FileSystemDirectoryHandle;
@@ -31,6 +32,10 @@ const OPFS_DIR_MODE = 0o040755;
 // history walk does not thrash the cache.
 const DIRECTORY_HANDLE_CACHE_MAX_BYTES = 128 * 1024;
 const DIRECTORY_HANDLE_CACHE_MAX_ENTRIES = 512;
+
+type BlobRead =
+  | { readonly complete: true; readonly bytes: Uint8Array }
+  | { readonly complete: false; readonly cause: unknown };
 
 export class BrowserFileSystem implements FileSystem {
   constructor(private readonly rootHandle: FileSystemDirectoryHandle) {}
@@ -49,24 +54,17 @@ export class BrowserFileSystem implements FileSystem {
   );
 
   async read(path: string): Promise<Uint8Array> {
-    const handle = await this.resolveFileHandle(path, false);
-    const file = await handle.getFile();
-    return new Uint8Array(await file.arrayBuffer());
+    return this.readWhileItChanges(path, (file) => file);
   }
 
   async readSlice(path: string, offset: number, length: number): Promise<Uint8Array> {
     if (offset < 0 || length < 0) throw permissionDenied(path);
-    const handle = await this.resolveFileHandle(path, false);
-    const file = await handle.getFile();
     // Blob.slice is lazy — the browser reads only the requested range from the OPFS backing store.
-    const slice = file.slice(offset, offset + length);
-    return new Uint8Array(await slice.arrayBuffer());
+    return this.readWhileItChanges(path, (file) => file.slice(offset, offset + length));
   }
 
   async readUtf8(path: string): Promise<string> {
-    const handle = await this.resolveFileHandle(path, false);
-    const file = await handle.getFile();
-    return file.text();
+    return new TextDecoder().decode(await this.read(path));
   }
 
   // OPFS has no permission bits, so the creation mode is accepted and ignored.
@@ -131,8 +129,7 @@ export class BrowserFileSystem implements FileSystem {
 
   async stat(path: string): Promise<FileStat> {
     try {
-      const handle = await this.resolveFileHandle(path, false);
-      const file = await handle.getFile();
+      const file = await this.openFile(path);
       return buildFileStat(file.size, file.lastModified, true);
     } catch (err) {
       if (!isFileNotFound(err)) throw err;
@@ -358,6 +355,37 @@ export class BrowserFileSystem implements FileSystem {
     }
   }
 
+  /** A file replaced or removed under its `File` cannot be read through it: it is looked up
+   *  again. Only two looks in a row at one unchanged file are a fault of the file, and that fault
+   *  goes out. */
+  private async readWhileItChanges(path: string, pick: (file: File) => Blob): Promise<Uint8Array> {
+    let previous: File | undefined;
+    while (true) {
+      const file = await this.openFile(path);
+      const read = await readWhole(pick(file));
+      if (read.complete) return read.bytes;
+      if (previous !== undefined && isSameVersion(previous, file)) throw read.cause;
+      previous = file;
+    }
+  }
+
+  /** One engine answers with an empty `File` for a file removed under the look, so an empty one
+   *  is looked up twice. */
+  private async openFile(path: string): Promise<File> {
+    const file = await this.lookUpFile(path);
+    return file.size === 0 ? this.lookUpFile(path) : file;
+  }
+
+  private async lookUpFile(path: string): Promise<File> {
+    const handle = await this.resolveFileHandle(path, false);
+    try {
+      return await handle.getFile();
+    } catch (err) {
+      if (isNotFoundRejection(err)) throw fileNotFound(path);
+      throw err;
+    }
+  }
+
   private async resolveDirHandle(
     path: string,
     create: boolean,
@@ -481,15 +509,6 @@ async function orAbsentFileNotFound<T>(probe: () => Promise<T>): Promise<T | und
   }
 }
 
-// Reads a rejection's `name` structurally rather than through `instanceof Error`, so a
-// DOMException raised in another realm (a handle handed across a worker boundary) is
-// still classified — the same posture the application layer takes on `data.code`.
-function rejectionName(err: unknown): string | undefined {
-  if (typeof err !== 'object' || err === null) return undefined;
-  const name = (err as { readonly name?: unknown }).name;
-  return typeof name === 'string' ? name : undefined;
-}
-
 function isTypeMismatch(err: unknown): boolean {
   return rejectionName(err) === 'TypeMismatchError';
 }
@@ -500,6 +519,21 @@ function isInvalidModification(err: unknown): boolean {
 
 function isNotFoundRejection(err: unknown): boolean {
   return rejectionName(err) === 'NotFoundError';
+}
+
+function isSameVersion(a: File, b: File): boolean {
+  return a.lastModified === b.lastModified && a.size === b.size;
+}
+
+async function readWhole(blob: Blob): Promise<BlobRead> {
+  try {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (bytes.length === blob.size) return { complete: true, bytes };
+    // Not FILE_NOT_FOUND: callers read that code as "nothing there".
+    return { complete: false, cause: new Error(`read ${bytes.length} bytes of ${blob.size}`) };
+  } catch (cause) {
+    return { complete: false, cause };
+  }
 }
 
 function buildFileStat(size: number, timeMs: number, isFile: boolean): FileStat {
