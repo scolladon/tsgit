@@ -713,7 +713,11 @@ done
 # 1731333 bytes, 773 over the former cap, attributable to the lock that reads and writes share,
 # the removal of a file whose exclusive create failed and the copy of a view before it is
 # written — runtime code of the browser forms.
-SIZE_CAP=$((1691 * 1024))
+# Raised 1691 -> 1692 KiB for the second review cycle of the browser adapter: the measured pack is
+# 1732234 bytes, 650 over the former cap, attributable to the one lock every change of a name
+# takes, the two names of a rename and the abort of a write that fails — runtime code of the
+# browser forms.
+SIZE_CAP=$((1692 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders

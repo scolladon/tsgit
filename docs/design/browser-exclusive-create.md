@@ -855,6 +855,14 @@ Raised again after the review round, on a clean build:
 | `.size-limit.json`, "Full library" | 476.7 kB | 477,090 bytes | 477.2 kB |
 | `tooling/verify-tarball.sh`, `SIZE_CAP` | 1690 KiB | 1,731,333 bytes | 1691 KiB |
 
+Raised a third time after the second review cycle, on a clean build:
+
+| Cap | Before | Measured | After |
+|---|---|---|---|
+| `.size-limit.json`, "Browser bundle (no-build)" | 416.2 kB | 416,281 bytes | 416.4 kB |
+| `.size-limit.json`, "Full library" | 477.2 kB | 477,383 bytes | 477.5 kB |
+| `tooling/verify-tarball.sh`, `SIZE_CAP` | 1691 KiB | 1,732,234 bytes | 1692 KiB |
+
 The review adds to the browser bundle: 415,739 bytes at 76d5b901, 415,881 at e9f3b70e, 416,034 at aae2ed2d. The caps are raised again on a clean build, in a `chore(size)` commit of their own.
 
 ## Decision candidates
