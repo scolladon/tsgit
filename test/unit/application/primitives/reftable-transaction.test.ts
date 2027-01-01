@@ -163,6 +163,52 @@ async function expectReftableLocked(
   return data;
 }
 
+const PROBE_CALLS = ['stat', 'readSlice'] as const;
+type ProbeCall = (typeof PROBE_CALLS)[number];
+
+const PROBE_SPIES: Record<ProbeCall, (ctx: Context, refuse: (path: string) => void) => void> = {
+  stat: (ctx, refuse) => {
+    const original = ctx.fs.stat.bind(ctx.fs);
+    vi.spyOn(ctx.fs, 'stat').mockImplementation(async (path: string) => {
+      refuse(path);
+      return original(path);
+    });
+  },
+  readSlice: (ctx, refuse) => {
+    const original = ctx.fs.readSlice.bind(ctx.fs);
+    vi.spyOn(ctx.fs, 'readSlice').mockImplementation(async (path, offset, length) => {
+      refuse(path);
+      return original(path, offset, length);
+    });
+  },
+};
+
+/** One committed table, then `call` rejects for it from the next commit on: the write path
+ *  reads every table before that commit, and only the compaction probe reads it after. */
+async function stackWhoseProbeFails(
+  call: ProbeCall,
+  faultFor: (path: string) => TsgitError,
+): Promise<{ readonly ctx: Context; readonly olderName: string; readonly olderPath: string }> {
+  const ctx = withReftableStorage(createMemoryContext());
+  await applyReftableUpdates(ctx, [{ kind: 'set', name: ref('refs/heads/a'), id: oid(0x01) }]);
+  const listPath = tablesListPath(ctx.layout.gitDir);
+  const olderName = (await ctx.fs.readUtf8(listPath)).trim();
+  const olderPath = `${reftableDir(ctx.layout.gitDir)}/${olderName}`;
+  let committed = false;
+  const rename = ctx.fs.atomicRename?.bind(ctx.fs);
+  vi.spyOn(ctx.fs, 'atomicRename').mockImplementation(async (from: string, to: string) => {
+    await rename?.(from, to);
+    if (to === listPath) committed = true;
+  });
+  PROBE_SPIES[call](ctx, (path) => {
+    if (committed && path === olderPath) throw faultFor(path);
+  });
+  return { ctx, olderName, olderPath };
+}
+
+const commitSecondRef = (ctx: Context): Promise<void> =>
+  applyReftableUpdates(ctx, [{ kind: 'set', name: ref('refs/heads/b'), id: oid(0x02) }]);
+
 describe('reftable-transaction', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -2764,6 +2810,58 @@ describe('reftable-transaction', () => {
       });
     });
   });
+
+  describe.each(PROBE_CALLS)(
+    'Given a table another writer removed before the compaction probe calls %s on it',
+    (call) => {
+      describe('When a second transaction commits', () => {
+        it('Then the call resolves and the pass leaves the stack as it is', async () => {
+          // Arrange
+          const { ctx, olderName } = await stackWhoseProbeFails(
+            call,
+            (path) => new TsgitError({ code: 'FILE_NOT_FOUND', path }),
+          );
+
+          // Act
+          await commitSecondRef(ctx);
+
+          // Assert
+          vi.restoreAllMocks();
+          const store = createReftableRefStore(ctx);
+          expect(await store.resolveDirect(ref('refs/heads/b'))).toEqual({
+            kind: 'direct',
+            id: oid(0x02),
+          });
+          const names = (await ctx.fs.readUtf8(tablesListPath(ctx.layout.gitDir)))
+            .trim()
+            .split('\n');
+          expect(names).toHaveLength(2);
+          expect(names[0]).toBe(olderName);
+        });
+      });
+    },
+  );
+
+  describe.each(PROBE_CALLS)(
+    'Given a table the compaction probe may not read when it calls %s on it',
+    (call) => {
+      describe('When a second transaction commits', () => {
+        it('Then the fault rejects the call', async () => {
+          // Arrange
+          const { ctx, olderPath } = await stackWhoseProbeFails(
+            call,
+            (path) => new TsgitError({ code: 'PERMISSION_DENIED', path }),
+          );
+
+          // Act
+          const result = await refusalOf(() => commitSecondRef(ctx));
+
+          // Assert
+          expect(result).toEqual({ code: 'PERMISSION_DENIED', path: olderPath });
+        });
+      });
+    },
+  );
 
   describe('Given a stack with a peeled (annotated-tag) ref record', () => {
     describe('When an update carries a mismatched expected id', () => {

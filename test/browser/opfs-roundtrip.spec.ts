@@ -931,3 +931,114 @@ test.describe('OPFS rename', () => {
     });
   });
 });
+
+const REFTABLE_ROUNDS = 10;
+const TAGS_PER_ROUND = 10;
+const ALLOWED_TAG_VERDICTS = ['ok:written', 'REFTABLE_LOCKED:absent'];
+
+// The shape `git init --ref-format=reftable` leaves, with an empty stack.
+const REFTABLE_REPOSITORY_FILES = [
+  ['.git/config', '[core]\n\trepositoryformatversion = 1\n[extensions]\n\trefStorage = reftable\n'],
+  ['.git/HEAD', 'ref: refs/heads/main\n'],
+  ['.git/objects/info/packs', ''],
+  ['.git/refs/heads', 'this repository uses the reftable format\n'],
+  ['.git/reftable/tables.list', ''],
+] as const;
+
+interface TaggingRepository {
+  primitives: { writeObject(object: unknown): Promise<string> };
+  tag: {
+    create(input: { name: string; target: string }): Promise<unknown>;
+    list(): Promise<{ tags: ReadonlyArray<{ name: string }> }>;
+  };
+  dispose(): Promise<void>;
+}
+
+interface TaggingOpener {
+  openRepository(options: { rootHandle: FileSystemDirectoryHandle }): Promise<TaggingRepository>;
+}
+
+test.describe('OPFS reftable', () => {
+  test.skip(({ browserName }) => browserName === 'webkit', 'OPFS not exposed in Playwright WebKit');
+
+  test('Given two repository objects on one reftable repository, When they create tags at once, Then each tag is written or refused on the lock', async ({
+    readyPage,
+  }) => {
+    const result = await readyPage.evaluate(
+      async ({ rounds, tags, files }) => {
+        const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+        const mod = (await import(MODULE_PATH)) as {
+          BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+        };
+        const tsgit = (window as unknown as { __tsgit: TaggingOpener }).__tsgit;
+        const root = await navigator.storage.getDirectory();
+        const author = {
+          name: 'A U Thor',
+          email: 'author@example.com',
+          timestamp: 0,
+          timezoneOffset: '+0000',
+        };
+        const outcomes: { verdicts: string[]; locks: string[] }[] = [];
+        for (let round = 0; round < rounds; round += 1) {
+          const rootHandle = await root.getDirectoryHandle(`rt${round}`, { create: true });
+          const sut = new mod.BrowserFileSystem(rootHandle);
+          for (const [path, content] of files) {
+            await sut.write(path, new TextEncoder().encode(content));
+          }
+          const writers = [
+            await tsgit.openRepository({ rootHandle }),
+            await tsgit.openRepository({ rootHandle }),
+          ] as const;
+          const target = await writers[0].primitives.writeObject({
+            type: 'commit',
+            id: '',
+            data: {
+              tree: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+              parents: [],
+              author,
+              committer: author,
+              message: 'tagged commit',
+              extraHeaders: [],
+            },
+          });
+          const names = Array.from({ length: tags }, (_, index) => `t${index}`);
+          const codes = await Promise.all(
+            names.map((name, index) =>
+              writers[index % 2 === 0 ? 0 : 1].tag.create({ name, target }).then(
+                () => 'ok',
+                (err: { data?: { code?: string }; name: string }) => err.data?.code ?? err.name,
+              ),
+            ),
+          );
+          const reader = await tsgit.openRepository({ rootHandle });
+          const listed = (await reader.tag.list()).tags.map((tag) => tag.name);
+          outcomes.push({
+            verdicts: names.map(
+              (name, index) =>
+                `${codes[index]}:${listed.includes(`refs/tags/${name}`) ? 'written' : 'absent'}`,
+            ),
+            locks: (await sut.readdir('.git/reftable'))
+              .map((entry) => entry.name)
+              .filter((name) => name.endsWith('.lock')),
+          });
+          await Promise.all([...writers, reader].map((repo) => repo.dispose()));
+        }
+        return outcomes;
+      },
+      { rounds: REFTABLE_ROUNDS, tags: TAGS_PER_ROUND, files: REFTABLE_REPOSITORY_FILES },
+    );
+
+    await test.step('each tag is written, or refused on the lock and absent', () => {
+      const verdicts = result.flatMap((round) => round.verdicts);
+      expect(verdicts.filter((verdict) => !ALLOWED_TAG_VERDICTS.includes(verdict))).toEqual([]);
+    });
+
+    await test.step('each round writes at least one tag', () => {
+      expect(result.filter((round) => !round.verdicts.includes('ok:written'))).toEqual([]);
+    });
+
+    await test.step('no lock is left behind', () => {
+      expect(result.flatMap((round) => round.locks)).toEqual([]);
+    });
+  });
+});

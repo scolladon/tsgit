@@ -1178,8 +1178,25 @@ async function commitCompaction(
   }
 }
 
+/** Another writer's compaction may remove a table between the list and its size: the stack is
+ *  outdated, and that writer has just compacted it. */
+async function probeCurrentStack(
+  ctx: Context,
+  gitDir: string,
+): Promise<StackSizeProbe | undefined> {
+  try {
+    return await probeStackSizes(ctx, gitDir);
+  } catch (err) {
+    if (isFileNotFound(err)) return undefined;
+    throw err;
+  }
+}
+
 async function runAutoCompaction(ctx: Context, gitDir: string): Promise<void> {
-  const { existingNames, sizes } = await probeStackSizes(ctx, gitDir);
+  const probe = await probeCurrentStack(ctx, gitDir);
+  if (probe === undefined) return;
+
+  const { existingNames, sizes } = probe;
   const plan = planCompaction(existingNames, sizes);
   if (plan === undefined) return;
 
@@ -1195,11 +1212,11 @@ async function runAutoCompaction(ctx: Context, gitDir: string): Promise<void> {
  * committed, so a lock conflict acquiring `tables.list.lock` for the
  * compaction pass (steps 1 or 5's retry budget expiring) is swallowed here
  * — narrowly, by error code, and only from this call. Every OTHER abort
- * path inside auto-compaction (an outdated stack, or fewer than two
- * tables left lockable) is already a silent no-op by construction and
- * never reaches this catch. Anything of a different shape — a corrupt
- * table, a genuine I/O fault — propagates and fails the whole
- * transaction, exactly like any other unexpected error.
+ * path inside auto-compaction (an outdated stack, a table gone under the
+ * probe, or fewer than two tables left lockable) is already a silent no-op
+ * by construction and never reaches this catch. Anything of a different
+ * shape — a corrupt table, a genuine I/O fault — propagates and fails the
+ * whole transaction, exactly like any other unexpected error.
  */
 async function tryAutoCompact(ctx: Context, gitDir: string): Promise<void> {
   try {
