@@ -705,7 +705,11 @@ done
 # Raised 1688 -> 1689 KiB for the move of a submodule: the measured pack is 1728771 bytes, 259 over
 # the former cap, attributable to the follow-up writes of a moved submodule, the pointer reader that
 # resolves a gitdir line as the kernel does and the planning rules of mv — runtime code in every form.
-SIZE_CAP=$((1689 * 1024))
+# Raised 1689 -> 1690 KiB for the exclusive create and the one-step rename of the browser adapter:
+# the measured pack is 1730007 bytes, 471 over the former cap, attributable to the Web Lock around
+# the create, the move that replaces the copy and the reads that look a file up again — runtime
+# code of the browser forms, and the doc blocks of the port in every declaration file.
+SIZE_CAP=$((1690 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders

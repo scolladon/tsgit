@@ -467,6 +467,14 @@ Planning ran the rows against the built library, with parts 1 to 3 in the page. 
 
 Measured on the built copy with `size-limit`: the browser bundle goes from 415,106 to 415,479 bytes gzipped, against a cap of 415,300. So the raise is certain, in its own `chore(size)` commit. The comments of the port ship in every declaration file: `check:tarball` may need the same.
 
+Raised after the last part, on a clean build:
+
+| Cap | Before | Measured | After |
+|---|---|---|---|
+| `.size-limit.json`, "Browser bundle (no-build)" | 415.3 kB | 415,504 bytes | 415.6 kB |
+| `.size-limit.json`, "Full library" | 476.5 kB | 476,585 bytes | 476.7 kB |
+| `tooling/verify-tarball.sh`, `SIZE_CAP` | 1689 KiB | 1,730,007 bytes | 1690 KiB |
+
 ## Decision candidates
 
 | # | Choice | Alternatives (≤3) | Recommendation | Why |
