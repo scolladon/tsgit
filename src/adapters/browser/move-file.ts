@@ -8,13 +8,18 @@ interface MoveTarget {
   readonly leaf: string;
 }
 
+interface MoveSource {
+  readonly handle: MovableFileHandle;
+  readonly leaf: string;
+}
+
 /** `FileSystemFileHandle.move`, which TypeScript's DOM library does not declare. */
 interface MovableFileHandle extends FileSystemFileHandle {
   readonly move: (directory: FileSystemDirectoryHandle, name: string) => Promise<void>;
 }
 
 const NO_MOVE = 'the browser cannot move a file';
-const TARGET_REFUSALS: ReadonlySet<string | undefined> = new Set([
+const ENGINE_REFUSALS: ReadonlySet<string | undefined> = new Set([
   'InvalidModificationError',
   'NoModificationAllowedError',
 ]);
@@ -35,26 +40,37 @@ const isThere = (handle: FileSystemFileHandle): Promise<boolean> =>
     (err: unknown) => rejectionName(err) !== 'NotFoundError',
   );
 
+const isFree = ({ directory, leaf }: MoveTarget): Promise<boolean> =>
+  directory.getFileHandle(leaf).then(
+    () => false,
+    (err: unknown) => rejectionName(err) === 'NotFoundError',
+  );
+
 const moveRefusal = async (
   err: unknown,
   handle: FileSystemFileHandle,
+  target: MoveTarget,
   { src, dst }: { readonly src: string; readonly dst: string },
 ): Promise<unknown> => {
   const name = rejectionName(err);
   // One engine gives this name to a missing target directory too.
   if (name === 'NotFoundError') return fileNotFound((await isThere(handle)) ? dst : src);
-  return TARGET_REFUSALS.has(name) ? permissionDenied(dst) : err;
+  if (!ENGINE_REFUSALS.has(name)) return err;
+  // The engine does not tell which of the two files it holds: at a free target it is the source.
+  return permissionDenied((await isFree(target)) ? src : dst);
 };
 
 export const moveFile = async (
   locks: LockManager,
-  handle: MovableFileHandle,
-  { directory, leaf }: MoveTarget,
+  source: MoveSource,
+  target: MoveTarget,
   paths: { readonly src: string; readonly dst: string },
 ): Promise<void> => {
   try {
-    await whileNotRead(locks, leaf, () => handle.move(directory, leaf));
+    await whileNotRead(locks, [source.leaf, target.leaf], () =>
+      source.handle.move(target.directory, target.leaf),
+    );
   } catch (err) {
-    throw await moveRefusal(err, handle, paths);
+    throw await moveRefusal(err, source.handle, target, paths);
   }
 };

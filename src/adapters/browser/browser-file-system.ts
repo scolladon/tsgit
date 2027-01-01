@@ -16,7 +16,7 @@ import type {
   FileSystem,
   WriteOptions,
 } from '../../ports/file-system.js';
-import { underCreateLock } from './create-lock.js';
+import { closeAndShow } from './close-and-show.js';
 import { fillNewFile } from './fill-new-file.js';
 import { movable, moveFile } from './move-file.js';
 import { ownBytes } from './own-bytes.js';
@@ -83,9 +83,10 @@ export class BrowserFileSystem implements FileSystem {
   // OPFS has no permission bits, so the creation mode is accepted and ignored.
   async write(path: string, data: Uint8Array, _options?: WriteOptions): Promise<FileStat> {
     const locks = webLocksFor('write');
-    const handle = await this.resolveFileHandle(path, true);
-    // All of it under the lock: a rename onto a file whose writable is open is refused.
+    // All of it under the lock: the look-up makes the entry, which a removal could take before its
+    // bytes, and a rename onto a file whose writable is open is refused.
     await this.whileLeafNotRead(locks, path, async () => {
+      const handle = await this.resolveFileHandle(path, true);
       const writable = await handle.createWritable();
       await writable.write(ownBytes(data));
       await closeAndShow(handle, writable);
@@ -110,11 +111,12 @@ export class BrowserFileSystem implements FileSystem {
   }
 
   async writeExclusive(path: string, data: Uint8Array): Promise<void> {
+    const locks = webLocksFor('writeExclusive');
     const segments = this.splitPath(path);
     if (segments.length === 0) throw permissionDenied(path);
     const dir = await this.walkToParent(segments, true, path);
     const leaf = leafSegment(segments, path);
-    await underCreateLock(leaf, () => this.createFile(dir, leaf, path, data));
+    await whileNotRead(locks, [leaf], () => this.createFile(dir, leaf, path, data));
   }
 
   async writeUtf8(path: string, content: string): Promise<void> {
@@ -123,8 +125,8 @@ export class BrowserFileSystem implements FileSystem {
 
   async append(path: string, data: Uint8Array): Promise<void> {
     const locks = webLocksFor('append');
-    const handle = await this.resolveFileHandle(path, true);
     await this.whileLeafNotRead(locks, path, async () => {
+      const handle = await this.resolveFileHandle(path, true);
       const existing = await handle.getFile();
       const writable = await handle.createWritable({ keepExistingData: true });
       await writable.write({ type: 'write', position: existing.size, data: ownBytes(data) });
@@ -235,16 +237,25 @@ export class BrowserFileSystem implements FileSystem {
   }
 
   async rm(path: string): Promise<void> {
+    const locks = webLocksFor('rm');
     const segments = this.splitPath(path);
     if (segments.length === 0) throw permissionDenied(path);
     const dir = await this.walkToParent(segments, false, path);
     const leaf = leafSegment(segments, path);
+    await whileNotRead(locks, [leaf], () => this.removeLeaf(dir, leaf, path));
+    this.invalidateDirectoryHandleCache(segments.join('/'));
+  }
+
+  private async removeLeaf(
+    dir: FileSystemDirectoryHandle,
+    leaf: string,
+    path: string,
+  ): Promise<void> {
     try {
       await dir.removeEntry(leaf);
     } catch {
       throw fileNotFound(path);
     }
-    this.invalidateDirectoryHandleCache(segments.join('/'));
   }
 
   async rmdir(path: string): Promise<void> {
@@ -282,7 +293,8 @@ export class BrowserFileSystem implements FileSystem {
     const directory = await this.walkToParent(segments, true, dst);
     const leaf = leafSegment(segments, dst);
     if ((await occupantOf(directory, leaf)) === 'directory') throw permissionDenied(dst);
-    await moveFile(locks, handle, { directory, leaf }, { src, dst });
+    const source = { handle, leaf: leafSegment(this.splitPath(src), src) };
+    await moveFile(locks, source, { directory, leaf }, { src, dst });
   };
 
   atomicRename = async (src: string, dst: string): Promise<void> => {
@@ -370,12 +382,12 @@ export class BrowserFileSystem implements FileSystem {
     }
   }
 
-  private whileLeafNotRead(
+  private whileLeafNotRead<T>(
     locks: LockManager,
     path: string,
-    replace: () => Promise<void>,
-  ): Promise<void> {
-    return whileNotRead(locks, leafSegment(this.splitPath(path), path), replace);
+    change: () => Promise<T>,
+  ): Promise<T> {
+    return whileNotRead(locks, [leafSegment(this.splitPath(path), path)], change);
   }
 
   /** A file moved away or removed under its `File` may fail to read, so it is looked up
@@ -549,21 +561,6 @@ function isInvalidModification(err: unknown): boolean {
 
 function isNotFoundRejection(err: unknown): boolean {
   return rejectionName(err) === 'NotFoundError';
-}
-
-/** Ends with the new bytes in the sight of every page: one engine resolves a close before another
- *  page sees them, and a look at the file waits for that. */
-async function closeAndShow(
-  handle: FileSystemFileHandle,
-  writable: FileSystemWritableFileStream,
-): Promise<void> {
-  await writable.close();
-  try {
-    await handle.getFile();
-  } catch (err) {
-    // Removed since: nothing is left to show.
-    if (!isNotFoundRejection(err)) throw err;
-  }
 }
 
 /** One engine dates a file to the second, so two versions of one size within it look the same. */

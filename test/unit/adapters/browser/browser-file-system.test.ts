@@ -5,6 +5,7 @@ import { errorDataCode } from '../../../../src/domain/error-data-code.js';
 import { TsgitError } from '../../../../src/domain/index.js';
 import { encode } from '../../../../src/domain/objects/encoding.js';
 import { CHUNK_WRITERS, chunkRecorder } from './chunk-recorder-double.js';
+import { sharedStore } from './store-double.js';
 import { lockManager } from './web-locks-double.js';
 
 beforeEach(() => {
@@ -1017,6 +1018,7 @@ const growingRoot = (closing: Readonly<Record<string, Promise<void>>> = {}) => {
         events.push(`closed ${name}`);
       },
     }),
+    getFile: async () => ({}),
   });
   const getFileHandle = async (name: string, options?: { readonly create?: boolean }) => {
     if (created.includes(name)) return handleOf(name);
@@ -1065,6 +1067,7 @@ const rootFailingAt = (
       isOpen = true;
       return writable;
     },
+    getFile: async () => ({}),
   };
   const root = {
     getFileHandle: async (name: string, options?: { readonly create?: boolean }) => {
@@ -1148,7 +1151,7 @@ describe('BrowserFileSystem writeExclusive', () => {
         await sut.writeExclusive(second, data);
 
         // Assert
-        expect(asked[0]?.name).toMatch(/^tsgit:create:/);
+        expect(asked[0]?.name).toMatch(REPLACE_PREFIX);
         expect(asked[1]).toEqual(asked[0]);
       });
     });
@@ -1355,7 +1358,7 @@ describe('BrowserFileSystem writeExclusive', () => {
 
   describe('Given a failed file whose writable does not abort', () => {
     describe('When creating it', () => {
-      it('Then nothing stays at the path and both rejections go out', async () => {
+      it('Then nothing stays at the path and the rejection of the abort goes out beside the first', async () => {
         // Arrange
         vi.stubGlobal('navigator', { locks: lockManager().locks });
         const fault = rejectionNamed('QuotaExceededError');
@@ -1374,7 +1377,37 @@ describe('BrowserFileSystem writeExclusive', () => {
         // Assert
         expect(caught).toBeInstanceOf(AggregateError);
         expect((caught as AggregateError).errors).toEqual([fault, abort]);
+        expect((caught as AggregateError).message).toBe(
+          'f could not be written, and its writable could not be aborted',
+        );
         expect(entries).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a failed file whose writable does not abort and that the store does not remove', () => {
+    describe('When creating it', () => {
+      it('Then an AggregateError carries the three rejections, each told in its message', async () => {
+        // Arrange
+        const fault = rejectionNamed('QuotaExceededError');
+        const abort = rejectionNamed('InvalidStateError');
+        const removal = rejectionNamed('NoModificationAllowedError');
+        const sut = new BrowserFileSystem(rootFailingAt('write', fault, { abort, removal }).root);
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.writeExclusive('f', new Uint8Array([1]));
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(AggregateError);
+        expect((caught as AggregateError).errors).toEqual([fault, abort, removal]);
+        expect((caught as AggregateError).message).toBe(
+          'f could not be written, and its writable could not be aborted, and its unfinished file could not be removed',
+        );
       });
     });
   });
@@ -1734,11 +1767,24 @@ const movable = (move: (...args: unknown[]) => Promise<void>) => ({
 
 const MEMBERS = ['rename', 'atomicRename'] as const;
 
-const MOVE_REFUSALS = [
-  { name: 'InvalidModificationError', code: 'PERMISSION_DENIED', path: 'a' },
-  { name: 'NoModificationAllowedError', code: 'PERMISSION_DENIED', path: 'a' },
-  { name: 'NotFoundError', code: 'FILE_NOT_FOUND', path: 'a' },
-] as const;
+interface MoveRefusal {
+  readonly name: string;
+  readonly target: string;
+  readonly children: Parameters<typeof directory>[0];
+  readonly code: string;
+  readonly path: string;
+}
+
+const FREE = { target: 'a free target', children: {} };
+const TAKEN = { target: 'a file at the target', children: { a: 'file' } } as const;
+
+const MOVE_REFUSALS: ReadonlyArray<MoveRefusal> = [
+  { name: 'InvalidModificationError', ...TAKEN, code: 'PERMISSION_DENIED', path: 'a' },
+  { name: 'InvalidModificationError', ...FREE, code: 'PERMISSION_DENIED', path: 'a.lock' },
+  { name: 'NoModificationAllowedError', ...TAKEN, code: 'PERMISSION_DENIED', path: 'a' },
+  { name: 'NoModificationAllowedError', ...FREE, code: 'PERMISSION_DENIED', path: 'a.lock' },
+  { name: 'NotFoundError', ...FREE, code: 'FILE_NOT_FOUND', path: 'a' },
+];
 
 describe('BrowserFileSystem rename', () => {
   describe.each(MEMBERS)('Given a file and a free target, When %s is called unbound', (member) => {
@@ -1812,14 +1858,15 @@ describe('BrowserFileSystem rename', () => {
     });
   });
 
-  describe.each(MOVE_REFUSALS)('Given a move that rejects $name', ({ name, code, path }) => {
+  describe.each(MOVE_REFUSALS)('Given $target and a move that rejects $name', (refusal) => {
+    const { name, children, code, path } = refusal;
     describe('When a file is renamed', () => {
       it(`Then throws ${code} on ${path}`, async () => {
         // Arrange
         const source = movable(async () => {
           throw rejectionNamed(name);
         });
-        const sut = new BrowserFileSystem(rootWithSource(source));
+        const sut = new BrowserFileSystem(rootWithSource(source, children));
 
         // Act
         let caught: unknown;
@@ -1832,6 +1879,35 @@ describe('BrowserFileSystem rename', () => {
         // Assert
         expect(caught).toBeInstanceOf(TsgitError);
         expect((caught as TsgitError).data).toMatchObject({ code, path });
+      });
+    });
+  });
+
+  describe('Given a refused move and a second look at the target the store refuses', () => {
+    describe('When a file is renamed', () => {
+      it('Then throws PERMISSION_DENIED on the target', async () => {
+        // Arrange
+        const source = movable(async () => {
+          throw rejectionNamed('NoModificationAllowedError');
+        });
+        const root = rootWithSource(source);
+        root.getFileHandle
+          .mockResolvedValueOnce(source)
+          .mockRejectedValueOnce(rejectionNamed('NotFoundError'))
+          .mockRejectedValueOnce(rejectionNamed('NotAllowedError'));
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.rename('a.lock', 'a');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toMatchObject({ code: 'PERMISSION_DENIED', path: 'a' });
       });
     });
   });
@@ -2029,11 +2105,11 @@ interface LockSpan extends PlainWrite {
 const LOCK_SPANS: ReadonlyArray<LockSpan> = [
   {
     name: 'write',
-    title: 'the lock is granted before the writable opens and let go after a look at the file',
+    title: 'the lock is granted before the handle is asked and let go after a look at the file',
     invoke: (sut, path) => sut.write(path, encode('one')),
     events: [
-      'handle asked',
       'lock granted',
+      'handle asked',
       'opened',
       'wrote one',
       'closed',
@@ -2062,11 +2138,11 @@ const LOCK_SPANS: ReadonlyArray<LockSpan> = [
   },
   {
     name: 'append',
-    title: 'the lock is granted before the size is looked at and let go after another look',
+    title: 'the lock is granted before the handle is asked and let go after a look at the file',
     invoke: (sut, path) => sut.append(path, encode('one')),
     events: [
-      'handle asked',
       'lock granted',
+      'handle asked',
       'looked',
       'opened',
       'wrote one',
@@ -2184,6 +2260,12 @@ const LOCKED_MEMBERS: ReadonlyArray<RefusedMember> = [
     invoke: (sut: BrowserFileSystem) => invoke(sut, 'd/f'),
   })),
   { name: 'writeUtf8', operation: 'write', invoke: (sut) => sut.writeUtf8('d/f', 'two') },
+  {
+    name: 'writeExclusive',
+    operation: 'writeExclusive',
+    invoke: (sut) => sut.writeExclusive('d/f', encode('two')),
+  },
+  { name: 'rm', operation: 'rm', invoke: (sut) => sut.rm('d/f') },
 ];
 
 describe('BrowserFileSystem read beside a replacement', () => {
@@ -2242,7 +2324,7 @@ describe('BrowserFileSystem read beside a replacement', () => {
   });
 
   describe.each(MEMBERS)('Given a file and a free target, When %s moves it', (member) => {
-    it('Then it asks one exclusive lock with the folded name of the target', async () => {
+    it('Then it asks an exclusive lock for the folded name of the source and of the target', async () => {
       // Arrange
       const { locks, asked } = lockManager();
       vi.stubGlobal('navigator', { locks });
@@ -2257,7 +2339,10 @@ describe('BrowserFileSystem read beside a replacement', () => {
       await sut[member]('a.lock', 'd/f');
 
       // Assert
-      expect(asked).toEqual([{ name: REPLACED_NAME, mode: 'exclusive' }]);
+      expect(asked).toEqual([
+        { name: 'tsgit:replace:A.LOCK', mode: 'exclusive' },
+        { name: REPLACED_NAME, mode: 'exclusive' },
+      ]);
     });
   });
 
@@ -2431,11 +2516,12 @@ describe('BrowserFileSystem read beside a replacement', () => {
         const { handle, events } = directoryHolding({});
         const { request } = lockManager().locks;
         const locks = {
-          request: (lockName: string, run: () => Promise<void>) =>
+          request: (lockName: string, run: () => Promise<unknown>) =>
             request(lockName, async () => {
               events.push('lock granted');
-              await run();
+              const result = await run();
               events.push('lock released');
+              return result;
             }),
         };
         vi.stubGlobal('navigator', { locks });
@@ -2617,7 +2703,7 @@ describe('BrowserFileSystem read beside a replacement', () => {
 
   describe('Given a path that holds nothing', () => {
     describe('When a file is created there exclusively', () => {
-      it('Then it asks the create lock and no other', async () => {
+      it('Then it asks one exclusive lock with the folded name of the file', async () => {
         // Arrange
         const { locks, asked } = lockManager();
         vi.stubGlobal('navigator', { locks });
@@ -2627,7 +2713,7 @@ describe('BrowserFileSystem read beside a replacement', () => {
         await sut.writeExclusive('f', encode('one'));
 
         // Assert
-        expect(asked).toEqual([{ name: 'tsgit:create:F', mode: 'exclusive' }]);
+        expect(asked).toEqual([{ name: REPLACED_NAME, mode: 'exclusive' }]);
       });
     });
   });
@@ -2683,6 +2769,413 @@ describe('BrowserFileSystem read beside a replacement', () => {
       });
     },
   );
+});
+
+const QUOTA = rejectionNamed('QuotaExceededError');
+
+// Keeps the call `name` waiting until `release`, then lets it end or makes it fail.
+const holdAt = (name: string, fault?: unknown) => {
+  const { held, release } = holdBack();
+  const before = async (call: string): Promise<void> => {
+    if (call !== name) return;
+    await held;
+    if (fault !== undefined) throw fault;
+  };
+  return { before, release };
+};
+
+const textAt = (store: ReturnType<typeof sharedStore>, name: string): string | undefined => {
+  const bytes = store.bytesOf(name);
+  return bytes === undefined ? undefined : decoded(bytes);
+};
+
+interface Arrival {
+  readonly name: string;
+  /** The call of a handle that puts the file at `f`. */
+  readonly lands: string;
+  readonly invoke: (sut: BrowserFileSystem) => Promise<unknown>;
+}
+
+// Each puts the bytes `two` at `f`.
+const ARRIVALS: ReadonlyArray<Arrival> = [
+  { name: 'write', lands: 'close f', invoke: (sut) => sut.write('f', encode('two')) },
+  { name: 'append', lands: 'close f', invoke: (sut) => sut.append('f', encode('two')) },
+  {
+    name: 'writeExclusive',
+    lands: 'close f',
+    invoke: (sut) => sut.writeExclusive('f', encode('two')),
+  },
+  { name: 'rename', lands: 'move f.lock', invoke: (sut) => sut.rename('f.lock', 'f') },
+];
+
+interface Remake {
+  readonly name: string;
+  readonly invoke: (sut: BrowserFileSystem) => Promise<void>;
+}
+
+// Each takes the file `f` away and puts another one there.
+const REMAKES: ReadonlyArray<Remake> = [
+  {
+    name: 'rm then write',
+    invoke: async (sut) => {
+      await sut.rm('f');
+      await sut.write('f', encode('later'));
+    },
+  },
+  {
+    name: 'rm then writeExclusive',
+    invoke: async (sut) => {
+      await sut.rm('f');
+      await sut.writeExclusive('f', encode('later'));
+    },
+  },
+  {
+    name: 'rename then writeExclusive',
+    invoke: async (sut) => {
+      await sut.rename('f', 'aside');
+      await sut.writeExclusive('f', encode('later'));
+    },
+  },
+];
+
+const ONE_NAME: ReadonlyArray<readonly [string, string]> = [
+  ['d/f', 'f'],
+  ['f', 'F'],
+  ['f', 'f'],
+];
+
+describe('BrowserFileSystem changes of one name', () => {
+  describe.each(ARRIVALS)('Given an exclusive create that is about to fail', (arrival) => {
+    describe(`When another adapter calls ${arrival.name} on its path`, () => {
+      it('Then that call starts once the failed file is gone, and its file stays', async () => {
+        // Arrange
+        const store = sharedStore({ 'f.lock': encode('two') });
+        const { before, release } = holdAt('write f', QUOTA);
+        const creator = new BrowserFileSystem(store.page(before));
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const creating = creator.writeExclusive('f', encode('one'));
+        const settling = Promise.allSettled([creating]);
+        await nextTurn();
+        const arriving = arrival.invoke(sut);
+        await nextTurn();
+        release();
+        const [[created]] = await Promise.all([settling, arriving]);
+
+        // Assert
+        expect(created).toEqual({ status: 'rejected', reason: QUOTA });
+        expect(textAt(store, 'f')).toBe('two');
+        expect(store.calls.indexOf(arrival.lands)).toBeGreaterThan(
+          store.calls.indexOf('removeEntry f'),
+        );
+      });
+    });
+  });
+
+  describe('Given two exclusive creates of one path, the first on a store that fails', () => {
+    describe('When both are called at once', () => {
+      it('Then the first is rejected and the second creates the file', async () => {
+        // Arrange
+        const store = sharedStore();
+        const failing = store.page((call) => {
+          if (call === 'write f') throw QUOTA;
+        });
+        const other = new BrowserFileSystem(failing);
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const result = await Promise.allSettled([
+          other.writeExclusive('f', encode('one')),
+          sut.writeExclusive('f', encode('two')),
+        ]);
+
+        // Assert
+        expect(result).toEqual([
+          { status: 'rejected', reason: QUOTA },
+          { status: 'fulfilled', value: undefined },
+        ]);
+        expect(textAt(store, 'f')).toBe('two');
+      });
+    });
+  });
+
+  describe.each(ARRIVALS)('Given a $name that is about to put a file at a path', (arrival) => {
+    describe('When another adapter creates that path exclusively', () => {
+      it('Then it is refused with FILE_EXISTS and the file stays', async () => {
+        // Arrange
+        const store = sharedStore({ 'f.lock': encode('two') });
+        const { before, release } = holdAt(arrival.lands);
+        const other = new BrowserFileSystem(store.page(before));
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const arriving = arrival.invoke(other);
+        await nextTurn();
+        const creating = Promise.allSettled([sut.writeExclusive('f', encode('one'))]);
+        await nextTurn();
+        release();
+        const [[created]] = await Promise.all([creating, arriving]);
+
+        // Assert
+        const { reason } = created as PromiseRejectedResult;
+        expect(reason).toBeInstanceOf(TsgitError);
+        expect((reason as TsgitError).data).toEqual({ code: 'FILE_EXISTS', path: 'f' });
+        expect(textAt(store, 'f')).toBe('two');
+      });
+    });
+  });
+
+  describe('Given an exclusive create that has not closed its file yet', () => {
+    describe('When the file is read', () => {
+      it('Then the read gives the whole file', async () => {
+        // Arrange
+        const store = sharedStore();
+        const { before, release } = holdAt('close f');
+        const creator = new BrowserFileSystem(store.page(before));
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const creating = creator.writeExclusive('f', encode('one'));
+        await nextTurn();
+        const reading = sut.read('f');
+        await nextTurn();
+        release();
+        const [result] = await Promise.all([reading, creating]);
+
+        // Assert
+        expect(decoded(result)).toBe('one');
+      });
+    });
+  });
+
+  describe('Given an exclusive create whose look after its close is held back', () => {
+    describe('When the file is read', () => {
+      it('Then the read starts once the look has ended', async () => {
+        // Arrange
+        const store = sharedStore();
+        const { before, release } = holdAt('getFile f');
+        const creator = new BrowserFileSystem(store.page(before));
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const creating = creator.writeExclusive('f', encode('one'));
+        await nextTurn();
+        const reading = sut.read('f');
+        await nextTurn();
+        const whileHeld = [...store.calls];
+        release();
+        const [result] = await Promise.all([reading, creating]);
+
+        // Assert
+        expect(whileHeld.slice(-2)).toEqual(['close f', 'getFile f']);
+        expect(decoded(result)).toBe('one');
+      });
+    });
+  });
+
+  describe('Given a file in a directory', () => {
+    describe('When it is removed', () => {
+      it('Then it asks one exclusive lock with the folded name of the file', async () => {
+        // Arrange
+        const { locks, asked } = lockManager();
+        vi.stubGlobal('navigator', { locks });
+        const store = sharedStore({ f: encode('one') });
+        const sut = new BrowserFileSystem({
+          getDirectoryHandle: async () => store.page(),
+        } as unknown as FileSystemDirectoryHandle);
+
+        // Act
+        await sut.rm('d/f');
+
+        // Assert
+        expect(asked).toEqual([{ name: REPLACED_NAME, mode: 'exclusive' }]);
+        expect(store.bytesOf('f')).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a file whose bytes a read still waits for', () => {
+    describe('When another adapter removes it', () => {
+      it('Then it is removed once the bytes are back', async () => {
+        // Arrange
+        const store = sharedStore({ f: encode('one') });
+        const { before, release } = holdAt('arrayBuffer f');
+        const reader = new BrowserFileSystem(store.page(before));
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const reading = reader.read('f');
+        await nextTurn();
+        const removing = sut.rm('f');
+        await nextTurn();
+        const whileHeld = [...store.calls];
+        release();
+        const [result] = await Promise.all([reading, removing]);
+
+        // Assert
+        expect(whileHeld).not.toContain('removeEntry f');
+        expect(decoded(result)).toBe('one');
+        expect(store.bytesOf('f')).toBeUndefined();
+      });
+    });
+
+    describe.each(REMAKES)('When another adapter makes it again by $name', ({ invoke }) => {
+      it('Then the read gives the file it looked at', async () => {
+        // Arrange
+        const store = sharedStore({ f: encode('one') });
+        const { before, release } = holdAt('arrayBuffer f');
+        const reader = new BrowserFileSystem(store.page(before));
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const reading = reader.read('f');
+        await nextTurn();
+        const remaking = invoke(sut);
+        await nextTurn();
+        release();
+        const [result] = await Promise.all([reading, remaking]);
+
+        // Assert
+        expect(decoded(result)).toBe('one');
+        expect(textAt(store, 'f')).toBe('later');
+      });
+    });
+  });
+
+  describe('Given a removal in flight', () => {
+    describe('When the file is read', () => {
+      it('Then the read starts once the file is gone', async () => {
+        // Arrange
+        const store = sharedStore({ f: encode('one') });
+        const { before, release } = holdAt('removeEntry f');
+        const remover = new BrowserFileSystem(store.page(before));
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const removing = remover.rm('f');
+        await nextTurn();
+        const reading = Promise.allSettled([sut.read('f')]);
+        await nextTurn();
+        release();
+        const [[read]] = await Promise.all([reading, removing]);
+
+        // Assert
+        const { reason } = read as PromiseRejectedResult;
+        expect(reason).toBeInstanceOf(TsgitError);
+        expect((reason as TsgitError).data).toEqual({ code: 'FILE_NOT_FOUND', path: 'f' });
+      });
+    });
+  });
+
+  describe('Given two files', () => {
+    describe('When each is renamed to the name of the other', () => {
+      it('Then both calls ask the two locks in one order', async () => {
+        // Arrange
+        const { locks, asked } = lockManager();
+        vi.stubGlobal('navigator', { locks });
+        const store = sharedStore({ a: encode('one'), b: encode('two') });
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        await sut.rename('a', 'b');
+        await sut.rename('b', 'a');
+
+        // Assert
+        const both = ['tsgit:replace:A', 'tsgit:replace:B'];
+        expect(asked.map(({ name }) => name)).toEqual([...both, ...both]);
+      });
+    });
+
+    describe('When two adapters rename each to the name of the other at once', () => {
+      it('Then both calls settle, the second after the first', async () => {
+        // Arrange
+        const store = sharedStore({ a: encode('one'), b: encode('two') });
+        const other = new BrowserFileSystem(store.page());
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        await Promise.all([other.rename('a', 'b'), sut.rename('b', 'a')]);
+
+        // Assert
+        expect(textAt(store, 'a')).toBe('one');
+        expect(store.bytesOf('b')).toBeUndefined();
+      });
+    });
+  });
+
+  describe.each(ONE_NAME)('Given a source and a target of one folded name', (src, dst) => {
+    describe(`When ${src} is renamed to ${dst}`, () => {
+      it('Then it asks one lock', async () => {
+        // Arrange
+        const { locks, asked } = lockManager();
+        vi.stubGlobal('navigator', { locks });
+        const root = sharedStore({ f: encode('one') }).page();
+        const sut = new BrowserFileSystem(
+          Object.assign(root, { getDirectoryHandle: async () => root }),
+        );
+
+        // Act
+        await sut.rename(src, dst);
+
+        // Assert
+        expect(asked).toEqual([{ name: REPLACED_NAME, mode: 'exclusive' }]);
+      });
+    });
+  });
+
+  describe('Given an append in flight on a file', () => {
+    describe('When another adapter renames that file', () => {
+      it('Then it is moved once the append has ended', async () => {
+        // Arrange
+        const store = sharedStore({ a: encode('one ') });
+        const { before, release } = holdAt('close a');
+        const writer = new BrowserFileSystem(store.page(before));
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const writing = writer.append('a', encode('two'));
+        await nextTurn();
+        const moving = sut.rename('a', 'b');
+        await nextTurn();
+        release();
+        await Promise.all([writing, moving]);
+
+        // Assert
+        expect(textAt(store, 'b')).toBe('one two');
+        expect(store.bytesOf('a')).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a stream write in flight on a file', () => {
+    describe('When another adapter renames that file to a free name', () => {
+      it('Then it is refused with PERMISSION_DENIED on the source', async () => {
+        // Arrange
+        const store = sharedStore();
+        const { held, release } = holdBack();
+        const source = async function* () {
+          await held;
+          yield encode('one');
+        };
+        const writer = new BrowserFileSystem(store.page());
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const writing = writer.writeStream('a', source());
+        await nextTurn();
+        const [moved] = await Promise.allSettled([sut.rename('a', 'b')]);
+        release();
+        await writing;
+
+        // Assert
+        const { reason } = moved as PromiseRejectedResult;
+        expect(reason).toBeInstanceOf(TsgitError);
+        expect((reason as TsgitError).data).toMatchObject({ code: 'PERMISSION_DENIED', path: 'a' });
+        expect(textAt(store, 'a')).toBe('one');
+      });
+    });
+  });
 });
 
 // Each shares a longer buffer, which one engine writes whole.

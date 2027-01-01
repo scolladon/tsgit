@@ -1,13 +1,16 @@
 /// <reference lib="dom" />
 /**
  * Property tests for what a caller finds at a path while another replaces it or the store
- * fails: a read gives one version of the file, whole, and a refused create leaves nothing. And for
- * what a writable is handed: the bytes of the caller's view, and no other byte of its buffer.
+ * fails: a read gives one version of the file, whole, or none when it was removed; a refused create
+ * leaves nothing, and takes nothing of another caller. And for what a writable is handed: the bytes
+ * of the caller's view, and no other byte of its buffer.
  */
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrowserFileSystem } from '../../../../src/adapters/browser/browser-file-system.js';
+import { errorDataCode } from '../../../../src/domain/error-data-code.js';
 import { CHUNK_WRITERS, chunkRecorder } from './chunk-recorder-double.js';
+import { sharedStore } from './store-double.js';
 import { lockManager } from './web-locks-double.js';
 
 beforeEach(() => {
@@ -35,13 +38,15 @@ const versionBytes = (size: number, index: number): Uint8Array =>
   new Uint8Array(size).fill(index + 1);
 
 /** How an engine reads a `File` whose file was replaced since: through the new bytes at the old
- *  length, not at all, or as it was. */
-const STALE_READS = ['through', 'rejects', 'kept'] as const;
+ *  length, the same filled up with zeros, not at all, or as it was. */
+const STALE_READS = ['through', 'padded', 'rejects', 'kept'] as const;
 
 /** Dates do not tell two versions apart: one engine gives them to the second. */
 const ONE_DATE = 1;
 
-const REPLACEMENT_KINDS = ['rename', 'write', 'writeStream', 'append'] as const;
+/** Each takes `f` away first, so that a read may find nothing there. */
+const REMAKE_KINDS = ['rm+write', 'rm+writeExclusive', 'rename+writeExclusive'] as const;
+const REPLACEMENT_KINDS = ['rename', 'write', 'writeStream', 'append', ...REMAKE_KINDS] as const;
 
 interface Replacement {
   readonly kind: (typeof REPLACEMENT_KINDS)[number];
@@ -78,6 +83,10 @@ const arbRace = (): fc.Arbitrary<Race> => {
     staleRead: fc.constantFrom(...STALE_READS),
   });
 };
+
+/** The zeros that fill `bytes` up to `length`. */
+const zeros = (length: number, bytes: Uint8Array): Uint8Array =>
+  new Uint8Array(length - bytes.length);
 
 const wait = async (ticks: number): Promise<void> => {
   for (let tick = 0; tick < ticks; tick += 1) await Promise.resolve();
@@ -119,7 +128,8 @@ const rootRacing = ({
     const held = files.get(name);
     if (held === seen || staleRead === 'kept') return seen.slice(from, to);
     if (held === undefined || staleRead === 'rejects') throw rejectionNamed('NotReadableError');
-    return held.slice(from, to);
+    const bytes = held.slice(from, to);
+    return staleRead === 'padded' ? new Uint8Array([...bytes, ...zeros(to - from, bytes)]) : bytes;
   };
   const blobOf = (name: string, seen: Uint8Array, from: number, to: number) => ({
     size: to - from,
@@ -171,11 +181,17 @@ const rootRacing = ({
     };
     return { getFile, createWritable, move };
   };
-  const getFileHandle = async (name: string) => {
+  const getFileHandle = async (name: string, options?: { readonly create?: boolean }) => {
+    await pause();
+    if (options?.create === true && !files.has(name)) files.set(name, new Uint8Array(0));
     if (!files.has(name)) throw rejectionNamed('NotFoundError');
     return handleOf(name);
   };
-  return { getFileHandle } as unknown as FileSystemDirectoryHandle;
+  const removeEntry = async (name: string): Promise<void> => {
+    await pause();
+    files.delete(name);
+  };
+  return { getFileHandle, removeEntry } as unknown as FileSystemDirectoryHandle;
 };
 
 const bytewise = async function* (bytes: Uint8Array) {
@@ -192,13 +208,25 @@ const replace = async (
   if (kind === 'write') await writer.write('f', bytes);
   if (kind === 'writeStream') await writer.writeStream('f', bytewise(bytes));
   if (kind === 'append') await writer.append('f', bytes);
+  if (kind.startsWith('rm+')) await writer.rm('f');
+  if (kind === 'rename+writeExclusive') await writer.rename('f', 'aside');
+  if (kind === 'rm+write') await writer.write('f', bytes);
+  if (kind.endsWith('+writeExclusive')) await writer.writeExclusive('f', bytes);
 };
 
-/** Makes the replacements of `f`, one after the other, while `read` reads it. */
+const isRemade = ({ replacements }: Race): boolean =>
+  replacements.some(({ kind }) => REMAKE_KINDS.some((remake) => remake === kind));
+
+const undefinedWhenAbsent = (err: unknown): undefined => {
+  if (errorDataCode(err) !== 'FILE_NOT_FOUND') throw err;
+};
+
+/** Makes the replacements of `f`, one after the other, while `read` reads it: `undefined` for a
+ *  read that found nothing. */
 const readsBesideReplacements = async (
   race: Race,
   read: (sut: BrowserFileSystem) => Promise<Uint8Array>,
-): Promise<ReadonlyArray<Uint8Array>> => {
+): Promise<ReadonlyArray<Uint8Array | undefined>> => {
   const root = rootRacing(race);
   const writer = new BrowserFileSystem(root);
   const sut = new BrowserFileSystem(root);
@@ -207,9 +235,9 @@ const readsBesideReplacements = async (
       await replace(writer, replacement, index + 1);
     }
   };
-  const readAfter = async (ticks: number): Promise<Uint8Array> => {
+  const readAfter = async (ticks: number): Promise<Uint8Array | undefined> => {
     await wait(ticks);
-    return read(sut);
+    return read(sut).catch(undefinedWhenAbsent);
   };
   const [results] = await Promise.all([Promise.all(race.readStarts.map(readAfter)), replaceAll()]);
   return results;
@@ -263,6 +291,7 @@ const rootFailing = ({ fault, occupant }: Creation) => {
       isOpen = true;
       return writableOf(name);
     },
+    getFile: async () => ({}),
   });
   const getFileHandle = async (name: string, options?: { readonly create?: boolean }) => {
     if (files.has(name)) return handleOf(name);
@@ -290,8 +319,8 @@ describe('BrowserFileSystem reads beside replacements', () => {
           fc.asyncProperty(arbitrary, async (race) => {
             const results = await readsBesideReplacements(race, (sut) => sut.read('f'));
 
-            const versions = versionsOf(race);
-            for (const result of results) expect(versions).toContainEqual(result);
+            const allowed = [...versionsOf(race), ...(isRemade(race) ? [undefined] : [])];
+            for (const result of results) expect(allowed).toContainEqual(result);
           }),
           { numRuns: INVARIANT_NUM_RUNS },
         );
@@ -314,7 +343,8 @@ describe('BrowserFileSystem reads beside replacements', () => {
             const ranges = versionsOf(race).map((version) =>
               version.slice(offset, offset + length),
             );
-            for (const result of results) expect(ranges).toContainEqual(result);
+            const allowed = [...ranges, ...(isRemade(race) ? [undefined] : [])];
+            for (const result of results) expect(allowed).toContainEqual(result);
           }),
           { numRuns: INVARIANT_NUM_RUNS },
         );
@@ -349,6 +379,80 @@ describe('BrowserFileSystem writeExclusive over a store that fails', () => {
 
             expect(files.get('f')).toEqual(isCreated ? creation.data : creation.occupant);
             expect(isCreated).toBe(creation.occupant === undefined && creation.fault === 'none');
+          }),
+          { numRuns: INVARIANT_NUM_RUNS },
+        );
+      });
+    });
+  });
+});
+
+const ARRIVAL_KINDS = ['write', 'append', 'writeExclusive', 'rename'] as const;
+
+/** A create that fails at `fault`, and another call that puts `data` at the same path. */
+interface Collision {
+  readonly fault: 'createWritable' | 'write' | 'close';
+  readonly arrival: (typeof ARRIVAL_KINDS)[number];
+  readonly data: Uint8Array;
+  readonly creatorStart: number;
+  readonly arrivalStart: number;
+  readonly delays: ReadonlyArray<number>;
+}
+
+const arbCollision = (): fc.Arbitrary<Collision> => {
+  const ticks = fc.integer({ min: 0, max: MAX_TICKS });
+  const start = fc.integer({ min: 0, max: 4 * MAX_TICKS });
+  return fc.record({
+    fault: fc.constantFrom('createWritable', 'write', 'close'),
+    arrival: fc.constantFrom(...ARRIVAL_KINDS),
+    data: fc.uint8Array({ minLength: 1, maxLength: MAX_FILE_BYTES }),
+    creatorStart: start,
+    arrivalStart: start,
+    delays: fc.array(ticks, { minLength: 1, maxLength: MAX_TICKS }),
+  });
+};
+
+const arrive = async (sut: BrowserFileSystem, { arrival, data }: Collision): Promise<void> => {
+  if (arrival === 'write') await sut.write('f', data);
+  if (arrival === 'append') await sut.append('f', data);
+  if (arrival === 'writeExclusive') await sut.writeExclusive('f', data);
+  if (arrival === 'rename') await sut.rename('f.lock', 'f');
+};
+
+describe('BrowserFileSystem writeExclusive that fails beside another caller', () => {
+  describe('Given an arbitrary create that fails', () => {
+    describe('When another adapter puts a file at the same path', () => {
+      it('Then that call succeeds and its file stays', async () => {
+        // Arrange
+        const pausing = (delays: ReadonlyArray<number>) => {
+          let calls = 0;
+          return (): Promise<void> => {
+            calls += 1;
+            return wait(delays[calls % delays.length] as number);
+          };
+        };
+
+        // Act + Assert
+        await fc.assert(
+          fc.asyncProperty(arbCollision(), async (collision) => {
+            const { fault, data, creatorStart, arrivalStart, delays } = collision;
+            const store = sharedStore({ 'f.lock': data });
+            const pause = pausing(delays);
+            const failing = async (call: string): Promise<void> => {
+              await pause();
+              if (call === `${fault} f`) throw FAULT;
+            };
+            const creator = new BrowserFileSystem(store.page(failing));
+            const sut = new BrowserFileSystem(store.page(pause));
+
+            const [created, arrived] = await Promise.allSettled([
+              wait(creatorStart).then(() => creator.writeExclusive('f', new Uint8Array([0]))),
+              wait(arrivalStart).then(() => arrive(sut, collision)),
+            ]);
+
+            expect(created.status).toBe('rejected');
+            expect(arrived).toEqual({ status: 'fulfilled', value: undefined });
+            expect(store.bytesOf('f')).toEqual(data);
           }),
           { numRuns: INVARIANT_NUM_RUNS },
         );
