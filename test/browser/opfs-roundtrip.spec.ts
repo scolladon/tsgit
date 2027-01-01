@@ -246,7 +246,7 @@ test.describe('OPFS directory-occupant refusals', () => {
       await sut.write('same.txt', new Uint8Array([7, 8, 9]));
 
       await sut.rename('same.txt', 'same.txt');
-      // The same entry spelled two ways: the guard must compare normalized segments, not strings.
+      // The same entry spelled two ways: the move onto itself keeps the file.
       await sut.rename('/same.txt', 'same.txt');
       const survivor = await sut.exists('same.txt');
       const bytes = survivor ? Array.from(await sut.read('same.txt')) : [];
@@ -805,6 +805,10 @@ const RENAMED_BYTES = 4096;
 const READ_BOUND = 20_000;
 const WRITER_DONE_KEY = 'opfs-rename-writer-done';
 
+interface ReadingWindow {
+  hasReadWhole?: boolean;
+}
+
 test.describe('OPFS read beside a rename', () => {
   test.skip(({ browserName }) => browserName === 'webkit', 'OPFS not exposed in Playwright WebKit');
 
@@ -840,8 +844,10 @@ test.describe('OPFS read beside a rename', () => {
         for (let i = 0; i < bound && localStorage.getItem(doneKey) === null; i += 1) {
           try {
             const bytes = await sut.read('rr/t');
-            if (bytes.length === size && bytes.every((byte) => byte === bytes[0])) whole += 1;
-            else torn += 1;
+            if (bytes.length === size && bytes.every((byte) => byte === bytes[0])) {
+              whole += 1;
+              (window as unknown as ReadingWindow).hasReadWhole = true;
+            } else torn += 1;
           } catch (err) {
             rejections.push((err as Error).name);
           }
@@ -849,6 +855,10 @@ test.describe('OPFS read beside a rename', () => {
         return { rejections, torn, whole };
       },
       { size: RENAMED_BYTES, doneKey: WRITER_DONE_KEY, bound: READ_BOUND },
+    );
+    // The renames start only once the reader reads, however long its page took to start.
+    await otherPage.waitForFunction(
+      () => (window as unknown as ReadingWindow).hasReadWhole === true,
     );
     const writing = readyPage.evaluate(
       async ({ rounds, size, doneKey }) => {
@@ -879,14 +889,15 @@ test.describe('OPFS read beside a rename', () => {
 // Long enough for a second write of the same bytes to carry a later date.
 const LATER_DATE_DELAY_MS = 50;
 const RENAME_CASES = [
-  { src: 'mv/a', dst: 'mv/b' },
-  { src: 'mv/a', dst: 'other/b' },
+  { src: 'mv/a', dst: 'mv/b', isOccupied: true },
+  { src: 'mv/a', dst: 'other/b', isOccupied: true },
+  { src: 'mv/a', dst: 'missing/dir/b', isOccupied: false },
 ];
 
 test.describe('OPFS rename', () => {
   test.skip(({ browserName }) => browserName === 'webkit', 'OPFS not exposed in Playwright WebKit');
 
-  test('Given a file, When renamed over another in its directory or another one, Then the target takes its bytes and date', async ({
+  test('Given a file, When renamed over another one or into a directory that does not exist, Then the target takes its bytes and date', async ({
     readyPage,
   }) => {
     const result = await readyPage.evaluate(
@@ -902,8 +913,8 @@ test.describe('OPFS rename', () => {
           written: number;
           moved: number;
         }[] = [];
-        for (const { src, dst } of cases) {
-          await sut.write(dst, new Uint8Array([9]));
+        for (const { src, dst, isOccupied } of cases) {
+          if (isOccupied) await sut.write(dst, new Uint8Array([9]));
           await sut.write(src, new Uint8Array([1, 2, 3]));
           const written = (await sut.stat(src)).mtimeMs;
           await new Promise((resolve) => setTimeout(resolve, delayMs));
