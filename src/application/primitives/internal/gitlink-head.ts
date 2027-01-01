@@ -202,7 +202,7 @@ const sharedFilesOf = async (
   if (value === 'unnameable') return undefined;
   if (value?.kind !== 'ok') return { commonDir: gitDir, fs };
   const place = await placeOf(ctx, gitDir, value.path);
-  if (place.kind === 'failed') return undefined;
+  if (place === undefined) return undefined;
   const commonDir = place.path;
   return { commonDir, fs: worktreeScopedFs(ctx, [gitDir, commonDir]) };
 };
@@ -371,49 +371,59 @@ const metadataOf = (ctx: Context, path: string): AlternatePathProbe =>
 const climbsOutOfAName = (ctx: Context, spelled: string): boolean =>
   gitPathSyntaxOf(ctx)
     .components(spelled)
-    .filter((name) => name !== '' && name !== '.')
+    .filter((name) => name !== '.')
     .some((name, at, names) => name !== '..' && names[at + 1] === '..');
 
 const absoluteFrom = (ctx: Context, base: string, spelled: string): string =>
   gitPathSyntaxOf(ctx).isAbsolute(spelled) ? spelled : `${base}/${spelled}`;
 
+/** Where a path leads, once the links on its way are followed. */
+type Place = Pick<
+  Extract<RealpathOutcome, { readonly kind: 'resolved' }>,
+  'path' | 'climbsOutOfAFile'
+>;
+
 /**
- * git's `strbuf_realpath` of `spelled`, seen from `base`, the links on its way followed. Where the
- * file system tells nothing of a directory on the way, the text stands, unless it climbs or the
- * host itself refuses it.
+ * git's `strbuf_realpath` of `spelled`, seen from `base`, the links on its way followed;
+ * `undefined` where it fails. Where the file system tells nothing of a directory on the way, the
+ * text stands, unless it climbs or the host itself refuses it.
  */
-const placeOf = async (ctx: Context, base: string, spelled: string): Promise<RealpathOutcome> => {
+const placeOf = async (ctx: Context, base: string, spelled: string): Promise<Place | undefined> => {
   const outcome = await outcomeOrRefusal(ctx, absoluteFrom(ctx, base, spelled));
-  if (outcome.kind === 'resolved' || outcome.reason !== 'PERMISSION_DENIED') return outcome;
-  if (climbsOutOfAName(ctx, spelled)) return outcome;
+  if (outcome?.kind === 'resolved') return outcome;
+  if (outcome?.reason !== 'PERMISSION_DENIED') return undefined;
+  if (climbsOutOfAName(ctx, spelled)) return undefined;
   const text = resolveWorktreePath(base, spelled);
-  if (await isRefusedByTheHost(ctx, text)) return outcome;
-  return { kind: 'resolved', path: text };
+  return (await isRefusedByTheHost(ctx, text)) ? undefined : { path: text };
 };
 
 /** Without a probe the adapter may be confined below the root: its refusal is not the host's. */
 const isRefusedByTheHost = async (ctx: Context, path: string): Promise<boolean> =>
   ctx.alternatePathProbe !== undefined && !(await isOpened(ctx, path));
 
-const outcomeOrRefusal = async (ctx: Context, absolute: string): Promise<RealpathOutcome> => {
+/** `undefined` for a real path no system call takes: git fails on it, even where the host opens the text. */
+const outcomeOrRefusal = async (
+  ctx: Context,
+  absolute: string,
+): Promise<RealpathOutcome | undefined> => {
   try {
     return await realPathOutcomeOf(ctx, absolute);
-  } catch (cause) {
-    if (!(cause instanceof TsgitError)) throw cause;
-    // A path no system call takes, one that is too long among them.
-    return { kind: 'failed', reason: 'PERMISSION_DENIED', path: absolute, cause };
+  } catch (error) {
+    if (error instanceof TsgitError) return undefined;
+    throw error;
   }
 };
 
+/** The repository a `.git` link leads to, broken where the links on its way are more than git follows. */
 const linkedCheckout = async (
   ctx: Context,
   checkout: string,
   path: FilePath,
-): Promise<Located | undefined> => {
+): Promise<Located | Broken> => {
   const dotGit = `${checkout}${SEPARATOR}${DOT_GIT}`;
   const target = await metadataOf(ctx, dotGit).readlink(dotGit);
   const place = await placeOf(ctx, checkout, target);
-  if (place.kind === 'failed') return undefined;
+  if (place === undefined) return broken(dotGitShown(path), 'directory');
   const gitDir = place.path;
   return {
     kind: 'located',
@@ -437,7 +447,7 @@ const namedRepository = async (
   const opened = `${absoluteFrom(ctx, path, spelled)}${SEPARATOR}${OBJECTS_DIR}`;
   if (!(await takesPathAsLongAs(ctx.fs, checkout, opened))) return undefined;
   const place = await placeOf(ctx, checkout, spelled);
-  if (place.kind === 'failed' || place.climbsOutOfAFile === true) return undefined;
+  if (place === undefined || place.climbsOutOfAFile === true) return undefined;
   if (isTheTextItself(ctx, place.path, { base: checkout, spelled })) return place.path;
   const follows = await isOpenedAsSpelled(ctx, absoluteFrom(ctx, checkout, spelled));
   return follows ? place.path : undefined;

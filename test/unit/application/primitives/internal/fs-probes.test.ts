@@ -4,11 +4,13 @@ import {
   isAbsent,
   isPathTooLong,
   isPermissionDenied,
+  isUnsupportedOperation,
   lstatIfPresent,
   lstatIfReachable,
   readEscapedUtf8,
   readEscapedUtf8IfPresent,
   readUtf8IfPresent,
+  readWithNoFollow,
   removeIfPresent,
 } from '../../../../../src/application/primitives/internal/fs-probes.js';
 import {
@@ -17,8 +19,10 @@ import {
   pathTooLong,
   permissionDenied,
   type TsgitError,
+  unsupportedOperation,
 } from '../../../../../src/domain/error.js';
-import type { FileSystem } from '../../../../../src/ports/file-system.js';
+import { workTreeRequired } from '../../../../../src/domain/repository/error.js';
+import type { FileHandle, FileSystem } from '../../../../../src/ports/file-system.js';
 
 const withFsOverride = (fs: FileSystem, overrides: Partial<FileSystem>): FileSystem => ({
   ...fs,
@@ -519,6 +523,166 @@ describe('readEscapedUtf8IfPresent', () => {
 
         // Assert
         expect(result).toBeUndefined();
+      });
+    });
+  });
+});
+
+describe('isUnsupportedOperation', () => {
+  describe.each([
+    {
+      refusal: 'the unsupported opening of a file itself',
+      error: unsupportedOperation('openWithNoFollow', 'no handles'),
+      expected: true,
+    },
+    {
+      refusal: 'another unsupported operation',
+      error: unsupportedOperation('filesystem', 'EMFILE'),
+      expected: false,
+    },
+    {
+      refusal: 'another code that names the same operation',
+      error: workTreeRequired('openWithNoFollow'),
+      expected: false,
+    },
+    { refusal: 'no code', error: new Error('UNSUPPORTED_OPERATION'), expected: false },
+  ])('Given a refusal carrying $refusal', ({ error, expected }) => {
+    describe('When classified', () => {
+      it(`Then it is ${expected ? 'unsupported' : 'not unsupported'}`, () => {
+        // Arrange
+        const sut = isUnsupportedOperation;
+
+        // Act
+        const result = sut(error);
+
+        // Assert
+        expect(result).toBe(expected);
+      });
+    });
+  });
+});
+
+const OPENED = '/repo/opened.txt';
+
+/** A file system whose handle on `OPENED`, taken for reading only, reads through `read` and notes its release. */
+const withHandle = async (
+  read: FileHandle['read'],
+): Promise<{ readonly fs: FileSystem; readonly released: string[] }> => {
+  const { fs } = createMemoryContext();
+  await fs.writeUtf8(OPENED, 'four');
+  const stat = await fs.stat(OPENED);
+  const released: string[] = [];
+  const handle: FileHandle = {
+    read,
+    write: unreachableTwin,
+    stat: async () => stat,
+    close: async () => {
+      released.push(OPENED);
+    },
+  };
+  const openWithNoFollow = async (path: string, mode: string): Promise<FileHandle> => {
+    if (mode !== 'read') throw permissionDenied(path);
+    return handle;
+  };
+  return { fs: withFsOverride(fs, { openWithNoFollow, read: unreachableTwin }), released };
+};
+
+describe('readWithNoFollow', () => {
+  describe('Given a file that may only be opened for reading', () => {
+    describe('When it is read', () => {
+      it('Then its bytes come from the opened file, which is released', async () => {
+        // Arrange
+        const { fs, released } = await withHandle(async (buffer) => {
+          buffer.set([1, 2, 3, 4]);
+          return 4;
+        });
+        const sut = readWithNoFollow;
+
+        // Act
+        const result = await sut(fs, OPENED);
+
+        // Assert
+        expect(result).toEqual(Uint8Array.of(1, 2, 3, 4));
+        expect(released).toEqual([OPENED]);
+      });
+    });
+  });
+
+  describe('Given a file cut shorter since its size was told', () => {
+    describe('When it is read', () => {
+      it('Then only the bytes read come back', async () => {
+        // Arrange
+        const { fs } = await withHandle(async (buffer) => {
+          buffer.set([1, 2]);
+          return 2;
+        });
+        const sut = readWithNoFollow;
+
+        // Act
+        const result = await sut(fs, OPENED);
+
+        // Assert
+        expect(result).toEqual(Uint8Array.of(1, 2));
+      });
+    });
+  });
+
+  describe('Given an opened file whose read is refused', () => {
+    describe('When it is read', () => {
+      it('Then the refusal surfaces and the file is released', async () => {
+        // Arrange
+        const refusal = permissionDenied(OPENED);
+        const { fs, released } = await withHandle(() => Promise.reject(refusal));
+        const sut = readWithNoFollow;
+
+        // Act
+        const result = await sut(fs, OPENED).catch((error: unknown) => error);
+
+        // Assert
+        expect(result).toBe(refusal);
+        expect(released).toEqual([OPENED]);
+      });
+    });
+  });
+
+  describe('Given an adapter that cannot open a file itself', () => {
+    describe('When the file is read', () => {
+      it('Then it is read plainly', async () => {
+        // Arrange
+        const base = createMemoryContext();
+        await base.fs.write(OPENED, Uint8Array.of(7));
+        const fs = withFsOverride(base.fs, {
+          read: (path) => base.fs.read(path),
+          openWithNoFollow: () =>
+            Promise.reject(unsupportedOperation('openWithNoFollow', 'no handles')),
+        });
+        const sut = readWithNoFollow;
+
+        // Act
+        const result = await sut(fs, OPENED);
+
+        // Assert
+        expect(result).toEqual(Uint8Array.of(7));
+      });
+    });
+  });
+
+  describe('Given a file that is refused as it is opened', () => {
+    describe('When it is read', () => {
+      it('Then the refusal surfaces and the file is not read plainly', async () => {
+        // Arrange
+        const refusal = permissionDenied(OPENED);
+        const fs = withFsOverride(createMemoryContext().fs, {
+          read: unreachableTwin,
+          openWithNoFollow: () => Promise.reject(refusal),
+        });
+        const sut = readWithNoFollow;
+
+        // Act
+        const result = await sut(fs, OPENED).catch((error: unknown) => error);
+
+        // Assert
+        expect(result).toBe(refusal);
       });
     });
   });

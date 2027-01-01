@@ -58,6 +58,7 @@ type Lookup =
 const lookup = async (probe: AlternatePathProbe, path: string): Promise<Lookup> => {
   try {
     const stat = await probe.lstat(path);
+    // Stryker disable next-line StringLiteral: equivalent — `descend` rules the three other kinds out by name and never compares with this one
     return { kind: 'found', isLink: stat.isSymbolicLink, isDirectory: stat.isDirectory };
   } catch (error) {
     const code = errorDataCode(error);

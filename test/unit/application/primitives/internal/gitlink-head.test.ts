@@ -352,6 +352,33 @@ const layOutClimb = async (ctx: Context, real: string, decoy: string): Promise<v
   await layOutRepository(ctx, decoy, ADMIN_COMMIT);
 };
 
+const INTO_THE_UNKNOWN: ReadonlyArray<{
+  readonly given: string;
+  readonly at: FilePath;
+  readonly pointer: (away: string) => string;
+  readonly kind: string;
+}> = [
+  { given: 'names it plainly', at: SUB, pointer: (away) => `${away}/module`, kind: 'repository' },
+  {
+    given: 'climbs on its way',
+    at: SUB,
+    pointer: (away) => `${away}/d/../module`,
+    kind: 'broken',
+  },
+  {
+    given: 'climbs after a dot only',
+    at: SUB,
+    pointer: () => './../away/module',
+    kind: 'repository',
+  },
+  {
+    given: 'climbs twice before any name',
+    at: 'a/sub' as FilePath,
+    pointer: () => '../../away/module',
+    kind: 'repository',
+  },
+];
+
 describe('a pointer whose .. follows a link', () => {
   describe.each([
     { given: 'relative', spelled: () => '../m/lnk/../../out/repo' },
@@ -447,16 +474,9 @@ describe('a pointer whose .. follows a link', () => {
     });
   });
 
-  describe.each([
-    { given: 'names it plainly', pointer: (away: string) => `${away}/module`, kind: 'repository' },
-    {
-      given: 'climbs on its way',
-      pointer: (away: string) => `${away}/d/../module`,
-      kind: 'broken',
-    },
-  ])(
+  describe.each(INTO_THE_UNKNOWN)(
     'Given a directory the file system tells nothing of and a gitdir line that $given',
-    ({ pointer, kind }) => {
+    ({ at, pointer, kind }) => {
       describe('When the checkout is probed', () => {
         it(`Then it is ${kind}`, async () => {
           // Arrange
@@ -464,11 +484,14 @@ describe('a pointer whose .. follows a link', () => {
           const away = `${base.layout.workDir}/away`;
           await layOutRepository(base, `${away}/module`, HEAD_COMMIT);
           await base.fs.mkdir(`${away}/d`);
-          await base.fs.writeUtf8(`${base.layout.workDir}/sub/.git`, `gitdir: ${pointer(away)}\n`);
+          await base.fs.writeUtf8(
+            `${base.layout.workDir}/${at}/.git`,
+            `gitdir: ${pointer(away)}\n`,
+          );
           const sut = probeGitlinkCheckout;
 
           // Act
-          const result = await sut(confiningOutside(base, away), SUB);
+          const result = await sut(confiningOutside(base, away), at);
 
           // Assert
           expect(result.kind).toBe(kind);
@@ -708,6 +731,151 @@ describe('a pointer the host refuses as it is spelled', () => {
 
         // Assert
         expect(caught).toBe(failure);
+      });
+    });
+  });
+});
+
+const NOT_A_REPOSITORY_LINK = { kind: 'broken', via: 'directory', shown: 'sub/.git' };
+
+/** How `sub` names the repository that `link` leads to. */
+const THROUGH_A_LINK: ReadonlyArray<{
+  readonly given: string;
+  readonly layOut: (ctx: Context, link: string) => Promise<void>;
+  readonly expected: object;
+}> = [
+  {
+    given: 'a gitdir line',
+    layOut: (ctx, link) => ctx.fs.writeUtf8(`${ctx.layout.workDir}/sub/.git`, `gitdir: ${link}\n`),
+    expected: BROKEN,
+  },
+  {
+    given: 'a commondir',
+    layOut: async (ctx, link) => {
+      const admin = `${ctx.layout.workDir}/admin`;
+      await layOutRepository(ctx, admin, ADMIN_COMMIT);
+      await ctx.fs.writeUtf8(`${admin}/commondir`, `${link}\n`);
+      await ctx.fs.writeUtf8(`${ctx.layout.workDir}/sub/.git`, 'gitdir: ../admin\n');
+    },
+    expected: BROKEN,
+  },
+  {
+    given: 'a .git link',
+    layOut: (ctx, link) => ctx.fs.symlink(link, `${ctx.layout.workDir}/sub/.git`),
+    expected: NOT_A_REPOSITORY_LINK,
+  },
+];
+
+describe('a repository whose real path cannot be walked, though the host opens it', () => {
+  describe.each(THROUGH_A_LINK)('Given $given through more links than git follows', (row) => {
+    describe('When the checkout is probed', () => {
+      it('Then it is broken', async () => {
+        // Arrange
+        const base = createMemoryContext();
+        const { workDir } = base.layout;
+        await layOutRepository(base, `${workDir}/repo`, HEAD_COMMIT);
+        await chainOf(base, 4, 'repo');
+        await row.layOut(base, `${workDir}/l4`);
+        const ctx: Context = { ...base, symlinkHopLimit: 2 };
+        const sut = probeGitlinkCheckout;
+
+        // Act
+        const result = await sut(ctx, SUB);
+
+        // Assert
+        expect(result).toEqual(row.expected);
+      });
+    });
+  });
+
+  describe.each(THROUGH_A_LINK)(
+    'Given $given through a link to a directory whose real path is too long',
+    (row) => {
+      describe('When the checkout is probed', () => {
+        it('Then it is broken', async () => {
+          // Arrange
+          const base = createMemoryContext();
+          const { workDir } = base.layout;
+          await layOutRepository(base, `${workDir}/deep/repo`, HEAD_COMMIT);
+          await chainOf(base, 1, 'deep/repo');
+          await row.layOut(base, `${workDir}/l1`);
+          const ctx = failingLstatOf(base, '/deep/repo', pathTooLong('deep/repo' as FilePath));
+          const sut = probeGitlinkCheckout;
+
+          // Act
+          const result = await sut(ctx, SUB);
+
+          // Assert
+          expect(result).toEqual(row.expected);
+        });
+      });
+    },
+  );
+});
+
+describe('the walk of a gitdir line', () => {
+  describe('Given a gitdir line through a link', () => {
+    describe('When the context of the checkout is asked', () => {
+      it('Then its git directory is the real one', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { workDir } = ctx.layout;
+        await layOutRepository(ctx, `${workDir}/repo`, HEAD_COMMIT);
+        await chainOf(ctx, 1, 'repo');
+        await ctx.fs.writeUtf8(`${workDir}/sub/.git`, 'gitdir: ../l1\n');
+        const sut = probeGitlinkCheckout;
+
+        // Act
+        const result = await sut(ctx, SUB);
+
+        // Assert
+        const context = result.kind === 'repository' ? await result.context() : undefined;
+        expect(context?.layout.gitDir).toBe(`${workDir}/repo`);
+      });
+    });
+  });
+
+  describe('Given a name on its way whose look-up fails with an error that is no tsgit error', () => {
+    describe('When the checkout is probed', () => {
+      it('Then the failure surfaces', async () => {
+        // Arrange
+        const base = createMemoryContext();
+        const { workDir } = base.layout;
+        await layOutRepository(base, `${workDir}/m/repo`, HEAD_COMMIT);
+        await base.fs.writeUtf8(`${workDir}/sub/.git`, 'gitdir: ../m/repo\n');
+        const failure = new Error('disk on fire');
+        const sut = probeGitlinkCheckout;
+
+        // Act
+        const caught = await sut(failingLstatOf(base, '/m', failure), SUB).catch(
+          (error: unknown) => error,
+        );
+
+        // Assert
+        expect(caught).toBe(failure);
+      });
+    });
+  });
+
+  describe('Given a commondir that climbs within a directory the file system tells nothing of', () => {
+    describe('When the checkout is probed', () => {
+      it('Then it is broken, though its text alone names a repository', async () => {
+        // Arrange
+        const base = createMemoryContext();
+        const { workDir } = base.layout;
+        const away = `${workDir}/away`;
+        await layOutRepository(base, `${away}/common`, HEAD_COMMIT);
+        await base.fs.mkdir(`${away}/d`);
+        await layOutRepository(base, `${workDir}/admin`, ADMIN_COMMIT);
+        await base.fs.writeUtf8(`${workDir}/admin/commondir`, `${away}/d/../common\n`);
+        await base.fs.writeUtf8(`${workDir}/sub/.git`, 'gitdir: ../admin\n');
+        const sut = probeGitlinkCheckout;
+
+        // Act
+        const result = await sut(confiningOutside(base, away), SUB);
+
+        // Assert
+        expect(result).toEqual(BROKEN);
       });
     });
   });
@@ -1102,6 +1270,24 @@ describe('a nested repository whose commondir and HEAD git reads in bounded buff
 
         // Assert
         expect(result).toEqual({ kind: 'broken', via: 'gitfile', shown: 'sub/.git' });
+      });
+    });
+  });
+
+  describe('Given a commondir a byte past the gitfile size cap, in a directory with objects and refs of its own', () => {
+    describe('When the checkout is probed', () => {
+      it('Then it is broken, the directory does not stand in for the common one', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const { gitDir } = await layOutLinked(ctx, '/'.repeat(MIB + 1));
+        await layOutRepository(ctx, `${gitDir}/admin`, ADMIN_COMMIT);
+        const sut = probeGitlinkCheckout;
+
+        // Act
+        const result = await sut(ctx, SUB);
+
+        // Assert
+        expect(result).toEqual(BROKEN);
       });
     });
   });
