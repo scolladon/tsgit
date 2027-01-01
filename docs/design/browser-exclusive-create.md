@@ -1,7 +1,7 @@
 # Design — an exclusive create and an atomic rename in the browser
 
 > Brief: with the browser adapter two callers can take the same lock at once, so a staged file is lost (backlog 32.130); and the lock of a reftable is removed while its holder commits (folded by R-1688).
-> Status: revised against R-1681 to R-1691, self-reviewed ×3
+> Status: revised against R-1681 to R-1691, self-reviewed ×3; rows 12 to 18 settled by R-1692 to R-1698
 
 ## Context
 
@@ -416,7 +416,7 @@ const rename = ctx.fs.atomicRename ?? ctx.fs.rename;
 await rename(lockPath, tablesListPath(gitDir));
 ```
 
-That is the rule `renameIntoPlace` already follows in `write-pack-artifacts.ts`. What stays for such an adapter: a crash between the steps of its own `rename` leaves the lock, and the next write is `REFTABLE_LOCKED` with the path, as from git. It is written in the doc of `atomicRename` and in the module comment. R-705 asked for the recovery, so the owner decides: candidate 17.
+That is the rule `renameIntoPlace` already follows in `write-pack-artifacts.ts`. What stays for such an adapter: a crash between the steps of its own `rename` leaves the lock, and the next write is `REFTABLE_LOCKED` with the path, as from git. It is written in the doc of `atomicRename` and in the module comment. R-705 asked for the recovery, and the owner ruled its removal: R-1697.
 
 **The same shape with the whole design, built**, 5 runs of 20 rounds:
 
@@ -468,13 +468,13 @@ Measured on the built copy with `size-limit`: the browser bundle goes from 415,1
 | 9 | Gate on the cost | (a) a row that proves two leaves do not wait, no bench · (b) a browser bench pair | (a) | **Settled: R-1689.** |
 | 10 | Cross-adapter parity row | (a) none · (b) a scenario with two `add` at once | (a) | **Settled: R-1690.** |
 | 11 | Home of the lock | (a) `src/adapters/browser/create-lock.ts` · (b) inside `browser-file-system.ts` | (a) | **Settled: R-1691.** |
-| 12 | What moves | (a) `rename` moves and `atomicRename` delegates to it · (b) `atomicRename` alone moves, `rename` stays a copy | (a) | Under (b) refs, index, config and shallow keep the crash window that R-1688 closes: a closed tab left both copies 23 times of 120. WebKit's copy also serves empty reads. Level: contract. Trade-off: rename-in-one-step -> both-members. Basis: R-1688, PATTERN(src/adapters/memory/memory-file-system.ts). |
-| 13 | A handle without `move` | (a) refuse, `UNSUPPORTED_OPERATION`, `operation: 'rename'` · (b) keep the copy and leave the member out | (a) | Every version the docs name has `move`, so (b) is code only a stand-in reaches, and it brings the crash window back in silence. Level: contract. Trade-off: missing-move -> refuse. Basis: R-1685, the same question for Web Locks; YAGNI; a clear refusal beats a silent wrong result. |
-| 14 | A directory at the target | (a) look, then move · (b) leave it to `move()` | (a) | Under (b) Firefox deletes the directory with its files and WebKit puts the file inside. Level: story. Trade-off: directory-at-move-target -> look-first. Basis: R-816; data loss first. |
-| 15 | Codes of a refused `move()` | (a) a target the engine will not modify is `PERMISSION_DENIED` with `dst`, a source gone is `FILE_NOT_FOUND`, the rest goes out as it is · (b) everything is `FILE_NOT_FOUND`, as the walks do | (a) | Callers read `FILE_NOT_FOUND` as "nothing there", so (b) would hide a fault. Level: contract. Trade-off: move-rejection-code -> by-cause. Basis: R-816, PATTERN(src/adapters/node/node-file-system.ts) for `EPERM`; no swallowed exception. |
-| 16 | Reads that meet a rename | (a) fold: look again while the file changes · (b) leave them, ledger row | (a) | The move alone makes `revParse` fail in Firefox, 2 of 88, where the copy never did. Chromium fails on main. Level: story. Trade-off: divergence-in-edited-seam -> fold. Basis: D-5, D-11, R-1608, R-1670. |
-| 17 | The reftable recovery, for an adapter without the member | (a) remove it; the commit goes through `atomicRename ?? rename` · (b) keep it, documented | (a) | No adapter here reaches it. For a consumer's own adapter it can leave the stack unreadable after three calls that reported success. Under (a) a crash strands the lock and the next write is refused, as git does (G6). Level: story. ASK(a\|b): case (a): R-705, ratified against its design's recommendation, asked for the recovery where the member is absent, because a browser has no shell to remove a lock. The browser no longer needs it, and the recovery is now proven to lose data. |
-| 18 | The compaction probe that meets a removed table | (a) fold: this pass stops · (b) its own change | (a) | Without it R-1688 is not met: 5 of 60 rounds in Chromium and 2 in WebKit still throw for a ref that is written. Level: story. Trade-off: divergence-in-edited-seam -> fold. Basis: REFERENCE(G4), D-5, D-11, R-1688. |
+| 12 | What moves | (a) `rename` moves and `atomicRename` delegates to it · (b) `atomicRename` alone moves, `rename` stays a copy | (a) | **Settled: R-1692.** Under (b) refs, index, config and shallow keep the crash window that R-1688 closes: a closed tab left both copies 23 times of 120. WebKit's copy also serves empty reads. Level: contract. Trade-off: rename-in-one-step -> both-members. Basis: R-1688, PATTERN(src/adapters/memory/memory-file-system.ts). |
+| 13 | A handle without `move` | (a) refuse, `UNSUPPORTED_OPERATION`, `operation: 'rename'` · (b) keep the copy and leave the member out | (a) | **Settled: R-1693.** Every version the docs name has `move`, so (b) is code only a stand-in reaches, and it brings the crash window back in silence. Level: contract. Trade-off: missing-move -> refuse. Basis: R-1685, the same question for Web Locks; YAGNI; a clear refusal beats a silent wrong result. |
+| 14 | A directory at the target | (a) look, then move · (b) leave it to `move()` | (a) | **Settled: R-1694.** Under (b) Firefox deletes the directory with its files and WebKit puts the file inside. Level: story. Trade-off: directory-at-move-target -> look-first. Basis: R-816; data loss first. |
+| 15 | Codes of a refused `move()` | (a) a target the engine will not modify is `PERMISSION_DENIED` with `dst`, a source gone is `FILE_NOT_FOUND`, the rest goes out as it is · (b) everything is `FILE_NOT_FOUND`, as the walks do | (a) | **Settled: R-1695.** Callers read `FILE_NOT_FOUND` as "nothing there", so (b) would hide a fault. Level: contract. Trade-off: move-rejection-code -> by-cause. Basis: R-816, PATTERN(src/adapters/node/node-file-system.ts) for `EPERM`; no swallowed exception. |
+| 16 | Reads that meet a rename | (a) fold: look again while the file changes · (b) leave them, ledger row | (a) | **Settled: R-1696.** The move alone makes `revParse` fail in Firefox, 2 of 88, where the copy never did. Chromium fails on main. Level: story. Trade-off: divergence-in-edited-seam -> fold. Basis: D-5, D-11, R-1608, R-1670. |
+| 17 | The reftable recovery, for an adapter without the member | (a) remove it; the commit goes through `atomicRename ?? rename` · (b) keep it, documented | (a) | **Settled: R-1697.** No adapter here reaches it. For a consumer's own adapter it can leave the stack unreadable after three calls that reported success. Under (a) a crash strands the lock and the next write is refused, as git does (G6). Level: story. ASK(a\|b): case (a): R-705, ratified against its design's recommendation, asked for the recovery where the member is absent, because a browser has no shell to remove a lock. The browser no longer needs it, and the recovery is now proven to lose data. |
+| 18 | The compaction probe that meets a removed table | (a) fold: this pass stops · (b) its own change | (a) | **Settled: R-1698.** Without it R-1688 is not met: 5 of 60 rounds in Chromium and 2 in WebKit still throw for a ref that is written. Level: story. Trade-off: divergence-in-edited-seam -> fold. Basis: REFERENCE(G4), D-5, D-11, R-1688. |
 
 ## Test strategy
 
@@ -595,12 +595,11 @@ WebKit stays skipped, as in the whole file: the default context of the harness r
 - `src/application/primitives/reftable-transaction.ts`: `probeStackSizes(ctx, gitDir): Promise<StackSizeProbe>` (L302) does not change. New `probeCurrentStack(ctx, gitDir): Promise<StackSizeProbe | undefined>`, `undefined` on `FILE_NOT_FOUND`, read by `runAutoCompaction` (L1181), which then returns. `isFileNotFound(err)` (L154) is there.
 - Tests: the first two rows on the reftable. Model: L2734, "a FILE_NOT_FOUND reading tables.list during auto-compaction sizing".
 
-**5. The recovery goes.** One commit, `fix(refs):`. Only if candidate 17 is settled as (a).
+**5. The recovery goes.** One commit, `fix(refs):`. Settled by R-1697.
 
 - `src/application/primitives/reftable-transaction.ts`: `breakStaleLockIfProvable` (L210) and its call in `acquireStackLock(ctx, gitDir)` go, with the import of `bytesEqual`. `commitListBody(ctx, gitDir, lockPath, names)` (L881) keeps its signature and commits through `atomicRename ?? rename`. Module comment, L39 to L57.
 - `test/parity/scenarios/reftable-refs.scenario.ts`: the arm at L168, its helper at L128, the comment at L9.
 - Tests: the last two rows on the reftable; L366 and L2593 go.
-- Under (b): this part is the module comment alone, which then says what the recovery can lose.
 
 **6. The Playwright rows.** One commit, `test(browser):`.
 
