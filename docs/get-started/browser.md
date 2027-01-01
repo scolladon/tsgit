@@ -4,7 +4,7 @@ You'll have a working tsgit handle backed by [OPFS](https://web.dev/articles/ori
 
 ## Prerequisites
 
-- A modern browser: Chrome 102+, Firefox 111+, Safari 17.4+ (any browser shipping the [Origin Private File System](https://developer.mozilla.org/docs/Web/API/File_System_API/Origin_private_file_system) API).
+- A modern browser: Chrome 102+, Firefox 111+, Safari 26+. The adapter needs the [Origin Private File System](https://developer.mozilla.org/docs/Web/API/File_System_API/Origin_private_file_system) with `createWritable`, [Web Locks](https://developer.mozilla.org/docs/Web/API/Web_Locks_API) (`navigator.locks`) and `FileSystemFileHandle.move()`.
 - A secure context — `https://` or `http://localhost`.
 - A bundler that respects the `browser` export condition (Vite, esbuild, Webpack 5+, Rollup, Parcel — all defaults).
 
@@ -68,6 +68,12 @@ An existing repository's hash algorithm (SHA-1 or SHA-256) is detected automatic
 const repo = await openRepository({ rootHandle, algorithm: 'sha256' });
 await repo.init();
 ```
+
+## Two tabs, one repository
+
+Two tabs, or a page and a worker, can open the same repository. Writes that contend for a lock file are not lost: the second one is refused, as on Node. See [Browser limit](../understand/security.md#lock-files--atomicity) for what this does not cover.
+
+A stand-in for OPFS, such as a test double under Node, needs `navigator.locks` and a `move` on its file handles. Without them the adapter refuses with [`UNSUPPORTED_OPERATION`](../use/errors.md#adapters--io).
 
 ## Clone a remote
 
@@ -145,6 +151,12 @@ See [Repository trust](../understand/security.md#repository-trust) for what the 
 - **Hooks.** The browser adapter has no hook runner; `pre-commit` / `commit-msg` / `pre-push` are inert.
 - **SSH remotes.** The browser wires no `SshTransport`; `ssh://` and scp-like remotes throw `ADAPTER_UNAVAILABLE` — see [errors](../use/errors.md) and [Node get-started](node.md#ssh-remotes) for what Node supports.
 - **Native filesystem access outside OPFS.** All writes stay inside the origin's sandbox.
+
+## Limits of the OPFS adapter
+
+- A `Uint8Array` view that does not fill its buffer is copied before it is written.
+- A plain write that fails keeps the old bytes. On a new name it leaves an empty file.
+- The automated browser tests do not reach OPFS in WebKit.
 
 ## Cleanup
 
