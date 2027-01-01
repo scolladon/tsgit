@@ -1,7 +1,7 @@
 # Design — an exclusive create and an atomic rename in the browser
 
 > Brief: with the browser adapter two callers can take the same lock at once, so a staged file is lost (backlog 32.130); and the lock of a reftable is removed while its holder commits (folded by R-1688).
-> Status: revised against R-1681 to R-1691, self-reviewed ×3; rows 12 to 18 settled by R-1692 to R-1698
+> Status: revised against R-1681 to R-1703, self-reviewed ×3
 
 ## Context
 
@@ -14,6 +14,9 @@ after   A: [ look ─ free ─> create ─> write ]
 
 today   rename:  read a.lock ─> write a ─> remove a.lock     a crash or a contender fits between the steps
 after   rename:  move a.lock onto a                          one step
+
+today   read:    look ─────> bytes          a replacement fits between: an error, or a wrong read in WebKit
+after   read:    [ look ─> bytes ]          a replacement waits
 ```
 
 | Piece | Today |
@@ -30,19 +33,21 @@ Rulings that bind: R-226, R-705 (`atomicRename` is optional), R-814 (Playwright 
 
 **R-1650 is superseded by this change.** It kept the look-then-create and left the exclusive create to a change of its own. This is that change, so replacing it re-opens nothing.
 
-**Pins.** Chromium 151, Firefox 153, WebKit 26.5: the builds of Playwright 1.62.1, on macOS arm64. Node 22.22.3, git 2.56.1. **today** is e3902c59. **proto** replaces the method in the page, on the built library. **built** is this design written in a throwaway copy of the tree and built with the repository's own rollup configuration. Playwright's default WebKit context refuses `getDirectory()`; a persistent context has it, and every WebKit number comes from one.
+**Pins.** Chromium 151, Firefox 153, WebKit 26.5: the builds of Playwright 1.62.1, on macOS arm64. Node 22.22.3, git 2.56.1. **today** is e3902c59. **proto** replaces the method in the page, on the built library. **built** is this design as it stood before the code review, written in a throwaway copy of the tree and built with the repository's own rollup configuration. The tables of the review name the commit they were run on. Playwright's default WebKit context refuses `getDirectory()`; a persistent context has it, and every WebKit number comes from one.
 
 ## Requirements
 
 1. Of any number of `writeExclusive` calls on one free path, one creates the file and the others get `FILE_EXISTS`: in one object, two objects, two pages, a page and a worker.
-2. A caller refused with `FILE_EXISTS` by a call in flight finds the whole file, not an empty one.
+2. A caller refused with `FILE_EXISTS` by a call in flight finds the whole file, not an empty one. A `writeExclusive` that rejects leaves nothing at the path.
 3. Two different files do not wait for each other.
-4. Where the guarantee cannot be given, the call refuses. It never falls back in silence.
+4. Where the guarantee cannot be given, the call refuses. It never falls back in silence. Without Web Locks every member that reads bytes, writes or renames refuses.
 5. No adapter option or export is added. No caller of `writeExclusive` changes.
 6. `rename` and `atomicRename` move a file in one step: a reader finds the old file or the new one, never neither and never a half, and a tab that closes leaves no second copy.
 7. A directory at the target is refused with `PERMISSION_DENIED` and keeps what it holds, in every engine.
-8. A read that meets a rename returns one of the two files. It does not reject.
+8. A read beside any replacement by a tsgit caller, be it a rename, a plain write, a stream write or an append, returns one version of the file, whole. It does not reject.
 9. A reftable lock is never removed while its holder commits, and a call whose ref is written does not throw.
+10. A written chunk holds the bytes of its view and no other byte of its buffer.
+11. A stream write whose source reads through the adapter settles, whatever file the source reads.
 
 ## Design
 
@@ -140,26 +145,34 @@ leaf.normalize('NFD').toLowerCase().toUpperCase()
 
 Checked against APFS, the store under WebKit: every code point to U+1FFFE that has a case or a normal form, Hangul syllables aside, each with its variants. 5,512 pairs are one file, and the fold joins all of them. `normalize('NFD').toLowerCase()` misses 164 (`µ` and `μ`, `s` and `ſ`); `normalize('NFD').toUpperCase()` misses 3 (`ß` and `ẞ`). Joining two names that are two files costs a wait, never a refusal.
 
-The prefix is needed: a lock name that starts with `-` is refused by the API. Two tsgit versions on one origin exclude each other only while both use the same name, so it does not change later without reason.
+The replace lock takes the same folded leaf behind its own prefix, `tsgit:replace:`. The prefix is needed: a lock name that starts with `-` is refused by the API. Two tsgit versions on one origin exclude each other only while both use the same name, so it does not change later without reason.
 
 ### The code
 
-New file `src/adapters/browser/create-lock.ts`:
+`src/adapters/browser/web-locks.ts`, shared by the two locks:
 
 ```ts
-/// <reference lib="dom" />
-const LOCK_NAME_PREFIX = 'tsgit:create:';
+/** The Web Locks of the origin, which `operation` does not run without. */
+export const webLocksFor = (operation: string): LockManager => {
+  const locks: LockManager | undefined = navigator.locks;
+  if (locks === undefined) throw unsupportedOperation(operation, NO_WEB_LOCKS);
+  return locks;
+};
 
 /** One file has one leaf name whatever handle leads to it, where a handle does not tell its path.
  *  Folded, because some stores give one file to two spellings. */
-const lockNameOf = (leaf: string): string =>
-  LOCK_NAME_PREFIX + leaf.normalize('NFD').toLowerCase().toUpperCase();
+export const foldedLeaf = (leaf: string): string =>
+  leaf.normalize('NFD').toLowerCase().toUpperCase();
+```
+
+`src/adapters/browser/create-lock.ts`:
+
+```ts
+const LOCK_NAME_PREFIX = 'tsgit:create:';
 
 /** Runs `create` while no other tab, worker or adapter of this origin creates a file of that name. */
-export const underCreateLock = async <T>(leaf: string, create: () => Promise<T>): Promise<T> => {
-  const locks: LockManager | undefined = navigator.locks;
-  if (locks === undefined) throw unsupportedOperation('writeExclusive', NO_WEB_LOCKS);
-  return locks.request(lockNameOf(leaf), create);
+export const underCreateLock = async (leaf: string, create: () => Promise<void>): Promise<void> => {
+  await webLocksFor('writeExclusive').request(LOCK_NAME_PREFIX + foldedLeaf(leaf), create);
 };
 ```
 
@@ -171,11 +184,31 @@ const leaf = leafSegment(segments, path);
 await underCreateLock(leaf, () => this.createFile(dir, leaf, path, data));
 ```
 
-`createFile` is today's tail: `assertDoesNotExist`, `getFileHandle`, `createWritable`, `write`, `close`.
+`createFile` looks with `occupantOf` and throws `FILE_EXISTS` on a file or a directory. Then it makes the entry with `getFileHandle`, and `fillNewFile` writes it or removes it.
 
 - **No deadlock.** `createFile` calls handles only. It takes no other lock.
 - **Refusals about the path come first**, outside the lock: the root, `..`, a file in the way.
 - **A rejection of `createFile` comes out of `request` as it is**, `FILE_EXISTS` and its `path` included.
+
+### A create that fails
+
+```
+before  entry made ─> write rejects              a 0-byte file stays; the next call reads FILE_EXISTS as "done"
+after   [ entry made ─> write rejects ─> abort ─> remove ]   the path is free again, the fault goes out
+```
+
+Chromium, quota lowered over the debugging protocol. `add` of a 3 MB file, then the quota restored, a new repository object, and the same `add` again:
+
+| | First `add` | Second `add`, then `commit` | The object |
+|---|---|---|---|
+| before the review, and on main | `QuotaExceededError` | both return | 0 bytes; `readObject` throws `DECOMPRESS_FAILED` |
+| with the removal | the same; the path is `FILE_NOT_FOUND` after it | `add` writes the object | 3,000,939 bytes |
+
+`src/adapters/browser/fill-new-file.ts` holds the tail of the create (R-1700):
+
+- **The removal runs under the create lock**, so no other call meets the unfinished file as a finished one.
+- **The writable is aborted first.** The three engines refuse to remove an entry whose writable is open. An abort that rejects does not stop the removal.
+- **The first rejection goes out as it is.** An entry already gone is not a failure. A removal that fails goes out with the fault, in one `AggregateError`.
 
 ### Where Web Locks are missing
 
@@ -192,11 +225,24 @@ Every browser that can write with this adapter has Web Locks. Only a stand-in la
 
 | Option | What stays unguarded |
 |---|---|
-| **refuse**: `UNSUPPORTED_OPERATION`, `operation: 'writeExclusive'`, `reason: 'the browser has no Web Locks'` | nothing |
+| **refuse**: `UNSUPPORTED_OPERATION`, `reason: 'the browser has no Web Locks'` | nothing |
 | a queue in the realm | other tabs and workers, in silence; a second mechanism no browser would reach |
 | the look-then-create of today | everything |
 
-Refuse. The parent directories are made before the refusal and stay.
+Refuse. The reads, the writes and the rename stand on the same API since the review, so they refuse too (R-1699, R-1702):
+
+| Member | `operation` |
+|---|---|
+| `writeExclusive` | `writeExclusive` |
+| `read` | `read` |
+| `readSlice` | `readSlice` |
+| `readUtf8`, `tryReadUtf8` | `readUtf8` |
+| `rename`, `atomicRename` | `rename` |
+| `write`, `writeUtf8` | `write` |
+| `writeStream` | `writeStream` |
+| `append` | `append` |
+
+`writeExclusive` makes the parent directories before it refuses, and they stay. Every other member refuses before it asks for a handle. `stat`, the presence probes, the listings and the removals take no lock and go on.
 
 ### What the second caller sees
 
@@ -227,7 +273,7 @@ A page took the Web Lock, created `index.lock`, began to write and was closed.
 | `index.lock` | stays, 0 bytes | stays, 0 bytes | stays |
 | the next `add` | `RESOURCE_LOCKED` until the file is removed, or `breakStaleLockMs` | same | G1, G3 |
 
-Nothing of the Web Lock outlives the page, and the file left behind refuses as git's does. A page that is suspended during its write makes the callers of that leaf name wait until it resumes or closes.
+Nothing of the Web Lock outlives the page, and the file left behind refuses as git's does. A page that is suspended while it holds a lock makes the callers of that leaf name wait until it resumes or closes: the creators for the create lock, the readers and the writers for the replace lock.
 
 A tab closed at a random moment of a loop of renames of 256 KB files. Closes that left both the source and the target with the same bytes, which is a lock stranded after its commit:
 
@@ -240,7 +286,7 @@ The target was whole in every close.
 
 ### Cost
 
-300 files of 400 bytes in `objects/xx/`, then one `add` of 200 files. 9 rounds, today and proto in turn, medians, on a machine that was not idle.
+The create lock. 300 files of 400 bytes in `objects/xx/`, then one `add` of 200 files. 9 rounds, today and proto in turn, medians, on a machine that was not idle.
 
 | | Chromium | Firefox | WebKit |
 |---|---|---|---|
@@ -252,7 +298,7 @@ The target was whole in every close.
 
 About 0.03 to 0.15 ms per object. An earlier series of 5 rounds had Chromium in a row at 1.04 and WebKit at 1.25, 8 at a time at 1.34: the spread is that wide. The `add` the user sees does not move.
 
-The rename gets cheaper. Milliseconds per rename onto an existing file, medians of 7 series:
+The rename gets cheaper. Milliseconds per rename onto an existing file, medians of 7 series, before the replace lock (its cost is under "The replace lock"):
 
 | | Chromium | Firefox | WebKit |
 |---|---|---|---|
@@ -307,7 +353,7 @@ git never breaks the lock, whatever it holds.
 | **a directory with files at the target** | `InvalidModificationError` | **replaced: its files are lost** | the file goes inside, and replaces one of its own name | `PERMISSION_DENIED`, `dst` |
 | no source | `NotFoundError` | `NotFoundError` | `UnknownError` | `FILE_NOT_FOUND`, `src` |
 | source equal to target | no-op | no-op | no-op | no-op |
-| the target directory is gone | `NotFoundError` | `UnknownError` | `UnknownError` | the walk makes it; gone after the walk: as the engine says |
+| the target directory is gone | `NotFoundError` | `UnknownError` | `UnknownError` | the walk makes it; gone after the walk: `FILE_NOT_FOUND`, `dst`, in Chromium, else as the engine says |
 | another writer has the source or the target open | `NoModificationAllowedError` | same | moved; the late writer wins | `PERMISSION_DENIED`, `dst` |
 | modification time | kept | kept | kept | kept |
 
@@ -319,34 +365,36 @@ What a second and a third tab see while one tab replaces a 4 KB file, 3 runs of 
 | looks that did not find the name | 0 of 144,112 | 0 of 33,786 | 0 of 85,124 |
 | reads that returned a half, an empty or a mixed file | 0 | 0 | 0; **584 of 16,199 empty today** |
 
-So the move is atomic for the name and for the bytes in the three engines. That is what `atomicRename` asks (R-823). WebKit's copy is not: there today a `config.get` beside a `config.set` returned no value, and `revParse` beside a forced `tag.create` gave `OBJECT_NOT_FOUND`, 8 of 289.
+So the move itself is atomic in the three engines. That is what `atomicRename` asks (R-823). The last row says less than it seems: every version had one size. With sizes that differ, a read in WebKit that holds the old `File` gives the new bytes at the old length; "The replace lock" has the count and the cure. WebKit's copy is not: there today a `config.get` beside a `config.set` returned no value, and `revParse` beside a forced `tag.create` gave `OBJECT_NOT_FOUND`, 8 of 289.
 
 ### The rename in the adapter
 
-New file `src/adapters/browser/move-file.ts`. TypeScript's DOM library does not declare `move`, so the module declares the one member it needs:
+`src/adapters/browser/move-file.ts`. TypeScript's DOM library does not declare `move`, so the module declares the one member it needs:
 
 ```ts
-interface MovableFileHandle {
-  readonly move?: (directory: FileSystemDirectoryHandle, name: string) => Promise<void>;
+interface MovableFileHandle extends FileSystemFileHandle {
+  readonly move: (directory: FileSystemDirectoryHandle, name: string) => Promise<void>;
 }
 
-const moveRefusal = (err: unknown, src: string, dst: string): unknown => {
+const moveRefusal = async (err, handle, { src, dst }): Promise<unknown> => {
   const name = rejectionName(err);
-  if (name === 'NotFoundError') return fileNotFound(src);
+  // One engine gives this name to a missing target directory too.
+  if (name === 'NotFoundError') return fileNotFound((await isThere(handle)) ? dst : src);
   return TARGET_REFUSALS.has(name) ? permissionDenied(dst) : err;
 };
 ```
 
-`TARGET_REFUSALS` holds `InvalidModificationError` and `NoModificationAllowedError`. In `browser-file-system.ts`:
+`TARGET_REFUSALS` holds `InvalidModificationError` and `NoModificationAllowedError`. `isThere` opens the source: only a `NotFoundError` says it is gone. `moveFile` runs the move, and only the move, under the exclusive replace lock of the target's leaf. In `browser-file-system.ts`:
 
 ```ts
 rename = async (src: string, dst: string): Promise<void> => {
-  const handle = await this.resolveFileHandle(src, false);
+  const locks = webLocksFor('rename');
+  const handle = movable(await this.resolveFileHandle(src, false));
   const segments = this.splitPath(dst);
   const directory = await this.walkToParent(segments, true, dst);
   const leaf = leafSegment(segments, dst);
   if ((await occupantOf(directory, leaf)) === 'directory') throw permissionDenied(dst);
-  await moveFile(handle, { directory, leaf }, { src, dst });
+  await moveFile(locks, handle, { directory, leaf }, { src, dst });
 };
 
 atomicRename = async (src: string, dst: string): Promise<void> => {
@@ -356,13 +404,13 @@ atomicRename = async (src: string, dst: string): Promise<void> => {
 
 - **`rename` itself moves.** Every other lock commits through `rename`: refs, `index.lock`, config, `shallow.lock`, sparse patterns. Their crash window closes only there. `atomicRename` delegates, as in `memory-file-system.ts:354`.
 - **The look keeps the directory.** Firefox would destroy it. The look and the move are two steps, so a directory made between them by another tab still meets what the engine does. `branch.create x` against `branch.create x/y` from two tabs, 60 rounds per engine: no reported branch lost, before or after.
-- **`occupantOf(directory, leaf)`** answers `'file'`, `'directory'` or `'none'` and passes any other rejection on. It replaces `assertDoesNotExist`, whose two questions were the same look.
-- **The source is looked up first**, so `FILE_NOT_FOUND` does not depend on how an engine names a missing source.
+- **`occupantOf(directory, leaf)`** answers `'file'`, `'directory'` or `'none'` and passes any other rejection on. `writeExclusive` asks the same look.
+- **The source is looked up first**, so `FILE_NOT_FOUND` does not depend on how an engine names a missing source. A source that goes after that look is told apart from a target directory that goes, by `isThere`.
 - **An unknown rejection goes out as it is.** Callers read `FILE_NOT_FOUND` as "nothing there", so a fault must not take that name.
 - **The directory-handle cache is not touched.** It holds directories. The source is a file, and the target is not a directory: no cached key is either path or lies under it. Today's invalidation came with `rm`.
-- **Both are arrow properties**, as in the memory and Node adapters. `write-pack-artifacts.ts:304` calls the member unbound. With `unsafeRawAdapters: true`, `maintenance({ tasks: ['gc'] })` in the browser throws `Cannot read properties of undefined (reading 'read')` on main; bound, it runs.
+- **Both are arrow properties**, as in the memory and Node adapters. On main the pack writer calls the member detached: with `unsafeRawAdapters: true`, `maintenance({ tasks: ['gc'] })` in the browser throws `Cannot read properties of undefined (reading 'read')`. Bound, it runs. Since the review the library calls it on its adapter, in `rename-into-place.ts`, for a consumer's adapter may read `this` there.
 
-**Where a handle has no `move`:** `UNSUPPORTED_OPERATION`, `operation: 'rename'`, `reason: 'the browser cannot move a file'`, and nothing is written. `move` came with Chrome 102, Firefox 111 and Safari 15.2 (MDN browser-compat-data): every version the docs name has it. `renameDirectory` stays absent: Chromium moves no directory.
+**Where a handle has no `move`:** `UNSUPPORTED_OPERATION`, `operation: 'rename'`, `reason: 'the browser cannot move a file'`. `movable` asks before the walk, so nothing is written and no directory of the target is made. `move` came with Chrome 102, Firefox 111 and Safari 15.2 (MDN browser-compat-data): every version the docs name has it. `renameDirectory` stays absent: Chromium moves no directory.
 
 ### A read that meets a rename
 
@@ -370,7 +418,7 @@ A `File` stops being readable once its file is replaced or removed.
 
 | After `getFile()`, the file is | Chromium | Firefox | WebKit |
 |---|---|---|---|
-| replaced by `move()` | `NotReadableError` | `AbortError` | the new bytes |
+| replaced by `move()` | `NotReadableError` | `AbortError` | the new bytes, at the old length |
 | removed | `NotFoundError` | `AbortError` | `NotFoundError`; a `slice` reads as **empty** |
 | removed during `getFile()` | `NotFoundError` | `NotFoundError` | `NotFoundError`, or **a `File` of 0 bytes**, 659 of 3,045 looks |
 
@@ -382,25 +430,136 @@ A tab that reads while another writes, through the library, two runs of 3 s:
 | `revParse` beside `tag.create`, today → move alone | 29 of 1,270 → 34 of 1,323 | **0 of 129 → 2 of 88** | 0 → 0 of 379 |
 | the four shapes, built | 0 | 0 | 0 |
 
-The move alone would bring Firefox a failure it does not have. Chromium has it on main, in `add` too: 68 of 1,088. So the reads are part of the cure:
+The move alone would bring Firefox a failure it does not have. Chromium has it on main, in `add` too: 68 of 1,088. So the reads are part of the cure (R-1696). What ships:
 
 ```ts
-private async readWhileItChanges(path: string, pick: (file: File) => Blob): Promise<Uint8Array> {
-  let previous: File | undefined;
+private async readWhileItFails(locks, path, pick: (file: File) => Blob): Promise<Uint8Array> {
+  const leaf = leafSegment(this.splitPath(path), path);
+  let failed: File | undefined;
   while (true) {
-    const file = await this.openFile(path);
-    const read = await readWhole(pick(file));
+    const { file, read } = await whileNotReplaced(locks, leaf, () => this.lookAndRead(path, pick));
     if (read.complete) return read.bytes;
-    if (previous !== undefined && isSameVersion(previous, file)) throw read.cause;
-    previous = file;
+    if (failed !== undefined && isSameVersion(failed, file)) throw read.cause;
+    failed = file;
   }
 }
 ```
 
-- `readWhole` gives the bytes, or the cause when the read rejects or comes back shorter than the blob.
-- **No count of attempts.** Each new look answers a file that changed, so a writer made progress. Two looks in a row at one unchanged file that does not read are a fault, and its own error goes out. `isSameVersion` compares the date and the size.
+- **One shared lock per attempt**, over the look and the bytes. It is let go before the next attempt, so a writer that waits gets its turn.
+- `lookAndRead` is `openFile`, then `readWhole`, which gives the bytes, or the cause when the read rejects or comes back shorter than the blob.
+- **The retry stays under the lock.** The lock holds off a replacement by tsgit. It does not hold off a removal, nor a rename that moves the file away.
+- **No count of attempts.** Two failed reads in a row of one unchanged file are a fault, and its own error goes out. `isSameVersion` compares the date and the size.
 - `openFile` is the lookup and `getFile()`. A `NotFoundError` of `getFile()` is `FILE_NOT_FOUND`. An empty `File` is looked up once more, for WebKit gives one for a removed file.
-- `read` and `readSlice` go through it; `readUtf8` decodes what `read` returns; `stat` takes its `File` from `openFile`.
+- `read`, `readSlice` and `readUtf8` each go through the loop, under their own name for the refusal; `readUtf8` decodes the bytes. `stat` takes its `File` from `openFile`, with no lock.
+
+**A second look was tried and dropped.** For one commit a read looked at the file again after its bytes and compared the two looks. WebKit dates a file to the whole second, so it cannot tell size A, B, A within one second: 16 bad reads of 2,090 were left. It also cost more than the lock. R-1699 refused it.
+
+### The replace lock
+
+```
+read, each attempt           [shared:    look ─> bytes]
+rename        look at target ─> [exclusive: move]
+write         entry ─> [exclusive: open ─> write ─> close ─> look]
+append        entry ─> [exclusive: size ─> open ─> write ─> close ─> look]
+writeStream   entry ─> open ─> chunks ─> [exclusive: close ─> look]
+```
+
+`src/adapters/browser/replace-lock.ts`. The name is `tsgit:replace:` and the folded leaf. `whileNotReplaced` asks it shared: reads of one name do not wait for each other. `whileNotRead` asks it exclusive.
+
+**What it cures (R-1699).** In WebKit a rename that changes the size gives the reader the new bytes at the old length. The read is complete by its length and wrong by its content. A page renames four sizes in turn (100, 300,000, 5,000 and 70,000 bytes) while others read:
+
+| WebKit | Bad | Reads |
+|---|---|---|
+| before the review: one look, retry on a failed read | 546; 554 | 5,674; 5,655 |
+| a second look after the bytes (76d5b901) | 0 | 4,348 |
+| the same, eight overlapping readers and two sizes in turn | 16 | 2,090 |
+| the lock (e9f3b70e), every shape, the three engines | 0 | |
+
+Through the library, `openRepository` and `config.get` beside a page that replaces `.git/config`: 67 `CONFIG_PARSE_ERROR` and 9 silent absences in 3,065 gets before; 0 and 0 in 3,116 with the lock. Chromium and Firefox: 0 throughout.
+
+**The plain writes need it too (R-1702).** With the lock on the reads and the rename only, WebKit got worse beside a plain `write`: 64, 79 and 85 bad `read` of about 1,850, against 16, 22 and 20 before the review. `readSlice`: 105 to 127, against 89 to 127.
+
+**The span, member by member.** The caller's code never runs under the lock.
+
+| Member | Held for | Why |
+|---|---|---|
+| `rename` | the `move()` | the one step that replaces |
+| `write` | the open, the write, the close, the look | a rename onto a file whose writable is open is refused. With the lock on the close alone: 3,134 of 4,564 renames in Chromium, 251 of 643 in Firefox. With the whole write: 0 |
+| `append` | the same, and the look at the size | two appends at once wrote at the same position; now the second writes after the first |
+| `writeStream` | the close and the look | its source is the caller's and may read through the adapter |
+
+**The hang that `writeStream` avoids.** With the lock around the whole stream, copying `in/a` to `out/a` from a lazy source waits for ever: the source asks the shared lock of `a` while the write holds it. Seen in the three engines. No call path of the library does it: `fetch-pack.ts` streams to a `tmp_pack_` name, and `write-working-tree-file.ts` streams bytes already in memory. With the span above the copy settles in the three engines.
+
+**The look after the close.** WebKit resolves `close()` before its bytes show to another page. One `getFile()` before the lock goes waits for them. Files of 50 to 200 bytes, CPU loaded, writer and reader in two pages:
+
+| WebKit writer | Bad | Reads |
+|---|---|---|
+| lock around `close()` alone | 127 | 76,684 |
+| lock around the whole write | 2 | 61,628 |
+| lock around `close()`, then one `getFile()` under the lock | 0 | 64,634 |
+| library `rename` | 0 | 88,400 |
+
+`closeAndShow` is the close and that look. A file removed since is not a fault there. Any other rejection of the look goes out.
+
+**As built** (aae2ed2d), three runs per shape, bad / reads. As many slices: 0 bad.
+
+| | Chromium | Firefox | WebKit |
+|---|---|---|---|
+| `write` | 0 / 4,934 | 0 / 1,930 | 0 / 2,108 |
+| `writeStream`, chunks as copies | 0 / 6,321 | 0 / 3,412 | 0 / 4,156 |
+| `writeStream`, chunks as views | 0 / 6,510 | 0 / 3,604 | 0 / 3,910 |
+| `append` | 0 / 3,748 | 0 / 1,452 | 0 / 2,516 |
+| `rename` | 0 / 16,420 | 0 / 8,363 | 0 / 10,541 |
+| renames refused beside a plain write | 0 of 2,827 | 0 of 352 | 0 of 896 |
+
+WebKit, small files, 24 CPU burners, 60 runs each, bad reads: 0 of 76,430 (`write`), 0 of 114,121 and 0 of 116,489 (`writeStream`), 0 of 61,060 (`append`), 0 of 145,840 (`rename`). The control in the same run, a raw close without the look: 96 of 104,328.
+
+**Cost.** µs per call on a file of 5 kB:
+
+| | Chromium | Firefox | WebKit |
+|---|---|---|---|
+| read, one look | 283–305 | 222–230 | 426–480 |
+| read, a second look | 366–379 | 329–339 | 678–721 |
+| **read, shared lock** | 341–353 | 282–286 | 563–570 |
+| `write`, no lock (e9f3b70e) | 624–638 | 2,125–2,246 | 923–945 |
+| **`write`, lock and look** (aae2ed2d) | 718–734 | 2,277–2,461 | 1,189–1,254 |
+
+The `write` rows are ranges of three samples on a loaded machine. `add` of 200 files stays within its noise in the three engines. A rename beside eight readers takes about 2.5 ms instead of 0.4; no rename starved.
+
+**No deadlock.** No member asks a lock while it holds the replace lock: under it they call handles only, and the stat that `write` returns comes after. `writeExclusive` holds the create lock and does not ask the replace lock. It replaces nothing. Two WebKit pages create one file and the refused one reads it at once: 0 bad of 41,000 reads.
+
+**What the lock does not cover.**
+
+- A new file. `write`, `writeStream`, `append` and `writeExclusive` make the entry before its bytes, so a reader that is not a refused creator can find it empty until the close, as on main. Nothing is replaced there.
+- A removal. It takes no lock. The read that meets one gives the file, or tries again and gives `FILE_NOT_FOUND`.
+- A rename onto a file that a `writeStream` still fills. Chromium and Firefox refuse it with `PERMISSION_DENIED`, for the writable is open.
+- A program that writes the same file without tsgit.
+
+### A view and its buffer
+
+Playwright's WebKit 26.5 writes the whole buffer behind a `Uint8Array` view handed to `writable.write`. The raw OPFS call does it too. It was not checked in Safari itself. Chromium and Firefox are right. Main has it as well.
+
+Through the library, on e9f3b70e: `add`, `commit`, `reset --hard` of a file of 3,000,000 bytes leaves 3,000,013 on disk, with no error. The 13 bytes are the object header, `blob 3000000\0`.
+
+| Candidate | WebKit |
+|---|---|
+| the view as it is | wrong, 4 of 4 view shapes |
+| `{ type: 'write', data }`, with or without a position | wrong, 4 of 4 |
+| a `DataView` | wrong, 4 of 4 |
+| **a copy of the view** | right |
+| a `Blob` | right, slower: 2.8 to 5.4 ms for 3 MB, against 1.7 to 2.4 |
+
+`src/adapters/browser/own-bytes.ts` (R-1703):
+
+```ts
+export const ownBytes = (data: Uint8Array): BufferSource =>
+  (data.byteLength === data.buffer.byteLength ? data : new Uint8Array(data)) as BufferSource;
+```
+
+- `write`, `writeStream` for each chunk, `append` and `writeExclusive` go through it.
+- A chunk that fills its buffer is handed over as it is. The copy of a 3 MB view costs 0.2 to 0.5 ms; of 5 kB, nothing measurable.
+- The constructor copies, not `slice`: the `slice` of a `Buffer` gives another view.
+- After the cure the round trip is exact in the three engines.
 
 ### The reftable recovery
 
@@ -412,11 +571,10 @@ With the member present the lock body is written under the lock and moved, as gi
 
 ```ts
 await ctx.fs.write(lockPath, body);
-const rename = ctx.fs.atomicRename ?? ctx.fs.rename;
-await rename(lockPath, tablesListPath(gitDir));
+await renameIntoPlace(ctx.fs, lockPath, tablesListPath(gitDir));
 ```
 
-That is the rule `renameIntoPlace` already follows in `write-pack-artifacts.ts`. What stays for such an adapter: a crash between the steps of its own `rename` leaves the lock, and the next write is `REFTABLE_LOCKED` with the path, as from git. It is written in the doc of `atomicRename` and in the module comment. R-705 asked for the recovery, and the owner ruled its removal: R-1697.
+`src/application/primitives/internal/rename-into-place.ts` holds the rule, for this commit and for the pack writer: `atomicRename`, else `rename`, called on its adapter. What stays for such an adapter: a crash between the steps of its own `rename` leaves the lock, and the next write is `REFTABLE_LOCKED` with the path, as from git. It is written in the doc of `atomicRename` and in the module comment. R-705 asked for the recovery, and the owner ruled its removal: R-1697.
 
 **The same shape with the whole design, built**, 5 runs of 20 rounds:
 
@@ -430,7 +588,7 @@ Ten commits outlast the 100 ms budget in a browser, where git's ten fit in it. T
 
 | Other consumer | After this change |
 |---|---|
-| `write-pack-artifacts.ts`, `renameIntoPlace` | takes `atomicRename`; a pack is never seen half written under its name |
+| `write-pack-artifacts.ts`, through `rename-into-place.ts` | takes `atomicRename`; a pack is never seen half written under its name |
 | `atomic-write.ts:46`, `:121`, `index-lock.ts:330`, `shallow-file.ts:107` | the commit of each lock is one step |
 | `fetch-pack.ts:375`, `ref-store.ts:1952`, `worktree.ts:374` | the same call; a directory source is still `FILE_NOT_FOUND` in the browser |
 | `wrap-fs-validator.ts:248` | wraps the member: it is there when the repository opens |
@@ -449,19 +607,37 @@ Planning ran the rows against the built library, with parts 1 to 3 in the page. 
 | the comments that go stale | the port, the module comment, `renameIntoPlace` | also `wrap-fs-validator.ts`, `working-tree.ts`, the doc of `releaseLocksReverse` and two step titles of the spec |
 | `underCreateLock` | generic over what `create` returns | returns nothing: its one caller does |
 
+### Found in review
+
+The code review ran the built library again, in the three engines. Each finding is folded.
+
+| Found | What ships | Commit | Ruling |
+|---|---|---|---|
+| WebKit: a read beside a rename that changes the size is complete by its length and wrong by its content, 546 of 5,674 | a second look first; then a shared lock on each read and an exclusive one on the move | 76d5b901, e9f3b70e | R-1699 |
+| a create that fails leaves a 0-byte file, and the next `writeObject` takes it for the object; on main too | the entry is removed under the create lock | 76d5b901 | R-1700 |
+| WebKit: a read beside a plain write is wrong as well, and more often once the reads alone hold the lock | `write`, `writeStream` and `append` hold the lock exclusively, each for its own span, and look after the close | aae2ed2d | R-1701, superseded by R-1702 |
+| a lock around a whole `writeStream` waits for ever when the source reads a file of the same leaf name | the lock covers the close and the look | aae2ed2d | R-1702 |
+| two appends at once write at the same position | the look at the size is under the lock | aae2ed2d | R-1702 |
+| WebKit writes the whole buffer behind a view; on main too | a view that does not fill its buffer is copied | aae2ed2d | R-1703 |
+| the reftable commit and the pack writer call the rename detached from its adapter, so a consumer's adapter that reads `this` there cannot commit; the first came with this branch, the second is on main | both go through `rename-into-place.ts`, which keeps the receiver | 8cb32a04 | R-1697 holds |
+| `rename` makes the directories of the target, then refuses a handle without `move` | the refusal comes first; a handle that moves still gets its directories | 76d5b901 | R-1693 holds |
+| Chromium: `move()` rejects `NotFoundError` when the target directory is gone, and the refusal named the source | the refusal names the target when the source still opens | 76d5b901 | R-1695 holds |
+| the Playwright row of a page that reads beside a page that renames could read nothing on a slow machine | the writer starts after the first whole read; a rename into a directory that does not exist has its row | 136a465a | none needed |
+
 ### Docs, size
 
 | File | Change |
 |---|---|
-| `docs/understand/security.md`, "Browser limit" | rewritten: the create is exclusive in an origin, through Web Locks; a closed tab leaves the lock file only when it closes before the commit, for the rename is one step |
-| `docs/get-started/browser.md` | Web Locks and `move()` beside OPFS in the prerequisites; Chrome 102 and Firefox 111 stay, for both have them; Safari 26, not 17.4, for `createWritable` came with 26; two tabs on one repository: the second write is refused |
-| `docs/use/errors.md` | `UNSUPPORTED_OPERATION`, `operation: 'writeExclusive'` and `operation: 'rename'` |
+| `docs/understand/security.md`, "Browser limit" | rewritten: the create is exclusive in an origin, through Web Locks; a closed tab leaves the lock file only when it closes before the commit, for the rename is one step; a read beside a write or a rename of another tab gives one whole version |
+| `docs/get-started/browser.md` | Web Locks and `move()` beside OPFS in the prerequisites; Web Locks are needed for the reads, the writes and the renames, not for the create alone; Chrome 102 and Firefox 111 stay, for both have them; Safari 26, not 17.4, for `createWritable` came with 26; two tabs on one repository: the second write is refused |
+| `docs/use/errors.md` | `UNSUPPORTED_OPERATION` in the browser. Without Web Locks its `operation` is `writeExclusive`, `read`, `readSlice`, `readUtf8`, `rename`, `write`, `writeStream` or `append`; without `move()` it is `rename`. The `reason` tells the two apart |
+| `docs/understand/security.md` or `docs/get-started/browser.md`, the limits that stay | a view that does not fill its buffer is copied before it is written; WebKit is not in the CI harness, so its rows were run by hand |
 | `docs/known-divergences.md` | none opened, none closed: the ledger names neither defect |
 | `src/ports/file-system.ts`, doc of `writeExclusive` | one obligation added: calls at once on one path, from any context that shares the store, leave one winner, and a refused call finds the file as the winner wrote it, **in the browser adapter**; Node creates, then writes |
 | `src/ports/file-system.ts`, doc of `rename` | the browser moves a file in one step; the sentence on the emulation goes; a directory source and a directory destination keep their codes |
 | `src/ports/file-system.ts`, doc of `atomicRename` | the three adapters provide it; optional for a consumer's adapter, whose locks then commit through `rename` and may stay after a crash |
 | `src/application/primitives/reftable-transaction.ts`, module comment | "The degraded path" and "Stale-lock recovery" go; one sentence says what an adapter without the member gets |
-| `src/application/primitives/internal/write-pack-artifacts.ts`, `renameIntoPlace` | its comment no longer names OPFS |
+| `src/application/primitives/internal/rename-into-place.ts` | the comment of the former helper of the pack writer moves there, and no longer names OPFS |
 | `docs/RULINGS.md` | the new ruling names R-1650 as superseded |
 | `reports/api.json` | regenerated |
 
@@ -474,6 +650,8 @@ Raised after the last part, on a clean build:
 | `.size-limit.json`, "Browser bundle (no-build)" | 415.3 kB | 415,504 bytes | 415.6 kB |
 | `.size-limit.json`, "Full library" | 476.5 kB | 476,585 bytes | 476.7 kB |
 | `tooling/verify-tarball.sh`, `SIZE_CAP` | 1689 KiB | 1,730,007 bytes | 1690 KiB |
+
+The review adds to the browser bundle: 415,739 bytes at 76d5b901, 415,881 at e9f3b70e, 416,034 at aae2ed2d. The caps are raised again on a clean build, in a `chore(size)` commit of their own.
 
 ## Decision candidates
 
@@ -497,12 +675,24 @@ Raised after the last part, on a clean build:
 | 16 | Reads that meet a rename | (a) fold: look again while the file changes · (b) leave them, ledger row | (a) | **Settled: R-1696.** The move alone makes `revParse` fail in Firefox, 2 of 88, where the copy never did. Chromium fails on main. Level: story. Trade-off: divergence-in-edited-seam -> fold. Basis: D-5, D-11, R-1608, R-1670. |
 | 17 | The reftable recovery, for an adapter without the member | (a) remove it; the commit goes through `atomicRename ?? rename` · (b) keep it, documented | (a) | **Settled: R-1697.** No adapter here reaches it. For a consumer's own adapter it can leave the stack unreadable after three calls that reported success. Under (a) a crash strands the lock and the next write is refused, as git does (G6). Level: story. ASK(a\|b): case (a): R-705, ratified against its design's recommendation, asked for the recovery where the member is absent, because a browser has no shell to remove a lock. The browser no longer needs it, and the recovery is now proven to lose data. |
 | 18 | The compaction probe that meets a removed table | (a) fold: this pass stops · (b) its own change | (a) | **Settled: R-1698.** Without it R-1688 is not met: 5 of 60 rounds in Chromium and 2 in WebKit still throw for a ref that is written. Level: story. Trade-off: divergence-in-edited-seam -> fold. Basis: REFERENCE(G4), D-5, D-11, R-1688. |
+| 19 | A read beside a rename that changes the size | (a) a shared lock on the read, an exclusive one on the move · (b) a second look after the bytes, its residual in the ledger · (c) the lock and the second look | (a) | **Settled: R-1699.** Under (b) 16 reads of 2,090 stay wrong in WebKit, which dates to the whole second. (c) pays for a look the lock makes useless. Level: contract. Trade-off: read-beside-rename-guard -> shared-lock. Basis: ruled by the owner, D-12. |
+| 20 | A create that fails after its entry is made | (a) remove the entry under the create lock · (b) leave it · (c) write under a temporary name and move it into place | (a) | **Settled: R-1700.** Under (b) the next `add` and `commit` return and the object is empty. (c) refuses nothing at the target, for `move()` replaces it. Level: story. Trade-off: unfinished-exclusive-create -> remove-under-lock. Basis: R-1682, D-5; data loss first. |
+| 21 | A plain write beside a read | (a) the exclusive lock, for the write and its close · (b) leave it unguarded, as this design first listed it | (a) | **Settled: R-1701, superseded by R-1702**, row 22. Under (b) WebKit gives more wrong reads than before the review. Level: contract. Trade-off: plain-write-beside-read -> exclusive-lock. Basis: R-1699, D-5, D-12; data loss first. |
+| 22 | The span of that lock | (a) the whole write for `write` and `append`, the close alone for `writeStream`, and a look after each close · (b) a temporary file and a move for every plain write · (c) leave it unguarded, the limit in the ledger | (a) | **Settled: R-1702.** One span for all waits for ever in a stream that reads its own leaf name. Level: contract. Trade-off: plain-write-beside-read -> exclusive-lock. Basis: ruled by the owner. |
+| 23 | A view that WebKit writes as its whole buffer | (a) fold: copy a view that does not fill its buffer · (b) its own change, ranked next | (a) | **Settled: R-1703.** Under (b) a checkout of 3,000,000 bytes stays 13 bytes too long, with no error. Level: story. Trade-off: view-written-as-its-buffer -> fold. Basis: ruled by the owner, D-5. |
 
 ## Test strategy
 
 Neither coverage nor mutation testing includes `src/adapters/browser/`. Each row below was chosen by the change that turns it red. The rows of `reftable-transaction.ts` are under both.
 
-**Unit** — `test/unit/adapters/browser/browser-file-system.test.ts`, with two doubles: a directory whose entries appear on create, and a lock manager that runs the callbacks of one name in turn and refuses a name that starts with `-`. Node 22 has no `navigator.locks`, so `vi.stubGlobal('navigator', …)`.
+**Unit** — `test/unit/adapters/browser/browser-file-system.test.ts`. Node 22 has no `navigator.locks`, so `vi.stubGlobal('navigator', …)`. Two doubles have their own file:
+
+| Double | What it does |
+|---|---|
+| `web-locks-double.ts`, `lockManager()` | serves the requests of one name in order: shared ones together, an exclusive one alone; refuses a name that starts with `-`; records each name and mode |
+| `chunk-recorder-double.ts`, `chunkRecorder()` and `CHUNK_WRITERS` | records the bytes each writable is handed, for the four members that write |
+
+The create, `describe('BrowserFileSystem writeExclusive')`, over a directory whose entries appear on create:
 
 | Row | Turns red when |
 |---|---|
@@ -513,32 +703,41 @@ Neither coverage nor mutation testing includes `src/adapters/browser/`. Each row
 | a leaf `-x` is created | the prefix goes |
 | no `navigator.locks`: `UNSUPPORTED_OPERATION`, its `operation` and `reason`, no file created | the refusal goes |
 | a look that rejects with another error passes it on, and nothing is created | the look swallows it |
+| `describe.each` `createWritable`, `write`, `close`, "Given a store that fails at %s": that rejection goes out and nothing stays | the removal goes, or misses one step |
+| "Given a file already at the path": `FILE_EXISTS`, and the file stays | the removal takes the file of another call |
+| "Given a failed file the store does not remove": an `AggregateError` of the rejection, then the one of the removal | one of the two is swallowed |
+| "Given a failed file that is gone before its removal": the first rejection goes out | an entry already gone counts as a failure |
+| "Given a failed file whose writable does not abort": nothing stays, both rejections go out | the abort stops the removal |
 
 The existing row "writeExclusive beneath a regular file" keeps passing with no stub: the walk comes first.
 
-**Unit, the reads** — same file. The double is a file handle whose `getFile` answers from a list of files.
+**Unit, the reads** — same file, `describe('BrowserFileSystem read of a replaced file')`. The double is a file handle whose `getFile` answers from a list of files. Each row runs for `read`, `readUtf8` and `readSlice`; the rows on a lookup run for `stat` too.
 
 | Row | Turns red when |
 |---|---|
-| `it.each` `read`, `readUtf8`, `readSlice`: the first file rejects, the second has another date: the second's bytes | the new look goes |
-| the same, with another size and the same date | the size leaves the comparison |
-| the file did not change and rejects: that rejection goes out, after two looks | the comparison goes (the row would hang) |
-| a slice shorter than asked, then a changed file: the second's bytes | the length check goes |
-| `getFile` rejects `NotFoundError`: `FILE_NOT_FOUND` with the path; another rejection goes out as it is | the mapping goes, or takes everything |
-| an empty file whose second look finds nothing: `FILE_NOT_FOUND`; a file that is empty twice: no bytes | the second look goes |
+| "Given a file that stops being readable": the file of the second look, with another date, another size, or the same date and size | the new look goes, or an unchanged second look is not read |
+| "Given a file replaced twice in a row", looks that differ by the date only or the size only: the third file | the date or the size leaves the comparison |
+| "Given a file that never reads": the rejection of the second look at the unchanged file | the comparison goes (the row would hang) |
+| "Given a look that gives fewer bytes than its size": the file of a second look | the length check goes |
+| "Given an unchanged file that always reads short": an error that counts the bytes | the short read goes out as the file |
+| "Given a file removed under the look": `FILE_NOT_FOUND` with the path; "Given a lookup the store refuses": the same rejection goes out | the mapping goes, or takes everything |
+| "Given an empty file gone at the second look": `FILE_NOT_FOUND`; "Given a file seen empty twice": no bytes | the second lookup of an empty file goes |
+| "Given a directory that takes the place of a file that stops being readable": `FILE_NOT_FOUND` | the retry keeps the old handle |
 
-**Unit, the rename** — same file. `fileHandle` (L213) gains a `move` that is a spy.
+**Unit, the rename** — same file, `describe('BrowserFileSystem rename')`. The file handle has a `move` that is a spy.
 
 | Row | Turns red when |
 |---|---|
 | `rename` and `atomicRename` call `move(directory, leaf)` once, and no `createWritable` nor `removeEntry` | the copy comes back |
 | a directory at the target: `PERMISSION_DENIED` with `dst`, and `move` is not called | the look goes |
 | a look at the target that rejects with another error passes it on | the look swallows it |
-| `it.each`: `InvalidModificationError`, `NoModificationAllowedError` are `PERMISSION_DENIED` with `dst`; `NotFoundError` is `FILE_NOT_FOUND` with `src`; `UnknownError` goes out as it is | one code goes |
-| no `move`: `UNSUPPORTED_OPERATION`, its `operation` and `reason`, nothing written | the refusal goes |
+| `it.each`: `InvalidModificationError`, `NoModificationAllowedError` are `PERMISSION_DENIED` with `dst`; `NotFoundError` is `FILE_NOT_FOUND` with `dst` while the source opens; `UnknownError` goes out as it is | one code goes |
+| "Given a source gone under the move": `FILE_NOT_FOUND` with `src`; "Given a target directory gone under the move and a source that does not open", for another cause than its absence: with `dst` | the source is not asked, or any fault of it reads as its absence |
+| "Given a target in a directory that does not exist": the directory is created, the file moved into it | the walk stops creating the parents |
+| no `move`: `UNSUPPORTED_OPERATION`, its `operation` and `reason`, nothing created, the directories of the target included | the refusal goes, or comes after the walk |
 | `atomicRename` called unbound moves the file | it becomes a method |
 
-Three rows of today flip, seen red on the built copy:
+Three rows of main flip, seen red on the built copy:
 
 | Row | Becomes |
 |---|---|
@@ -548,20 +747,53 @@ Three rows of today flip, seen red on the built copy:
 
 "does not expose renameDirectory" stays.
 
+**Unit, the replace lock** — same file, `describe('BrowserFileSystem read beside a replacement')`, over `web-locks-double.ts`.
+
+| Row | Turns red when |
+|---|---|
+| each read asks one shared lock, `rename`, `atomicRename` and each plain write one exclusive lock, with the folded name of the file alone; two spellings ask for the same lock | a mode, the fold or the leaf changes |
+| "Given a file whose bytes $name still waits for": the move of another adapter starts once the bytes are back | the read lets its lock go after the look |
+| "Given a rename whose move is in flight", "Given a $name whose close is held back": the read starts after | the replacement goes out of the lock |
+| "Given a file whose bytes one read still waits for": a second read does not wait | the read asks an exclusive lock |
+| "Given content to write": the order of the handle, the lock, the open, the bytes, the close and the look, for `write`, `writeStream` and `append` | a span changes |
+| "Given a $name whose look after its close is held back": the read starts once the look has ended | the look goes, or leaves the lock |
+| "Given a write whose bytes are still going out": a rename waits for the close and the look | `write` holds the lock for its close alone |
+| "Given a file removed once $name has closed it": `FILE_NOT_FOUND` from the stat; an append settles | the look takes a removed file for a fault |
+| "Given a file that cannot be looked at once closed": that rejection goes out | the look swallows it |
+| "Given a source that reads a file of the same name in another directory": the file is copied | `writeStream` holds the lock while it reads its source |
+| "Given a file of three bytes", two appends at once: the second writes after the first | the look at the size leaves the lock |
+| "Given a first look that fails to read": a second lock is asked | the retry runs under the first lock |
+| a directory at the target, `stat`, `writeExclusive`: no replace lock | one of them asks it |
+| "Given a browser without Web Locks, When $name is called": `UNSUPPORTED_OPERATION`, the `operation` of the table above, no handle asked | one member falls back |
+
+**Unit, the bytes** — same file, `describe('BrowserFileSystem bytes handed to a writable')`, over `chunk-recorder-double.ts`, for `write`, `writeStream`, `append` and `writeExclusive`.
+
+| Row | Turns red when |
+|---|---|
+| the middle, the head and the tail of a longer buffer, and a `Buffer` on the middle: those bytes alone, in a buffer of their own | the copy goes, or is made with `slice` |
+| bytes that fill their buffer: the very same object | every chunk is copied |
+
 **Unit, the reftable** — `test/unit/application/primitives/reftable-transaction.test.ts`.
 
 | Row | Turns red when |
 |---|---|
 | a table is gone at the `stat` of the compaction probe, then at its `readSlice`: the call resolves and the ref is there | the probe lets `FILE_NOT_FOUND` out |
 | another fault there, `PERMISSION_DENIED`, rejects the call | the catch takes everything |
-| no `atomicRename`, a held lock with the bytes of `tables.list`: `REFTABLE_LOCKED`, the lock stays | the recovery comes back |
+| no `atomicRename`, a held lock, empty or with the bytes of `tables.list`: `REFTABLE_LOCKED`, the lock stays | the recovery comes back |
 | no `atomicRename`: the commit renames the lock onto `tables.list` and leaves none | the fallback goes |
+| a `rename` or an `atomicRename` that reads its receiver (`RECEIVER_READING_RENAMES`): the ref is written and no lock stays; the same row for a pack in `write-pack-artifacts.test.ts` | the member is called detached |
 
-The rows at L366 and L2593, which pin the recovery, go.
+The rows of main that pin the recovery go.
 
-**Property** — none. The fold is a chain of three platform functions, neither a parser, a matcher nor half of a round trip: no lens fits. The example rows turn red one step each.
+**Property** — `test/unit/adapters/browser/browser-file-system.properties.test.ts`. The fold keeps its example rows: it is a chain of three platform functions, and no lens fits it. The review brought three invariants that no list of examples covers:
 
-**Playwright** (R-814) — `test/browser/opfs-roundtrip.spec.ts`, Chromium and Firefox, 10 rounds in each row:
+| Property | What is drawn |
+|---|---|
+| reads beside replacements give one version, whole; a range gives that range of one version | the sizes, up to six replacements among `rename`, `write`, `writeStream` and `append`, the start of each read, the length of each call on a handle, the delay between a close and its bytes, and what a stale `File` does: read through to the new bytes, reject, or keep the old ones. All versions have one date, as in WebKit |
+| `writeExclusive` over a store that fails: the path holds the new file when the call succeeds, else what it held before | the step that fails, the occupant, the bytes |
+| a writable is handed the bytes of the view, in a buffer of their own | the buffer and the two bounds of the view, for the four members |
+
+**Playwright** (R-814) — `test/browser/opfs-roundtrip.spec.ts`, Chromium and Firefox. `describe('OPFS exclusive create')`, 10 rounds in each row:
 
 | Row | Asserts |
 |---|---|
@@ -571,38 +803,41 @@ The rows at L366 and L2593, which pin the recovery, go.
 
 The first two rows have one right outcome whatever the timing, so they cannot flake. The third asserts an invariant, not an outcome. Each is first seen red against the look-then-create.
 
-A second group, for the rename:
+The rename and the replacements:
 
-| Row | Asserts | Red check |
+| Row | `describe` | Asserts |
 |---|---|---|
-| a file replaces a file, in one directory and across two | the target holds the new bytes, the source is gone | `move` called with the arguments of another path |
-| a file onto a directory with a child (the row at L185, kept) | `PERMISSION_DENIED`, the child survives | the look removed: Firefox loses the child |
-| one page renames 200 times, another reads | every read is one whole version, none rejects | the new look removed: Chromium rejects about one read in seven |
-| 10 `tag.create` at once over two repository objects on a reftable repository, 10 rounds | each call that returned has its tag; each other is `REFTABLE_LOCKED` and has none; no lock is left | the copy and the recovery put back: Firefox, 50 rounds of 60 |
+| a file replaces a file, in one directory and across two; a file goes into a directory that does not exist | `OPFS rename` | the target holds the new bytes and the date of the source, the source is gone |
+| a file onto a directory with a child | `OPFS directory-occupant refusals` | `PERMISSION_DENIED`, the child survives; without the look Firefox loses it |
+| one page renames over a file 200 times, another reads | `OPFS read beside a replacement` | every read is one whole version of four sizes, none rejects |
+| one page writes a file 200 times, another reads | the same | the same |
+| 10 `tag.create` at once over two repository objects on a reftable repository, 10 rounds | `OPFS reftable` | each call that returned has its tag; each other is `REFTABLE_LOCKED` and has none; no lock is left |
 
-The third and the fourth assert invariants, so a quiet machine passes them too. Chromium does not show the recovery's defect; the unit rows do.
+The writer page starts once the reader has one whole read, so a slow start cannot leave the row empty. The last three rows assert invariants, so a quiet machine passes them too. The wrong reads of the review were WebKit's, which the harness does not run: in the two engines it runs, the rows guard, and the property holds the shape of WebKit. Chromium does not show the recovery's defect; the unit rows do.
 
-WebKit stays skipped, as in the whole file: the default context of the harness refuses OPFS. The unit rows hold the fold.
+WebKit stays skipped, as in the whole file: the default context of the harness refuses OPFS. The unit rows hold the fold. The WebKit tables of this document were run by hand through a persistent context.
 
 **Interop** — none new. The held `index.lock` is pinned against git on Node in `test/integration/empty-pathspec-interop.test.ts` and others, and the mapping is shared. A held `tables.list.lock` (G6) has its row in the reftable interop file, and Node's path does not change.
 
-**Parity** — `test/parity/scenarios/reftable-refs.scenario.ts` plants a stale lock where `atomicRename` is absent (L168), to run the recovery in the browser. That arm goes, with `plantStaleTablesListLock` (L128). The golden does not change.
+**Parity** — `test/parity/scenarios/reftable-refs.scenario.ts` planted a stale lock where `atomicRename` is absent, to run the recovery in the browser. That arm is gone, with `plantStaleTablesListLock`. The golden does not change.
 
 ### Parts
 
+Parts 1 to 6 and 8 are in, as planned before the review; the line numbers are those of main. Part 9 is the review, and its names win: `readWhileItFails` took the place of `readWhileItChanges`.
+
 **1. The exclusive create.** One commit, `fix(browser)!:`.
 
-- New `src/adapters/browser/create-lock.ts`: `underCreateLock<T>(leaf: string, create: () => Promise<T>): Promise<T>`.
-- `src/adapters/browser/browser-file-system.ts`: `BrowserFileSystem/writeExclusive(path: string, data: Uint8Array): Promise<void>`, signature kept. Its tail moves to a private `createFile(dir, leaf, path, data): Promise<void>`. `BrowserFileSystem/assertDoesNotExist(dir, leaf, path)` does not change.
+- New `src/adapters/browser/create-lock.ts`: `underCreateLock(leaf: string, create: () => Promise<void>): Promise<void>`.
+- `src/adapters/browser/browser-file-system.ts`: `BrowserFileSystem/writeExclusive(path: string, data: Uint8Array): Promise<void>`, signature kept. Its tail moves to a private `createFile(dir, leaf, path, data): Promise<void>`. `BrowserFileSystem/assertDoesNotExist(dir, leaf, path)` did not change in this part; part 3 removed it.
 - `unsupportedOperation(operation, reason)` from `src/domain/error.ts:158`; the adapter imports it through `src/domain/index.js`.
 - `src/ports/file-system.ts`: the doc block above `writeExclusive`.
-- Tests: the seven unit rows. Extend `test/unit/adapters/browser/browser-file-system.test.ts`; `rejectionNamed(name)` (L211) is there, and `directory(children)` (L220) has fixed entries, so the directory that grows is a new double. The pattern of the stub is in `browser-concurrency.test.ts:13`.
+- Tests: the first seven unit rows of the create. Extend `test/unit/adapters/browser/browser-file-system.test.ts`; `rejectionNamed(name)` (L211) is there, and `directory(children)` (L220) has fixed entries, so the directory that grows is a new double. The pattern of the stub is in `browser-concurrency.test.ts:13`.
 
 **2. The reads.** One commit, `fix(browser):`. Before the rename, which makes them needed in Firefox.
 
 - `src/adapters/browser/browser-file-system.ts`: `read(path)`, `readSlice(path, offset, length)`, `readUtf8(path)`, `stat(path)`, signatures kept. New private `readWhileItChanges(path, pick: (file: File) => Blob): Promise<Uint8Array>`, `openFile(path): Promise<File>`, `lookUpFile(path): Promise<File>`; new local `readWhole(blob: Blob)`.
 - `BrowserFileSystem/resolveFileHandle(path, create)` (L347) and `isNotFoundRejection(err)` (L491) do not change.
-- Tests: the six rows on reads. `fileHandle` (L213) answers a `Blob`, with no `lastModified`: two looks at it compare as unchanged, which is right for the rows that use it.
+- Tests: the rows on reads. `fileHandle` (L213) answers a `Blob`, with no `lastModified`: two looks at it compare as unchanged, which is right for the rows that use it.
 
 **3. The atomic rename.** One commit, `fix(browser):`.
 
@@ -610,7 +845,7 @@ WebKit stays skipped, as in the whole file: the default context of the harness r
 - `rejectionName(err)` (L477) moves to `src/adapters/browser/rejection-name.ts`, for two files read it now.
 - `src/adapters/browser/browser-file-system.ts`: `rename(src: string, dst: string): Promise<void>` (L262), now an arrow property; new `atomicRename`, same signature. `occupantOf(dir, leaf): Promise<'file' | 'directory' | 'none'>` replaces `BrowserFileSystem/assertDoesNotExist` (L430).
 - `src/ports/file-system.ts`: the doc blocks of `rename` (from L220) and `atomicRename` (from L250). The member stays optional.
-- Tests: the six rows on the rename, the three rows that flip. `test/unit/repository/wrap-fs-validator.test.ts:795` keeps its row and loses "as the browser adapter is"; so do the comments of `withoutAtomicRename` in `reftable-transaction.test.ts:110` and `fetch-pack.test.ts:259`.
+- Tests: the rows on the rename, the three rows that flip. `test/unit/repository/wrap-fs-validator.test.ts:795` keeps its row and loses "as the browser adapter is"; so do the comments of `withoutAtomicRename` in `reftable-transaction.test.ts:110` and `fetch-pack.test.ts:259`.
 
 **4. The compaction probe.** One commit, `fix(refs):`.
 
@@ -619,29 +854,39 @@ WebKit stays skipped, as in the whole file: the default context of the harness r
 
 **5. The recovery goes.** One commit, `fix(refs):`. Settled by R-1697.
 
-- `src/application/primitives/reftable-transaction.ts`: `breakStaleLockIfProvable` (L210) and its call in `acquireStackLock(ctx, gitDir)` go, with the import of `bytesEqual`. `commitListBody(ctx, gitDir, lockPath, names)` (L881) keeps its signature and commits through `atomicRename ?? rename`. Module comment, L39 to L57.
+- `src/application/primitives/reftable-transaction.ts`: `breakStaleLockIfProvable` (L210) and its call in `acquireStackLock(ctx, gitDir)` go, with the import of `bytesEqual`. `commitListBody(ctx, gitDir, lockPath, names)` (L881) keeps its signature and commits through `atomicRename`, else `rename`. Module comment, L39 to L57.
 - `test/parity/scenarios/reftable-refs.scenario.ts`: the arm at L168, its helper at L128, the comment at L9.
-- Tests: the last two rows on the reftable; L366 and L2593 go.
+- Tests: the rows on the reftable without `atomicRename`; the rows that pin the recovery go.
 
-**6. The Playwright rows.** One commit, `test(browser):`.
+**6. The Playwright rows.** No commit of its own: each row goes with the part that turns it green.
 
-- `test/browser/opfs-roundtrip.spec.ts`: a new `describe('OPFS exclusive create')` and a new `describe('OPFS rename')`. Model: L70 to L113, which imports `BrowserFileSystem` from `/dist/esm/adapters/browser/index.js` in the page. `OpfsFs` (L52) has every method needed.
+- `test/browser/opfs-roundtrip.spec.ts`: new `describe('OPFS exclusive create')`, `describe('OPFS read beside a replacement')`, `describe('OPFS rename')` and `describe('OPFS reftable')`. Model: L70 to L113, which imports `BrowserFileSystem` from `/dist/esm/adapters/browser/index.js` in the page. `OpfsFs` (L52) has every method needed.
 - `test/browser/fixtures.ts`: `readyPage`, `waitForTsgitReady(page)`, `resetOpfs(page)`. The second page is `context.newPage()` of the same test. The worker is a module worker from a `Blob` that imports the same file by its absolute URL.
-- The reftable repository is built in Node on the memory adapter, with `withReftableStorage(ctx)` and `writeReftableFiles` of `test/unit/application/primitives/reftable-fixtures.ts` and `buildSeededContext`, which the spec imports already. Its files are then passed to the page and written there.
+- The reftable repository is written in the page: its config, its `HEAD` and an empty `tables.list`. Each `tag.create` names its `target`.
 - Run with `npm run test:e2e -- --project=chromium --project=firefox`; a bare `playwright test` uses a stale bundle.
-- Red check: the one each table names, rebuild, see the row red, restore.
+- Red check: undo the part, rebuild, see the row red, restore.
 
 **7. Docs.** One commit, `docs:`. The table "Docs, size", with the backlog tick of 32.130.
 
-**8. Size.** One commit, `chore(size):`, after a clean build. `.size-limit.json`, "Browser bundle (no-build)", 415.3 kB today. `SIZE_CAP` in `tooling/verify-tarball.sh:708` if `check:tarball` is red.
+**8. Size.** One commit, `chore(size):`, after a clean build, and a second one after the review. `.size-limit.json` and `SIZE_CAP` in `tooling/verify-tarball.sh`.
+
+**9. The review.** Five commits, in this order. The documents and the rulings have their own.
+
+| Commit | What |
+|---|---|
+| 8cb32a04 | `rename-into-place.ts`, for the reftable commit and the pack writer |
+| 136a465a | the Playwright handshake; the rename into a directory that does not exist |
+| 76d5b901 | `fill-new-file.ts`; the order and the path of two refusals of `rename`; the second look |
+| e9f3b70e | `web-locks.ts`, `replace-lock.ts`; the second look goes |
+| aae2ed2d | the lock and the look in the members that write; `own-bytes.ts` |
 
 ## Out of scope
 
 - **`renameDirectory` in this adapter** — Chromium moves no directory.
 - **A directory the user picked** — the docs offer OPFS handles only. There, another program writes past any Web Lock, and Chrome keeps `move()` behind a flag outside OPFS, so a rename there is refused by the browser. Not run: the harness cannot pick a directory.
 - **A directory that appears between the look and the `move()`** — see "The rename in the adapter". `move()` has no option that refuses it.
-- **A plain `write` that a reader meets** — WebKit reads the new bytes at the old length. No lock guards such a file, and the copy of today reads the same.
 - **A longer wait for `tables.list.lock`**, or `reftable.lockTimeout` — the 100 ms are git's default, and the refusal is clear.
-- **A timeout or an abort on the wait** — the port gives `writeExclusive` no signal, and the wait is one write long.
+- **A timeout or an abort on the wait** — the port gives the members no signal, and a wait is at most one write long for each caller ahead.
 - **WebKit in the Playwright harness** — a persistent context has OPFS on macOS. CI runs Linux, where it was not tried.
 - **`breakStaleLockMs`** — opt-in, and the same on every adapter.
+- **A tab closed during the write of a new object** — it leaves a file of 0 bytes, for no code runs to remove it. That is the limit "A tab that closes" accepts for a lock.
