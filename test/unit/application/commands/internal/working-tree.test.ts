@@ -890,6 +890,52 @@ describe('internal/working-tree', () => {
       });
     });
 
+    describe('Given an adapter without renameDirectory and a target directory that holds a file', () => {
+      describe('When renameInWorkingTree moves a directory onto it', () => {
+        it('Then it refuses the source as not empty and moves nothing', async () => {
+          // Arrange
+          const base = createMemoryContext();
+          const root = base.layout.workDir;
+          await base.fs.mkdir(`${root}/old/s`);
+          await base.fs.writeUtf8(`${root}/old/f.txt`, 'data');
+          await base.fs.writeUtf8(`${root}/new/kept`, 'kept');
+          const ctx: Context = { ...base, fs: withoutDirectoryRename(base.fs) };
+          const sut = renameInWorkingTree;
+
+          // Act
+          const result = await expectError(() => sut(ctx, 'old', 'new'), 'DIRECTORY_NOT_EMPTY');
+
+          // Assert
+          expect(result.data).toEqual({ code: 'DIRECTORY_NOT_EMPTY', path: 'old' });
+          expect((await base.fs.readdir(`${root}/new`)).map((entry) => entry.name)).toEqual([
+            'kept',
+          ]);
+          expect(await base.fs.readUtf8(`${root}/old/f.txt`)).toBe('data');
+        });
+      });
+    });
+
+    describe('Given an adapter without renameDirectory and an empty target directory', () => {
+      describe('When renameInWorkingTree moves a directory onto it', () => {
+        it('Then the move lands', async () => {
+          // Arrange
+          const base = createMemoryContext();
+          const root = base.layout.workDir;
+          await base.fs.writeUtf8(`${root}/old/f.txt`, 'data');
+          await base.fs.mkdir(`${root}/new`);
+          const ctx: Context = { ...base, fs: withoutDirectoryRename(base.fs) };
+          const sut = renameInWorkingTree;
+
+          // Act
+          await sut(ctx, 'old', 'new');
+
+          // Assert
+          expect(await base.fs.readUtf8(`${root}/new/f.txt`)).toBe('data');
+          expect(await base.fs.exists(`${root}/old`)).toBe(false);
+        });
+      });
+    });
+
     describe('Given an adapter without renameDirectory and a file whose name holds a byte that is not UTF-8', () => {
       describe('When renameInWorkingTree moves its directory', () => {
         it('Then the file arrives with its exact name', async () => {

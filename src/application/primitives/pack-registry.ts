@@ -2,7 +2,7 @@
  * Lazy scan + cache of .idx files under .git/objects/pack/.
  * Returns a PackRegistry facade used by object-resolver and readObject.
  */
-import { TsgitError, type TsgitErrorData } from '../../domain/error.js';
+import type { TsgitError, TsgitErrorData } from '../../domain/error.js';
 import { errorDataCode } from '../../domain/error-data-code.js';
 import { bytesEqual } from '../../domain/objects/encoding.js';
 import type { ObjectId } from '../../domain/objects/index.js';
@@ -26,6 +26,7 @@ import {
 import type { Context } from '../../ports/context.js';
 import type { DirEntry } from '../../ports/file-system.js';
 import type { ObjectSourceReader } from '../../ports/object-source-access.js';
+import { isUnsupportedOperation } from './internal/fs-probes.js';
 import {
   bindMidx,
   computeMidxHealth,
@@ -75,19 +76,6 @@ import { exceedsMaxPackIdxBytes, REASON_PACK_IDX_EXCEEDS_MAX } from './validator
 
 export type { MidxHealth, PackGeneration, PackOffsetTable };
 export { faultReason, isSkippableIdxFault, isSkippablePackFault, nextOffsetForEntry };
-
-// Discriminates "this adapter cannot open persistent handles" (the browser
-// adapter's openWithNoFollow refusal) from errno-mapped faults that share the
-// same code — mapErrno folds unrecognised errnos (EMFILE, EIO, …) into
-// UNSUPPORTED_OPERATION with operation 'filesystem', and those must surface,
-// not silently reroute every later read through the per-call fallback.
-function isUnsupportedOperation(err: unknown): boolean {
-  return (
-    err instanceof TsgitError &&
-    err.data.code === 'UNSUPPORTED_OPERATION' &&
-    err.data.operation === 'openWithNoFollow'
-  );
-}
 
 export interface RegisteredPack {
   readonly name: string;

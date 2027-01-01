@@ -117588,7 +117588,7 @@
 								"summary": [
 									{
 										"kind": "text",
-										"text": "Overwrite an existing destination (a file source only). "
+										"text": "Overwrite a file or a link at the destination, never a directory (a file source only). "
 									},
 									{
 										"kind": "code",
@@ -155786,6 +155786,14 @@
 							},
 							{
 								"type": "literal",
+								"value": "destination-directory-missing"
+							},
+							{
+								"type": "literal",
+								"value": "multiple-sources-same-target"
+							},
+							{
+								"type": "literal",
 								"value": "rename-failed"
 							}
 						]
@@ -172354,7 +172362,23 @@
 									},
 									{
 										"kind": "text",
-										"text": ". Each (source → target) pair is validated up front; on any refusal\nnothing is moved (unless "
+										"text": ". Every (source → target) pair is checked before anything moves, and a\nrefusal met there moves nothing. A later step can still refuse: a rename, the\nmissing parent of a directory or a submodule, "
+									},
+									{
+										"kind": "code",
+										"text": "`.gitmodules`"
+									},
+									{
+										"kind": "text",
+										"text": ", a "
+									},
+									{
+										"kind": "code",
+										"text": "`.git`"
+									},
+									{
+										"kind": "text",
+										"text": " file or\nthe config of a submodule. The call then stops there and undoes nothing: what\nwas renamed or written stays, and the index is not written. "
 									},
 									{
 										"kind": "code",
@@ -172362,7 +172386,7 @@
 									},
 									{
 										"kind": "text",
-										"text": "). Blob ids and modes are copied from the\nsource's index entry — the working file is renamed as-is, never re-hashed."
+										"text": " skips\na refused pair instead, but not a refusal over the files of a submodule. Blob\nids and modes are copied from the source's index entry — the working file is\nrenamed as-is, never re-hashed."
 									}
 								]
 							},

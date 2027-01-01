@@ -15,13 +15,17 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import * as path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { add as addPaths } from '../../src/application/commands/add.js';
 import { fsck } from '../../src/application/commands/fsck.js';
+import { mv } from '../../src/application/commands/mv.js';
 import { type RmOptions, rm } from '../../src/application/commands/rm.js';
+import { status } from '../../src/application/commands/status.js';
 import {
   type SubmoduleDeinitOptions,
   type SubmoduleInitResult,
@@ -45,8 +49,12 @@ import { write } from './rebase-patch-fixtures.js';
 import {
   type Attempt,
   based,
+  CLIMBING_POINTERS,
+  type ClimbingPointer,
+  callUnder,
   embedded,
   FIRST,
+  gitUnder,
   type ModuleState,
   NAMES,
   outsideState,
@@ -57,10 +65,13 @@ import {
   runBoth,
   SAFE_NAMES,
   SECOND,
+  type Sealed,
   type Sub,
   spawnGit,
   theirs,
+  throughClimbingPointer,
   updated,
+  upstream,
 } from './submodule-gitfile-fixtures.js';
 
 const ROW_TIMEOUT = 60_000;
@@ -3320,6 +3331,315 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule deinit interop', () => {
           expect(refusalIn(result.ours.attempts[0])).toEqual(refusal);
           expect(result.ours.state).toEqual(result.git.state);
           expect(outsideStateBeside(result.ours.dir)).toEqual(outsideStateBeside(result.git.dir));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+});
+
+const readingP = (climbing: ClimbingPointer) => (dir: string) => {
+  updated(dir, [own('p')]);
+  throughClimbingPointer(dir, 'p', climbing);
+};
+
+const withoutTheRepository = (climbing: ClimbingPointer) => (dir: string) => {
+  readingP(climbing)(dir);
+  rmSync(path.join(dir, climbing.real), { recursive: true });
+};
+
+const configOfReal = (dir: string, { real }: ClimbingPointer): string =>
+  readFileSync(path.join(dir, real, 'config'), 'utf8');
+
+interface DotGitCommand {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly call: (ctx: Context) => Promise<unknown>;
+}
+
+const COMMANDS_THAT_READ_DOT_GIT: ReadonlyArray<DotGitCommand> = [
+  { command: 'rm', args: ['rm', '-q', '--', 'p'], call: remove('p') },
+  {
+    command: 'add',
+    args: ['add', '--', 'p'],
+    call: (ctx: Context) => addPaths(ctx, ['p']),
+  },
+  { command: 'submodule update', args: ['submodule', '-q', 'update'], call: submoduleUpdate },
+  { command: 'submodule sync', args: syncArgs(), call: sync() },
+  { command: 'submodule list', args: ['submodule', 'status'], call: list },
+  { command: 'submodule deinit', ...deinitOf(['p']) },
+];
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('a gitdir line that climbs after a link', () => {
+  describe.each(CLIMBING_POINTERS)('Given a .git file that climbs after a link, $given', (row) => {
+    describe.each(COMMANDS_THAT_READ_DOT_GIT)('When $command runs', ({ args, call }) => {
+      it(
+        'Then it reads the repository git reads and leaves the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(readingP(row), args, call);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.attempts.map(refusalIn)).toEqual([undefined]);
+          expect(result.ours.state).toEqual(result.git.state);
+          expect(outsideStateBeside(result.ours.dir)).toEqual(outsideStateBeside(result.git.dir));
+          expect(configOfReal(result.ours.dir, row)).toBe(configOfReal(result.git.dir, row));
+        },
+        ROW_TIMEOUT,
+      );
+    });
+
+    describe.each(COMMANDS_THAT_READ_DOT_GIT)(
+      'When $command runs and only the decoy is there',
+      ({ args, call }) => {
+        it(
+          'Then both tools answer or refuse alike',
+          async () => {
+            // Arrange
+            const sut = runBoth;
+
+            // Act
+            const result = await sut(withoutTheRepository(row), args, call);
+
+            // Assert
+            expect(result.ours.attempts.map(succeeded)).toEqual(
+              result.git.exitCodes.map((exitCode) => exitCode === 0),
+            );
+            expect(result.ours.state).toEqual(result.git.state);
+            expect(outsideStateBeside(result.ours.dir)).toEqual(outsideStateBeside(result.git.dir));
+          },
+          ROW_TIMEOUT,
+        );
+      },
+    );
+  });
+});
+
+const LINKS_TRIED = 64;
+
+const readingFrom =
+  (pointer: string, ...before: ReadonlyArray<(dir: string) => void>) =>
+  (dir: string): void => {
+    updated(dir, [own('p')]);
+    for (const step of before) step(dir);
+    writeFileSync(path.join(dir, 'p/.git'), `gitdir: ${pointer}\n`);
+  };
+
+const isFollowed = (at: string): boolean => {
+  try {
+    return statSync(at).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/** `p` read through a chain of as many links as the host follows, and `past` more. */
+const throughLinks =
+  (past: number) =>
+  (dir: string): void => {
+    updated(dir, [own('p')]);
+    const links = path.join(dir, '.git/links');
+    mkdirSync(links);
+    for (let at = 1; at <= LINKS_TRIED; at++) {
+      symlinkSync(at === 1 ? '../modules/p' : `h${at - 1}`, path.join(links, `h${at}`));
+    }
+    const lengths = Array.from({ length: LINKS_TRIED }, (_, index) => index + 1);
+    const followed = lengths.filter((at) => isFollowed(path.join(links, `h${at}`))).length;
+    writeFileSync(path.join(dir, 'p/.git'), `gitdir: ../.git/links/h${followed + past}\n`);
+  };
+
+const LONG_NAME = 'a'.repeat(256);
+const LONGER_THAN_ANY_PATH = `../.git/modules/p/${'refs/../'.repeat(600)}.`;
+
+const lockedAway = (dir: string): void => {
+  mkdirSync(path.join(dir, '.git/lock'));
+  renameSync(path.join(dir, '.git/modules/p'), path.join(dir, '.git/lock/p'));
+};
+
+const LOCKED: Sealed = { at: '.git/lock', mode: 0o000, restored: 0o755 };
+
+const POINTERS_THE_HOST_REFUSES: ReadonlyArray<{
+  readonly given: string;
+  readonly seed: (dir: string) => void;
+}> = [
+  { given: 'a name of 256 characters', seed: readingFrom(`../${LONG_NAME}`) },
+  { given: 'a spelling longer than any path', seed: readingFrom(LONGER_THAN_ANY_PATH) },
+  { given: 'one link more than the host follows', seed: throughLinks(1) },
+  {
+    given: 'a commondir of 256 characters',
+    seed: readingFrom('../.git/modules/p', (dir) =>
+      writeFileSync(path.join(dir, '.git/modules/p/commondir'), `${LONG_NAME}\n`),
+    ),
+  },
+];
+
+const READERS_AND_MOVERS: ReadonlyArray<DotGitCommand> = [
+  { command: 'status', args: ['status', '--porcelain'], call: (ctx: Context) => status(ctx) },
+  { command: 'mv', args: ['mv', 'p', 'q'], call: (ctx: Context) => mv(ctx, ['p'], 'q') },
+];
+
+const NO_REPOSITORY = { error: { code: 'GITFILE_NOT_A_REPOSITORY', path: 'p/.git' } };
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('a pointer the host refuses', () => {
+  describe.each(POINTERS_THE_HOST_REFUSES)('Given a .git file through $given', ({ seed }) => {
+    describe.each(READERS_AND_MOVERS)('When $command runs', ({ args, call }) => {
+      it(
+        'Then both tools refuse and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(seed, args, call);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([128]);
+          expect(result.ours.attempts).toEqual([NO_REPOSITORY]);
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe('Given a .git file through as many links as the host follows', () => {
+    describe.each(READERS_AND_MOVERS)('When $command runs', ({ args, call }) => {
+      it(
+        'Then both tools answer or refuse alike and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(throughLinks(0), args, call);
+
+          // Assert
+          expect(result.ours.attempts.map(succeeded)).toEqual(
+            result.git.exitCodes.map((exitCode) => exitCode === 0),
+          );
+          expect(result.ours.state).toEqual(result.git.state);
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
+
+  describe.skipIf(process.getuid?.() === 0)(
+    'Given a .git file through a directory that may not be searched',
+    () => {
+      describe.each(READERS_AND_MOVERS)('When $command runs', ({ args, call }) => {
+        it(
+          'Then both tools refuse and leave the same state',
+          async () => {
+            // Arrange
+            const sut = runBoth;
+            const seed = readingFrom('../.git/lock/p', lockedAway);
+
+            // Act
+            const result = await sut(
+              seed,
+              gitUnder(LOCKED, args.join(' ')),
+              callUnder(LOCKED, call),
+            );
+
+            // Assert
+            expect(result.git.exitCodes).toEqual([128]);
+            expect(result.ours.attempts).toEqual([NO_REPOSITORY]);
+            expect(result.ours.state).toEqual(result.git.state);
+          },
+          ROW_TIMEOUT,
+        );
+      });
+    },
+  );
+});
+
+/** Two names that a path may hold, and a link to cross them in one letter. */
+const STEP = `${'a'.repeat(200)}/${'b'.repeat(200)}`;
+/** Together longer than a path may be on any POSIX host, and fewer links than git follows. */
+const STEPS = 12;
+
+const deepPlace = (): string => path.join(path.dirname(upstream), 'deep');
+
+/** A repository at `FIRST`, its real path longer than the host takes; the answer spells it through links. */
+const buildDeepRepository = (): string => {
+  const top = deepPlace();
+  mkdirSync(top);
+  theirs(top, 'clone', '-q', PEER_URL, 'clone');
+  theirs(path.join(top, 'clone'), 'checkout', '-q', FIRST);
+  let at = top;
+  for (let step = 0; step < STEPS; step++) {
+    mkdirSync(path.join(at, STEP), { recursive: true });
+    symlinkSync(STEP, path.join(at, 'l'));
+    at = path.join(at, 'l');
+  }
+  const repository = path.join(at, 'repo');
+  renameSync(path.join(top, 'clone/.git'), repository);
+  return repository;
+};
+
+/** Brings each step back to the top, so that the removal of the sites can name what it removes. */
+const flattenDeepPlace = (): void => {
+  let at = deepPlace();
+  for (let step = 0; step < STEPS; step++) {
+    const flat = path.join(deepPlace(), `step-${step}`);
+    renameSync(path.join(at, STEP), flat);
+    at = flat;
+  }
+};
+
+const linkedTo =
+  (repository: string) =>
+  (dir: string): void => {
+    updated(dir, [own('p')]);
+    removeDotGit(dir);
+    symlinkSync(repository, path.join(dir, 'p/.git'));
+  };
+
+const READERS_OF_A_LINK: ReadonlyArray<DotGitCommand & { readonly answer: object }> = [
+  {
+    command: 'status',
+    args: ['status', '--porcelain'],
+    call: async (ctx: Context) => ({ clean: (await status(ctx)).clean }),
+    answer: { clean: true },
+  },
+  {
+    command: 'add',
+    args: ['add', '--', 'p'],
+    call: async (ctx: Context) => ({ modified: (await addPaths(ctx, ['p'])).modified }),
+    answer: { modified: [] },
+  },
+];
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('a .git link the host follows', () => {
+  describe('Given a clean submodule whose .git links to a repository of a real path too long', () => {
+    let repository: string;
+
+    beforeAll(() => {
+      repository = buildDeepRepository();
+    });
+
+    afterAll(flattenDeepPlace);
+
+    describe.each(READERS_OF_A_LINK)('When $command runs', ({ args, call, answer }) => {
+      it(
+        'Then both tools answer and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(linkedTo(repository), args, call);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.attempts).toEqual([{ result: answer }]);
+          expect(result.ours.state).toEqual(result.git.state);
+          expect(result.git.state.status).toEqual({ exitCode: 0, stdout: '' });
         },
         ROW_TIMEOUT,
       );

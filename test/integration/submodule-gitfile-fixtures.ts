@@ -7,7 +7,9 @@
  */
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -15,8 +17,12 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   type Stats,
+  statSync,
+  symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -46,6 +52,12 @@ export const SAFE_NAMES: ReadonlyArray<string> = NAMES.filter(
 );
 
 export const PEER_URL = 'http://peer.example/up/.git';
+/** How many gitlinks lie one below the other in a nested peer. */
+export type Depth = 1 | 2;
+const NESTED_URLS: Readonly<Record<Depth, string>> = {
+  1: 'http://peer.example/one/.git',
+  2: 'http://peer.example/two/.git',
+};
 const SUPERPROJECT = 'work';
 const GIT_SUCCESS = 0;
 
@@ -56,9 +68,15 @@ const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tsgit-submodule-gi
 export const upstream = path.join(root, 'up');
 let sites = 0;
 
+const nestedPeerDir = (depth: Depth): string => path.join(root, `nested-${depth}`);
+
 const PEER_ARGS = [
   '-c',
   `url.${upstream}.insteadOf=${PEER_URL}`,
+  ...([1, 2] as const).flatMap((depth) => [
+    '-c',
+    `url.${nestedPeerDir(depth)}.insteadOf=${NESTED_URLS[depth]}`,
+  ]),
   '-c',
   'protocol.file.allow=always',
 ];
@@ -182,6 +200,173 @@ export const embedded = (dir: string, subs: ReadonlyArray<Sub>): void => {
   commitSubmodules(dir, subs);
 };
 
+const nestedPeers = new Set<Depth>();
+
+const innerRow = (url: string): string => `[submodule "inner"]\n\tpath = inner\n\turl = ${url}\n`;
+
+/** A peer holding `a` and a gitlink `inner`, to the first peer or to the peer one level less deep. */
+const nestedPeer = (depth: Depth): string => {
+  const dir = nestedPeerDir(depth);
+  if (nestedPeers.has(depth)) return dir;
+  const below = depth === 1 ? { url: PEER_URL, head: FIRST } : peerBelow();
+  initRepository(dir);
+  write(dir, 'a', 'a\n');
+  write(dir, '.gitmodules', innerRow(below.url));
+  theirs(dir, 'add', 'a', '.gitmodules');
+  gitlink(dir, 'inner', below.head);
+  theirs(dir, 'commit', '-q', '-m', 'nested');
+  nestedPeers.add(depth);
+  return dir;
+};
+
+const peerBelow = () => ({ url: NESTED_URLS[1], head: headOf(nestedPeer(1)) });
+
+/** `.gitmodules` and the gitlink of a nested peer at `at`, in a repository already begun. */
+export const nestedRow = (dir: string, at: string, depth: Depth): void => {
+  write(dir, '.gitmodules', `[submodule "${at}"]\n\tpath = ${at}\n\turl = ${NESTED_URLS[depth]}\n`);
+  theirs(dir, 'add', '.gitmodules');
+};
+
+/** The `.git` entries of a nested checkout, one for each level. */
+export const innerDotGits = (at: string, depth: Depth): ReadonlyArray<string> =>
+  Array.from({ length: depth }, (_, level) => `${at}${'/inner'.repeat(level + 1)}/.git`);
+
+const assertPresent = (dir: string, files: ReadonlyArray<string>): void => {
+  const missing = files.filter((file) => lstatOrAbsent(path.join(dir, file)) === undefined);
+  if (missing.length > 0) throw new Error(`the nested fixture lacks ${missing.join(', ')}`);
+};
+
+/** A superproject with a nested peer at `at`, git's `submodule update --init --recursive` run. */
+export const nestedIn = (
+  dir: string,
+  { path: at, depth = 1 }: { readonly path: string; readonly depth?: Depth },
+): void => {
+  const peerDir = nestedPeer(depth);
+  based(dir);
+  gitlink(dir, at, headOf(peerDir));
+  nestedRow(dir, at, depth);
+  theirs(dir, 'commit', '-q', '-m', 'super');
+  theirs(dir, 'submodule', '-q', 'update', '--init', '--recursive');
+  assertPresent(dir, innerDotGits(at, depth));
+};
+
+/** As `nestedIn` at one level, the repository of `at` kept in its own `.git` directory. */
+export const nestedEmbeddedIn = (dir: string, at: string): void => {
+  const head = headOf(nestedPeer(1));
+  based(dir);
+  theirs(dir, 'clone', '-q', NESTED_URLS[1], at);
+  theirs(path.join(dir, at), 'submodule', '-q', 'update', '--init');
+  theirs(dir, 'update-index', '--add', '--cacheinfo', `160000,${head},${at}`);
+  nestedRow(dir, at, 1);
+  theirs(dir, 'commit', '-q', '-m', 'super');
+  assertPresent(dir, innerDotGits(at, 1));
+};
+
+/**
+ * As `nestedIn` at one level, the checkout at `at` a linked worktree of the repository `main`
+ * beside the superproject: its `.git` file names a directory that holds `commondir`.
+ */
+export const nestedWorktreeIn = (dir: string, at: string): void => {
+  const head = headOf(nestedPeer(1));
+  const main = path.join(path.dirname(dir), 'main');
+  based(dir);
+  theirs(path.dirname(dir), 'clone', '-q', NESTED_URLS[1], 'main');
+  gitlink(dir, at, head);
+  theirs(main, 'worktree', 'add', '-q', '--detach', path.join(dir, at), head);
+  theirs(path.join(dir, at), 'submodule', '-q', 'update', '--init');
+  nestedRow(dir, at, 1);
+  theirs(dir, 'commit', '-q', '-m', 'super');
+  assertPresent(dir, innerDotGits(at, 1));
+};
+
+/** Where the repository a `.git` file reaches through a link lies, and where its text alone points. */
+export interface ClimbingPointer {
+  readonly given: string;
+  readonly pointer: string;
+  /** The link the pointer goes through, and its target, from the superproject. */
+  readonly link: readonly [name: string, target: string];
+  /** From the superproject, as the kernel and git resolve the pointer. */
+  readonly real: string;
+  /** From the superproject, with each `..` taken as text. */
+  readonly decoy: string;
+}
+
+export const CLIMBING_POINTERS: ReadonlyArray<ClimbingPointer> = [
+  {
+    given: 'the repository inside, a decoy outside',
+    pointer: '../lnk/../../outside/repo',
+    link: ['lnk', '.git/x/y/z'],
+    real: '.git/x/outside/repo',
+    decoy: '../outside/repo',
+  },
+  {
+    given: 'the repository outside, a decoy inside',
+    pointer: '../lnk/../repo',
+    link: ['lnk', '../outside/dir'],
+    real: '../outside/repo',
+    decoy: 'repo',
+  },
+];
+
+const settledIn = (dir: string, gitDir: string, at: string, commit: string): void => {
+  const file = path.join(dir, gitDir, 'config');
+  const worktree = path.relative(path.join(dir, gitDir), path.join(dir, at));
+  theirs(dir, 'config', '--file', file, 'core.worktree', worktree);
+  writeFileSync(path.join(dir, gitDir, 'HEAD'), `${commit}\n`);
+};
+
+/**
+ * The checked-out submodule at `at`, named after its path, read through a `gitdir:` line whose `..`
+ * follows a link. The repository keeps the recorded commit; the decoy is on another one.
+ */
+export const throughClimbingPointer = (
+  dir: string,
+  at: string,
+  { pointer, link: [name, target], real, decoy }: ClimbingPointer,
+): void => {
+  for (const place of [target, path.dirname(real), path.dirname(decoy)]) {
+    mkdirSync(path.join(dir, place), { recursive: true });
+  }
+  cpSync(path.join(dir, '.git/modules', at), path.join(dir, decoy), { recursive: true });
+  renameSync(path.join(dir, '.git/modules', at), path.join(dir, real));
+  settledIn(dir, real, at, FIRST);
+  settledIn(dir, decoy, at, SECOND);
+  symlinkSync(target, path.join(dir, name));
+  writeFileSync(path.join(dir, at, '.git'), `gitdir: ${pointer}\n`);
+};
+
+/** One relative path, its mode while a command runs and the mode it gets back. */
+export interface Sealed {
+  readonly at: string;
+  readonly mode: number;
+  readonly restored: number;
+  /** Where the path is once the command has run, when it takes it along. */
+  readonly leftAt?: string;
+}
+
+/** git's command with `sealed` in force, its exit code answered after the mode is restored. */
+export const gitUnder = (
+  { at, mode, restored, leftAt = at }: Sealed,
+  command: string,
+): ReadonlyArray<string> => [
+  '-c',
+  `alias.sealed=!chmod ${mode.toString(8)} ${at}; git ${command}; code=$?; chmod ${restored.toString(8)} ${leftAt}; exit $code`,
+  'sealed',
+];
+
+export const callUnder =
+  ({ at, mode, restored, leftAt = at }: Sealed, call: (ctx: Context) => Promise<unknown>) =>
+  async (ctx: Context): Promise<unknown> => {
+    const dir = ctx.layout.workDir as string;
+    chmodSync(path.join(dir, at), mode);
+    try {
+      return await call(ctx);
+    } finally {
+      const left = existsSync(path.join(dir, leftAt)) ? leftAt : at;
+      chmodSync(path.join(dir, left), restored);
+    }
+  };
+
 /** Replaces the paths that differ from one run to the next by fixed labels. */
 type Labels = (text: string) => string;
 
@@ -299,14 +484,14 @@ const labelled = <T>(state: T, labels: Labels): T =>
     typeof value === 'string' ? labels(value) : value,
   ) as T;
 
-export const moduleState = (dir: string) => {
-  const modules = path.join(dir, '.git/modules');
+export const moduleState = (dir: string, gitDir: string = path.join(dir, '.git')) => {
+  const modules = path.join(gitDir, 'modules');
   const names = modulesIn(modules);
   const state = {
     index: reported(dir, 'ls-files', '-s', '-z'),
     status: reported(dir, 'status', '--porcelain', '-z'),
     workTree: workTreeOf(dir),
-    config: configOf(path.join(dir, '.git/config')),
+    config: configOf(path.join(gitDir, 'config')),
     modules: names,
     repositories: names.map((name) => moduleOf(modules, name)),
   };
@@ -423,20 +608,36 @@ export interface Outcome {
   };
 }
 
-/** Seeds two superprojects alike, then runs git on one and `call` on the other, `times` over. */
+const GITFILE_PREFIX = 'gitdir: ';
+
+/** The git directory of a superproject: its `.git`, or what the file of a linked worktree names. */
+const gitDirOf = (dir: string): string => {
+  const dotGit = path.join(dir, '.git');
+  return statSync(dotGit).isDirectory()
+    ? dotGit
+    : textOf(dotGit).slice(GITFILE_PREFIX.length).trim();
+};
+
+/**
+ * Seeds two sites alike, then runs git on one and `call` on the other, `times` over, both in the
+ * directory `at` of their site.
+ */
 export const runBoth = async (
   seed: Seed,
   gitArgs: ReadonlyArray<string>,
   call: (ctx: Context) => Promise<unknown>,
-  { times = 1 }: { readonly times?: number } = {},
+  {
+    times = 1,
+    at = SUPERPROJECT,
+  }: { readonly times?: number; readonly at?: string | undefined } = {},
 ): Promise<Outcome> => {
   const site = seededSite(seed);
-  const dir = path.join(twinOf(site, seed), SUPERPROJECT);
-  const gitDir = path.join(site, SUPERPROJECT);
-  const exitCodes = Array.from({ length: times }, () => spawnGit(gitDir, gitArgs).exitCode);
+  const dir = path.join(twinOf(site, seed), at);
+  const gitSide = path.join(site, at);
+  const exitCodes = Array.from({ length: times }, () => spawnGit(gitSide, gitArgs).exitCode);
   const made = await attempts(dir, call, times);
   return {
-    git: { dir: gitDir, exitCodes, state: moduleState(gitDir) },
-    ours: { dir, attempts: made, state: moduleState(dir) },
+    git: { dir: gitSide, exitCodes, state: moduleState(gitSide, gitDirOf(gitSide)) },
+    ours: { dir, attempts: made, state: moduleState(dir, gitDirOf(dir)) },
   };
 };

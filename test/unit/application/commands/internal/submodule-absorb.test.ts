@@ -10,6 +10,7 @@ import {
   isEmptyDirectory,
   readableCheckout,
   validateSubmodulePath,
+  writeThroughDotGit,
 } from '../../../../../src/application/commands/internal/submodule-absorb.js';
 import { status } from '../../../../../src/application/commands/status.js';
 import { deriveGitlinkContext } from '../../../../../src/application/primitives/internal/submodule-context.js';
@@ -21,6 +22,7 @@ import type { IndexEntry } from '../../../../../src/domain/git-index/index.js';
 import type { FilePath } from '../../../../../src/domain/objects/index.js';
 import { resolveWorktreePath } from '../../../../../src/domain/worktree/resolve-path.js';
 import type { Context } from '../../../../../src/ports/context.js';
+import { wrapFsValidator } from '../../../../../src/repository/wrap-fs-validator.js';
 import { NO_WAIT, refusalOf } from '../../config-lock-fixtures.js';
 import { seedIndex } from '../add-index-fixtures.js';
 import {
@@ -169,7 +171,7 @@ describe('isEmptyDirectory', () => {
   });
 });
 
-describe('isEmptyDirectory', () => {
+describe('isEmptyDirectory over a listing that fails', () => {
   describe('Given a directory the file system refuses to list', () => {
     describe('When it is probed', () => {
       it('Then the refusal propagates', async () => {
@@ -1270,6 +1272,73 @@ describe('connectWorkTreeAndGitDir', () => {
         // Assert
         expect(await ctx.fs.readUtf8(work(ctx, 'a/b/.git'))).toBe('gitdir: ../.git/modules/sub\n');
         expect(await ctx.fs.readUtf8(`${moduleDir}/config`)).toContain('worktree = ../../../lnk');
+      });
+    });
+  });
+});
+
+/** `ctx` with its work tree at the link `lk`, over a file system guarded by that spelling. */
+const reachedThroughLink = async (ctx: Context): Promise<Context> => {
+  await ctx.fs.mkdir(work(ctx, 'real'));
+  await ctx.fs.symlink('real', work(ctx, 'lk'));
+  const workDir = work(ctx, 'lk');
+  return { ...ctx, fs: wrapFsValidator(ctx.fs, workDir), layout: { ...ctx.layout, workDir } };
+};
+
+describe('writeThroughDotGit', () => {
+  describe('Given a work tree reached through a link and a plain .git file', () => {
+    describe('When the pointer is written', () => {
+      it('Then the .git file holds it', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        const linked = await reachedThroughLink(ctx);
+        await ctx.fs.writeUtf8(work(ctx, 'real/sub/.git'), 'gitdir: ../old\n');
+        const sut = writeThroughDotGit;
+
+        // Act
+        await sut(linked, 'sub' as FilePath, 'gitdir: ../new\n');
+
+        // Assert
+        expect(await ctx.fs.readUtf8(work(ctx, 'real/sub/.git'))).toBe('gitdir: ../new\n');
+      });
+    });
+  });
+});
+
+const MUTATIONS = new Set(['write', 'writeUtf8', 'writeExclusive', 'rename', 'mkdir', 'rm']);
+
+/** A file system that refuses every write below `directory`. */
+const refusingWritesBelow = (fs: Context['fs'], directory: string): Context['fs'] =>
+  new Proxy(fs, {
+    get: (target, property) => {
+      const member = Reflect.get(target, property) as unknown;
+      if (typeof member !== 'function') return member;
+      return (...args: ReadonlyArray<unknown>): unknown => {
+        const path = String(args[0]);
+        if (MUTATIONS.has(String(property)) && path.startsWith(`${directory}/`)) {
+          return Promise.reject(permissionDenied(path));
+        }
+        return member.apply(target, args);
+      };
+    },
+  });
+
+describe('connectWorkTreeAndGitDir with a file system for the repository', () => {
+  describe('Given a file system for the repository', () => {
+    describe('When it is connected', () => {
+      it('Then core.worktree is written through it', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const moduleDir = `${ctx.layout.gitDir}/modules/sub`;
+        const confined = { ...ctx, fs: refusingWritesBelow(ctx.fs, moduleDir) };
+        await ctx.fs.writeUtf8(`${moduleDir}/config`, '[core]\n\tbare = false\n');
+        const sut = connectWorkTreeAndGitDir;
+
+        // Act
+        await sut(confined, 'sub' as FilePath, moduleDir, { fs: ctx.fs });
+
+        // Assert
+        expect(await ctx.fs.readUtf8(`${moduleDir}/config`)).toContain('worktree = ../../../sub');
       });
     });
   });

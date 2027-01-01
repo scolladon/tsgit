@@ -18,7 +18,7 @@ import {
 } from '../../../domain/submodule/error.js';
 import { relativePathBetween } from '../../../domain/submodule/gitlink-path.js';
 import type { Context } from '../../../ports/context.js';
-import type { FileStat } from '../../../ports/file-system.js';
+import type { FileStat, FileSystem } from '../../../ports/file-system.js';
 import { checkedOutHead } from '../../primitives/compare-working-tree-entry.js';
 import { warnPastConfigFault } from '../../primitives/internal/config-fault.js';
 import { writeEscapedText } from '../../primitives/internal/escaped-text-file.js';
@@ -219,11 +219,34 @@ const usesWorktrees = async (reached: Context): Promise<boolean> => {
   return (await reached.fs.readdir(worktrees)).length > 0;
 };
 
+/** What a file system answers for a path outside its reach: the adapter's code, then the guard's in front of it. */
+const OUT_OF_REACH_CODES: ReadonlySet<string> = new Set([
+  'PERMISSION_DENIED',
+  'PATHSPEC_OUTSIDE_REPO',
+]);
+
 /** Writes the text of the gitfile that leads the checkout at `path` to its repository. */
 type PointerWriter = (ctx: Context, path: FilePath, pointer: string) => Promise<void>;
 
 const writeInCheckout: PointerWriter = (ctx, path, pointer) =>
   writeEscapedText(ctx, dotGitOf(ctx, path), pointer);
+
+/**
+ * git writes the gitfile through a `.git` link and leaves the link. Only a target the file system
+ * reaches is written. The file system alone knows its roots, which a nested repository widens, so
+ * its refusal is the containment check; some refuse while the link is resolved, others at the write.
+ */
+export const writeThroughDotGit: PointerWriter = async (ctx, path, pointer) => {
+  const dotGit = dotGitOf(ctx, path);
+  const entry = await lstatIfReachable(ctx.fs, dotGit);
+  if (entry?.isSymbolicLink !== true) return writeInCheckout(ctx, path, pointer);
+  try {
+    await writeEscapedText(ctx, await realOrAsGiven(ctx, dotGit), pointer);
+  } catch (err) {
+    const refused = err instanceof TsgitError && OUT_OF_REACH_CODES.has(err.data.code);
+    throw refused ? permissionDenied(dotGit) : err;
+  }
+};
 
 /**
  * What becomes of a `.git` link whose repository just moved away. git writes the gitfile
@@ -254,19 +277,27 @@ interface ConnectOptions {
   readonly writePointer?: PointerWriter;
   /** What a fault of the `core.worktree` write does; the gitfile's own faults always refuse. */
   readonly configFault?: 'refuse' | 'warn';
+  /** Reaches the repository when it lies outside the superproject, the superproject's own by default. */
+  readonly fs?: FileSystem;
+  /** The repository whose lock timeout counts, the connecting one by default. */
+  readonly settings?: Context;
 }
 
-/** Records the work tree in the module's config, under the lock timeout of the superproject. */
+/** Records the work tree in the module's config, under the lock timeout of `settings`. */
 const writeCoreWorktree = async (
-  ctx: Context,
+  settings: Context,
   child: Context,
   value: string,
   configFault: 'refuse' | 'warn',
 ): Promise<void> => {
   const write = (): Promise<void> =>
-    updateConfigOperations(child, [{ kind: 'set', section: 'core', key: 'worktree', value }], ctx);
+    updateConfigOperations(
+      child,
+      [{ kind: 'set', section: 'core', key: 'worktree', value }],
+      settings,
+    );
   if (configFault === 'refuse') return write();
-  await warnPastConfigFault(ctx, 'core.worktree of the submodule is not recorded', write);
+  await warnPastConfigFault(settings, 'core.worktree of the submodule is not recorded', write);
 };
 
 /**
@@ -278,15 +309,20 @@ export const connectWorkTreeAndGitDir = async (
   ctx: Context,
   path: FilePath,
   moduleDir: string,
-  { writePointer = writeInCheckout, configFault = 'refuse' }: ConnectOptions = {},
+  {
+    writePointer = writeInCheckout,
+    configFault = 'refuse',
+    fs = ctx.fs,
+    settings = ctx,
+  }: ConnectOptions = {},
 ): Promise<Context> => {
   const checkoutDir = checkoutDirOf(ctx, path);
   const from = await realOrAsGiven(ctx, checkoutDir);
   const to = await realOrAsGiven(ctx, moduleDir);
   const pointer = `gitdir: ${relativePathBetween(from, to)}`;
   await writePointer(ctx, path, pointer.endsWith('\n') ? pointer : `${pointer}\n`);
-  const child = deriveGitlinkContext(ctx, moduleDir, path);
-  await writeCoreWorktree(ctx, child, relativePathBetween(to, from), configFault);
+  const child = deriveGitlinkContext(ctx, moduleDir, path, { fs });
+  await writeCoreWorktree(settings, child, relativePathBetween(to, from), configFault);
   return child;
 };
 

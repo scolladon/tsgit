@@ -4,13 +4,16 @@
  * printable-ASCII content.
  */
 import fc from 'fast-check';
-import { describe, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { worktreeGitfile } from '../../../../src/domain/worktree/admin-files.js';
 import { parseCommondir, parseGitfilePointer } from '../../../../src/domain/worktree/gitfile.js';
 import { arbPathValue, arbPrintableAsciiContent } from './arbitraries.js';
 
 const ROUND_TRIP_NUM_RUNS = 200;
 const TOTALITY_NUM_RUNS = 100;
+const LINE_END_SEED = 20_261_231;
+
+const arbLineEndText = fc.string({ unit: fc.constantFrom('\r', '\n', ' ', 'a'), maxLength: 8 });
 
 describe('gitfile/commondir parser properties', () => {
   describe('Given an arbitrary path with no CR/LF, serialized through worktreeGitfile', () => {
@@ -58,6 +61,29 @@ describe('gitfile/commondir parser properties', () => {
             );
           }),
           { numRuns: TOTALITY_NUM_RUNS },
+        );
+      });
+    });
+  });
+
+  describe('Given an arbitrary short text of line ends and other characters', () => {
+    describe('When parseCommondir parses it', () => {
+      it('Then only the run of line ends that closes the text is gone', () => {
+        const sut = parseCommondir;
+        fc.assert(
+          fc.property(arbLineEndText, (text) => {
+            // Arrange
+            const trimmed = text.replace(/[\r\n]+$/, '');
+
+            // Act
+            const result = sut(text);
+
+            // Assert
+            expect(result).toEqual(
+              trimmed === '' ? { kind: 'empty' } : { kind: 'ok', path: trimmed },
+            );
+          }),
+          { numRuns: ROUND_TRIP_NUM_RUNS, seed: LINE_END_SEED },
         );
       });
     });

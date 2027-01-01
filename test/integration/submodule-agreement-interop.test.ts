@@ -733,6 +733,38 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('submodule deinit agreement', () => {
   ]);
 });
 
+const executableGitmodules: Seed = (dir) => {
+  chmodSync(path.join(dir, '.gitmodules'), 0o755);
+  committed(dir);
+};
+const carriageReturnGitmodules: Seed = (dir) => {
+  const text = readFileSync(path.join(dir, '.gitmodules'), 'utf8');
+  theirs(dir, 'config', 'core.autocrlf', 'input');
+  write(dir, '.gitmodules', text.replaceAll('\n', '\r\n'));
+};
+
+const stagedByGit: Seed = (dir) => {
+  theirs(dir, 'add', '.gitmodules');
+};
+
+/** `.gitmodules` a link to a file with the bytes the index holds. */
+const linkedGitmodules: Seed = (dir) => {
+  renameSync(path.join(dir, '.gitmodules'), path.join(dir, 'held'));
+  symlinkSync('held', path.join(dir, '.gitmodules'));
+};
+
+const gitmodulesAsADirectory: Seed = (dir) => {
+  rmSync(path.join(dir, '.gitmodules'));
+  mkdirSync(path.join(dir, '.gitmodules'));
+};
+
+/** `.gitmodules` edited on disk under a skip-worktree entry: git takes it as up to date. */
+const editedUnderSkipWorktree: Seed = (dir) => {
+  theirs(dir, 'update-index', '--skip-worktree', '.gitmodules');
+  const text = readFileSync(path.join(dir, '.gitmodules'), 'utf8');
+  write(dir, '.gitmodules', `${text}# edited\n`);
+};
+
 describe.skipIf(!GIT_AVAILABLE || !POSIX)('rm of a submodule agreement', () => {
   const refusedMode: Seed = inDir(gitmodules(`${ROW_A}\tupdate = !x\n`), committed);
 
@@ -770,6 +802,38 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('rm of a submodule agreement', () => {
     {
       given: 'two names for one path',
       seed: inDir(updatedWith(A), gitmodules(`${ROW_A}${row('b', 'a')}`), committed),
+      ...RM_A,
+      exit: DONE,
+    },
+    {
+      given: 'an executable .gitmodules',
+      seed: inDir(updatedWith(A), executableGitmodules),
+      ...RM_A,
+      exit: DONE,
+    },
+    {
+      given: '.gitmodules with CRLF line ends under core.autocrlf = input',
+      seed: inDir(updatedWith(A, own('b')), carriageReturnGitmodules, stagedByGit),
+      ...RM_A,
+      exit: DONE,
+    },
+    {
+      given: 'a link over the tracked .gitmodules',
+      seed: inDir(updatedWith(A), linkedGitmodules),
+      ...RM_A,
+      exit: FATAL,
+      refusal: { code: 'GITMODULES_NOT_STAGED' },
+    },
+    {
+      given: 'a directory in place of the tracked .gitmodules',
+      seed: inDir(updatedWith(A), gitmodulesAsADirectory),
+      ...RM_A,
+      exit: FATAL,
+      refusal: { code: 'GITMODULES_NOT_STAGED' },
+    },
+    {
+      given: 'an edited .gitmodules under a skip-worktree entry',
+      seed: inDir(updatedWith(A), editedUnderSkipWorktree),
       ...RM_A,
       exit: DONE,
     },
@@ -1245,16 +1309,6 @@ const DOT_GIT_PATHS = [
 }));
 
 const besideB = (change: Seed): Seed => inDir(updatedWith(own('b')), change);
-
-const executableGitmodules: Seed = (dir) => {
-  chmodSync(path.join(dir, '.gitmodules'), 0o755);
-  committed(dir);
-};
-const carriageReturnGitmodules: Seed = (dir) => {
-  const text = readFileSync(path.join(dir, '.gitmodules'), 'utf8');
-  theirs(dir, 'config', 'core.autocrlf', 'input');
-  write(dir, '.gitmodules', text.replaceAll('\n', '\r\n'));
-};
 
 const REFUSED_WITHOUT_VALUE = ['path', 'url', 'update', 'branch', 'ignore'];
 const READ_WITHOUT_VALUE = ['shallow', 'fetchRecurseSubmodules'];

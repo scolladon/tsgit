@@ -8,13 +8,13 @@ kind: gotcha
 trigger: a change adds or widens a pass that compares, refreshes or smudges index entries
 evidence:
   - src/application/primitives/internal/scan-tracked-entries.ts:99
-  - src/application/commands/mv.ts:366
+  - src/application/commands/mv.ts:355
   - test/integration/whole-second-stat-match-interop.test.ts:931
   - test/integration/whole-second-stat-match-interop.test.ts:991
 source: { run: whole-second-stat-match, phase: review, date: 2026-11-25 }
 status: active
 supersedes: []
-last-verified: 2026-12-30
+last-verified: 2027-01-01
 ---
 # 060 — A pass that compares or smudges entries takes git's leave-alone arms
 
@@ -45,6 +45,6 @@ Lesson 046 holds the ordered list for the judge itself.
 
 `src/application/primitives/internal/scan-tracked-entries.ts:99` — `leftAloneIn` and `verifiedBy`:
 the skip-worktree paths join the paths the scan found unchanged.
-`src/application/commands/mv.ts:366` — `settleMoved` returns a skip-worktree entry untouched.
+`src/application/commands/mv.ts:355` — `settleMoved` returns a skip-worktree entry untouched.
 `test/integration/whole-second-stat-match-interop.test.ts:931` and `:991` — the moved
 skip-worktree row and the `status` and `add` rows, each red before its fix.

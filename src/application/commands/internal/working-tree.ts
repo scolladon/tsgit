@@ -1,5 +1,5 @@
 import { checkoutOverwriteDirty } from '../../../domain/commands/error.js';
-import { pathTooLong, TsgitError } from '../../../domain/error.js';
+import { directoryNotEmpty, pathTooLong, TsgitError } from '../../../domain/error.js';
 import { errorDataCode } from '../../../domain/error-data-code.js';
 import { unsupportedOperation } from '../../../domain/index.js';
 import type { FileMode } from '../../../domain/objects/file-mode.js';
@@ -195,7 +195,19 @@ const mapTo = (end: MoveEnd, from: MoveEnd, to: MoveEnd): MoveEnd => ({
   rel: (to.rel + end.rel.slice(from.rel.length)) as FilePath,
 });
 
+// `rename(2)` takes an empty directory at the target and no other: without this the two trees merge.
+const assertTargetNotPopulated = async (
+  ctx: Context,
+  from: MoveEnd,
+  to: MoveEnd,
+): Promise<void> => {
+  const stat = await lstatIfPresent(ctx.fs, to.abs);
+  if (stat?.isDirectory !== true) return;
+  if ((await ctx.fs.readdir(to.abs)).length > 0) throw directoryNotEmpty(from.rel);
+};
+
 const moveTreeEntryByEntry = async (ctx: Context, from: MoveEnd, to: MoveEnd): Promise<void> => {
+  await assertTargetNotPopulated(ctx, from, to);
   const { dirs, leaves } = await collect(ctx, from);
   for (const dir of dirs) await ctx.fs.mkdir(mapTo(dir, from, to).abs);
   for (const leaf of leaves) {
@@ -209,7 +221,7 @@ type RenameOp = (from: string, to: string) => Promise<void>;
 
 // The source was just read, so a name-too-long refusal from here can only mean the destination.
 // The destination's parent always exists here, as git's rename(2) requires: mv refuses a
-// missing one while planning, and the entry-by-entry move creates every directory first.
+// missing one before it calls, and the entry-by-entry move creates every directory first.
 const renameNamingDestination = async (
   ctx: Context,
   op: RenameOp,

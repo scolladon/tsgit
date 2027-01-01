@@ -12,7 +12,7 @@ evidence:
 source: { run: pathspec-glob-dialect, phase: review, date: 2026-10-23 }
 status: active
 supersedes: []
-last-verified: 2026-12-30
+last-verified: 2027-01-01
 ---
 # 008 — A probe of nested-repository files reads only what git reads
 

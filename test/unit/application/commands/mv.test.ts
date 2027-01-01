@@ -8,6 +8,8 @@ import { readIndex } from '../../../../src/application/primitives/read-index.js'
 import { updateConfigEntries } from '../../../../src/application/primitives/update-config.js';
 import { writeObject } from '../../../../src/application/primitives/write-object.js';
 import {
+  fileNotFound,
+  notADirectory,
   pathTooLong,
   permissionDenied,
   unsupportedOperation,
@@ -19,11 +21,18 @@ import { FILE_MODE } from '../../../../src/domain/objects/index.js';
 import type { Context } from '../../../../src/ports/context.js';
 import { serializeIndexFixtureAsync } from '../primitives/fixtures.js';
 import {
+  seedIndex,
   UNREADABLE_INDEXES,
   withIndexFaultUnderLock,
   withIndexGoneAtRead,
 } from './add-index-fixtures.js';
 import { asBareContext, seedRepo, snapshotFiles } from './fixtures.js';
+import {
+  populateSubmodule,
+  type SubmoduleFixture,
+  unmergeEntry,
+  withSubmodule,
+} from './submodule-fixtures.js';
 
 const MS_PER_SECOND = 1000;
 const STAGED_AT_MS = 1_700_000_000_000;
@@ -66,6 +75,18 @@ const expectError = async (fn: () => Promise<unknown>, code: string): Promise<Ts
   expect(caught).toBeInstanceOf(TsgitError);
   expect((caught as TsgitError).data.code).toBe(code);
   return caught as TsgitError;
+};
+
+/** A repository whose index records a gitlink at each path, each an empty directory. */
+const withGitlinks = async (paths: ReadonlyArray<string>): Promise<Context> => {
+  const ctx = createMemoryContext();
+  await seedRepo(ctx, {});
+  await seedIndex(
+    ctx,
+    paths.map((path) => ({ path, text: 'recorded\n', mode: FILE_MODE.GITLINK })),
+  );
+  for (const path of paths) await ctx.fs.mkdir(work(ctx, path));
+  return ctx;
 };
 
 const MV_CALLS: ReadonlyArray<{
@@ -819,6 +840,42 @@ describe('mv', () => {
         expect(err.data.destination).toBe('missing/');
       });
     });
+
+    describe('When mv with skipErrors', () => {
+      it('Then the file is skipped as destination-directory-missing', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'a.txt': 'a' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a.txt'], 'missing/', { skipErrors: true });
+
+        // Assert
+        expect(result.moved).toEqual([]);
+        expect(result.skipped).toEqual([
+          { source: 'a.txt', reason: 'destination-directory-missing' },
+        ]);
+        expect(await exists(ctx, 'missing')).toBe(false);
+        expect(await stagesOfIndex(ctx)).toEqual(['a.txt@0']);
+      });
+    });
+
+    describe('When mv renames a directory to it', () => {
+      it('Then the directory is renamed to the path without the slash', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'missing/');
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'd/f', to: 'missing/f' }]);
+        expect(await readWork(ctx, 'missing/f')).toBe('f');
+        expect(await exists(ctx, 'd')).toBe(false);
+        expect(await stagesOfIndex(ctx)).toEqual(['missing/f@0']);
+      });
+    });
   });
 
   describe('Given a rename whose destination parent directory is absent', () => {
@@ -835,6 +892,84 @@ describe('mv', () => {
         if (err.data.code !== 'MV_DESTINATION_DIRECTORY_MISSING')
           throw new Error('unexpected shape');
         expect(err.data.destination).toBe('sub/b.txt');
+      });
+    });
+
+    describe('When mv with skipErrors', () => {
+      it('Then the file is skipped as destination-directory-missing', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'a.txt': 'a' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a.txt'], 'sub/b.txt', { skipErrors: true });
+
+        // Assert
+        expect(result.moved).toEqual([]);
+        expect(result.skipped).toEqual([
+          { source: 'a.txt', reason: 'destination-directory-missing' },
+        ]);
+        expect(await exists(ctx, 'sub')).toBe(false);
+        expect(await stagesOfIndex(ctx)).toEqual(['a.txt@0']);
+      });
+    });
+  });
+
+  describe('Given a directory and a destination whose parent is absent', () => {
+    describe('When mv with dryRun', () => {
+      it('Then the moves are answered', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f', 'd/g': 'g' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'zz/y', { dryRun: true });
+
+        // Assert
+        expect(result.moved).toEqual([
+          { from: 'd/f', to: 'zz/y/f' },
+          { from: 'd/g', to: 'zz/y/g' },
+        ]);
+        expect(await stagesOfIndex(ctx)).toEqual(['d/f@0', 'd/g@0']);
+      });
+    });
+
+    describe('When mv without options', () => {
+      it('Then it is refused naming the pair and nothing moves', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f' });
+        const sut = mv;
+
+        // Act
+        const err = await captureError(() => sut(ctx, ['d'], 'zz/y'));
+
+        // Assert
+        expect(err?.data).toEqual({
+          code: 'MV_DESTINATION_DIRECTORY_MISSING',
+          source: 'd',
+          destination: 'zz/y',
+        });
+        expect(await readWork(ctx, 'd/f')).toBe('f');
+        expect(await exists(ctx, 'zz')).toBe(false);
+        expect(await stagesOfIndex(ctx)).toEqual(['d/f@0']);
+      });
+    });
+
+    describe('When mv with skipErrors', () => {
+      it('Then the index moves, the directory is deleted and it is skipped as rename-failed', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'zz/y', { skipErrors: true });
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'd/f', to: 'zz/y/f' }]);
+        expect(result.skipped).toEqual([{ source: 'd', reason: 'rename-failed' }]);
+        expect(await stagesOfIndex(ctx)).toEqual(['zz/y/f@0']);
+        expect(await exists(ctx, 'd')).toBe(false);
+        expect(await exists(ctx, 'zz')).toBe(false);
       });
     });
   });
@@ -854,6 +989,308 @@ describe('mv', () => {
         if (err.data.code !== 'MV_MULTIPLE_SOURCES_SAME_TARGET')
           throw new Error('unexpected shape');
         expect(err.data.destination).toBe('dir/f.txt');
+      });
+    });
+
+    describe('When mv with force', () => {
+      it('Then it still throws MV_MULTIPLE_SOURCES_SAME_TARGET naming the second file', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'x/f.txt': '1', 'y/f.txt': '2', 'dir/keep.txt': 'k' });
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['x/f.txt', 'y/f.txt'], 'dir', { force: true }),
+          'MV_MULTIPLE_SOURCES_SAME_TARGET',
+        );
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'y/f.txt', destination: 'dir/f.txt' });
+        expect(await stagesOfIndex(ctx)).toEqual(['dir/keep.txt@0', 'x/f.txt@0', 'y/f.txt@0']);
+      });
+    });
+
+    describe('When mv with skipErrors', () => {
+      it('Then the first moves and the second is skipped as a shared target', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'x/f.txt': '1', 'y/f.txt': '2', 'dir/keep.txt': 'k' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['x/f.txt', 'y/f.txt'], 'dir', { skipErrors: true });
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'x/f.txt', to: 'dir/f.txt' }]);
+        expect(result.skipped).toEqual([
+          { source: 'y/f.txt', reason: 'multiple-sources-same-target' },
+        ]);
+        expect(await readWork(ctx, 'y/f.txt')).toBe('2');
+        expect(await stagesOfIndex(ctx)).toEqual(['dir/f.txt@0', 'dir/keep.txt@0', 'y/f.txt@0']);
+      });
+    });
+  });
+
+  describe('Given two sources mapping to one target that a file holds', () => {
+    const tree = { 'x/f.txt': 'one', 'y/f.txt': 'two', 'dir/f.txt': 'old' };
+
+    describe.each([{ skipErrors: false }, { skipErrors: true }])(
+      'When mv with force and skipErrors $skipErrors',
+      ({ skipErrors }) => {
+        it('Then the second overwrites the first and both leave their places', async () => {
+          // Arrange
+          const ctx = await seedAndStage(tree);
+          const second = await indexEntry(ctx, 'y/f.txt');
+          const sut = mv;
+
+          // Act
+          const result = await sut(ctx, ['x/f.txt', 'y/f.txt'], 'dir', { force: true, skipErrors });
+
+          // Assert
+          expect(result).toEqual({
+            moved: [
+              { from: 'x/f.txt', to: 'dir/f.txt' },
+              { from: 'y/f.txt', to: 'dir/f.txt' },
+            ],
+            skipped: [],
+          });
+          expect(await readWork(ctx, 'dir/f.txt')).toBe('two');
+          expect((await indexEntry(ctx, 'dir/f.txt'))?.id).toBe(second?.id);
+          expect(await stagesOfIndex(ctx)).toEqual(['dir/f.txt@0']);
+        });
+      },
+    );
+
+    describe('When mv with force and the second file edited to the text of the first', () => {
+      it('Then the index keeps what the second had staged', async () => {
+        // Arrange
+        const ctx = await seedAndStage(tree);
+        const staged = await indexEntry(ctx, 'y/f.txt');
+        await ctx.fs.writeUtf8(work(ctx, 'y/f.txt'), 'one');
+        const sut = mv;
+
+        // Act
+        await sut(ctx, ['x/f.txt', 'y/f.txt'], 'dir', { force: true });
+
+        // Assert
+        expect(await readWork(ctx, 'dir/f.txt')).toBe('one');
+        expect((await indexEntry(ctx, 'dir/f.txt'))?.id).toBe(staged?.id);
+      });
+    });
+
+    describe('When mv with skipErrors alone', () => {
+      it('Then both are skipped for the taken target and nothing moves', async () => {
+        // Arrange
+        const ctx = await seedAndStage(tree);
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['x/f.txt', 'y/f.txt'], 'dir', { skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [],
+          skipped: [
+            { source: 'x/f.txt', reason: 'destination-exists' },
+            { source: 'y/f.txt', reason: 'destination-exists' },
+          ],
+        });
+        expect(await readWork(ctx, 'dir/f.txt')).toBe('old');
+      });
+    });
+  });
+
+  describe('Given two files, the target of the second a directory', () => {
+    const seedDirectoryAtTarget = async (): Promise<Context> => {
+      const ctx = await seedAndStage({ a: 'a', b: 'b', 'keep/k': 'k' });
+      await ctx.fs.mkdir(work(ctx, 'keep/b'));
+      return ctx;
+    };
+
+    describe.each([{ dryRun: false }, { dryRun: true }])(
+      'When mv with force and dryRun $dryRun',
+      ({ dryRun }) => {
+        it('Then it throws MV_DESTINATION_EXISTS naming the second and moves nothing', async () => {
+          // Arrange
+          const ctx = await seedDirectoryAtTarget();
+          const sut = mv;
+
+          // Act
+          const err = await captureError(() =>
+            sut(ctx, ['a', 'b'], 'keep', { force: true, dryRun }),
+          );
+
+          // Assert
+          expect(err?.data).toEqual({
+            code: 'MV_DESTINATION_EXISTS',
+            source: 'b',
+            destination: 'keep/b',
+          });
+          expect(await readWork(ctx, 'a')).toBe('a');
+          expect(await stagesOfIndex(ctx)).toEqual(['a@0', 'b@0', 'keep/k@0']);
+        });
+      },
+    );
+
+    describe('When mv with force and skipErrors', () => {
+      it('Then the first moves and the second is skipped as a taken destination', async () => {
+        // Arrange
+        const ctx = await seedDirectoryAtTarget();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a', 'b'], 'keep', { force: true, skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [{ from: 'a', to: 'keep/a' }],
+          skipped: [{ source: 'b', reason: 'destination-exists' }],
+        });
+        expect(await readWork(ctx, 'b')).toBe('b');
+      });
+    });
+  });
+
+  describe('Given a file and a link to a directory at its target', () => {
+    describe('When mv with force', () => {
+      it('Then the file takes the place of the link', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a', 'keep/k': 'k', 'far/g': 'g' });
+        await ctx.fs.symlink('../far', work(ctx, 'keep/a'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a'], 'keep', { force: true });
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'a', to: 'keep/a' }]);
+        expect(await readWork(ctx, 'keep/a')).toBe('a');
+        expect((await ctx.fs.lstat(work(ctx, 'keep/a'))).isSymbolicLink).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a link that the directory of a later file is reached through', () => {
+    /** The kernel's answer, which the in-memory rename words otherwise: it names the source. */
+    const refusingMissingParent = (ctx: Context): Context => ({
+      ...ctx,
+      fs: {
+        ...ctx.fs,
+        rename: async (from: string, to: string) => {
+          if (!(await ctx.fs.exists(to.slice(0, to.lastIndexOf('/'))))) throw fileNotFound(from);
+          return ctx.fs.rename(from, to);
+        },
+      },
+    });
+
+    const seedChainedLinks = async (): Promise<Context> => {
+      const ctx = await seedAndStage({ 'm/k': 'mk', 'm/f': 'mf', f: 'f' });
+      await ctx.fs.symlink('m', work(ctx, 'k'));
+      await ctx.fs.symlink('k', work(ctx, 'l'));
+      await add(ctx, ['k', 'l']);
+      return refusingMissingParent(ctx);
+    };
+
+    describe('When mv with force moves the link, then the file', () => {
+      it('Then the rename of the file is refused naming it, the link stays renamed and the index is unwritten', async () => {
+        // Arrange
+        const ctx = await seedChainedLinks();
+        const before = await ctx.fs.read(indexFile(ctx));
+        const sut = mv;
+
+        // Act
+        const error = await captureError(() => sut(ctx, ['k', 'f'], 'l/', { force: true }));
+
+        // Assert
+        expect(error?.data).toEqual({ code: 'FILE_NOT_FOUND', path: 'f' });
+        expect(await ctx.fs.readlink(work(ctx, 'm/k'))).toBe('m');
+        const gone = await captureError(() => ctx.fs.lstat(work(ctx, 'k')));
+        expect(gone?.data.code).toBe('FILE_NOT_FOUND');
+        expect([await readWork(ctx, 'f'), await readWork(ctx, 'm/f')]).toEqual(['f', 'mf']);
+        expect(await ctx.fs.read(indexFile(ctx))).toEqual(before);
+      });
+    });
+
+    describe('When mv with force and skipErrors moves the link, then the file', () => {
+      it('Then the link is moved and the file is skipped as rename-failed', async () => {
+        // Arrange
+        const ctx = await seedChainedLinks();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['k', 'f'], 'l/', { force: true, skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [{ from: 'k', to: 'l/k' }],
+          skipped: [{ source: 'f', reason: 'rename-failed' }],
+        });
+        expect([await readWork(ctx, 'f'), await readWork(ctx, 'm/f')]).toEqual(['f', 'mf']);
+        expect(await stagesOfIndex(ctx)).toEqual(['f@0', 'l/k@0', 'm/f@0', 'm/k@0']);
+      });
+    });
+  });
+
+  describe('Given two directories without a common name for one target', () => {
+    describe('When mv', () => {
+      it('Then the first is renamed, the second rename is refused and the index stays', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'z/a': 'a', 'x/z/b': 'b', 'keep/k': 'k' });
+        const sut = mv;
+
+        // Act
+        const err = await captureError(() => sut(ctx, ['z', 'x/z'], 'keep'));
+
+        // Assert
+        expect(err?.data).toEqual({ code: 'DIRECTORY_NOT_EMPTY', path: 'x/z' });
+        expect(await readWork(ctx, 'keep/z/a')).toBe('a');
+        expect(await readWork(ctx, 'x/z/b')).toBe('b');
+        expect(await stagesOfIndex(ctx)).toEqual(['keep/k@0', 'x/z/b@0', 'z/a@0']);
+      });
+    });
+  });
+
+  describe('Given two directories with a common name for one target', () => {
+    const tree = { 'z/a': '1', 'x/z/a': '2', 'keep/k': 'k' };
+
+    describe('When mv', () => {
+      it('Then it is refused naming the member of the second and nothing moves', async () => {
+        // Arrange
+        const ctx = await seedAndStage(tree);
+        const sut = mv;
+
+        // Act
+        const err = await captureError(() => sut(ctx, ['z', 'x/z'], 'keep'));
+
+        // Assert
+        expect(err?.data).toEqual({
+          code: 'MV_MULTIPLE_SOURCES_SAME_TARGET',
+          source: 'x/z/a',
+          destination: 'keep/z/a',
+        });
+        expect(await readWork(ctx, 'z/a')).toBe('1');
+        expect(await readWork(ctx, 'x/z/a')).toBe('2');
+        expect(await stagesOfIndex(ctx)).toEqual(['keep/k@0', 'x/z/a@0', 'z/a@0']);
+      });
+    });
+
+    describe('When mv with skipErrors', () => {
+      it('Then the member of the second is skipped, stays staged and keeps its directory', async () => {
+        // Arrange
+        const ctx = await seedAndStage(tree);
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['z', 'x/z'], 'keep', { skipErrors: true });
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'z/a', to: 'keep/z/a' }]);
+        expect(result.skipped).toEqual([
+          { source: 'x/z/a', reason: 'multiple-sources-same-target' },
+          { source: 'x/z', reason: 'rename-failed' },
+        ]);
+        expect(await readWork(ctx, 'keep/z/a')).toBe('1');
+        expect(await readWork(ctx, 'x/z/a')).toBe('2');
+        expect(await stagesOfIndex(ctx)).toEqual(['keep/k@0', 'keep/z/a@0', 'x/z/a@0']);
       });
     });
   });
@@ -1447,6 +1884,36 @@ const seedMember = (extraMembers: Readonly<Record<string, string>> = {}): Promis
   ]);
 
 describe('mv on a directory holding a lossy member', () => {
+  describe('Given a lossy member in a directory whose name is too long once decoded', () => {
+    const refusingDecodedNames = (ctx: Context): Context => ({
+      ...ctx,
+      fs: {
+        ...ctx.fs,
+        readdir: async (path: string) => {
+          if (path.includes('\uFFFD')) throw pathTooLong(path);
+          return ctx.fs.readdir(path);
+        },
+      },
+    });
+
+    describe('When mv renames the parent with skipErrors', () => {
+      it('Then the lossy member stays and the rest moves', async () => {
+        // Arrange
+        const ctx = await seedRows({ 'd/y': 'y' }, [
+          { path: 'd/y' },
+          { path: 'd/\uFFFD/f', bytes: [0x64, 0x2f, 0xff, 0x2f, 0x66] },
+        ]);
+        const sut = mv;
+
+        // Act
+        const result = await sut(refusingDecodedNames(ctx), ['d'], 'e', { skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'd/y', to: 'e/y' }], skipped: [] });
+      });
+    });
+  });
+
   describe('Given a directory on disk holding only a lossy member', () => {
     describe('When mv renames it with skipErrors', () => {
       it('Then the directory is skipped as a bad source and nothing moves', async () => {
@@ -1462,6 +1929,26 @@ describe('mv on a directory holding a lossy member', () => {
         // Assert
         expect(result).toEqual({ moved: [], skipped: [{ source: 'd', reason: 'bad-source' }] });
         expect(await exists(ctx, 'd/y')).toBe(true);
+      });
+    });
+
+    describe('When mv renames it without skipErrors', () => {
+      it('Then it throws MV_BAD_SOURCE naming the member', async () => {
+        // Arrange
+        const ctx = await seedRows({ 'd/y': 'y' }, [
+          { path: 'd/\uFFFD', bytes: [0x64, 0x2f, 0xff] },
+        ]);
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['d'], 'e'), 'MV_BAD_SOURCE');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_BAD_SOURCE',
+          source: 'd/\uFFFD',
+          destination: 'e/\uFFFD',
+        });
       });
     });
   });
@@ -3163,7 +3650,7 @@ describe('mv — an index holding unmerged paths', () => {
 
   describe('Given an unmerged destination absent from the work tree', () => {
     describe('When mv renames a clean file onto it', () => {
-      it('Then it throws MV_DESTINATION_EXISTS and leaves the stages', async () => {
+      it('Then it moves without force and c is at stage 0', async () => {
         // Arrange
         const ctx = await seedAndStage({ keep: 'k', c: 'c' });
         await leaveUnmerged(ctx, 'c');
@@ -3171,11 +3658,12 @@ describe('mv — an index holding unmerged paths', () => {
         const sut = mv;
 
         // Act
-        const error = await expectError(() => sut(ctx, ['keep'], 'c'), 'MV_DESTINATION_EXISTS');
+        const result = await sut(ctx, ['keep'], 'c');
 
         // Assert
-        expect(error.data).toMatchObject({ source: 'keep', destination: 'c' });
-        expect(await stagesOfIndex(ctx)).toEqual(['c@1', 'c@2', 'c@3', 'keep@0']);
+        expect(result.moved).toEqual([{ from: 'keep', to: 'c' }]);
+        expect(await readWork(ctx, 'c')).toBe('k');
+        expect(await stagesOfIndex(ctx)).toEqual(['c@0']);
       });
     });
   });
@@ -3266,6 +3754,1564 @@ describe('mv on a name holding a backslash', () => {
 
         // Assert
         expect(result.moved).toEqual([{ from: 'k', to: 't\tb' }]);
+      });
+    });
+  });
+});
+
+describe('mv — named sources and the members of a moved directory', () => {
+  describe('Given a directory holding a conflicted member and an absent source', () => {
+    describe('When mv moves both into a directory', () => {
+      it('Then it throws MV_BAD_SOURCE naming the absent source', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f', 'd/g': 'g', 'keep/k': 'k' });
+        await leaveUnmerged(ctx, 'd/f');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['d', 'nosuch'], 'keep'), 'MV_BAD_SOURCE');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'nosuch', destination: 'keep/nosuch' });
+      });
+    });
+  });
+
+  describe('Given a tracked member absent from disk', () => {
+    const seedAbsentMember = async (): Promise<Context> => {
+      const ctx = await seedAndStage({ 'd/f': 'f', 'd/g': 'g' });
+      await ctx.fs.rm(work(ctx, 'd/f'));
+      return ctx;
+    };
+
+    describe.each([
+      { call: 'renames its directory', options: {} },
+      { call: 'renames its directory with dryRun', options: { dryRun: true } },
+    ])('When mv $call', ({ options }) => {
+      it('Then it throws MV_BAD_SOURCE naming the member and nothing moves', async () => {
+        // Arrange
+        const ctx = await seedAbsentMember();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['d'], 'e', options), 'MV_BAD_SOURCE');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'd/f', destination: 'e/f' });
+        expect(await exists(ctx, 'd/g')).toBe(true);
+        expect(await exists(ctx, 'e')).toBe(false);
+        expect(await stagesOfIndex(ctx)).toEqual(['d/f@0', 'd/g@0']);
+      });
+    });
+
+    describe('When mv renames its directory with skipErrors', () => {
+      it('Then the rest moves and the member stays in the index as a bad source', async () => {
+        // Arrange
+        const ctx = await seedAbsentMember();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'e', { skipErrors: true });
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'd/g', to: 'e/g' }]);
+        expect(result.skipped).toEqual([{ source: 'd/f', reason: 'bad-source' }]);
+        expect(await stagesOfIndex(ctx)).toEqual(['d/f@0', 'e/g@0']);
+      });
+    });
+  });
+
+  describe('Given an unmerged member absent from disk', () => {
+    describe('When mv renames its directory', () => {
+      it('Then it throws MV_BAD_SOURCE rather than the conflict', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f', 'd/g': 'g' });
+        await leaveUnmerged(ctx, 'd/f');
+        await ctx.fs.rm(work(ctx, 'd/f'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['d'], 'e'), 'MV_BAD_SOURCE');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'd/f', destination: 'e/f' });
+      });
+    });
+  });
+
+  describe('Given a member the listing spells in another way', () => {
+    const withoutListed = (ctx: Context, name: string): Context => ({
+      ...ctx,
+      fs: {
+        ...ctx.fs,
+        readdir: async (path: string) =>
+          (await ctx.fs.readdir(path)).filter((entry) => entry.name !== name),
+      },
+    });
+
+    describe('When mv renames its directory', () => {
+      it('Then it moves', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f', 'd/g': 'g' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(withoutListed(ctx, 'f'), ['d'], 'e');
+
+        // Assert
+        expect(result.moved).toEqual([
+          { from: 'd/f', to: 'e/f' },
+          { from: 'd/g', to: 'e/g' },
+        ]);
+        expect(result.skipped).toEqual([]);
+      });
+    });
+
+    describe('When mv renames its directory and the member is a directory at a tracked file', () => {
+      it('Then it throws MV_BAD_SOURCE naming the member', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f', 'd/g': 'g' });
+        await ctx.fs.rm(work(ctx, 'd/f'));
+        await ctx.fs.mkdir(work(ctx, 'd/f'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(withoutListed(ctx, 'f'), ['d'], 'e'),
+          'MV_BAD_SOURCE',
+        );
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'd/f', destination: 'e/f' });
+      });
+    });
+  });
+
+  describe('Given an absent skip-worktree member', () => {
+    describe('When mv renames its directory', () => {
+      it('Then the entry moves in the index and nothing is skipped', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f', 'd/g': 'g' });
+        await markSkipWorktree(ctx, 'd/f');
+        await ctx.fs.rm(work(ctx, 'd/f'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'e');
+
+        // Assert
+        expect(result.skipped).toEqual([]);
+        expect(await stagesOfIndex(ctx)).toEqual(['e/f@0', 'e/g@0']);
+      });
+    });
+  });
+
+  describe('Given a directory standing at a tracked file', () => {
+    const putDirectoryAt = async (ctx: Context, path: string): Promise<void> => {
+      await ctx.fs.rm(work(ctx, path));
+      await ctx.fs.mkdir(work(ctx, path));
+    };
+
+    describe('When mv renames its parent with skipErrors', () => {
+      it('Then it throws MV_BAD_SOURCE naming the member and nothing moves', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f', 'd/g': 'g' });
+        await putDirectoryAt(ctx, 'd/f');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['d'], 'e', { skipErrors: true }),
+          'MV_BAD_SOURCE',
+        );
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'd/f', destination: 'e/f' });
+        expect(await exists(ctx, 'e')).toBe(false);
+        expect(await stagesOfIndex(ctx)).toEqual(['d/f@0', 'd/g@0']);
+      });
+    });
+
+    describe('When mv names the file itself with skipErrors', () => {
+      it('Then it throws MV_BAD_SOURCE naming the source', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a' });
+        await putDirectoryAt(ctx, 'a');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['a'], 'b', { skipErrors: true }),
+          'MV_BAD_SOURCE',
+        );
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'a', destination: 'b' });
+      });
+    });
+  });
+
+  describe('Given a directory standing at an unmerged member', () => {
+    describe('When mv renames its parent with skipErrors', () => {
+      it('Then it skips the member as conflicted', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f', 'd/g': 'g' });
+        await leaveUnmerged(ctx, 'd/f');
+        await ctx.fs.rm(work(ctx, 'd/f'));
+        await ctx.fs.mkdir(work(ctx, 'd/f'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'e', { skipErrors: true });
+
+        // Assert
+        expect(result.skipped).toEqual([{ source: 'd/f', reason: 'conflicted' }]);
+        expect(result.moved).toEqual([{ from: 'd/g', to: 'e/g' }]);
+      });
+    });
+  });
+
+  describe('Given a directory standing at an unmerged file', () => {
+    describe('When mv names it with skipErrors', () => {
+      it('Then it skips the source as bad', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a' });
+        await leaveUnmerged(ctx, 'a');
+        await ctx.fs.rm(work(ctx, 'a'));
+        await ctx.fs.mkdir(work(ctx, 'a'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a'], 'b', { skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [], skipped: [{ source: 'a', reason: 'bad-source' }] });
+      });
+    });
+  });
+
+  describe('Given a gitlink member with its directory on disk', () => {
+    describe('When mv renames its parent', () => {
+      it('Then the gitlink moves with it', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f' });
+        const { entries } = await readIndex(ctx);
+        const gitlinks = entries.map((entry) => ({
+          ...entry,
+          path: 'd/sub' as FilePath,
+          mode: FILE_MODE.GITLINK,
+        }));
+        const lock = await acquireIndexLock(ctx);
+        await lock.commit([...entries, ...gitlinks], 'update');
+        await ctx.fs.mkdir(work(ctx, 'd/sub'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'e');
+
+        // Assert
+        expect(result.moved).toEqual([
+          { from: 'd/f', to: 'e/f' },
+          { from: 'd/sub', to: 'e/sub' },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a directory standing at a tracked source and a destination on disk', () => {
+    describe('When mv names it', () => {
+      it('Then it throws MV_DESTINATION_EXISTS', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a', 'keep/x': 'x' });
+        await ctx.fs.rm(work(ctx, 'a'));
+        await ctx.fs.mkdir(work(ctx, 'a'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['a'], 'keep/x'), 'MV_DESTINATION_EXISTS');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'a', destination: 'keep/x' });
+      });
+    });
+  });
+
+  describe('Given an untracked file', () => {
+    describe('When mv moves it onto itself', () => {
+      it('Then it throws MV_INTO_SELF before asking the index', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a' });
+        await ctx.fs.writeUtf8(work(ctx, 'u'), 'u');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['u'], 'u'), 'MV_INTO_SELF');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'u', destination: 'u' });
+      });
+    });
+  });
+
+  describe('Given an unmerged member sorting before an absent one', () => {
+    const seedBoth = async (): Promise<Context> => {
+      const ctx = await seedAndStage({ 'd/a': 'a', 'd/b': 'b', 'd/c': 'c' });
+      await leaveUnmerged(ctx, 'd/a');
+      await ctx.fs.rm(work(ctx, 'd/b'));
+      return ctx;
+    };
+
+    describe('When mv renames their directory', () => {
+      it('Then it refuses the first member in index order', async () => {
+        // Arrange
+        const ctx = await seedBoth();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['d'], 'e'), 'MV_SOURCE_CONFLICTED');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'd/a', destination: 'e/a' });
+      });
+    });
+
+    describe('When mv renames their directory with skipErrors', () => {
+      it('Then it skips both members in index order', async () => {
+        // Arrange
+        const ctx = await seedBoth();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'e', { skipErrors: true });
+
+        // Assert
+        expect(result.skipped).toEqual([
+          { source: 'd/a', reason: 'conflicted' },
+          { source: 'd/b', reason: 'bad-source' },
+        ]);
+      });
+    });
+  });
+
+  describe('Given a directory that refuses to be listed', () => {
+    const refusingListing = (ctx: Context, fault: TsgitError): Context => ({
+      ...ctx,
+      fs: {
+        ...ctx.fs,
+        readdir: async () => {
+          throw fault;
+        },
+      },
+    });
+
+    describe.each([
+      { code: 'FILE_NOT_FOUND', fault: fileNotFound('/repo/d') },
+      { code: 'NOT_A_DIRECTORY', fault: notADirectory('/repo/d') },
+      { code: 'PERMISSION_DENIED', fault: permissionDenied('/repo/d') },
+    ])('When mv renames it and the listing refuses with $code', ({ fault }) => {
+      it('Then each member is asked for by name and moves', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f' });
+        const sut = mv;
+
+        // Act
+        const result = await sut(refusingListing(ctx, fault), ['d'], 'e');
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'd/f', to: 'e/f' }]);
+      });
+    });
+
+    describe('When mv renames it and the listing fails for another reason', () => {
+      it('Then that fault is thrown', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f' });
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(refusingListing(ctx, pathTooLong('/repo/d')), ['d'], 'e'),
+          'PATH_TOO_LONG',
+        );
+
+        // Assert
+        expect(error.data).toMatchObject({ path: '/repo/d' });
+      });
+    });
+  });
+});
+
+describe('mv — the destination of a move', () => {
+  describe('Given a file and a destination naming it with a final slash', () => {
+    describe('When mv renames a directory onto it', () => {
+      it('Then it throws MV_DESTINATION_EXISTS naming the file without the slash', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a', 'd/f': 'f' });
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['d'], 'a/'), 'MV_DESTINATION_EXISTS');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'd', destination: 'a' });
+        expect(await stagesOfIndex(ctx)).toEqual(['a@0', 'd/f@0']);
+      });
+    });
+  });
+
+  describe('Given an absent source and an absent destination with a final slash', () => {
+    describe('When mv', () => {
+      it('Then it throws MV_BAD_SOURCE naming the destination as written', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a' });
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['nosuch'], 'fresh/'), 'MV_BAD_SOURCE');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'nosuch', destination: 'fresh/' });
+      });
+    });
+  });
+
+  describe('Given two sources and an absent destination with a final slash', () => {
+    describe('When mv', () => {
+      it('Then it throws MV_DESTINATION_NOT_DIRECTORY naming the destination as written', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a', 'd/f': 'f' });
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['d', 'a'], 'fresh/'),
+          'MV_DESTINATION_NOT_DIRECTORY',
+        );
+
+        // Assert
+        expect(error.data).toMatchObject({ destination: 'fresh/' });
+      });
+    });
+  });
+
+  describe('Given a merged tracked destination absent from the work tree', () => {
+    describe('When mv renames a file onto it', () => {
+      it('Then it moves without force', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a', c: 'c' });
+        await ctx.fs.rm(work(ctx, 'c'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a'], 'c');
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'a', to: 'c' }]);
+        expect(await readWork(ctx, 'c')).toBe('a');
+        expect(await stagesOfIndex(ctx)).toEqual(['c@0']);
+      });
+    });
+  });
+
+  describe('Given unmerged entries beneath a target absent from the work tree', () => {
+    describe('When mv renames a file onto it', () => {
+      it('Then they stay and the merged entries beneath it leave', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a', 'T/m': 'm', 'T/u': 'u' });
+        await leaveUnmerged(ctx, 'T/u');
+        await ctx.fs.rmRecursive(work(ctx, 'T'));
+        const sut = mv;
+
+        // Act
+        await sut(ctx, ['a'], 'T');
+
+        // Assert
+        expect(await stagesOfIndex(ctx)).toEqual(['T@0', 'T/u@1', 'T/u@2', 'T/u@3']);
+      });
+    });
+  });
+
+  describe('Given a tracked link to a directory and an absent destination with a final slash', () => {
+    describe('When mv renames the link', () => {
+      it('Then the link takes the new name', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f' });
+        await ctx.fs.symlink('d', work(ctx, 'link'));
+        await add(ctx, ['link']);
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['link'], 'fresh/');
+
+        // Assert
+        expect(result.moved).toEqual([{ from: 'link', to: 'fresh' }]);
+        expect(await stagesOfIndex(ctx)).toEqual(['d/f@0', 'fresh@0']);
+      });
+    });
+  });
+
+  describe('Given a file and a destination that is its own name with a final slash', () => {
+    describe('When mv', () => {
+      it('Then it throws MV_INTO_SELF naming the slash form', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ a: 'a' });
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['a'], 'a/'), 'MV_INTO_SELF');
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'a', destination: 'a/' });
+      });
+    });
+  });
+});
+
+describe('mv — a submodule as a source', () => {
+  describe('Given a submodule named alone', () => {
+    describe('When mv with dryRun', () => {
+      it('Then its move is answered', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['sub'], 'sub2', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'sub', to: 'sub2' }], skipped: [] });
+      });
+    });
+  });
+
+  describe('Given a submodule and a target present on disk', () => {
+    describe('When mv with force', () => {
+      it('Then it throws MV_DESTINATION_EXISTS', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'k', { force: true, dryRun: true }),
+          'MV_DESTINATION_EXISTS',
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_DESTINATION_EXISTS',
+          source: 'sub',
+          destination: 'k',
+        });
+      });
+    });
+  });
+
+  describe('Given a submodule and its case variant on disk under core.ignorecase', () => {
+    describe('When mv', () => {
+      it('Then it throws MV_DESTINATION_EXISTS', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await updateConfigEntries(ctx, [{ section: 'core', key: 'ignorecase', value: 'true' }]);
+        await ctx.fs.writeUtf8(work(ctx, 'SUB'), 'taken\n');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'SUB', { dryRun: true }),
+          'MV_DESTINATION_EXISTS',
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_DESTINATION_EXISTS',
+          source: 'sub',
+          destination: 'SUB',
+        });
+      });
+    });
+  });
+
+  describe('Given a submodule and a target whose parent is missing', () => {
+    describe('When mv with dryRun', () => {
+      it('Then its move is answered', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['sub'], 'zz/y', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'sub', to: 'zz/y' }], skipped: [] });
+      });
+    });
+  });
+
+  describe('Given a submodule and a target beyond a link', () => {
+    describe('When mv with dryRun', () => {
+      it('Then its move is answered', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await ctx.fs.mkdir(work(ctx, 'real'));
+        await ctx.fs.symlink('real', work(ctx, 'lk'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['sub'], 'lk/sub', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'sub', to: 'lk/sub' }], skipped: [] });
+      });
+    });
+  });
+
+  describe('Given a directory holding only a submodule and a target beyond a link', () => {
+    describe('When mv with dryRun', () => {
+      it('Then its move is answered', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule('p/sub');
+        await ctx.fs.mkdir(work(ctx, 'real'));
+        await ctx.fs.symlink('real', work(ctx, 'lk'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['p'], 'lk/p', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'p/sub', to: 'lk/p/sub' }], skipped: [] });
+      });
+    });
+  });
+
+  describe('Given a directory holding a submodule and a file, and a target beyond a link', () => {
+    describe('When mv with skipErrors and dryRun', () => {
+      it('Then the file alone is skipped', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule('p/sub');
+        await ctx.fs.writeUtf8(work(ctx, 'p/f'), 'f\n');
+        await add(ctx, ['p/f']);
+        await ctx.fs.mkdir(work(ctx, 'real'));
+        await ctx.fs.symlink('real', work(ctx, 'lk'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['p'], 'lk/p', { skipErrors: true, dryRun: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [{ from: 'p/sub', to: 'lk/p/sub' }],
+          skipped: [{ source: 'p/f', reason: 'destination-beyond-symlink' }],
+        });
+      });
+    });
+  });
+
+  describe('Given two submodules named alone whose moves would take one target', () => {
+    describe('When mv with dryRun', () => {
+      it('Then both moves are answered', async () => {
+        // Arrange
+        const ctx = await withGitlinks(['a/s', 'b/s']);
+        await ctx.fs.mkdir(work(ctx, 'e'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['a/s', 'b/s'], 'e', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [
+            { from: 'a/s', to: 'e/s' },
+            { from: 'b/s', to: 'e/s' },
+          ],
+          skipped: [],
+        });
+      });
+    });
+  });
+
+  describe('Given two directories with a submodule of one name for one target', () => {
+    describe('When mv with dryRun', () => {
+      it('Then both moves are answered', async () => {
+        // Arrange
+        const ctx = await withGitlinks(['x/d/s', 'y/d/s']);
+        await ctx.fs.mkdir(work(ctx, 'e'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['x/d', 'y/d'], 'e', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [
+            { from: 'x/d/s', to: 'e/d/s' },
+            { from: 'y/d/s', to: 'e/d/s' },
+          ],
+          skipped: [],
+        });
+      });
+    });
+  });
+
+  describe('Given a directory with a file and a later one with a submodule of that name', () => {
+    describe('When mv takes both to one target with dryRun', () => {
+      it('Then both moves are answered', async () => {
+        // Arrange
+        const ctx = await withGitlinks(['y/d/s']);
+        await ctx.fs.writeUtf8(work(ctx, 'x/d/s'), 's\n');
+        await add(ctx, ['x/d/s']);
+        await ctx.fs.mkdir(work(ctx, 'e'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['x/d', 'y/d'], 'e', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [
+            { from: 'x/d/s', to: 'e/d/s' },
+            { from: 'y/d/s', to: 'e/d/s' },
+          ],
+          skipped: [],
+        });
+      });
+    });
+  });
+
+  describe('Given a directory with a submodule and a later one with a file of that name', () => {
+    describe('When mv takes both to one target with dryRun', () => {
+      it('Then both moves are answered', async () => {
+        // Arrange
+        const ctx = await withGitlinks(['x/d/s']);
+        await ctx.fs.writeUtf8(work(ctx, 'y/d/s'), 's\n');
+        await add(ctx, ['y/d/s']);
+        await ctx.fs.mkdir(work(ctx, 'e'));
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['x/d', 'y/d'], 'e', { dryRun: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [
+            { from: 'x/d/s', to: 'e/d/s' },
+            { from: 'y/d/s', to: 'e/d/s' },
+          ],
+          skipped: [],
+        });
+      });
+    });
+  });
+});
+
+/** A populated submodule whose `.gitmodules` was edited after it was staged. */
+const withEditedGitmodules = async (path = 'sub'): Promise<SubmoduleFixture> => {
+  const fixture = await withSubmodule(path);
+  const staged = `[submodule "${path}"]\n\tpath = ${path}\n\turl = ../up\n`;
+  await fixture.ctx.fs.writeUtf8(work(fixture.ctx, '.gitmodules'), staged);
+  await add(fixture.ctx, ['.gitmodules']);
+  await fixture.ctx.fs.writeUtf8(work(fixture.ctx, '.gitmodules'), `${staged}# edited\n`);
+  return fixture;
+};
+
+/** A populated submodule whose `.git` file names nothing. */
+const withBrokenGitfile = async (path = 'sub'): Promise<SubmoduleFixture> => {
+  const fixture = await withSubmodule(path);
+  await fixture.ctx.fs.writeUtf8(work(fixture.ctx, `${path}/.git`), 'gitdir: nowhere\n');
+  return fixture;
+};
+
+/** `ctx` over a disk that throws when a `.gitmodules` or a `.git` below the root is asked for. */
+const refusingSubmoduleFiles = (ctx: Context): Context => {
+  const refused = (path: unknown): boolean =>
+    typeof path === 'string' &&
+    (path.endsWith('/.gitmodules') ||
+      (path.endsWith('/.git') && path !== `${ctx.layout.workDir}/.git`));
+  const fs = new Proxy(ctx.fs, {
+    get: (target, property) => {
+      const member: unknown = Reflect.get(target, property);
+      if (typeof member !== 'function') return member;
+      return (...args: ReadonlyArray<unknown>): unknown => {
+        if (refused(args[0])) throw new Error(`asked for ${String(args[0])}`);
+        return Reflect.apply(member, target, args);
+      };
+    },
+  });
+  return { ...ctx, fs };
+};
+
+describe('mv — the refusals of a submodule', () => {
+  describe('Given an unmerged gitlink with its directory on disk', () => {
+    describe('When mv names it', () => {
+      it('Then it throws MV_SOURCE_CONFLICTED naming the pair', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await unmergeEntry(ctx, 'sub');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['sub'], 'sub2'), 'MV_SOURCE_CONFLICTED');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_SOURCE_CONFLICTED',
+          source: 'sub',
+          destination: 'sub2',
+        });
+        expect(await exists(ctx, 'sub')).toBe(true);
+      });
+    });
+
+    describe('When mv names it with skipErrors', () => {
+      it('Then it is skipped as conflicted', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await unmergeEntry(ctx, 'sub');
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['sub'], 'sub2', { skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [], skipped: [{ source: 'sub', reason: 'conflicted' }] });
+        expect(await exists(ctx, 'sub')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given an unmerged path whose first stage is a file and whose others are gitlinks', () => {
+    describe('When mv names it', () => {
+      it('Then it throws MV_SOURCE_CONFLICTED', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await unmergeEntry(ctx, 'sub', { 1: FILE_MODE.REGULAR });
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['sub'], 'sub2'), 'MV_SOURCE_CONFLICTED');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_SOURCE_CONFLICTED',
+          source: 'sub',
+          destination: 'sub2',
+        });
+      });
+    });
+  });
+
+  describe('Given an unmerged file with a directory in its place, beside a gitlink', () => {
+    describe('When mv names the file', () => {
+      it('Then it throws MV_BAD_SOURCE', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule();
+        await unmergeEntry(ctx, 'k');
+        await ctx.fs.rm(work(ctx, 'k'));
+        await ctx.fs.mkdir(work(ctx, 'k'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['k'], 'k2'), 'MV_BAD_SOURCE');
+
+        // Assert
+        expect(error.data).toEqual({ code: 'MV_BAD_SOURCE', source: 'k', destination: 'k2' });
+      });
+    });
+  });
+
+  describe('Given an unmerged gitlink inside a directory, beside a file', () => {
+    describe('When mv names the directory', () => {
+      it('Then it throws MV_SOURCE_CONFLICTED naming the gitlink', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule('p/sub');
+        await unmergeEntry(ctx, 'p/sub');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['p'], 'q'), 'MV_SOURCE_CONFLICTED');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_SOURCE_CONFLICTED',
+          source: 'p/sub',
+          destination: 'q/sub',
+        });
+      });
+    });
+
+    describe('When mv names the directory with skipErrors', () => {
+      it('Then the gitlink stays in the index and the file moves', async () => {
+        // Arrange
+        const { ctx } = await withSubmodule('p/sub');
+        await ctx.fs.writeUtf8(work(ctx, 'p/f'), 'f\n');
+        await add(ctx, ['p/f']);
+        await unmergeEntry(ctx, 'p/sub');
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['p'], 'q', { skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [{ from: 'p/f', to: 'q/f' }],
+          skipped: [{ source: 'p/sub', reason: 'conflicted' }],
+        });
+        expect(await stagesOfIndex(ctx)).toEqual(['k@0', 'p/sub@1', 'p/sub@2', 'p/sub@3', 'q/f@0']);
+      });
+    });
+
+    describe('When mv moves the directory one level down with skipErrors', () => {
+      it("Then the submodule's .git file keeps what it held", async () => {
+        // Arrange
+        const { ctx } = await withSubmodule('p/sub');
+        await ctx.fs.mkdir(work(ctx, 'keep'));
+        await unmergeEntry(ctx, 'p/sub');
+        const before = await readWork(ctx, 'p/sub/.git');
+        const sut = mv;
+
+        // Act
+        await sut(ctx, ['p'], 'keep', { skipErrors: true });
+
+        // Assert
+        expect(await readWork(ctx, 'keep/p/sub/.git')).toBe(before);
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited after it was staged', () => {
+    describe('When mv renames the submodule', () => {
+      it('Then it throws GITMODULES_NOT_STAGED and nothing moves', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'sub2', {}),
+          'GITMODULES_NOT_STAGED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+        expect(await exists(ctx, 'sub')).toBe(true);
+        expect(await exists(ctx, 'sub2')).toBe(false);
+      });
+    });
+
+    describe('When mv renames it with skipErrors', () => {
+      it('Then it throws GITMODULES_NOT_STAGED and nothing moves', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'sub2', { skipErrors: true }),
+          'GITMODULES_NOT_STAGED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+        expect(await exists(ctx, 'sub')).toBe(true);
+        expect(await exists(ctx, 'sub2')).toBe(false);
+      });
+    });
+
+    describe('When mv renames it with force', () => {
+      it('Then it throws GITMODULES_NOT_STAGED and nothing moves', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'sub2', { force: true }),
+          'GITMODULES_NOT_STAGED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+        expect(await exists(ctx, 'sub')).toBe(true);
+        expect(await exists(ctx, 'sub2')).toBe(false);
+      });
+    });
+
+    describe('When mv renames it with dryRun', () => {
+      it('Then it throws GITMODULES_NOT_STAGED and nothing moves', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'sub2', { dryRun: true }),
+          'GITMODULES_NOT_STAGED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+        expect(await exists(ctx, 'sub')).toBe(true);
+        expect(await exists(ctx, 'sub2')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and a submodule inside a directory', () => {
+    describe('When mv renames the directory', () => {
+      it('Then it throws GITMODULES_NOT_STAGED and nothing moves', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules('p/sub');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['p'], 'q'), 'GITMODULES_NOT_STAGED');
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+        expect(await exists(ctx, 'p/sub')).toBe(true);
+        expect(await exists(ctx, 'q')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and a target that exists', () => {
+    describe('When mv names the submodule', () => {
+      it('Then it throws MV_DESTINATION_EXISTS', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['sub'], 'k'), 'MV_DESTINATION_EXISTS');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_DESTINATION_EXISTS',
+          source: 'sub',
+          destination: 'k',
+        });
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and a target whose parent is missing', () => {
+    describe('When mv names the submodule', () => {
+      it('Then it throws GITMODULES_NOT_STAGED', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['sub'], 'zz/y'), 'GITMODULES_NOT_STAGED');
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and an absent source after the submodule', () => {
+    describe('When mv names both', () => {
+      it('Then it throws GITMODULES_NOT_STAGED', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        await ctx.fs.mkdir(work(ctx, 'keep'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub', 'nosuch'], 'keep'),
+          'GITMODULES_NOT_STAGED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and an absent source beside the submodule', () => {
+    describe('When mv names both with skipErrors', () => {
+      it('Then it still throws GITMODULES_NOT_STAGED', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        await ctx.fs.mkdir(work(ctx, 'keep'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['nosuch', 'sub'], 'keep', { skipErrors: true }),
+          'GITMODULES_NOT_STAGED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and an absent source before the submodule', () => {
+    describe('When mv names both', () => {
+      it('Then it throws MV_BAD_SOURCE', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules();
+        await ctx.fs.mkdir(work(ctx, 'keep'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['nosuch', 'sub'], 'keep'), 'MV_BAD_SOURCE');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_BAD_SOURCE',
+          source: 'nosuch',
+          destination: 'keep/nosuch',
+        });
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and an absent member after the gitlink', () => {
+    describe('When mv names the directory', () => {
+      it('Then it throws GITMODULES_NOT_STAGED', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules('p/sub');
+        await ctx.fs.writeUtf8(work(ctx, 'p/z'), 'f\n');
+        await add(ctx, ['p/z']);
+        await ctx.fs.rm(work(ctx, 'p/z'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['p'], 'q'), 'GITMODULES_NOT_STAGED');
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITMODULES_NOT_STAGED' });
+      });
+    });
+  });
+
+  describe('Given .gitmodules edited and an absent member before the gitlink', () => {
+    describe('When mv names the directory', () => {
+      it('Then it throws MV_BAD_SOURCE naming the member', async () => {
+        // Arrange
+        const { ctx } = await withEditedGitmodules('p/sub');
+        await ctx.fs.writeUtf8(work(ctx, 'p/a'), 'f\n');
+        await add(ctx, ['p/a']);
+        await ctx.fs.rm(work(ctx, 'p/a'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['p'], 'q'), 'MV_BAD_SOURCE');
+
+        // Assert
+        expect(error.data).toEqual({ code: 'MV_BAD_SOURCE', source: 'p/a', destination: 'q/a' });
+      });
+    });
+  });
+
+  describe('Given a .git file that names nothing', () => {
+    describe('When mv names the submodule with skipErrors', () => {
+      it('Then it throws GITFILE_NOT_A_REPOSITORY', async () => {
+        // Arrange
+        const { ctx } = await withBrokenGitfile();
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'sub2', { skipErrors: true }),
+          'GITFILE_NOT_A_REPOSITORY',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITFILE_NOT_A_REPOSITORY', path: 'sub/.git' });
+      });
+    });
+  });
+
+  describe('Given a .git file that names nothing inside a directory', () => {
+    describe('When mv names the directory with skipErrors', () => {
+      it('Then it throws GITFILE_NOT_A_REPOSITORY', async () => {
+        // Arrange
+        const { ctx } = await withBrokenGitfile('p/sub');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['p'], 'q', { skipErrors: true }),
+          'GITFILE_NOT_A_REPOSITORY',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITFILE_NOT_A_REPOSITORY', path: 'p/sub/.git' });
+      });
+    });
+  });
+
+  describe('Given a .git file that names nothing and an absent later source', () => {
+    describe('When mv names both', () => {
+      it('Then it throws GITFILE_NOT_A_REPOSITORY', async () => {
+        // Arrange
+        const { ctx } = await withBrokenGitfile();
+        await ctx.fs.mkdir(work(ctx, 'keep'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub', 'nosuch'], 'keep'),
+          'GITFILE_NOT_A_REPOSITORY',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITFILE_NOT_A_REPOSITORY', path: 'sub/.git' });
+      });
+    });
+  });
+
+  describe('Given a .git file that names nothing and an absent later member', () => {
+    describe('When mv names the directory', () => {
+      it('Then it throws GITFILE_NOT_A_REPOSITORY', async () => {
+        // Arrange
+        const { ctx } = await withBrokenGitfile('p/sub');
+        await ctx.fs.writeUtf8(work(ctx, 'p/z'), 'z\n');
+        await add(ctx, ['p/z']);
+        await ctx.fs.rm(work(ctx, 'p/z'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['p'], 'q'), 'GITFILE_NOT_A_REPOSITORY');
+
+        // Assert
+        expect(error.data).toEqual({ code: 'GITFILE_NOT_A_REPOSITORY', path: 'p/sub/.git' });
+      });
+    });
+  });
+
+  describe('Given an edited .gitmodules and a disk that throws when a submodule file is asked for', () => {
+    describe('When mv renames a file', () => {
+      it('Then it moves', async () => {
+        // Arrange
+        const fixture = await withEditedGitmodules();
+        await fixture.ctx.fs.writeUtf8(work(fixture.ctx, 'd/f'), 'f\n');
+        await add(fixture.ctx, ['d/f']);
+        const ctx = refusingSubmoduleFiles(fixture.ctx);
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['k'], 'k2');
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'k', to: 'k2' }], skipped: [] });
+      });
+    });
+
+    describe('When mv renames a directory without a submodule', () => {
+      it('Then it moves', async () => {
+        // Arrange
+        const fixture = await withEditedGitmodules();
+        await fixture.ctx.fs.writeUtf8(work(fixture.ctx, 'd/f'), 'f\n');
+        await add(fixture.ctx, ['d/f']);
+        const ctx = refusingSubmoduleFiles(fixture.ctx);
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'e');
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'd/f', to: 'e/f' }], skipped: [] });
+      });
+    });
+  });
+});
+
+const gitmodulesNaming = (path: string): string =>
+  `[submodule "sub"]\n\tpath = ${path}\n\turl = ../up\n`;
+
+/** A populated submodule whose `.gitmodules` row is staged, `extra` after it. */
+const withStagedRow = async (extra = ''): Promise<SubmoduleFixture> => {
+  const fixture = await withSubmodule();
+  await fixture.ctx.fs.writeUtf8(
+    work(fixture.ctx, '.gitmodules'),
+    `${gitmodulesNaming('sub')}${extra}`,
+  );
+  await add(fixture.ctx, ['.gitmodules']);
+  return fixture;
+};
+
+const indexIds = async (ctx: Context): Promise<ReadonlyArray<readonly [string, string]>> =>
+  (await readIndex(ctx)).entries.map((entry) => [entry.path, entry.id] as const);
+
+describe('mv — the .gitmodules of a moved submodule', () => {
+  describe('Given a submodule named alone with its row staged', () => {
+    describe('When mv', () => {
+      it('Then the new text is staged and the index holds the new path', async () => {
+        // Arrange
+        const { ctx } = await withStagedRow();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['sub'], 'sub2');
+
+        // Assert
+        const staged = await indexEntry(ctx, '.gitmodules');
+        const expected = await writeObject(ctx, {
+          type: 'blob',
+          id: '' as ObjectId,
+          content: new TextEncoder().encode(gitmodulesNaming('sub2')),
+        });
+        expect(result).toEqual({ moved: [{ from: 'sub', to: 'sub2' }], skipped: [] });
+        expect(await readWork(ctx, '.gitmodules')).toBe(gitmodulesNaming('sub2'));
+        expect(staged?.id).toBe(expected);
+        expect((await indexIds(ctx)).map(([path]) => path)).toEqual(['.gitmodules', 'k', 'sub2']);
+      });
+    });
+  });
+
+  describe('Given the lock of .gitmodules held', () => {
+    describe('When mv names the submodule', () => {
+      it('Then the submodule moves with both pointers and .gitmodules keeps its entry', async () => {
+        // Arrange
+        const { ctx } = await withStagedRow();
+        await updateConfigEntries(ctx, [{ section: 'core', key: 'configLockTimeout', value: '0' }]);
+        await ctx.fs.writeUtf8(work(ctx, '.gitmodules.lock'), '');
+        const before = await indexEntry(ctx, '.gitmodules');
+        const sut = mv;
+
+        // Act
+        await sut(ctx, ['sub'], 'sub2');
+
+        // Assert
+        expect(await indexEntry(ctx, '.gitmodules')).toEqual(before);
+        expect(await indexEntry(ctx, 'sub2')).toBeDefined();
+        expect(await readWork(ctx, 'sub2/.git')).toBe('gitdir: ../.git/modules/sub\n');
+        expect(await ctx.fs.readUtf8(`${ctx.layout.gitDir}/modules/sub/config`)).toContain(
+          'worktree = ../../../sub2',
+        );
+      });
+    });
+  });
+
+  describe('Given a rename that is refused', () => {
+    describe('When mv names the submodule with skipErrors', () => {
+      it('Then .gitmodules is left as it stands', async () => {
+        // Arrange
+        const { ctx } = await withStagedRow();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['sub'], 'zz/y', { skipErrors: true });
+
+        // Assert
+        expect(result.skipped).toEqual([{ source: 'sub', reason: 'rename-failed' }]);
+        expect(await readWork(ctx, '.gitmodules')).toBe(gitmodulesNaming('sub'));
+      });
+    });
+  });
+
+  describe('Given a bad update mode in another row', () => {
+    describe('When mv names the submodule with skipErrors', () => {
+      it('Then it throws, the directory stays renamed and the index is unchanged', async () => {
+        // Arrange
+        const { ctx } = await withStagedRow(
+          '[submodule "x"]\n\tpath = x\n\turl = ../up\n\tupdate = bogus\n',
+        );
+        const before = await indexIds(ctx);
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['sub'], 'sub2', { skipErrors: true }),
+          'INVALID_OPTION',
+        );
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'INVALID_OPTION',
+          option: 'submodule.x.update',
+          reason: "invalid value 'bogus'",
+        });
+        expect(await exists(ctx, 'sub')).toBe(false);
+        expect(await exists(ctx, 'sub2/u')).toBe(true);
+        expect(await indexIds(ctx)).toEqual(before);
+      });
+    });
+  });
+});
+
+const rowOf = (name: string, path: string): string =>
+  `[submodule "${name}"]\n\tpath = ${path}\n\turl = ../up\n`;
+
+/** `d/s1` and `d/s2`, two populated submodules, `.gitmodules` staged with a row for each. */
+const withTwoInADirectory = async (): Promise<Context> => {
+  const { ctx } = await withSubmodule('d/s1', 's1');
+  await populateSubmodule(ctx, 'd/s2', 's2');
+  await ctx.fs.writeUtf8(work(ctx, '.gitmodules'), `${rowOf('s1', 'd/s1')}${rowOf('s2', 'd/s2')}`);
+  await add(ctx, ['d/s2', '.gitmodules']);
+  return ctx;
+};
+
+const moduleConfigOf = (ctx: Context, name: string): Promise<string> =>
+  ctx.fs.readUtf8(`${ctx.layout.gitDir}/modules/${name}/config`);
+
+describe('mv — the submodules inside a moved directory', () => {
+  describe('Given a directory holding two submodules', () => {
+    describe('When mv renames it', () => {
+      it('Then both rows, .git files and core.worktree name the new place', async () => {
+        // Arrange
+        const ctx = await withTwoInADirectory();
+        const sut = mv;
+
+        // Act
+        await sut(ctx, ['d'], 'e');
+
+        // Assert
+        const rows = `${rowOf('s1', 'e/s1')}${rowOf('s2', 'e/s2')}`;
+        const staged = await writeObject(ctx, {
+          type: 'blob',
+          id: '' as ObjectId,
+          content: new TextEncoder().encode(rows),
+        });
+        expect(await readWork(ctx, '.gitmodules')).toBe(rows);
+        expect((await indexEntry(ctx, '.gitmodules'))?.id).toBe(staged);
+        expect(await readWork(ctx, 'e/s1/.git')).toBe('gitdir: ../../.git/modules/s1\n');
+        expect(await readWork(ctx, 'e/s2/.git')).toBe('gitdir: ../../.git/modules/s2\n');
+        expect(await moduleConfigOf(ctx, 's1')).toContain('worktree = ../../../e/s1');
+        expect(await moduleConfigOf(ctx, 's2')).toContain('worktree = ../../../e/s2');
+      });
+    });
+  });
+
+  describe('Given a locked module config on a member and a second named submodule', () => {
+    describe('When mv moves the directory, then the submodule', () => {
+      it('Then the second is whole and the index is unchanged', async () => {
+        // Arrange
+        const ctx = await withTwoInADirectory();
+        await populateSubmodule(ctx, 'sub', 'sub');
+        await add(ctx, ['sub']);
+        await ctx.fs.mkdir(work(ctx, 'keep'));
+        await updateConfigEntries(ctx, [{ section: 'core', key: 'configLockTimeout', value: '0' }]);
+        await ctx.fs.writeUtf8(`${ctx.layout.gitDir}/modules/s1/config.lock`, '');
+        const before = await indexIds(ctx);
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['d', 'sub'], 'keep'), 'RESOURCE_LOCKED');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'RESOURCE_LOCKED',
+          resource: 'config',
+          path: `${ctx.layout.gitDir}/modules/s1/config.lock`,
+        });
+        expect(await readWork(ctx, 'keep/sub/.git')).toBe('gitdir: ../../.git/modules/sub\n');
+        expect(await moduleConfigOf(ctx, 'sub')).toContain('worktree = ../../../keep/sub');
+        expect(await indexIds(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a directory whose rename is refused', () => {
+    describe('When mv with skipErrors', () => {
+      it("Then each submodule's .git file stands at its new place and the directory is gone", async () => {
+        // Arrange
+        const ctx = await withTwoInADirectory();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'zz/y', { skipErrors: true });
+
+        // Assert
+        expect(result.skipped).toEqual([{ source: 'd', reason: 'rename-failed' }]);
+        expect(await readWork(ctx, 'zz/y/s1/.git')).toBe('gitdir: ../../../.git/modules/s1\n');
+        expect(await readWork(ctx, 'zz/y/s2/.git')).toBe('gitdir: ../../../.git/modules/s2\n');
+        expect(await exists(ctx, 'd')).toBe(false);
+      });
+    });
+  });
+
+  describe('Given a directory whose rename is refused and a new place that may not be made', () => {
+    describe('When mv with skipErrors', () => {
+      it('Then it throws PERMISSION_DENIED and the source directory is still there', async () => {
+        // Arrange
+        const ctx = await withTwoInADirectory();
+        const refusing: Context = {
+          ...ctx,
+          fs: {
+            ...ctx.fs,
+            mkdir: async (path: string) => {
+              if (path === work(ctx, 'zz/y/s1')) throw permissionDenied(path);
+              await ctx.fs.mkdir(path);
+            },
+          },
+        };
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(refusing, ['d'], 'zz/y', { skipErrors: true }),
+          'PERMISSION_DENIED',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'PERMISSION_DENIED', path: work(ctx, 'zz/y/s1') });
+        expect(await exists(ctx, 'd/s1/u')).toBe(true);
+        expect(await exists(ctx, 'd/s2/u')).toBe(true);
+      });
+    });
+  });
+
+  describe('Given a file on the way to the new place of a directory', () => {
+    describe('When mv with skipErrors', () => {
+      it('Then it throws NOT_A_DIRECTORY naming the first submodule and the directory stays', async () => {
+        // Arrange
+        const ctx = await withTwoInADirectory();
+        await ctx.fs.writeUtf8(work(ctx, 'b'), 'b\n');
+        const before = await indexIds(ctx);
+        const config = await moduleConfigOf(ctx, 's1');
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(ctx, ['d'], 'b/c', { skipErrors: true }),
+          'NOT_A_DIRECTORY',
+        );
+
+        // Assert
+        expect(error.data).toEqual({ code: 'NOT_A_DIRECTORY', path: work(ctx, 'b/c/s1') });
+        expect(await readWork(ctx, 'b')).toBe('b\n');
+        expect(await readWork(ctx, '.gitmodules')).toBe(
+          `${rowOf('s1', 'b/c/s1')}${rowOf('s2', 'd/s2')}`,
+        );
+        expect(await readWork(ctx, 'd/s1/.git')).toBe('gitdir: ../../.git/modules/s1\n');
+        expect(await moduleConfigOf(ctx, 's1')).toBe(config);
+        expect(await exists(ctx, 'd/s2/u')).toBe(true);
+        expect(await indexIds(ctx)).toEqual(before);
+      });
+    });
+  });
+
+  describe('Given a directory holding a skip-worktree submodule that is absent', () => {
+    describe('When mv renames it', () => {
+      it('Then that gitlink moves in the index and is not followed', async () => {
+        // Arrange
+        const ctx = await withTwoInADirectory();
+        await markSkipWorktree(ctx, 'd/s2');
+        await ctx.fs.rmRecursive(work(ctx, 'd/s2'));
+        const config = await moduleConfigOf(ctx, 's2');
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['d'], 'e');
+
+        // Assert
+        expect(result.moved).toEqual([
+          { from: 'd/s1', to: 'e/s1' },
+          { from: 'd/s2', to: 'e/s2' },
+        ]);
+        expect(await readWork(ctx, '.gitmodules')).toBe(
+          `${rowOf('s1', 'e/s1')}${rowOf('s2', 'd/s2')}`,
+        );
+        expect(await exists(ctx, 'e/s2')).toBe(false);
+        expect(await moduleConfigOf(ctx, 's2')).toBe(config);
       });
     });
   });

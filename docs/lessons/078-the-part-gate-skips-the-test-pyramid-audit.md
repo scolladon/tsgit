@@ -11,10 +11,11 @@ evidence:
   - tooling/test-pyramid/detect-sut-binds-result.ts
   - test/unit/domain/objects/commit-text.test.ts
   - test/integration/commit-text-stops-interop.test.ts
+  - test/unit/application/commands/internal/submodule-move.test.ts
 source: { run: bench-harness-hygiene, phase: implementation, date: 2026-12-07 }
 status: active
 supersedes: []
-last-verified: 2026-12-31
+last-verified: 2027-01-01
 ---
 # 078 — The part gate skips the test-pyramid audit
 
@@ -44,3 +45,7 @@ Refreshed 2026-12-25: `test/unit/domain/objects/commit-text.test.ts` and
 `check:test-pyramid` listed 19 findings in their suites (9 of this kind, 5 titles, 4 thin
 assertions, 1 name). The lesson was not shown to those parts: its subjects named the tooling
 tests only. They now cover every test file.
+
+Refreshed 2027-01-01: `test/unit/application/commands/internal/submodule-move.test.ts` — eleven
+tests bound `sut` to the object `createSubmoduleMover` returns. Every part passed the targeted
+gate, which does not run the audit; the full gate went red after the last part.

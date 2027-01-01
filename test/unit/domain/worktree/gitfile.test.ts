@@ -163,6 +163,22 @@ describe('commondir value parsing', () => {
     });
   });
 
+  describe('Given a commondir file of 1 MiB of line ends before a last character', () => {
+    describe('When parseCommondir runs', () => {
+      it('Then every line end is kept', () => {
+        // Arrange
+        const text = `${'\n'.repeat(1 << 20)}x`;
+        const sut = parseCommondir;
+
+        // Act
+        const result = sut(text);
+
+        // Assert
+        expect(result).toEqual({ kind: 'ok', path: text });
+      });
+    });
+  });
+
   describe('Given a commondir file containing only a newline', () => {
     describe('When parseCommondir runs', () => {
       it('Then it is empty', () => {

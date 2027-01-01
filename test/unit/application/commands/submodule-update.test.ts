@@ -1929,6 +1929,13 @@ const isCheckedOutAt = async (ctx: Context, path: string): Promise<boolean> =>
 const hasGitfile = (ctx: Context, path: string): Promise<boolean> =>
   ctx.fs.exists(gitfileOf(ctx, path));
 
+/** The same repository, its work tree spelled through a link to it. */
+const namedThroughALink = async (ctx: Context): Promise<Context> => {
+  const workDir = inWork(ctx, 'lk');
+  await ctx.fs.symlink('.', workDir);
+  return { ...ctx, cwd: workDir, layout: { ...ctx.layout, workDir, gitDir: `${workDir}/.git` } };
+};
+
 /**
  * `ctx` running `meddle` once, when `b` is first requested: `a` is laid down by then. Its url,
  * `NOWHERE`, is served from the reachable remote.
@@ -2034,6 +2041,31 @@ describe('commands/submodule — update in two passes', () => {
           true,
           true,
         ]);
+      });
+    });
+  });
+
+  describe('Given a work tree named through a link and a file that appears in the first path while the second is cloned', () => {
+    describe('When update runs', () => {
+      it('Then the file is kept and the refusal is thrown', async () => {
+        // Arrange
+        const seeded = await seedTrio({ b: NOWHERE });
+        const linked = await namedThroughALink(seeded.ctx);
+        const ctx = meddlingBeforeB(linked, () =>
+          linked.fs.writeUtf8(inWork(linked, 'a/lib.txt'), 'mine\n'),
+        );
+        const sut = submoduleUpdate;
+
+        // Act
+        const result = await refusalOf(sut(ctx));
+
+        // Assert
+        expect(result).toEqual({
+          code: 'CHECKOUT_OVERWRITE_DIRTY',
+          localChanges: [],
+          untracked: ['lib.txt'],
+        });
+        expect(await ctx.fs.readUtf8(inWork(ctx, 'a/lib.txt'))).toBe('mine\n');
       });
     });
   });

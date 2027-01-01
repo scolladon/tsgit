@@ -237,6 +237,42 @@ describe('realpathAllowingMissingLeaf', () => {
   });
 
   describe.each([
+    { given: 'a file', path: '/repo/k/../x', climbs: { climbsOutOfAFile: true } },
+    {
+      given: 'a file named through a link',
+      path: '/repo/to-k/../x',
+      climbs: { climbsOutOfAFile: true },
+    },
+    { given: 'a file, a dot between', path: '/repo/k/./../x', climbs: { climbsOutOfAFile: true } },
+    { given: 'a directory', path: '/repo/d/../x', climbs: {} },
+    {
+      given: 'a file, then a directory',
+      path: '/repo/k/../d/../x',
+      climbs: { climbsOutOfAFile: true },
+    },
+    { given: 'a directory beside a file it ends in', path: '/repo/d/../k', climbs: {} },
+    { given: 'the root, before any name', path: '/../repo/x', climbs: {} },
+  ])('Given a path that climbs out of $given', ({ path, climbs }) => {
+    describe('When realpathOutcome', () => {
+      it('Then it is resolved as git resolves it and tells of a file climbed out of', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.mkdir('/repo/d');
+        await ctx.fs.writeUtf8('/repo/k', 'k');
+        await ctx.fs.symlink('k', '/repo/to-k');
+        const sut = realpathOutcome;
+
+        // Act
+        const result = await sut(posixGitPathSyntax, ctx.fs, path, CWD);
+
+        // Assert
+        const expected = path.endsWith('k') ? '/repo/k' : '/repo/x';
+        expect(result).toEqual({ kind: 'resolved', path: expected, ...climbs });
+      });
+    });
+  });
+
+  describe.each([
     { links: 33, expected: '/repo/real/objects' },
     { links: 34, expected: undefined },
   ])('Given a chain of $links symlinks to the directory', ({ links, expected }) => {
@@ -317,6 +353,23 @@ describe('realpathAllowingMissingLeaf', () => {
 
         // Assert
         expect(result).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a path of two names without a root', () => {
+    describe('When realpathAllowingMissingLeaf from a rooted cwd', () => {
+      it('Then the names are resolved in their order under the cwd', async () => {
+        // Arrange
+        const ctx = createMemoryContext();
+        await ctx.fs.mkdir('/repo/d/e');
+        const sut = realpathAllowingMissingLeaf;
+
+        // Act
+        const result = await sut(posixGitPathSyntax, ctx.fs, 'd/e', CWD);
+
+        // Assert
+        expect(result).toBe('/repo/d/e');
       });
     });
   });

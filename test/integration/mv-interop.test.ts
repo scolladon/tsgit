@@ -21,6 +21,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  readlink,
   realpath,
   rename,
   rm,
@@ -66,6 +67,29 @@ const pathExists = async (dir: string, rel: string): Promise<boolean> => {
 };
 
 const GIT_DIE_HEAD = 200;
+
+const removedFile =
+  (rel: string) =>
+  (dir: string): Promise<void> =>
+    rm(path.join(dir, rel));
+
+const directoryAtFile =
+  (rel: string) =>
+  async (dir: string): Promise<void> => {
+    await rm(path.join(dir, rel));
+    await mkdir(path.join(dir, rel));
+    await writeFile(path.join(dir, rel, 'inside'), 'inside\n');
+  };
+
+const unmergedFile =
+  (rel: string) =>
+  async (dir: string): Promise<void> => {
+    const oid = runGit(['-C', dir, 'rev-parse', `:${rel}`]).trim();
+    const stages = [1, 2, 3].map((stage) => `100644 ${oid} ${stage}\t${rel}`);
+    const input = [`0 ${'0'.repeat(40)}\t${rel}`, ...stages, ''].join('\n');
+    const run = tryRunGitWithExit(['-C', dir, 'update-index', '--index-info'], { input });
+    expect(run.exitCode).toBe(0);
+  };
 
 describe.skipIf(!GIT_AVAILABLE)('mv porcelain interop', () => {
   let pair: PeerPair;
@@ -124,6 +148,601 @@ describe.skipIf(!GIT_AVAILABLE)('mv porcelain interop', () => {
         const ours = snapshot(pair.ours);
         expect(ours.stage).toBe(peer.stage);
         expect(ours.tree).toBe(peer.tree);
+      });
+    });
+  });
+
+  const seedDrifted = async (
+    files: ReadonlyArray<string>,
+    drift: (dir: string) => Promise<void>,
+  ): Promise<void> => {
+    await seed(files.map((file) => ({ path: file, content: `${file}\n` })));
+    for (const dir of [pair.peer, pair.ours]) await drift(dir);
+  };
+
+  describe.each([
+    {
+      label: 'a member of the source gone from disk (row G1)',
+      files: ['keep/x', 'keep/y'],
+      drift: removedFile('keep/x'),
+      gitArgs: ['keep', 'e'],
+      sources: ['keep'],
+      destination: 'e',
+      options: {},
+      fatal: 'bad source, source=keep/x, destination=e/x',
+      named: { source: 'keep/x', destination: 'e/x' },
+    },
+    {
+      label: 'a member of the source gone from disk, in a dry run (row G1)',
+      files: ['keep/x', 'keep/y'],
+      drift: removedFile('keep/x'),
+      gitArgs: ['-n', 'keep', 'e'],
+      sources: ['keep'],
+      destination: 'e',
+      options: { dryRun: true },
+      fatal: 'bad source, source=keep/x, destination=e/x',
+      named: { source: 'keep/x', destination: 'e/x' },
+    },
+    {
+      label: 'a directory standing at a tracked member, errors skipped (row Z1)',
+      files: ['d/f', 'd/g'],
+      drift: directoryAtFile('d/f'),
+      gitArgs: ['-k', 'd', 'e'],
+      sources: ['d'],
+      destination: 'e',
+      options: { skipErrors: true },
+      fatal: 'Directory d/f is in index and no submodule?',
+      named: { source: 'd/f', destination: 'e/f' },
+    },
+    {
+      label: 'a directory standing at the tracked source, errors skipped (row Z1)',
+      files: ['a', 'other'],
+      drift: directoryAtFile('a'),
+      gitArgs: ['-k', 'a', 'b'],
+      sources: ['a'],
+      destination: 'b',
+      options: { skipErrors: true },
+      fatal: 'Directory a is in index and no submodule?',
+      named: { source: 'a', destination: 'b' },
+    },
+    {
+      label: 'a conflicted member before an absent source (row O)',
+      files: ['d/f', 'd/g', 'keep/k'],
+      drift: unmergedFile('d/f'),
+      gitArgs: ['d', 'nosuch', 'keep'],
+      sources: ['d', 'nosuch'],
+      destination: 'keep',
+      options: {},
+      fatal: 'bad source, source=nosuch, destination=keep/nosuch',
+      named: { source: 'nosuch', destination: 'keep/nosuch' },
+    },
+  ])('Given $label', (row) => {
+    describe('When git mv and repo.mv run it', () => {
+      it('Then both refuse naming the same path and change nothing', async () => {
+        // Arrange
+        await seedDrifted(row.files, row.drift);
+        const stageBefore = lsStage(pair.ours);
+        const diskBefore = await diskEntries(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', ...row.gitArgs]);
+        const data = await outcomeOf(() => repo.mv(row.sources, row.destination, row.options));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain(`fatal: ${row.fatal}`);
+        expect(data).toMatchObject({ code: 'MV_BAD_SOURCE', ...row.named });
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        expect(lsStage(pair.peer)).toBe(stageBefore);
+        expect(await diskEntries(pair.ours)).toEqual(diskBefore);
+        expect(await diskEntries(pair.peer)).toEqual(diskBefore);
+      });
+    });
+  });
+
+  describe('Given a member of the source gone from disk, errors skipped (row G1)', () => {
+    describe('When git mv -k and repo.mv rename the directory', () => {
+      it('Then both move the rest and keep the absent member in the index', async () => {
+        // Arrange
+        await seedDrifted(['keep/x', 'keep/y'], removedFile('keep/x'));
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'keep', 'e']);
+        const result = await repo.mv(['keep'], 'e', { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([{ from: 'keep/y', to: 'e/y' }]);
+        expect(result.skipped).toEqual([{ source: 'keep/x', reason: 'bad-source' }]);
+        expect(lsStage(pair.ours)).toBe(lsStage(pair.peer));
+        expect(await diskEntries(pair.ours)).toEqual(await diskEntries(pair.peer));
+      });
+    });
+  });
+
+  describe('Given a directory at the tracked source and a destination on disk (row Z1)', () => {
+    describe('When git mv and repo.mv run it', () => {
+      it('Then both refuse it as an existing destination and change nothing', async () => {
+        // Arrange
+        await seedDrifted(['a', 'keep/x'], directoryAtFile('a'));
+        const stageBefore = lsStage(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', 'a', 'keep/x']);
+        const data = await outcomeOf(() => repo.mv(['a'], 'keep/x'));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(data).toMatchObject({ code: 'MV_DESTINATION_EXISTS', source: 'a' });
+        expect(gitRun.stderr).toContain(fatalLine('destination already exists', data));
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        expect(lsStage(pair.peer)).toBe(stageBefore);
+      });
+    });
+  });
+
+  describe('Given a tracked directory and an absent destination with a final slash (row F5)', () => {
+    describe('When git mv and repo.mv run it', () => {
+      it('Then both rename the directory to it', async () => {
+        // Arrange
+        await seed([
+          { path: 'keep/x', content: 'x\n' },
+          { path: 'keep/y', content: 'y\n' },
+        ]);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', 'keep', 'fresh/']);
+        const result = await repo.mv(['keep'], 'fresh/');
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([
+          { from: 'keep/x', to: 'fresh/x' },
+          { from: 'keep/y', to: 'fresh/y' },
+        ]);
+        expect(snapshot(pair.ours)).toEqual(snapshot(pair.peer));
+        expect(await diskEntries(pair.ours)).toEqual(await diskEntries(pair.peer));
+      });
+    });
+  });
+
+  describe('Given a tracked directory and a destination whose parent is missing (row F6)', () => {
+    const tracked = [
+      { path: 'keep/x', content: 'x\n' },
+      { path: 'keep/y', content: 'y\n' },
+    ];
+
+    describe('When git mv -k and repo.mv skip errors renaming it', () => {
+      it('Then both move it in the index, delete it and leave nothing at the destination', async () => {
+        // Arrange
+        await seed(tracked);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'keep', 'zz/y']);
+        const result = await repo.mv(['keep'], 'zz/y', { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([
+          { from: 'keep/x', to: 'zz/y/x' },
+          { from: 'keep/y', to: 'zz/y/y' },
+        ]);
+        expect(result.skipped).toEqual([{ source: 'keep', reason: 'rename-failed' }]);
+        expect(snapshot(pair.ours)).toEqual(snapshot(pair.peer));
+        expect(await diskEntries(pair.ours)).toEqual([]);
+        expect(await diskEntries(pair.peer)).toEqual([]);
+      });
+    });
+
+    describe('When git mv -n and repo.mv dry-run it', () => {
+      it('Then both answer the move and change nothing', async () => {
+        // Arrange
+        await seed(tracked);
+        const stageBefore = lsStage(pair.ours);
+        const diskBefore = await diskEntries(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-n', 'keep', 'zz/y']);
+        const result = await repo.mv(['keep'], 'zz/y', { dryRun: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([
+          { from: 'keep/x', to: 'zz/y/x' },
+          { from: 'keep/y', to: 'zz/y/y' },
+        ]);
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        expect(lsStage(pair.peer)).toBe(stageBefore);
+        expect(await diskEntries(pair.ours)).toEqual(diskBefore);
+        expect(await diskEntries(pair.peer)).toEqual(diskBefore);
+      });
+    });
+  });
+
+  const seedNamed = async (files: ReadonlyArray<string>): Promise<void> =>
+    seed(files.map((file) => ({ path: file, content: `${file}\n` })));
+
+  const stagedIdOf = (dir: string, file: string): string =>
+    runGit(['-C', dir, 'rev-parse', `:${file}`]);
+
+  const expectTwins = async (): Promise<void> => {
+    expect(snapshot(pair.ours)).toEqual(snapshot(pair.peer));
+    expect(await diskEntries(pair.ours)).toEqual(await diskEntries(pair.peer));
+  };
+
+  describe('Given two files bound for one target, errors skipped (row J1)', () => {
+    describe('When git mv -k and repo.mv run it', () => {
+      it('Then both move the first and skip the second', async () => {
+        // Arrange
+        await seedNamed(['a', 'x/a', 'keep/k']);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'a', 'x/a', 'keep']);
+        const result = await repo.mv(['a', 'x/a'], 'keep', { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([{ from: 'a', to: 'keep/a' }]);
+        expect(result.skipped).toEqual([{ source: 'x/a', reason: 'multiple-sources-same-target' }]);
+        await expectTwins();
+      });
+    });
+
+    describe('When git mv -f and repo.mv with force run it', () => {
+      it('Then both refuse naming the second file and move nothing', async () => {
+        // Arrange
+        await seedNamed(['a', 'x/a', 'keep/k']);
+        const stageBefore = lsStage(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-f', 'a', 'x/a', 'keep']);
+        const data = await outcomeOf(() => repo.mv(['a', 'x/a'], 'keep', { force: true }));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain(
+          fatalLine('multiple sources for the same target', {
+            source: 'x/a',
+            destination: 'keep/a',
+          }),
+        );
+        expect(data).toEqual({
+          code: 'MV_MULTIPLE_SOURCES_SAME_TARGET',
+          source: 'x/a',
+          destination: 'keep/a',
+        });
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        await expectTwins();
+      });
+    });
+  });
+
+  describe('Given two files bound for one target that a file holds (row J1f)', () => {
+    const files = ['a', 'x/a', 'keep/a'];
+
+    describe.each([
+      { flags: ['-f'], options: { force: true } },
+      { flags: ['-f', '-k'], options: { force: true, skipErrors: true } },
+    ])('When git mv $flags and repo.mv run it', ({ flags, options }) => {
+      it('Then in both the second overwrites the first', async () => {
+        // Arrange
+        await seedNamed(files);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', ...flags, 'a', 'x/a', 'keep']);
+        const result = await repo.mv(['a', 'x/a'], 'keep', options);
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result).toEqual({
+          moved: [
+            { from: 'a', to: 'keep/a' },
+            { from: 'x/a', to: 'keep/a' },
+          ],
+          skipped: [],
+        });
+        expect(await readFile(path.join(pair.peer, 'keep/a'), 'utf8')).toBe('x/a\n');
+        await expectTwins();
+      });
+    });
+
+    describe('When both run it with the second file edited to the text of the first', () => {
+      it('Then both indexes keep what the second had staged', async () => {
+        // Arrange
+        await seedNamed(files);
+        for (const dir of [pair.ours, pair.peer]) await writeFile(path.join(dir, 'x/a'), 'a\n');
+        const staged = stagedIdOf(pair.ours, 'x/a');
+
+        // Act
+        runGit(['-C', pair.peer, 'mv', '-f', 'a', 'x/a', 'keep']);
+        await repo.mv(['a', 'x/a'], 'keep', { force: true });
+
+        // Assert
+        expect(stagedIdOf(pair.ours, 'keep/a')).toBe(staged);
+        await expectTwins();
+      });
+    });
+
+    describe('When git mv -k and repo.mv with skipErrors run it', () => {
+      it('Then both skip the two files and move nothing', async () => {
+        // Arrange
+        await seedNamed(files);
+        const stageBefore = lsStage(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'a', 'x/a', 'keep']);
+        const result = await repo.mv(['a', 'x/a'], 'keep', { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.skipped).toEqual([
+          { source: 'a', reason: 'destination-exists' },
+          { source: 'x/a', reason: 'destination-exists' },
+        ]);
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        await expectTwins();
+      });
+    });
+  });
+
+  describe('Given two files, the target of the second a directory (row E5)', () => {
+    const files = ['a', 'b', 'keep/b/f'];
+
+    describe.each([
+      { flags: ['-f'], options: { force: true } },
+      { flags: ['-f', '-n'], options: { force: true, dryRun: true } },
+    ])('When git mv $flags and repo.mv run it', ({ flags, options }) => {
+      it('Then both refuse naming the second file and move nothing', async () => {
+        // Arrange
+        await seedNamed(files);
+        const stageBefore = lsStage(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', ...flags, 'a', 'b', 'keep']);
+        const data = await outcomeOf(() => repo.mv(['a', 'b'], 'keep', options));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain(
+          fatalLine('Cannot overwrite', { source: 'b', destination: 'keep/b' }),
+        );
+        expect(data).toEqual({
+          code: 'MV_DESTINATION_EXISTS',
+          source: 'b',
+          destination: 'keep/b',
+        });
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        await expectTwins();
+      });
+    });
+
+    describe('When git mv -f -k and repo.mv run it', () => {
+      it('Then both move the first and skip the second', async () => {
+        // Arrange
+        await seedNamed(files);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-f', '-k', 'a', 'b', 'keep']);
+        const result = await repo.mv(['a', 'b'], 'keep', { force: true, skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result).toEqual({
+          moved: [{ from: 'a', to: 'keep/a' }],
+          skipped: [{ source: 'b', reason: 'destination-exists' }],
+        });
+        await expectTwins();
+      });
+    });
+  });
+
+  describe('Given two directories without a common name for one target (row J2)', () => {
+    const files = ['z/a', 'x/z/b', 'keep/k'];
+
+    describe('When git mv and repo.mv run it', () => {
+      it('Then both rename the first, refuse the second and leave the index', async () => {
+        // Arrange
+        await seedNamed(files);
+        const stageBefore = lsStage(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', 'z', 'x/z', 'keep']);
+        const data = await outcomeOf(() => repo.mv(['z', 'x/z'], 'keep'));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain("fatal: renaming 'x/z' to 'keep/z' failed");
+        expect(data).toEqual({ code: 'DIRECTORY_NOT_EMPTY', path: 'x/z' });
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        expect(lsStage(pair.peer)).toBe(stageBefore);
+        expect(await diskEntries(pair.ours)).toEqual(await diskEntries(pair.peer));
+      });
+    });
+
+    describe('When git mv -k and repo.mv skip errors running it', () => {
+      it('Then both move every member in the index and delete the second directory', async () => {
+        // Arrange
+        await seedNamed(files);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'z', 'x/z', 'keep']);
+        const result = await repo.mv(['z', 'x/z'], 'keep', { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([
+          { from: 'x/z/b', to: 'keep/z/b' },
+          { from: 'z/a', to: 'keep/z/a' },
+        ]);
+        expect(result.skipped).toEqual([{ source: 'x/z', reason: 'rename-failed' }]);
+        await expectTwins();
+      });
+    });
+  });
+
+  describe('Given two directories with a common name for one target (row U2)', () => {
+    const files = ['z/a', 'x/z/a', 'keep/k'];
+
+    describe('When git mv and repo.mv run it', () => {
+      it('Then both refuse naming the member of the second and move nothing', async () => {
+        // Arrange
+        await seedNamed(files);
+        const stageBefore = lsStage(pair.ours);
+        const diskBefore = await diskEntries(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', 'z', 'x/z', 'keep']);
+        const data = await outcomeOf(() => repo.mv(['z', 'x/z'], 'keep'));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain(
+          fatalLine('multiple sources for the same target', {
+            source: 'x/z/a',
+            destination: 'keep/z/a',
+          }),
+        );
+        expect(data).toEqual({
+          code: 'MV_MULTIPLE_SOURCES_SAME_TARGET',
+          source: 'x/z/a',
+          destination: 'keep/z/a',
+        });
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        expect(lsStage(pair.peer)).toBe(stageBefore);
+        expect(await diskEntries(pair.ours)).toEqual(diskBefore);
+        expect(await diskEntries(pair.peer)).toEqual(diskBefore);
+      });
+    });
+
+    describe('When git mv -k and repo.mv skip errors running it', () => {
+      it('Then both move the first and keep the member of the second', async () => {
+        // Arrange
+        await seedNamed(files);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'z', 'x/z', 'keep']);
+        const result = await repo.mv(['z', 'x/z'], 'keep', { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([{ from: 'z/a', to: 'keep/z/a' }]);
+        expect(result.skipped).toEqual([
+          { source: 'x/z/a', reason: 'multiple-sources-same-target' },
+          { source: 'x/z', reason: 'rename-failed' },
+        ]);
+        await expectTwins();
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'a destination whose parent is missing (row L1)', destination: 'zz/y' },
+    { label: 'an absent destination with a final slash (row L1)', destination: 'fresh/' },
+  ])('Given a file and $label, errors skipped', ({ destination }) => {
+    describe('When git mv -k and repo.mv run it', () => {
+      it('Then both skip the file and change nothing', async () => {
+        // Arrange
+        await seedNamed(['a']);
+        const stageBefore = lsStage(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', 'a', destination]);
+        const result = await repo.mv(['a'], destination, { skipErrors: true });
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([]);
+        expect(result.skipped).toEqual([{ source: 'a', reason: 'destination-directory-missing' }]);
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        await expectTwins();
+      });
+    });
+  });
+
+  describe.each([
+    {
+      label: 'an absent source and an absent destination with a final slash (row Y10)',
+      args: ['nosuch', 'fresh/'],
+      sources: ['nosuch'],
+      destination: 'fresh/',
+      fatal: 'bad source, source=nosuch, destination=fresh/',
+      named: { code: 'MV_BAD_SOURCE', source: 'nosuch', destination: 'fresh/' },
+    },
+    {
+      label: 'two sources and an absent destination with a final slash (row X1)',
+      args: ['a', 'd', 'fresh/'],
+      sources: ['a', 'd'],
+      destination: 'fresh/',
+      fatal: "destination 'fresh/' is not a directory",
+      named: { code: 'MV_DESTINATION_NOT_DIRECTORY', destination: 'fresh/' },
+    },
+    {
+      label: 'a directory moved onto a file written with a final slash (row F5)',
+      args: ['d', 'a/'],
+      sources: ['d'],
+      destination: 'a/',
+      fatal: 'destination already exists, source=d, destination=a',
+      named: { code: 'MV_DESTINATION_EXISTS', source: 'd', destination: 'a' },
+    },
+    {
+      label: 'a file moved onto its own name with a final slash (row F5)',
+      args: ['a', 'a/'],
+      sources: ['a'],
+      destination: 'a/',
+      fatal: 'can not move directory into itself, source=a, destination=a/',
+      named: { code: 'MV_INTO_SELF', source: 'a', destination: 'a/' },
+    },
+  ])('Given $label', (row) => {
+    describe('When git mv and repo.mv run it', () => {
+      it('Then both refuse it the same way and change nothing', async () => {
+        // Arrange
+        await seed([
+          { path: 'a', content: 'a\n' },
+          { path: 'd/f', content: 'f\n' },
+        ]);
+        const stageBefore = lsStage(pair.ours);
+        const diskBefore = await diskEntries(pair.ours);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', ...row.args]);
+        const data = await outcomeOf(() => repo.mv(row.sources, row.destination));
+
+        // Assert
+        expect(gitRun.exitCode).toBe(128);
+        expect(gitRun.stderr).toContain(`fatal: ${row.fatal}`);
+        expect(data).toMatchObject(row.named);
+        expect(lsStage(pair.ours)).toBe(stageBefore);
+        expect(lsStage(pair.peer)).toBe(stageBefore);
+        expect(await diskEntries(pair.ours)).toEqual(diskBefore);
+        expect(await diskEntries(pair.peer)).toEqual(diskBefore);
+      });
+    });
+  });
+
+  describe.each([
+    { label: 'merged', drift: removedFile('c') },
+    {
+      label: 'unmerged',
+      drift: async (dir: string): Promise<void> => {
+        await unmergedFile('c')(dir);
+        await removedFile('c')(dir);
+      },
+    },
+  ])('Given a $label tracked target absent from disk (row K1)', ({ drift }) => {
+    describe('When git mv and repo.mv move a file onto it without force', () => {
+      it('Then both move it and leave it alone at the target', async () => {
+        // Arrange
+        await seedDrifted(['a', 'c'], drift);
+
+        // Act
+        const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', 'a', 'c']);
+        const result = await repo.mv(['a'], 'c');
+
+        // Assert
+        expect(gitRun.exitCode).toBe(0);
+        expect(result.moved).toEqual([{ from: 'a', to: 'c' }]);
+        expect(lsStage(pair.ours)).toBe(lsStage(pair.peer));
+        expect(await diskEntries(pair.ours)).toEqual(await diskEntries(pair.peer));
       });
     });
   });
@@ -1609,6 +2228,22 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
         },
       );
 
+      describe('When the link is the source and the destination is absent with a slash (row F5)', () => {
+        it('Then git and tsgit rename the link to it', async () => {
+          // Arrange
+          const sut = repo;
+
+          // Act
+          const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', 'inner', 'fresh/']);
+          const result = await sut.mv(['inner'], 'fresh/');
+
+          // Assert
+          expect(gitRun.exitCode).toBe(0);
+          expect(result.moved).toEqual([{ from: 'inner', to: 'fresh' }]);
+          await expectParity();
+        });
+      });
+
       describe('When a dry run moves a directory beyond the link (row Y13)', () => {
         it('Then git and tsgit refuse, and with skipErrors both return and change nothing', async () => {
           // Arrange
@@ -1999,6 +2634,63 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
           });
           expect(gitRun.stderr).toContain(fatalLine('can not move directory into itself', data));
           await expectParity();
+        });
+      });
+    });
+
+    describe('Given a link that the directory of a later file is reached through', () => {
+      beforeEach(async () => {
+        await seed(['m/k', 'm/f', 'f']);
+        await linkBoth('k', 'm', true);
+        await linkBoth('l', 'k', true);
+      });
+
+      const expectLinkAloneRenamed = async (): Promise<void> => {
+        await expectParity();
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(await readlink(path.join(dir, 'm/k'))).toBe('m');
+          expect(await readFile(path.join(dir, 'f'), 'utf8')).toBe('f\n');
+          expect(await readFile(path.join(dir, 'm/f'), 'utf8')).toBe('m/f\n');
+        }
+      };
+
+      describe('When force moves the link, then the file', () => {
+        it('Then both refuse the rename of the file and leave the same tree and index', async () => {
+          // Arrange
+          const sut = repo;
+          const stageBefore = lsStage(pair.ours);
+
+          // Act
+          const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-f', 'k', 'f', 'l/']);
+          const data = await outcomeOf(() => sut.mv(['k', 'f'], 'l/', { force: true }));
+
+          // Assert
+          expect(gitRun.exitCode).toBe(128);
+          expect(gitRun.stderr).toContain(
+            "fatal: renaming 'f' to 'l/f' failed: No such file or directory",
+          );
+          expect(data).toEqual({ code: 'FILE_NOT_FOUND', path: 'f' });
+          expect(lsStage(pair.ours)).toBe(stageBefore);
+          await expectLinkAloneRenamed();
+        });
+      });
+
+      describe('When force and skipErrors move the link, then the file', () => {
+        it('Then both skip the file and leave the same tree and index', async () => {
+          // Arrange
+          const sut = repo;
+
+          // Act
+          const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', '-f', 'k', 'f', 'l/']);
+          const result = await sut.mv(['k', 'f'], 'l/', { force: true, skipErrors: true });
+
+          // Assert
+          expect(gitRun.exitCode).toBe(0);
+          expect(result).toEqual({
+            moved: [{ from: 'k', to: 'l/k' }],
+            skipped: [{ source: 'f', reason: 'rename-failed' }],
+          });
+          await expectLinkAloneRenamed();
         });
       });
     });
