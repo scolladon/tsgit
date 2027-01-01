@@ -84,7 +84,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 - **Trigger:** git's behaviour guarantees a property through its mechanism (two temporary files never share a name, for one), and the design reproduces it with a method that only makes a violation improbable.
 - **Rule:** reproduce the guarantee itself; never accept a probabilistic stand-in for a property git cannot violate.
-- **Evidence:** R-1440
+- **Evidence:** R-1440, R-1699
 - **Counter-cases:** none
 
 ## D-13 — A destructive edge git itself has is copied, not fixed
