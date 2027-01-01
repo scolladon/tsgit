@@ -10,7 +10,7 @@ evidence:
 source: { run: mv-directory-one-rename, phase: design, date: 2026-11-19 }
 status: active
 supersedes: []
-last-verified: 2026-12-30
+last-verified: 2027-01-01
 ---
 # 049 — A leaf-by-leaf move never deletes its source recursively
 

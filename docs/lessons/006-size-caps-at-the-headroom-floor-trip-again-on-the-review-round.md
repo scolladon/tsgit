@@ -13,7 +13,7 @@ evidence:
 source: { run: gc-size-lying-loose-blob, phase: review, date: 2026-10-21 }
 status: active
 supersedes: []
-last-verified: 2026-12-31
+last-verified: 2027-01-01
 ---
 # 006 — Size caps at the headroom floor trip again on the review round
 
@@ -61,3 +61,8 @@ true rows (1.4 kB and 670 B over) and the caps were raised once, after the revie
 `.size-limit.json` — the commit text encoding change raised `Chunks: domain` once at the
 implementation gate (139 → 139.3 kB, 149 B over on a clean build), and the second review round
 crossed it again together with the tarball (139.5 kB, 1638 → 1639 KiB).
+
+`.size-limit.json` and `tooling/verify-tarball.sh` — the submodule move raised three rows on a
+clean build after its last part, then again after each of its two review rounds, and the tarball
+once (1688 → 1689 KiB). Each gate met the caps, so each raise was needed for a green gate; the
+record is one table in the design's size section.

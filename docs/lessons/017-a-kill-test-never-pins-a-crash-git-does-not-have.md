@@ -1,5 +1,8 @@
 ---
 subjects:
+  - src/application/**
+  - src/domain/**
+  - .claude/workflow/mutation.md
   - src/application/primitives/apply-changeset.ts
   - test/integration/merge-abort-interop.test.ts
 phases: [validation]
@@ -11,10 +14,11 @@ evidence:
   - test/integration/sequencer-reset-interop.test.ts
   - src/application/commands/cherry-pick.ts
   - test/integration/diff-config-lazy-read-interop.test.ts
+  - test/integration/submodule-gitfile-interop.test.ts
 source: { run: forced-checkout-displace-occupant, phase: validation, date: 2026-10-25 }
 status: active
 supersedes: []
-last-verified: 2026-12-29
+last-verified: 2027-01-01
 ---
 # 017 — A kill test never pins a crash git does not have
 
@@ -46,3 +50,9 @@ interop row.
 `test/integration/merge-abort-interop.test.ts` and `test/integration/sequencer-reset-interop.test.ts` — the nested-occupant rows.
 `src/application/commands/cherry-pick.ts` — `cherryPickContinue` runs the `status` class check only while a stop is pending (`resume.source`); revert and rebase `continue` match. A survivor that dropped rebase's unconditional check looked like a missing refusal row; git 2.56.1 `continue` over a resolution committed by hand exits 0 with a malformed `status.renames`.
 `test/integration/diff-config-lazy-read-interop.test.ts` — the three "status.renames over a resolution committed by hand" sequencer rows.
+
+Refreshed 2027-01-01: `test/integration/submodule-gitfile-interop.test.ts`, "a .git link the host
+follows". A kill test pinned a broken checkout for a `.git` link whose place cannot be resolved.
+git 2.56.1 answers `status` and `add` there, exit 0. The row was red with `NOT_A_REPOSITORY`
+until the arm went back to no checkout. The lesson was not shown to that triage: its subjects
+named one primitive. They now cover the application and domain source.
