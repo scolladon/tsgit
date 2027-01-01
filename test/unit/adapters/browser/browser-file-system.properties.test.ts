@@ -354,10 +354,6 @@ describe('BrowserFileSystem reads beside replacements', () => {
 });
 
 describe('BrowserFileSystem writeExclusive over a store that fails', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   describe('Given an arbitrary fault and occupant', () => {
     describe('When a file is created', () => {
       it('Then the path holds the new file when the call succeeds, else what it held before', async () => {
@@ -466,7 +462,6 @@ describe('BrowserFileSystem bytes handed to a writable', () => {
     describe(`When ${name} writes it`, () => {
       it('Then the writable is handed the bytes of the view, in a buffer of their own', async () => {
         // Arrange
-        vi.stubGlobal('navigator', { locks: lockManager().locks });
         const bound = fc.nat({ max: 2 * MAX_FILE_BYTES });
         const buffer = fc.uint8Array({ maxLength: 2 * MAX_FILE_BYTES });
 

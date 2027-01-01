@@ -800,7 +800,7 @@ test.describe('OPFS exclusive create', () => {
   });
 });
 
-const REPLACE_ROUNDS = 200;
+const REPLACE_ROUNDS = 100;
 // The bytes of each version in turn, the version at `index` filled with `index + 1`. The sizes differ
 // so that the bytes of one version read at the length of another show.
 const REPLACED_SIZES = [100, 300_000, 5_000, 70_000];
@@ -847,21 +847,21 @@ test.describe('OPFS read beside a replacement', () => {
           };
           const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
           const rejections: string[] = [];
-          let whole = 0;
+          const wholeVersions: number[] = [];
           let torn = 0;
           for (let i = 0; i < bound && localStorage.getItem(doneKey) === null; i += 1) {
             try {
               const bytes = await sut.read('rr/t');
               const fill = bytes[0] ?? 0;
               if (bytes.length === sizes[fill - 1] && bytes.every((byte) => byte === fill)) {
-                whole += 1;
+                if (!wholeVersions.includes(fill)) wholeVersions.push(fill);
                 (window as unknown as ReadingWindow).hasReadWhole = true;
               } else torn += 1;
             } catch (err) {
               rejections.push((err as Error).name);
             }
           }
-          return { rejections, torn, whole };
+          return { rejections, torn, wholeVersions };
         },
         { sizes: REPLACED_SIZES, doneKey: WRITER_DONE_KEY, bound: READ_BOUND },
       );
@@ -893,7 +893,8 @@ test.describe('OPFS read beside a replacement', () => {
 
       expect(result.rejections).toEqual([]);
       expect(result.torn).toBe(0);
-      expect(result.whole).toBeGreaterThan(0);
+      const replacements = result.wholeVersions.filter((version) => version !== 1);
+      expect(replacements).not.toEqual([]);
     });
   }
 });

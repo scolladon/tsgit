@@ -1092,7 +1092,6 @@ describe('BrowserFileSystem writeExclusive', () => {
     describe('When both write', () => {
       it('Then one fulfils and the other rejects with FILE_EXISTS on the path asked', async () => {
         // Arrange
-        vi.stubGlobal('navigator', { locks: lockManager().locks });
         const sut = new BrowserFileSystem(growingRoot().root);
         const data = new Uint8Array([1]);
 
@@ -1113,7 +1112,6 @@ describe('BrowserFileSystem writeExclusive', () => {
     describe('When the winner has not closed its file yet', () => {
       it("Then the refused call settles after the winner's close", async () => {
         // Arrange
-        vi.stubGlobal('navigator', { locks: lockManager().locks });
         let release: () => void = () => undefined;
         const held = new Promise<void>((resolve) => {
           release = resolve;
@@ -1189,7 +1187,6 @@ describe('BrowserFileSystem writeExclusive', () => {
     describe('When another name is created', () => {
       it('Then the other file is closed first', async () => {
         // Arrange
-        vi.stubGlobal('navigator', { locks: lockManager().locks });
         let release: () => void = () => undefined;
         const held = new Promise<void>((resolve) => {
           release = resolve;
@@ -1214,7 +1211,6 @@ describe('BrowserFileSystem writeExclusive', () => {
     describe('When creating it', () => {
       it('Then the file is created', async () => {
         // Arrange
-        vi.stubGlobal('navigator', { locks: lockManager().locks });
         const { root, created } = growingRoot();
         const sut = new BrowserFileSystem(root);
 
@@ -1231,7 +1227,6 @@ describe('BrowserFileSystem writeExclusive', () => {
     describe('When creating the file', () => {
       it('Then passes that rejection on and creates no file', async () => {
         // Arrange
-        vi.stubGlobal('navigator', { locks: lockManager().locks });
         const rejection = rejectionNamed('NotAllowedError');
         const created: string[] = [];
         const sut = new BrowserFileSystem({
@@ -1260,7 +1255,6 @@ describe('BrowserFileSystem writeExclusive', () => {
     describe('When creating a file', () => {
       it('Then that rejection goes out and nothing stays at the path', async () => {
         // Arrange
-        vi.stubGlobal('navigator', { locks: lockManager().locks });
         const fault = rejectionNamed('QuotaExceededError');
         const { root, entries } = rootFailingAt(step, fault);
         const sut = new BrowserFileSystem(root);
@@ -1284,7 +1278,6 @@ describe('BrowserFileSystem writeExclusive', () => {
     describe('When creating it again', () => {
       it('Then throws FILE_EXISTS and the file stays', async () => {
         // Arrange
-        vi.stubGlobal('navigator', { locks: lockManager().locks });
         const { root, entries } = rootFailingAt('none', undefined);
         const sut = new BrowserFileSystem(root);
         await sut.writeExclusive('f', new Uint8Array([1]));
@@ -1309,7 +1302,6 @@ describe('BrowserFileSystem writeExclusive', () => {
     describe('When creating it', () => {
       it('Then an AggregateError carries the rejection, then the one of the removal', async () => {
         // Arrange
-        vi.stubGlobal('navigator', { locks: lockManager().locks });
         const fault = rejectionNamed('QuotaExceededError');
         const removal = rejectionNamed('NoModificationAllowedError');
         const { root } = rootFailingAt('write', fault, { removal });
@@ -1337,7 +1329,6 @@ describe('BrowserFileSystem writeExclusive', () => {
     describe('When creating it', () => {
       it('Then the first rejection goes out', async () => {
         // Arrange
-        vi.stubGlobal('navigator', { locks: lockManager().locks });
         const fault = rejectionNamed('QuotaExceededError');
         const removal = rejectionNamed('NotFoundError');
         const sut = new BrowserFileSystem(rootFailingAt('write', fault, { removal }).root);
@@ -1360,7 +1351,6 @@ describe('BrowserFileSystem writeExclusive', () => {
     describe('When creating it', () => {
       it('Then nothing stays at the path and the rejection of the abort goes out beside the first', async () => {
         // Arrange
-        vi.stubGlobal('navigator', { locks: lockManager().locks });
         const fault = rejectionNamed('QuotaExceededError');
         const abort = rejectionNamed('InvalidStateError');
         const { root, entries } = rootFailingAt('write', fault, { abort });
@@ -3240,10 +3230,6 @@ const VIEWS = [
 ];
 
 describe('BrowserFileSystem bytes handed to a writable', () => {
-  beforeEach(() => {
-    vi.stubGlobal('navigator', { locks: lockManager().locks });
-  });
-
   describe.each(CHUNK_WRITERS)('Given bytes for $name', ({ invoke }) => {
     describe.each(VIEWS)('When they are $shape of a longer buffer', ({ view }) => {
       it('Then the writable is handed those bytes alone, in a buffer of their own', async () => {
