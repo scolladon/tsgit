@@ -422,7 +422,7 @@ A well-formed repository, but a configuration, layout or argument shape few call
   no sparse git: exit 1 (would be overwritten: dir) | tsgit: same refusal
   ```
 
-- **32.86** `mv` refuses to write through a link that leaves the work tree, where git writes outside. The first case is pinned against git 2.56.0, the submodule cases against git 2.56.1. First: tracked `file`, an outside directory holding `full/o`, and an untracked link `link -> ../out/full`. git `mv -f file link/o` exits 0, overwrites the outside `o` and stages `link/o`; tsgit `mv(['file'], 'link/o', { force: true })` throws `PERMISSION_DENIED { path: 'link/o' }` from the working-tree rename, index and work tree unchanged. Second: a populated submodule `nest` whose nested path `nest/inner` is a link to a directory outside. git `mv nest nest2` exits 0 and rewrites the `.git` file beyond the link, and its `status` then exits 128; tsgit throws `PERMISSION_DENIED` there, the outer submodule already moved and the index unwritten. Third: a submodule whose `.git` is a link to a pointer file outside, moved to a name of the same depth. git `mv sub sub2` exits 0, writes the pointer beyond the link and records `core.worktree` for `sub2`; tsgit throws `PERMISSION_DENIED` naming `sub2/.git`, the file outside unwritten, `sub2` renamed and `.gitmodules` edited, `core.worktree` and the index unchanged. Where the move changes the depth the link breaks, and both refuse. Fourth: a `commondir` in the git directory the `.git` file names, leading to a repository outside, and a link into that repository in place of a nested `.git` file, a nested path or the config of the moved submodule. git exits 0 and writes there; tsgit reads that repository and throws `PERMISSION_DENIED` at the write (R-1680). Locus: `src/application/commands/internal/working-tree.ts`, `src/application/commands/internal/submodule-absorb.ts` (`writeThroughDotGit`). The refusal is the write-side leading-path containment (R-625, R-1672), kept on purpose; the in-tree case (R-1227) renames through the link as git does. Lifting the guard would need an ADR and a security review. Not folded: needs its own decision.
+- **32.86** `mv` refuses to write through a link that leaves the work tree, where git writes outside. The first case is pinned against git 2.56.0, the submodule cases against git 2.56.1. First: tracked `file`, an outside directory holding `full/o`, and an untracked link `link -> ../out/full`. git `mv -f file link/o` exits 0, overwrites the outside `o` and stages `link/o`; tsgit `mv(['file'], 'link/o', { force: true })` throws `PERMISSION_DENIED { path: 'link/o' }` from the working-tree rename, index and work tree unchanged. Second: a populated submodule `nest` whose nested path `nest/inner` is a link to a directory outside. git `mv nest nest2` exits 0 and rewrites the `.git` file beyond the link, and its `status` then exits 128; tsgit throws `PERMISSION_DENIED` there, the outer submodule already moved and the index unwritten. Third: a submodule whose `.git` is a link to a pointer file outside, moved to a name of the same depth. git `mv sub sub2` exits 0, writes the pointer beyond the link and records `core.worktree` for `sub2`; tsgit throws `PERMISSION_DENIED` naming `sub2/.git`, the file outside unwritten, `sub2` renamed and `.gitmodules` edited, `core.worktree` and the index unchanged. Where the move changes the depth the link breaks, and both refuse. Fourth: a `commondir` in the git directory the `.git` file names, leading to a repository outside, and a link into that repository in place of a nested `.git` file, a nested path or the config of the moved submodule. git exits 0 and writes there; tsgit reads that repository and throws `PERMISSION_DENIED` at the write (R-1680). The memory adapter does not refuse the first case: it is confined to its own root, not to the work tree, so it follows the link and writes beside the work tree, as git does. The same file, read by its own name, is refused `PATHSPEC_OUTSIDE_REPO` by the repository facade (`resolve` and `walk` in `src/adapters/memory/memory-file-system.ts`). Locus: `src/application/commands/internal/working-tree.ts`, `src/application/commands/internal/submodule-absorb.ts` (`writeThroughDotGit`). The refusal is the write-side leading-path containment (R-625, R-1672), kept on purpose; the in-tree case (R-1227) renames through the link as git does. Lifting the guard would need an ADR and a security review. Not folded: needs its own decision.
   ```
   git   mv -f file link/o -> rc=0, outside o overwritten
   tsgit mv(['file'], 'link/o', {force:true}) -> PERMISSION_DENIED {"path":"link/o"}
@@ -436,6 +436,10 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit mv(['sub'],'sub2') -> PERMISSION_DENIED {"path":"<tmp>/sub2/.git"}; ptr unwritten; core.worktree=../../../sub; index: sub
   git   mv sub dir/sub     -> rc=128 could not open 'dir/sub/.git' for writing
   tsgit mv(['sub'],'dir/sub') -> PERMISSION_DENIED {"path":"<tmp>/dir/sub/.git"}
+
+  memory adapter, work tree /repo/work, lk -> ../outside, /repo/outside/held = outside
+  tsgit mv(['k'], 'lk/held', {force:true}) -> moved; outside/held reads from-k
+  tsgit ctx.fs.readUtf8('/repo/outside/held') -> PATHSPEC_OUTSIDE_REPO
   ```
 
 - **32.89** Spike — a true merge refuses `WORKING_TREE_DIRTY` on an assume-unchanged file edited to the same size within the index's second, where git's merge-ort merges — pre-existing, pinned against git 2.56.0. Both lose the local edit (git writes theirs, tsgit leaves the index blob). Locus: `src/application/primitives/apply-changeset.ts`. Question: does git's pre-merge index refresh move the index mtime past the entry so the whole-second stat match passes, and is that 32.87's mechanism? Not folded: needs a probe.
@@ -1468,6 +1472,33 @@ A well-formed repository, but a configuration, layout or argument shape few call
   [submodule "m"] update = !x   (the same with zz)
   git status --porcelain   exit 128 "invalid value for 'submodule.m.update'"
   tsgit status             answers, clean
+  ```
+
+- **(submodule, links of a `gitdir:` line)** A `gitdir:` line that climbs with `..` is read one link past the limit of the host, where git refuses it — pinned against git 2.56.1 (macOS, limit 32). The host counts the links of the whole line in one lookup. tsgit asks about the line stretch by stretch, cut after each run of `..`, and each stretch counts its links from zero. Here the first stretch holds as many links as the host follows, and the climb adds one. Before the move of a submodule was added, tsgit refused every line of this shape, the valid ones too. Locus: `isOpenedAsSpelled` in `src/application/primitives/internal/kernel-path.ts`. Not folded: needs its own decision.
+  ```
+  .git/links/h<n>: a chain of n links to .git/modules/sub, n the longest the host follows
+  .git/modules/links -> ../links
+  sub/.git: gitdir: ../.git/links/h<n>/../links/../modules/sub
+  git status --porcelain     exit 128
+  tsgit status()             answers
+  tsgit status() on main     GITFILE_NOT_A_REPOSITORY
+  ```
+
+- **(submodule, a directory name that holds `..`)** Under a directory whose name holds two dots in a row, a `gitdir:` line longer than the host takes is read as a repository, where git refuses it — pre-existing, pinned against git 2.56.1 (macOS, PATH_MAX 1024). The node adapter looks for `..` anywhere in a read path, not for a whole `..` component. When it finds one it folds the path as text, the `./` segments go, and the host gets a short path. Under a name without the two dots, tsgit takes the checkout for broken, as git does. Locus: `resolveRead` in `src/adapters/node/node-file-system.ts`. Not folded: out of scope.
+  ```
+  s/.git: gitdir: ../<'./' x 2100>.git/modules/s/.git ; git add s
+  work tree     git                                                        tsgit probe of s
+  a.b           refused "gitfile does not point to a valid repository"     broken
+  a..b          refused "gitfile does not point to a valid repository"     repository
+  ```
+
+- **(status, a `.git` link with a real path too long)** `status` does not see a moved HEAD in a submodule whose `.git` is a link to a repository with a real path longer than the host takes, where git reports it — pinned against git 2.56.1 (macOS, PATH_MAX 1024). The link is short to spell, for it goes through other links, so git opens it through the kernel; it reports the move when the superproject holds the module directory of the submodule. tsgit resolves the real path first, fails, and takes the submodule for one with no checkout. Nothing is written, and a clean submodule reads the same in both. Before the move of a submodule was added, `status` threw `ENAMETOOLONG` there. A `.git` link through more links than git's own walk follows takes the same arm. Locus: `linkedCheckout` and `placeOf` in `src/application/primitives/internal/gitlink-head.ts`. Not folded: adds feature behaviour.
+  ```
+  sub/.git -> a chain of short links to a repository whose real path is over 1024 bytes
+  one commit made in sub
+  git status --porcelain     " M sub"
+  tsgit status()             clean: true
+  tsgit status() on main     ENAMETOOLONG
   ```
 
 ## Performance off the hot path
