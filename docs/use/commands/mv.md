@@ -79,7 +79,7 @@ whatever the setting.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `force` | `boolean` | `false` | Overwrite an existing destination (a file source only), including one reached through a symbolic link, where the file behind the link is overwritten. |
+| `force` | `boolean` | `false` | Overwrite a file or a link at the destination (a file source only), never a directory. This includes one reached through a symbolic link, where the file behind the link is overwritten. |
 | `dryRun` | `boolean` | `false` | Validate and report the plan without touching index or working tree. |
 | `skipErrors` | `boolean` | `false` | Skip refused source pairs, and pairs whose working-tree rename the file system refuses (collected in `skipped`), instead of aborting. |
 
@@ -177,6 +177,10 @@ submodule, a member or named alone, moves through the link and is listed in `mov
 skipped and nothing is written. A destination that already exists behind a link is not this case: it is an
 existing destination, refused as `MV_DESTINATION_EXISTS` or, with `force`, overwritten when it is a file or a link.
 
+`force` deletes data too, as `git mv -f` does. Two named files bound for one existing target do not
+refuse. With `mv(['a', 'x/a'], 'keep', { force: true })` and a file at `keep/a`, `x/a` overwrites
+`a` there, and the content of `a` is lost.
+
 Index replacement: once the moves are applied, an entry at a leading directory of a new path (a
 file the index holds where a directory is now needed) and every entry beneath a new path (what a
 file now replaces) leave the index, as `git mv` does. This includes a tracked link that the
@@ -235,7 +239,7 @@ A submodule adds these refusals.
 While planning, nothing moved, under `skipErrors` and `dryRun` too:
 
 - `GITMODULES_NOT_STAGED` — the working `.gitmodules` differs by content from its staged entry, or a link or a directory stands in its place.
-- `GITFILE_NOT_A_REPOSITORY { path }` — the `.git` file names no repository.
+- `GITFILE_NOT_A_REPOSITORY { path }` — the `.git` file names no repository. This covers a `gitdir:` line the file system would not open: too long, through too many links or an unsearchable directory, or with a `..` out of a file or out of an absent name.
 - `GITFILE_TOO_LARGE { path }` — the `.git` file is over 1 MiB.
 - `NOT_A_REPOSITORY { path }` — the `.git` file is malformed.
 
@@ -251,7 +255,7 @@ After a rename. What was renamed or written stays, and the index is unwritten:
 - `SUBMODULE_GIT_DIR_NESTED { name, inside }` — the module directory of a nested submodule lies inside the repository of another one. The outer submodule and the nested ones before it are already moved and connected.
 - `FILE_EXISTS { path }` — a file stands where the checkout of an active nested submodule has to be; `path` names the `.git` file that could not be made beneath it.
 - `NOT_A_DIRECTORY { path }` — under `skipErrors`, a file stands on the way to the destination of a directory that holds a submodule.
-- `PERMISSION_DENIED { path }` — a `.git` file cannot be written: it is read-only, a nested `.git` is a directory, or `.git` or a nested path leaves the superproject through a link, where git writes beyond it. Also a module's config, or the index of a moved submodule, that cannot be read.
+- `PERMISSION_DENIED { path }` — a `.git` file cannot be written: it is read-only, a nested `.git` is a directory, or `.git` or a nested path leaves the superproject through a link, where git writes beyond it. Also a module's config, or the index of a moved submodule, that cannot be read. Also a link into the repository that `commondir` names, in place of a nested `.git` file, a nested path or the module's config: git writes there.
 
 At the staging of `.gitmodules`, every rename and pointer done, the index unwritten:
 
