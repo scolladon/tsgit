@@ -21,7 +21,7 @@ import { closeAndShow } from './close-and-show.js';
 import { fillNewFile } from './fill-new-file.js';
 import { movable, moveFile } from './move-file.js';
 import { ownBytes } from './own-bytes.js';
-import { rejectionName } from './rejection-name.js';
+import { isEngineRefusal, rejectionName } from './rejection-name.js';
 import { whileNotRead, whileNotReplaced } from './replace-lock.js';
 import { webLocksFor } from './web-locks.js';
 
@@ -260,24 +260,35 @@ export class BrowserFileSystem implements FileSystem {
   ): Promise<void> {
     try {
       await dir.removeEntry(leaf);
-    } catch {
-      throw fileNotFound(path);
+    } catch (err) {
+      if (isNotFoundRejection(err)) throw fileNotFound(path);
+      throw isEngineRefusal(err) ? permissionDenied(path) : err;
     }
   }
 
   async rmdir(path: string): Promise<void> {
+    const locks = webLocksFor('rmdir');
     const segments = this.splitPath(path);
     if (segments.length === 0) throw permissionDenied(path);
     const dir = await this.walkToParent(segments, false, path);
     const leaf = leafSegment(segments, path);
-    // `removeEntry` also removes a file, so the entry's kind is checked first.
+    await whileNotRead(locks, [leaf], () => this.removeDirectoryLeaf(dir, leaf, path));
+    this.invalidateDirectoryHandleCache(segments.join('/'));
+  }
+
+  /** `removeEntry` also removes a file, so the entry's kind is checked first, under the same lock:
+   *  another caller could put a file there in between. */
+  private async removeDirectoryLeaf(
+    dir: FileSystemDirectoryHandle,
+    leaf: string,
+    path: string,
+  ): Promise<void> {
     await this.assertDirectoryEntry(dir, leaf, path);
     try {
       await dir.removeEntry(leaf);
     } catch (err) {
       throw isInvalidModification(err) ? directoryNotEmpty(path) : fileNotFound(path);
     }
-    this.invalidateDirectoryHandleCache(segments.join('/'));
   }
 
   private async assertDirectoryEntry(

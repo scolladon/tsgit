@@ -6,3 +6,11 @@ export function rejectionName(err: unknown): string | undefined {
   const name = (err as { readonly name?: unknown }).name;
   return typeof name === 'string' ? name : undefined;
 }
+
+const ENGINE_REFUSALS: ReadonlySet<string | undefined> = new Set([
+  'InvalidModificationError',
+  'NoModificationAllowedError',
+]);
+
+/** The engine will not move or remove the entry, which stands where it was. */
+export const isEngineRefusal = (err: unknown): boolean => ENGINE_REFUSALS.has(rejectionName(err));

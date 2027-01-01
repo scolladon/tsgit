@@ -8,8 +8,7 @@ import type { Context } from '../../../ports/context.js';
 import { lstatIfReachable } from './fs-probes.js';
 
 /** The removal failures that mean "not removable", as a failing `rmdir`
- *  does for git: the directory is still non-empty (the browser adapter
- *  reports that as absent) or already gone. */
+ *  does for git: the directory is still non-empty or already gone. */
 const UNREMOVABLE_DIRECTORY_CODES: ReadonlySet<string> = new Set([
   'DIRECTORY_NOT_EMPTY',
   'FILE_NOT_FOUND',

@@ -9,6 +9,7 @@ import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrowserFileSystem } from '../../../../src/adapters/browser/browser-file-system.js';
 import { errorDataCode } from '../../../../src/domain/error-data-code.js';
+import { encode } from '../../../../src/domain/objects/encoding.js';
 import { CHUNK_WRITERS, chunkRecorder } from './chunk-recorder-double.js';
 import { sharedStore } from './store-double.js';
 import { lockManager } from './web-locks-double.js';
@@ -30,6 +31,8 @@ const MAX_TICKS = 12;
 const MAX_TICKS_BEFORE_READ = 20 * MAX_TICKS;
 // Long enough for a read to be under way.
 const MAX_TICKS_BEFORE_SHOWN = 4 * MAX_TICKS;
+/** Long enough for another removal and a new file to fit before it. */
+const MAX_TICKS_BEFORE_REMOVAL = 20 * MAX_TICKS;
 
 const rejectionNamed = (name: string): { readonly name: string } => ({ name });
 
@@ -385,11 +388,15 @@ describe('BrowserFileSystem writeExclusive over a store that fails', () => {
 
 const ARRIVAL_KINDS = ['write', 'append', 'writeExclusive', 'rename'] as const;
 
-/** A create that fails at `fault`, and another call that puts `data` at the same path. */
-interface Collision {
-  readonly fault: 'createWritable' | 'write' | 'close';
+/** A call that puts `data` at the path. */
+interface Arrival {
   readonly arrival: (typeof ARRIVAL_KINDS)[number];
   readonly data: Uint8Array;
+}
+
+/** A create that fails at `fault`, and another call at the same path. */
+interface Collision extends Arrival {
+  readonly fault: 'createWritable' | 'write' | 'close';
   readonly creatorStart: number;
   readonly arrivalStart: number;
   readonly delays: ReadonlyArray<number>;
@@ -408,11 +415,19 @@ const arbCollision = (): fc.Arbitrary<Collision> => {
   });
 };
 
-const arrive = async (sut: BrowserFileSystem, { arrival, data }: Collision): Promise<void> => {
+const arrive = async (sut: BrowserFileSystem, { arrival, data }: Arrival): Promise<void> => {
   if (arrival === 'write') await sut.write('f', data);
   if (arrival === 'append') await sut.append('f', data);
   if (arrival === 'writeExclusive') await sut.writeExclusive('f', data);
   if (arrival === 'rename') await sut.rename('f.lock', 'f');
+};
+
+const pausing = (delays: ReadonlyArray<number>) => {
+  let calls = 0;
+  return (): Promise<void> => {
+    calls += 1;
+    return wait(delays[calls % delays.length] as number);
+  };
 };
 
 describe('BrowserFileSystem writeExclusive that fails beside another caller', () => {
@@ -420,17 +435,11 @@ describe('BrowserFileSystem writeExclusive that fails beside another caller', ()
     describe('When another adapter puts a file at the same path', () => {
       it('Then that call succeeds and its file stays', async () => {
         // Arrange
-        const pausing = (delays: ReadonlyArray<number>) => {
-          let calls = 0;
-          return (): Promise<void> => {
-            calls += 1;
-            return wait(delays[calls % delays.length] as number);
-          };
-        };
+        const arbitrary = arbCollision();
 
         // Act + Assert
         await fc.assert(
-          fc.asyncProperty(arbCollision(), async (collision) => {
+          fc.asyncProperty(arbitrary, async (collision) => {
             const { fault, data, creatorStart, arrivalStart, delays } = collision;
             const store = sharedStore({ 'f.lock': data });
             const pause = pausing(delays);
@@ -449,6 +458,164 @@ describe('BrowserFileSystem writeExclusive that fails beside another caller', ()
             expect(created.status).toBe('rejected');
             expect(arrived).toEqual({ status: 'fulfilled', value: undefined });
             expect(store.bytesOf('f')).toEqual(data);
+          }),
+          { numRuns: INVARIANT_NUM_RUNS },
+        );
+      });
+    });
+  });
+});
+
+interface Removal {
+  readonly chunks: number;
+  readonly streamStart: number;
+  readonly removalStart: number;
+  readonly delays: ReadonlyArray<number>;
+}
+
+const arbRemoval = (): fc.Arbitrary<Removal> => {
+  const ticks = fc.integer({ min: 0, max: MAX_TICKS });
+  const start = fc.integer({ min: 0, max: 4 * MAX_TICKS });
+  return fc.record({
+    chunks: fc.integer({ min: 1, max: MAX_FILE_BYTES }),
+    streamStart: start,
+    removalStart: start,
+    delays: fc.array(ticks, { minLength: 1, maxLength: MAX_TICKS }),
+  });
+};
+
+describe('BrowserFileSystem rm beside a stream write', () => {
+  describe('Given an arbitrary stream write to a file', () => {
+    describe('When another adapter removes that file', () => {
+      it('Then it is never told that the file is absent', async () => {
+        // Arrange
+        const arbitrary = arbRemoval();
+
+        // Act + Assert
+        await fc.assert(
+          fc.asyncProperty(arbitrary, async (removal) => {
+            const store = sharedStore({ f: new Uint8Array([1]) });
+            const pause = pausing(removal.delays);
+            const writer = new BrowserFileSystem(store.page(pause));
+            const sut = new BrowserFileSystem(store.page(pause));
+            const source = bytewise(new Uint8Array(removal.chunks));
+
+            const [removed] = await Promise.all([
+              wait(removal.removalStart)
+                .then(() => sut.rm('f'))
+                .catch(errorDataCode),
+              Promise.allSettled([
+                wait(removal.streamStart).then(() => writer.writeStream('f', source)),
+              ]),
+            ]);
+
+            expect([undefined, 'PERMISSION_DENIED']).toContain(removed);
+          }),
+          { numRuns: INVARIANT_NUM_RUNS },
+        );
+      });
+    });
+  });
+});
+
+/** An rmdir, and another one followed by a call at the same path. */
+interface Displacement extends Arrival {
+  readonly removalStart: number;
+  readonly arrivalStart: number;
+  /** How long the first rmdir stands between its check and its removal. */
+  readonly ticksBeforeRemoval: number;
+  readonly delays: ReadonlyArray<number>;
+}
+
+const arbDisplacement = (): fc.Arbitrary<Displacement> => {
+  const ticks = fc.integer({ min: 0, max: MAX_TICKS });
+  const start = fc.integer({ min: 0, max: 4 * MAX_TICKS });
+  return fc.record({
+    arrival: fc.constantFrom(...ARRIVAL_KINDS),
+    data: fc.uint8Array({ minLength: 1, maxLength: MAX_FILE_BYTES }),
+    removalStart: start,
+    arrivalStart: start,
+    ticksBeforeRemoval: fc.integer({ min: 0, max: MAX_TICKS_BEFORE_REMOVAL }),
+    delays: fc.array(ticks, { minLength: 1, maxLength: MAX_TICKS }),
+  });
+};
+
+const RMDIR_REFUSALS: ReadonlyArray<string | undefined> = ['FILE_NOT_FOUND', 'NOT_A_DIRECTORY'];
+
+const removeDirectory = (sut: BrowserFileSystem): Promise<void> =>
+  sut.rmdir('f').catch((err: unknown) => {
+    if (!RMDIR_REFUSALS.includes(errorDataCode(err))) throw err;
+  });
+
+describe('BrowserFileSystem rmdir beside a file that takes the place', () => {
+  describe('Given an arbitrary rmdir of an empty directory', () => {
+    describe('When another adapter removes it too and puts a file at its path', () => {
+      it('Then that file stays', async () => {
+        // Arrange
+        const arbitrary = arbDisplacement();
+
+        // Act + Assert
+        await fc.assert(
+          fc.asyncProperty(arbitrary, async (displacement) => {
+            const { data, removalStart, arrivalStart, ticksBeforeRemoval, delays } = displacement;
+            const store = sharedStore({ 'f.lock': data }, ['f']);
+            const pause = pausing(delays);
+            const other = new BrowserFileSystem(store.page(pause));
+            const sut = new BrowserFileSystem(
+              store.page((call) => (call === 'removeEntry f' ? wait(ticksBeforeRemoval) : pause())),
+            );
+
+            await Promise.all([
+              wait(removalStart).then(() => removeDirectory(sut)),
+              wait(arrivalStart)
+                .then(() => removeDirectory(other))
+                .then(() => arrive(other, displacement)),
+            ]);
+
+            expect(store.bytesOf('f')).toEqual(data);
+          }),
+          { numRuns: INVARIANT_NUM_RUNS },
+        );
+      });
+    });
+  });
+});
+
+/** Names of letters, whole astral characters, lone surrogates and the character that stands for
+ *  one. */
+const arbLeaf = (): fc.Arbitrary<string> =>
+  fc.string({
+    unit: fc.oneof(
+      fc.constantFrom('s', 'S', '\ufffd', '\u{1f600}'),
+      fc.integer({ min: 0xd800, max: 0xdfff }).map((unit) => String.fromCharCode(unit)),
+    ),
+    minLength: 1,
+    maxLength: MAX_FILE_BYTES,
+  });
+
+/** The name the store keeps: what comes back of its bytes. */
+const storedName = (leaf: string): string => new TextDecoder().decode(encode(leaf));
+
+describe('BrowserFileSystem lock of a name', () => {
+  describe('Given an arbitrary name and the one the store keeps for it', () => {
+    describe('When both are read', () => {
+      it('Then both ask for the same lock', async () => {
+        // Arrange
+        const arbitrary = arbLeaf();
+
+        // Act + Assert
+        await fc.assert(
+          fc.asyncProperty(arbitrary, async (leaf) => {
+            const { locks, asked } = lockManager();
+            vi.stubGlobal('navigator', { locks });
+            const names = [leaf, storedName(leaf)];
+            const contents = names.map((name) => [name, new Uint8Array([1])]);
+            const sut = new BrowserFileSystem(sharedStore(Object.fromEntries(contents)).page());
+
+            for (const name of names) await sut.read(name);
+
+            expect(asked).toHaveLength(names.length);
+            expect(asked[1]).toEqual(asked[0]);
           }),
           { numRuns: INVARIANT_NUM_RUNS },
         );

@@ -867,7 +867,7 @@ describe('BrowserFileSystem rmdir', () => {
   });
 
   describe('Given a directory whose removal rejects NotFoundError, When rmdir', () => {
-    it('Then refuses FILE_NOT_FOUND, as the quirk of a non-empty directory reading as absent does for rm', async () => {
+    it('Then refuses FILE_NOT_FOUND', async () => {
       // Arrange
       const root = removable({ sub: directory({}) }, () =>
         Promise.reject(rejectionNamed('NotFoundError')),
@@ -1029,13 +1029,16 @@ const growingRoot = (closing: Readonly<Record<string, Promise<void>>> = {}) => {
   return { root: { getFileHandle } as unknown as FileSystemDirectoryHandle, created, events };
 };
 
-// Two spellings of one name: the plain case, then three pairs that each need one step of the
-// fold that the others do not.
+// Two spellings of one name: the plain case, three pairs that each need one step of the fold that
+// the others do not, then names whose lone surrogates the store does not tell apart.
 const SPELLINGS: ReadonlyArray<readonly [string, string]> = [
   ['Foo', 'foo'],
   ['\u00e9', 'e\u0301'],
   ['\u00b5', '\u03bc'],
   ['\u00df', '\u1e9e'],
+  ['s\ud800', 's\ud801'],
+  ['s\ud800', 's\ufffd'],
+  ['\ud800s\udc00', '\ufffds\ufffd'],
 ];
 
 // A root whose file fails at one step of its creation. As in the engines, an open writable
@@ -1179,6 +1182,23 @@ describe('BrowserFileSystem writeExclusive', () => {
           reason: 'the browser has no Web Locks',
         });
         expect(created).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a name with a character of two surrogates', () => {
+    describe('When it is created', () => {
+      it('Then its lock keeps that character', async () => {
+        // Arrange
+        const { locks, asked } = lockManager();
+        vi.stubGlobal('navigator', { locks });
+        const sut = new BrowserFileSystem(growingRoot().root);
+
+        // Act
+        await sut.writeExclusive('s\u{1f600}', new Uint8Array([1]));
+
+        // Assert
+        expect(asked.map(({ name }) => name)).toEqual(['tsgit:replace:S\u{1f600}']);
       });
     });
   });
@@ -2253,6 +2273,7 @@ const LOCKED_MEMBERS: ReadonlyArray<RefusedMember> = [
     invoke: (sut) => sut.writeExclusive('d/f', encode('two')),
   },
   { name: 'rm', operation: 'rm', invoke: (sut) => sut.rm('d/f') },
+  { name: 'rmdir', operation: 'rmdir', invoke: (sut) => sut.rmdir('d/f') },
 ];
 
 describe('BrowserFileSystem read beside a replacement', () => {
@@ -2825,6 +2846,10 @@ const REMAKES: ReadonlyArray<Remake> = [
   },
 ];
 
+const TAKES_A_FREE_NAME = ARRIVALS.filter(
+  ({ name }) => name === 'rename' || name === 'writeExclusive',
+);
+
 const ONE_NAME: ReadonlyArray<readonly [string, string]> = [
   ['d/f', 'f'],
   ['f', 'F'],
@@ -3051,6 +3076,166 @@ describe('BrowserFileSystem changes of one name', () => {
         const { reason } = read as PromiseRejectedResult;
         expect(reason).toBeInstanceOf(TsgitError);
         expect((reason as TsgitError).data).toEqual({ code: 'FILE_NOT_FOUND', path: 'f' });
+      });
+    });
+  });
+
+  describe('Given a file that a stream write in flight holds', () => {
+    describe('When another adapter removes it', () => {
+      it('Then it is refused with PERMISSION_DENIED and the file is still there', async () => {
+        // Arrange
+        const store = sharedStore({ f: encode('one') });
+        const { held, release } = holdBack();
+        const source = async function* () {
+          await held;
+          yield encode('two');
+        };
+        const writer = new BrowserFileSystem(store.page());
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const writing = writer.writeStream('f', source());
+        await nextTurn();
+        const [removed] = await Promise.allSettled([sut.rm('f')]);
+        const whileHeld = textAt(store, 'f');
+        release();
+        await writing;
+
+        // Assert
+        const { reason } = removed as PromiseRejectedResult;
+        expect(reason).toBeInstanceOf(TsgitError);
+        expect((reason as TsgitError).data).toEqual({ code: 'PERMISSION_DENIED', path: 'f' });
+        expect(whileHeld).toBe('one');
+      });
+    });
+  });
+
+  describe('Given a path that holds nothing', () => {
+    describe('When it is removed', () => {
+      it('Then throws FILE_NOT_FOUND for the path', async () => {
+        // Arrange
+        const sut = new BrowserFileSystem(sharedStore().page());
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.rm('f');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({ code: 'FILE_NOT_FOUND', path: 'f' });
+      });
+    });
+  });
+
+  describe('Given a removal that rejects for a cause the adapter does not know', () => {
+    describe('When a file is removed', () => {
+      it('Then that rejection goes out', async () => {
+        // Arrange
+        const rejection = rejectionNamed('NotAllowedError');
+        const store = sharedStore({ f: encode('one') });
+        const sut = new BrowserFileSystem(
+          store.page((call) => {
+            if (call === 'removeEntry f') throw rejection;
+          }),
+        );
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.rm('f');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBe(rejection);
+      });
+    });
+  });
+
+  describe('Given an empty directory in a directory', () => {
+    describe('When rmdir removes it', () => {
+      it('Then it asks one exclusive lock with the folded name of the directory', async () => {
+        // Arrange
+        const { locks, asked } = lockManager();
+        vi.stubGlobal('navigator', { locks });
+        const store = sharedStore({}, ['f']);
+        const sut = new BrowserFileSystem({
+          getDirectoryHandle: async () => store.page(),
+        } as unknown as FileSystemDirectoryHandle);
+
+        // Act
+        await sut.rmdir('d/f');
+
+        // Assert
+        expect(asked).toEqual([{ name: REPLACED_NAME, mode: 'exclusive' }]);
+        expect(store.calls).toEqual(['getDirectoryHandle f', 'removeEntry f']);
+      });
+    });
+  });
+
+  describe.each(TAKES_A_FREE_NAME)(
+    'Given an rmdir between its check and its removal',
+    (arrival) => {
+      describe(`When another adapter removes the directory and calls ${arrival.name} on its path`, () => {
+        it('Then that call starts once the rmdir has ended, and its file stays', async () => {
+          // Arrange
+          const store = sharedStore({ 'f.lock': encode('two') }, ['f']);
+          const { before, release } = holdAt('removeEntry f');
+          const sut = new BrowserFileSystem(store.page(before));
+          const other = new BrowserFileSystem(store.page());
+          const arrive = async (): Promise<unknown> => {
+            const refusal = await other.rmdir('f').catch(errorDataCode);
+            await arrival.invoke(other);
+            return refusal;
+          };
+
+          // Act
+          const removing = sut.rmdir('f');
+          await nextTurn();
+          const arriving = arrive();
+          await nextTurn();
+          const whileHeld = [...store.calls];
+          release();
+          const [refusal] = await Promise.all([arriving, removing]);
+
+          // Assert
+          expect(textAt(store, 'f')).toBe('two');
+          expect(whileHeld).toEqual(['getDirectoryHandle f', 'removeEntry f']);
+          expect(refusal).toBe('FILE_NOT_FOUND');
+        });
+      });
+    },
+  );
+
+  describe('Given an exclusive create that waits for the rmdir of its path', () => {
+    describe('When another rmdir of that path is asked', () => {
+      it('Then it is refused with NOT_A_DIRECTORY and the created file stays', async () => {
+        // Arrange
+        const store = sharedStore({}, ['f']);
+        const { before, release } = holdAt('removeEntry f');
+        const other = new BrowserFileSystem(store.page(before));
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const removing = other.rmdir('f');
+        await nextTurn();
+        const creating = sut.writeExclusive('f', encode('two')).catch(errorDataCode);
+        const refused = Promise.allSettled([sut.rmdir('f')]);
+        await nextTurn();
+        release();
+        const [[result], refusal] = await Promise.all([refused, creating, removing]);
+
+        // Assert
+        const { reason } = result as PromiseRejectedResult;
+        expect(reason).toBeInstanceOf(TsgitError);
+        expect((reason as TsgitError).data).toEqual({ code: 'NOT_A_DIRECTORY', path: 'f' });
+        expect(refusal).toBeUndefined();
+        expect(textAt(store, 'f')).toBe('two');
       });
     });
   });

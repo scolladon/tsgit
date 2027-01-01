@@ -10,7 +10,14 @@ export const webLocksFor = (operation: string): LockManager => {
   return locks;
 };
 
+/** The stores keep this character for each surrogate that stands alone. */
+const KEPT_FOR_A_LONE_SURROGATE = '\ufffd';
+
 /** One file has one leaf name whatever handle leads to it, where a handle does not tell its path.
  *  Folded, because some stores give one file to two spellings. */
 export const foldedLeaf = (leaf: string): string =>
-  leaf.normalize('NFD').toLowerCase().toUpperCase();
+  leaf
+    .replace(/\p{Cs}/gu, KEPT_FOR_A_LONE_SURROGATE)
+    .normalize('NFD')
+    .toLowerCase()
+    .toUpperCase();

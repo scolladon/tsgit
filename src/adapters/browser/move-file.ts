@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import { fileNotFound, permissionDenied, unsupportedOperation } from '../../domain/index.js';
-import { rejectionName } from './rejection-name.js';
+import { isEngineRefusal, rejectionName } from './rejection-name.js';
 import { whileNotRead } from './replace-lock.js';
 
 interface MoveTarget {
@@ -19,10 +19,6 @@ interface MovableFileHandle extends FileSystemFileHandle {
 }
 
 const NO_MOVE = 'the browser cannot move a file';
-const ENGINE_REFUSALS: ReadonlySet<string | undefined> = new Set([
-  'InvalidModificationError',
-  'NoModificationAllowedError',
-]);
 
 const canMove = (
   handle: FileSystemFileHandle & Partial<Pick<MovableFileHandle, 'move'>>,
@@ -55,7 +51,7 @@ const moveRefusal = async (
   const name = rejectionName(err);
   // One engine gives this name to a missing target directory too.
   if (name === 'NotFoundError') return fileNotFound((await isThere(handle)) ? dst : src);
-  if (!ENGINE_REFUSALS.has(name)) return err;
+  if (!isEngineRefusal(err)) return err;
   // The engine does not tell which of the two files it holds: at a free target it is the source.
   return permissionDenied((await isFree(target)) ? src : dst);
 };

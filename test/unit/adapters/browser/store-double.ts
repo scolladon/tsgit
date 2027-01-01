@@ -19,10 +19,15 @@ const joined = (...parts: ReadonlyArray<Uint8Array>): Uint8Array =>
  * One directory of files that several pages share. An entry appears when it is created and its
  * bytes show when its writable closes. A `File` whose file was replaced reads the new bytes at the
  * old length, filled up with zeros, as one engine does. While a writable is open its entry is
- * neither moved, replaced nor removed.
+ * neither moved, replaced nor removed. `directoryNames` are empty directories, which a removal
+ * takes as it takes a file.
  */
-export const sharedStore = (contents: Readonly<Record<string, Uint8Array>> = {}) => {
+export const sharedStore = (
+  contents: Readonly<Record<string, Uint8Array>> = {},
+  directoryNames: ReadonlyArray<string> = [],
+) => {
   const files = new Map<string, StoredFile>();
+  const directories = new Set(directoryNames);
   const open = new Map<string, number>();
   const calls: string[] = [];
   let date = 0;
@@ -104,15 +109,20 @@ export const sharedStore = (contents: Readonly<Record<string, Uint8Array>> = {})
     });
     const getFileHandle = async (name: string, options?: { readonly create?: boolean }) => {
       await enter(`getFileHandle ${name}`);
+      if (directories.has(name)) throw rejectionNamed('TypeMismatchError');
       if (options?.create === true && !files.has(name)) put(name, new Uint8Array());
       stored(name);
       return handleOf(name);
     };
-    const getDirectoryHandle = async () => {
-      throw rejectionNamed('NotFoundError');
+    const getDirectoryHandle = async (name: string) => {
+      await enter(`getDirectoryHandle ${name}`);
+      if (files.has(name)) throw rejectionNamed('TypeMismatchError');
+      if (!directories.has(name)) throw rejectionNamed('NotFoundError');
+      return {};
     };
     const removeEntry = async (name: string): Promise<void> => {
       await enter(`removeEntry ${name}`);
+      if (directories.delete(name)) return;
       assertClosed(name);
       stored(name);
       files.delete(name);
