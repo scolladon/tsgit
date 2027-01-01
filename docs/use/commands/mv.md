@@ -253,7 +253,7 @@ After a rename. What was renamed or written stays, and the index is unwritten:
 - `RESOURCE_LOCKED` with `resource: 'config'` — a module's `config.lock` is held. Its `.git` file is already written.
 - `CONFIG_MULTIPLE_VALUES` — a module's config holds `core.worktree` twice.
 - `SUBMODULE_GIT_DIR_NESTED { name, inside }` — the module directory of a nested submodule lies inside the repository of another one. The outer submodule and the nested ones before it are already moved and connected.
-- `FILE_EXISTS { path }` — a file stands where the checkout of an active nested submodule has to be; `path` names the `.git` file that could not be made beneath it.
+- `FILE_EXISTS { path }` — a file stands where the checkout of an active nested submodule has to be; `path` names the `.git` file that could not be made beneath it. That is the Node adapter's answer: the memory adapter refuses the same write with `NOT_A_DIRECTORY`.
 - `NOT_A_DIRECTORY { path }` — under `skipErrors`, a file stands on the way to the destination of a directory that holds a submodule.
 - `PERMISSION_DENIED { path }` — a `.git` file cannot be written: it is read-only, a nested `.git` is a directory, or `.git` or a nested path leaves the superproject through a link, where git writes beyond it. Also a module's config, or the index of a moved submodule, that cannot be read. Also a link into the repository that `commondir` names, in place of a nested `.git` file, a nested path or the module's config: git writes there.
 
