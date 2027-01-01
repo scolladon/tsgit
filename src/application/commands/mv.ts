@@ -155,6 +155,7 @@ const executePlan = async (
   const pathRules = indexPathRulesOf(ctx);
   const repathed = planned.map((item) => repathItem(pathRules, item));
   const mover = createSubmoduleMover(ctx, {
+    // Stryker disable next-line StringLiteral: equivalent — the name only reaches the refusal of a bare repository, which `mv` threw on the same context before it took the lock.
     workDir: requireWorkTree(ctx, 'mv'),
     entries: index.read,
   });
@@ -255,6 +256,7 @@ const followGitlinks = async (mover: SubmoduleMover, { gitlinks }: PlanItem): Pr
 const renameOrThrow = async (ctx: Context, item: PlanItem): Promise<'renamed'> => {
   // git meets a directory's missing parent only at the rename; a file's was refused while
   // planning. Asked here because a port's `rename` makes missing parents.
+  // Stryker disable next-line StringLiteral: equivalent — another literal asks a file's parent again, and planning already found it a directory.
   if (item.kind !== 'file') await assertParentDirectory(ctx, item.source, item.target);
   await renameInWorkingTree(ctx, item.source, item.target);
   return 'renamed';
@@ -318,31 +320,26 @@ const readIndexForMove = async (ctx: Context): Promise<IndexAsRead> => {
     if (err instanceof TsgitError && err.data.code === 'FILE_NOT_FOUND') return NO_INDEX;
     throw err;
   });
-  const byPath = new Map<IndexPathKey, StageZeroEntry>();
-  const conflicted: IndexEntry[] = [];
-  for (const entry of index.entries) {
-    if (isStageZero(entry)) byPath.set(indexPathKey(entry), entry);
-    else conflicted.push(entry);
-  }
-  return {
-    read: index.entries,
-    byPath,
-    ...unmergedPathsOf(conflicted),
-    indexMtime: index.indexMtime,
-  };
+  return { read: index.entries, indexMtime: index.indexMtime, ...entriesByPath(index.entries) };
 };
 
-const unmergedPathsOf = (
-  conflicted: ReadonlyArray<IndexEntry>,
-): Pick<MoveIndex, 'unmerged' | 'unmergedGitlinks'> => {
+// git writes no unmerged entry as skip-worktree, so any stage of a path answers for the others.
+const entriesByPath = (
+  entries: ReadonlyArray<IndexEntry>,
+): Pick<IndexAsRead, 'byPath' | 'unmerged' | 'unmergedGitlinks'> => {
+  const byPath = new Map<IndexPathKey, StageZeroEntry>();
   const unmerged = new Map<IndexPathKey, IndexEntry>();
   const unmergedGitlinks = new Set<IndexPathKey>();
-  for (const entry of conflicted) {
+  for (const entry of entries) {
     const key = indexPathKey(entry);
-    if (!unmerged.has(key)) unmerged.set(key, entry);
+    if (isStageZero(entry)) {
+      byPath.set(key, entry);
+      continue;
+    }
+    unmerged.set(key, entry);
     if (entry.mode === FILE_MODE.GITLINK) unmergedGitlinks.add(key);
   }
-  return { unmerged, unmergedGitlinks };
+  return { byPath, unmerged, unmergedGitlinks };
 };
 
 const refreshScope = async (ctx: Context, indexMtime: GitIndex['indexMtime']) => ({

@@ -14,13 +14,11 @@ import {
 import { dirname, TsgitError } from '../../../domain/error.js';
 import type { GitIndex, IndexEntry } from '../../../domain/git-index/index.js';
 import {
-  escapedPathOf,
   hasBytePrefix,
   type IndexPathKey,
   isLossy,
   keyOfPath,
   pathBytesOf,
-  viewOfEscaped,
 } from '../../../domain/git-index/index-path-key.js';
 import { isStageZero, type StageZeroEntry } from '../../../domain/git-index/stage-zero-rewrite.js';
 import { emptyPathspec } from '../../../domain/index.js';
@@ -50,16 +48,25 @@ type DestinationMode =
   | { readonly kind: 'rename'; readonly target: FilePath }
   | { readonly kind: 'into-dir'; readonly destDir: FilePath };
 
-interface PlanItem {
-  readonly kind: 'file' | 'directory' | 'submodule';
+interface PlannedMove {
   readonly source: FilePath;
   readonly target: FilePath;
   readonly entries: ReadonlyArray<StageZeroEntry>;
-  /** Lossy and unmerged members left in place, which keep the source directory alive. */
-  readonly retained: ReadonlyArray<IndexEntry>;
   /** The gitlinks with a directory on disk that the move takes along, in index order. */
   readonly gitlinks: ReadonlyArray<GitlinkMove>;
 }
+
+interface PlannedEntry extends PlannedMove {
+  readonly kind: 'file' | 'submodule';
+}
+
+interface PlannedDirectory extends PlannedMove {
+  readonly kind: 'directory';
+  /** Lossy and unmerged members left in place, which keep the source directory alive. */
+  readonly retained: ReadonlyArray<IndexEntry>;
+}
+
+type PlanItem = PlannedEntry | PlannedDirectory;
 
 /** A named source the index tracks and the disk matches. */
 type TrackedNamed =
@@ -147,7 +154,7 @@ export const planUnderLock = async (
 };
 
 /**
- * What a move is planned against: the entries as read, the merged ones by path, the first of each
+ * What a move is planned against: the entries as read, the merged ones by path, one of each
  * unmerged path, the unmerged paths a gitlink is a stage of, and the mtime of the index, the racy
  * test's reference.
  */
@@ -173,6 +180,7 @@ const resolveDestinationMode = async (
     return { kind: 'into-dir', destDir: destNoSlash };
   }
   const keepsSlash =
+    // Stryker disable next-line StringLiteral: equivalent — without a final slash `destination` is `destNoSlash`, so both branches below answer the same path.
     destination.endsWith('/') && !(await statOrUndefined(ctx, firstSource))?.isDirectory;
   // Only a directory can take a new name written with a slash. For anything else git keeps
   // the slash, so every refusal shows it and the file check refuses it.
@@ -228,7 +236,7 @@ const settleSource = async (
   }
   if (checked.kind === 'directory') return planMembers(ctx, checked, opts, policy);
   const { kind, source, target, entry, gitlinks } = checked;
-  return { item: { kind, source, target, entries: [entry], retained: [], gitlinks }, skipped: [] };
+  return { item: { kind, source, target, entries: [entry], gitlinks }, skipped: [] };
 };
 
 // git dies on either of these, whatever `skipErrors` says. An unmerged gitlink, which it can skip,
@@ -326,14 +334,15 @@ const isDirectoryAtFile = (stat: DiskStat, { kind, entries }: TrackedSource): bo
 const isUnmergedGitlink = ({ unmergedGitlinks }: MoveIndex, source: FilePath): boolean =>
   unmergedGitlinks.has(keyOfPath(source));
 
-// A gitlink with anything but a directory on disk moves as a file.
+// A gitlink with anything but a directory on disk moves as a file. A directory at a merged file was
+// refused before: the merged entry that has one is a gitlink.
 const submoduleSourceOf = (
   stat: DiskStat,
   { kind, entries: [entry] }: TrackedSource,
   source: FilePath,
   target: FilePath,
 ): TrackedNamed | undefined =>
-  stat.isDirectory && kind === 'file' && isStageZero(entry) && entry.mode === FILE_MODE.GITLINK
+  stat.isDirectory && kind === 'file' && isStageZero(entry)
     ? { kind: 'submodule', source, target, entry }
     : undefined;
 
@@ -351,18 +360,22 @@ const namedSourceOf = (
 const inIndexOrder = (entries: ReadonlyArray<IndexEntry>): ReadonlyArray<IndexEntry> =>
   [...entries].sort((a, b) => compareBytes(pathBytesOf(a), pathBytesOf(b)));
 
-type Presence = 'directory' | 'present' | 'absent';
+/** Whether each member is a directory on disk; `undefined` for one that is absent. */
+type Presence = ReadonlyMap<FilePath, boolean | undefined>;
 
 interface MemberFacts {
-  readonly presence: ReadonlyMap<FilePath, Presence>;
+  readonly presence: Presence;
   readonly beyondLink: boolean;
   readonly isTargetClaimed: (member: IndexEntry) => boolean;
 }
 
 interface MemberFault {
   readonly skip: PlanSkipReason;
-  /** Under `skipErrors`: `leave` keeps the member without a word, `throw` still refuses. */
-  readonly under: 'collect' | 'leave' | 'throw';
+  /**
+   * Under `skipErrors` a fault is collected, save for these: `leave` keeps the member without a
+   * word, `throw` still refuses.
+   */
+  readonly under?: 'leave' | 'throw';
 }
 
 type MemberRule = (member: IndexEntry, facts: MemberFacts) => MemberFault | undefined;
@@ -372,8 +385,8 @@ const notAddressable: MemberRule = (member) =>
 
 // A skip-worktree member is meant to be absent: it moves in the index alone.
 const absentFromDisk: MemberRule = (member, { presence }) =>
-  presence.get(member.path) === 'absent' && !member.flags.skipWorktree
-    ? { skip: 'bad-source', under: 'collect' }
+  presence.get(member.path) === undefined && !member.flags.skipWorktree
+    ? { skip: 'bad-source' }
     : undefined;
 
 // git refuses this whatever `skipErrors` says. A gitlink is meant to be a directory.
@@ -381,23 +394,25 @@ const isMergedFile = (entry: IndexEntry): boolean =>
   isStageZero(entry) && entry.mode !== FILE_MODE.GITLINK;
 
 const directoryAtFile: MemberRule = (member, { presence }) =>
-  presence.get(member.path) === 'directory' && isMergedFile(member)
+  presence.get(member.path) === true && isMergedFile(member)
     ? { skip: 'bad-source', under: 'throw' }
     : undefined;
 
 const unmergedMember: MemberRule = (member) =>
-  isStageZero(member) ? undefined : { skip: 'conflicted', under: 'collect' };
+  isStageZero(member) ? undefined : { skip: 'conflicted' };
 
 const sharedTarget: MemberRule = (member, { isTargetClaimed }) =>
-  isTargetClaimed(member) ? { skip: 'multiple-sources-same-target', under: 'collect' } : undefined;
+  isTargetClaimed(member) ? { skip: 'multiple-sources-same-target' } : undefined;
 
 // Git renames the directory itself through the link and skips each member it
 // cannot place.
 const beyondLinkMember: MemberRule = (_member, { beyondLink }) =>
-  beyondLink ? { skip: 'destination-beyond-symlink', under: 'collect' } : undefined;
+  beyondLink ? { skip: 'destination-beyond-symlink' } : undefined;
 
-const isCheckedOutGitlink = (member: IndexEntry, presence: MemberFacts['presence']): boolean =>
-  member.mode === FILE_MODE.GITLINK && presence.get(member.path) === 'directory';
+// Asked of a member that no rule before `onFilesOnly` faults: a directory at anything but a merged
+// gitlink is a fault there.
+const isCheckedOutGitlink = (member: IndexEntry, presence: Presence): boolean =>
+  presence.get(member.path) === true;
 
 // git tests a target for files only: it neither claims one for a gitlink nor refuses it one.
 const onFilesOnly =
@@ -461,7 +476,7 @@ const planMembers = async (
 const partedByFault = (
   members: ReadonlyArray<IndexEntry>,
   faults: MemberChecks['faults'],
-): Pick<PlanItem, 'entries' | 'retained'> => {
+): Pick<PlannedDirectory, 'entries' | 'retained'> => {
   // The rules fault every member that is unmerged or not addressable.
   const isSound = (member: IndexEntry): member is StageZeroEntry =>
     faults.get(member) === undefined;
@@ -508,12 +523,14 @@ const reportFault = (
 ): ReadonlyArray<MvSkipped> => {
   if (fault === undefined) return [];
   if (fault.under === 'throw' || opts.skipErrors !== true) {
-    throw memberRefusal(fault.skip, member, source, target);
+    // git names the member it refuses; one it cannot address, in the view a message can carry.
+    throw refusal(fault.skip, member.path, repath(member, source, target));
   }
   return fault.under === 'leave' ? [] : [{ source: member.path, reason: fault.skip }];
 };
 
-type Listing = ReadonlyMap<string, Presence>;
+/** Whether each name of a directory is itself a directory. */
+type Listing = ReadonlyMap<string, boolean>;
 
 // A directory that cannot be listed leaves each of its members to be asked for by name.
 const LISTING_REFUSALS: ReadonlySet<string> = new Set([
@@ -525,9 +542,7 @@ const LISTING_REFUSALS: ReadonlySet<string> = new Set([
 const listingOf = async (ctx: Context, directory: FilePath): Promise<Listing> => {
   try {
     const entries = await ctx.fs.readdir(workPath(ctx, directory));
-    return new Map(
-      entries.map(({ name, isDirectory }) => [name, isDirectory ? 'directory' : 'present']),
-    );
+    return new Map(entries.map(({ name, isDirectory }) => [name, isDirectory]));
   } catch (error) {
     if (error instanceof TsgitError && LISTING_REFUSALS.has(error.data.code)) return new Map();
     throw error;
@@ -538,24 +553,22 @@ const listingOf = async (ctx: Context, directory: FilePath): Promise<Listing> =>
 const presenceOfMembers = async (
   ctx: Context,
   members: ReadonlyArray<IndexEntry>,
-): Promise<ReadonlyMap<FilePath, Presence>> => {
+): Promise<Presence> => {
   const listings = new Map<FilePath, Listing>();
-  const presence = new Map<FilePath, Presence>();
+  const presence = new Map<FilePath, boolean | undefined>();
   for (const { path } of members.filter(isAddressable)) {
     const parent = dirname(path) as FilePath;
     const listing = listings.get(parent) ?? (await listingOf(ctx, parent));
+    // Stryker disable next-line CallExpression: equivalent — a directory listed again while nothing moves it answers the same; keeping the listing only spares a `readdir` per member.
     listings.set(parent, listing);
-    presence.set(path, listing.get(leafName(path)) ?? (await presenceByName(ctx, path)));
+    presence.set(path, listing.get(leafName(path)) ?? (await isDirectoryByName(ctx, path)));
   }
   return presence;
 };
 
 // A case-insensitive or normalising disk lists a name it also answers to under another.
-const presenceByName = async (ctx: Context, path: FilePath): Promise<Presence> => {
-  const stat = await lstatOrUndefined(ctx, path);
-  if (stat === undefined) return 'absent';
-  return stat.isDirectory ? 'directory' : 'present';
-};
+const isDirectoryByName = async (ctx: Context, path: FilePath): Promise<boolean | undefined> =>
+  (await lstatOrUndefined(ctx, path))?.isDirectory;
 
 const isAddressable = (entry: IndexEntry): boolean => !isLossy(entry);
 
@@ -605,22 +618,6 @@ const destinationBeyondSymlink = async (
 ): Promise<boolean> =>
   (await lstatOrUndefined(ctx, target)) === undefined && (await beyondSymlink(scanner, target));
 
-// Git names the member it refuses; one it cannot address, in the view a message can carry.
-const memberRefusal = (
-  reason: PlanSkipReason,
-  member: IndexEntry,
-  source: FilePath,
-  target: FilePath,
-): TsgitError => {
-  if (!isLossy(member)) return refusal(reason, member.path, repath(member, source, target));
-  const escaped = escapedPathOf(member);
-  return refusal(
-    reason,
-    viewOfEscaped(escaped),
-    viewOfEscaped(`${target}${escaped.slice(source.length)}` as FilePath),
-  );
-};
-
 type TrackedEntries = readonly [IndexEntry, ...IndexEntry[]];
 
 interface TrackedSource {
@@ -647,8 +644,10 @@ type DiskStat = NonNullable<Awaited<ReturnType<typeof lstatOrUndefined>>>;
 
 const matchesKind = (stat: DiskStat, kind: 'file' | 'directory'): boolean => {
   if (kind === 'directory') return stat.isDirectory && !stat.isSymbolicLink;
-  return stat.isFile || stat.isSymbolicLink;
+  return isFileOrLink(stat);
 };
+
+const isFileOrLink = ({ isFile, isSymbolicLink }: DiskStat): boolean => isFile || isSymbolicLink;
 
 interface PlanPolicy {
   readonly force: boolean;
@@ -680,7 +679,7 @@ const isCaseVariant = ({ ignoreCase }: PlanPolicy, source: FilePath, target: Fil
 
 // git lets `force` take the place of a file or a link, never of a directory.
 const isOverwritten = ({ force }: PlanPolicy, standing: DiskStat): boolean =>
-  force && matchesKind(standing, 'file');
+  force && isFileOrLink(standing);
 
 // Refuse moving both a directory and something inside it (`mv a a/b dir`) — the
 // shared subtree would be relocated twice. Faithful to git's

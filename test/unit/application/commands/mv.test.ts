@@ -1823,6 +1823,36 @@ const seedMember = (extraMembers: Readonly<Record<string, string>> = {}): Promis
   ]);
 
 describe('mv on a directory holding a lossy member', () => {
+  describe('Given a lossy member in a directory whose name is too long once decoded', () => {
+    const refusingDecodedNames = (ctx: Context): Context => ({
+      ...ctx,
+      fs: {
+        ...ctx.fs,
+        readdir: async (path: string) => {
+          if (path.includes('\uFFFD')) throw pathTooLong(path);
+          return ctx.fs.readdir(path);
+        },
+      },
+    });
+
+    describe('When mv renames the parent with skipErrors', () => {
+      it('Then the lossy member stays and the rest moves', async () => {
+        // Arrange
+        const ctx = await seedRows({ 'd/y': 'y' }, [
+          { path: 'd/y' },
+          { path: 'd/\uFFFD/f', bytes: [0x64, 0x2f, 0xff, 0x2f, 0x66] },
+        ]);
+        const sut = mv;
+
+        // Act
+        const result = await sut(refusingDecodedNames(ctx), ['d'], 'e', { skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({ moved: [{ from: 'd/y', to: 'e/y' }], skipped: [] });
+      });
+    });
+  });
+
   describe('Given a directory on disk holding only a lossy member', () => {
     describe('When mv renames it with skipErrors', () => {
       it('Then the directory is skipped as a bad source and nothing moves', async () => {
@@ -1838,6 +1868,26 @@ describe('mv on a directory holding a lossy member', () => {
         // Assert
         expect(result).toEqual({ moved: [], skipped: [{ source: 'd', reason: 'bad-source' }] });
         expect(await exists(ctx, 'd/y')).toBe(true);
+      });
+    });
+
+    describe('When mv renames it without skipErrors', () => {
+      it('Then it throws MV_BAD_SOURCE naming the member', async () => {
+        // Arrange
+        const ctx = await seedRows({ 'd/y': 'y' }, [
+          { path: 'd/\uFFFD', bytes: [0x64, 0x2f, 0xff] },
+        ]);
+        const sut = mv;
+
+        // Act
+        const error = await expectError(() => sut(ctx, ['d'], 'e'), 'MV_BAD_SOURCE');
+
+        // Assert
+        expect(error.data).toEqual({
+          code: 'MV_BAD_SOURCE',
+          source: 'd/\uFFFD',
+          destination: 'e/\uFFFD',
+        });
       });
     });
   });
@@ -3755,6 +3805,25 @@ describe('mv — named sources and the members of a moved directory', () => {
         expect(result.skipped).toEqual([]);
       });
     });
+
+    describe('When mv renames its directory and the member is a directory at a tracked file', () => {
+      it('Then it throws MV_BAD_SOURCE naming the member', async () => {
+        // Arrange
+        const ctx = await seedAndStage({ 'd/f': 'f', 'd/g': 'g' });
+        await ctx.fs.rm(work(ctx, 'd/f'));
+        await ctx.fs.mkdir(work(ctx, 'd/f'));
+        const sut = mv;
+
+        // Act
+        const error = await expectError(
+          () => sut(withoutListed(ctx, 'f'), ['d'], 'e'),
+          'MV_BAD_SOURCE',
+        );
+
+        // Assert
+        expect(error.data).toMatchObject({ source: 'd/f', destination: 'e/f' });
+      });
+    });
   });
 
   describe('Given an absent skip-worktree member', () => {
@@ -4527,6 +4596,23 @@ describe('mv — the refusals of a submodule', () => {
           skipped: [{ source: 'p/sub', reason: 'conflicted' }],
         });
         expect(await stagesOfIndex(ctx)).toEqual(['k@0', 'p/sub@1', 'p/sub@2', 'p/sub@3', 'q/f@0']);
+      });
+    });
+
+    describe('When mv moves the directory one level down with skipErrors', () => {
+      it("Then the submodule's .git file keeps what it held", async () => {
+        // Arrange
+        const { ctx } = await withSubmodule('p/sub');
+        await ctx.fs.mkdir(work(ctx, 'keep'));
+        await unmergeEntry(ctx, 'p/sub');
+        const before = await readWork(ctx, 'p/sub/.git');
+        const sut = mv;
+
+        // Act
+        await sut(ctx, ['p'], 'keep', { skipErrors: true });
+
+        // Assert
+        expect(await readWork(ctx, 'keep/p/sub/.git')).toBe(before);
       });
     });
   });
