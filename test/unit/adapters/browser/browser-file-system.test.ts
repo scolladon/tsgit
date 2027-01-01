@@ -1060,6 +1060,7 @@ const rootFailingAt = (
       isOpen = false;
     },
     abort: async () => {
+      await Promise.resolve();
       isOpen = false;
       if (undo.abort !== undefined) throw undo.abort;
     },
@@ -1290,6 +1291,91 @@ describe('BrowserFileSystem writeExclusive', () => {
         // Assert
         expect(caught).toBe(fault);
         expect(entries).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a store that refuses the look at the file once closed', () => {
+    describe('When creating a file', () => {
+      it('Then that rejection goes out and nothing stays at the path', async () => {
+        // Arrange
+        const rejection = rejectionNamed('NotAllowedError');
+        const store = sharedStore();
+        const sut = new BrowserFileSystem(
+          store.page((call) => {
+            if (call === 'getFile f') throw rejection;
+          }),
+        );
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.writeExclusive('f', new Uint8Array([1]));
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBe(rejection);
+        expect(store.calls).toContain('close f');
+        expect(store.bytesOf('f')).toBeUndefined();
+      });
+    });
+  });
+
+  describe('Given a store that refuses the entry of a new file', () => {
+    describe('When creating a file', () => {
+      it('Then that rejection goes out and no removal is asked', async () => {
+        // Arrange
+        const rejection = rejectionNamed('NotAllowedError');
+        const removeEntry = vi.fn();
+        const sut = new BrowserFileSystem({
+          getFileHandle: async (_name: string, options?: { readonly create?: boolean }) => {
+            throw options?.create === true ? rejection : rejectionNamed('NotFoundError');
+          },
+          removeEntry,
+        } as unknown as FileSystemDirectoryHandle);
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.writeExclusive('f', new Uint8Array([1]));
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBe(rejection);
+        expect(removeEntry).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('Given a failed write whose abort is held back', () => {
+    describe('When creating a file', () => {
+      it('Then the removal is asked once the abort has ended', async () => {
+        // Arrange
+        const store = sharedStore();
+        const abort = holdAt('abort f');
+        const sut = new BrowserFileSystem(
+          store.page((call) => {
+            if (call === 'write f') throw QUOTA;
+            return abort.before(call);
+          }),
+        );
+
+        // Act
+        const creating = Promise.allSettled([sut.writeExclusive('f', new Uint8Array([1]))]);
+        await nextTurn();
+        const whileHeld = [...store.calls];
+        abort.release();
+        const [result] = await creating;
+
+        // Assert
+        expect(whileHeld.at(-1)).toBe('abort f');
+        expect(result).toEqual({ status: 'rejected', reason: QUOTA });
+        expect(store.calls.at(-1)).toBe('removeEntry f');
+        expect(store.bytesOf('f')).toBeUndefined();
       });
     });
   });
@@ -2850,6 +2936,20 @@ const TAKES_A_FREE_NAME = ARRIVALS.filter(
   ({ name }) => name === 'rename' || name === 'writeExclusive',
 );
 
+interface Crossing {
+  readonly first: readonly [string, string];
+  readonly second: readonly [string, string];
+  /** What each name holds once the second has followed the first. */
+  readonly left: Readonly<Record<string, string | undefined>>;
+}
+
+// Each renames `a` and `b` to the name of the other. By their own spelling, the names of the last
+// pair sort one way for the first call and the other way for the second.
+const CROSSINGS: ReadonlyArray<Crossing> = [
+  { first: ['a', 'b'], second: ['b', 'a'], left: { a: 'one', b: undefined } },
+  { first: ['a', 'B'], second: ['b', 'A'], left: { A: 'two', B: 'one' } },
+];
+
 const ONE_NAME: ReadonlyArray<readonly [string, string]> = [
   ['d/f', 'f'],
   ['f', 'F'],
@@ -3240,8 +3340,8 @@ describe('BrowserFileSystem changes of one name', () => {
     });
   });
 
-  describe('Given two files', () => {
-    describe('When each is renamed to the name of the other', () => {
+  describe.each(CROSSINGS)('Given the renames $first and $second', ({ first, second, left }) => {
+    describe('When one follows the other', () => {
       it('Then both calls ask the two locks in one order', async () => {
         // Arrange
         const { locks, asked } = lockManager();
@@ -3250,8 +3350,8 @@ describe('BrowserFileSystem changes of one name', () => {
         const sut = new BrowserFileSystem(store.page());
 
         // Act
-        await sut.rename('a', 'b');
-        await sut.rename('b', 'a');
+        await sut.rename(...first);
+        await sut.rename(...second);
 
         // Assert
         const both = ['tsgit:replace:A', 'tsgit:replace:B'];
@@ -3259,7 +3359,7 @@ describe('BrowserFileSystem changes of one name', () => {
       });
     });
 
-    describe('When two adapters rename each to the name of the other at once', () => {
+    describe('When two adapters call them at once', () => {
       it('Then both calls settle, the second after the first', async () => {
         // Arrange
         const store = sharedStore({ a: encode('one'), b: encode('two') });
@@ -3267,11 +3367,11 @@ describe('BrowserFileSystem changes of one name', () => {
         const sut = new BrowserFileSystem(store.page());
 
         // Act
-        await Promise.all([other.rename('a', 'b'), sut.rename('b', 'a')]);
+        await Promise.all([other.rename(...first), sut.rename(...second)]);
 
         // Assert
-        expect(textAt(store, 'a')).toBe('one');
-        expect(store.bytesOf('b')).toBeUndefined();
+        const held = Object.keys(left).map((name) => [name, textAt(store, name)]);
+        expect(Object.fromEntries(held)).toStrictEqual(left);
       });
     });
   });

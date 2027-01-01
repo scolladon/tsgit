@@ -19,7 +19,7 @@ const joined = (...parts: ReadonlyArray<Uint8Array>): Uint8Array =>
  * One directory of files that several pages share. An entry appears when it is created and its
  * bytes show when its writable closes. A `File` whose file was replaced reads the new bytes at the
  * old length, filled up with zeros, as one engine does. While a writable is open its entry is
- * neither moved, replaced nor removed. `directoryNames` are empty directories, which a removal
+ * neither moved, replaced nor removed; an abort lets go of it once it has ended. `directoryNames` are empty directories, which a removal
  * takes as it takes a file.
  */
 export const sharedStore = (
@@ -57,6 +57,11 @@ export const sharedStore = (
     };
     const writableOf = (name: string, kept: Uint8Array) => {
       let pending = kept;
+      let isOpen = true;
+      const letGo = (): void => {
+        if (isOpen) openAnother(name, -1);
+        isOpen = false;
+      };
       return {
         write: async (chunk: Chunk) => {
           await enter(`write ${name}`);
@@ -68,12 +73,12 @@ export const sharedStore = (
         close: async () => {
           await enter(`close ${name}`);
           stored(name);
-          openAnother(name, -1);
+          letGo();
           put(name, pending);
         },
         abort: async () => {
-          openAnother(name, -1);
           await enter(`abort ${name}`);
+          letGo();
         },
       };
     };

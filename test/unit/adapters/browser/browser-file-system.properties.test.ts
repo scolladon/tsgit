@@ -284,6 +284,7 @@ const rootFailing = ({ fault, occupant }: Creation) => {
         files.set(name, pending);
       },
       abort: async () => {
+        await Promise.resolve();
         isOpen = false;
       },
     };
