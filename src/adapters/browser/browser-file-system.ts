@@ -85,13 +85,13 @@ export class BrowserFileSystem implements FileSystem {
     const locks = webLocksFor('write');
     // All of it under the lock: the look-up makes the entry, which a removal could take before its
     // bytes, and a rename onto a file whose writable is open is refused.
-    await this.whileLeafNotRead(locks, path, async () => {
+    const shown = await this.whileLeafNotRead(locks, path, async () => {
       const handle = await this.resolveFileHandle(path, true);
       const writable = await handle.createWritable();
       await writable.write(ownBytes(data));
-      await closeAndShow(handle, writable);
+      return closeAndShow(handle, writable);
     });
-    return this.lstat(path);
+    return this.statOfWritten(path, shown);
   }
 
   async writeStream(
@@ -106,8 +106,8 @@ export class BrowserFileSystem implements FileSystem {
     for await (const chunk of source) {
       await writable.write(ownBytes(chunk));
     }
-    await this.whileLeafNotRead(locks, path, () => closeAndShow(handle, writable));
-    return this.lstat(path);
+    const shown = await this.whileLeafNotRead(locks, path, () => closeAndShow(handle, writable));
+    return this.statOfWritten(path, shown);
   }
 
   async writeExclusive(path: string, data: Uint8Array): Promise<void> {
@@ -388,6 +388,13 @@ export class BrowserFileSystem implements FileSystem {
     change: () => Promise<T>,
   ): Promise<T> {
     return whileNotRead(locks, [leafSegment(this.splitPath(path), path)], change);
+  }
+
+  /** The stat of the version a write closed, not of one that came after it. An empty `File` may
+   *  stand for a removed file, so that one is looked up again. */
+  private async statOfWritten(path: string, shown: File | undefined): Promise<FileStat> {
+    if (shown === undefined || shown.size === 0) return this.lstat(path);
+    return buildFileStat(shown.size, shown.lastModified, true);
   }
 
   /** A file moved away or removed under its `File` may fail to read, so it is looked up

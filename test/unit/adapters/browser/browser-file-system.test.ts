@@ -2115,8 +2115,6 @@ const LOCK_SPANS: ReadonlyArray<LockSpan> = [
       'closed',
       'looked',
       'lock released',
-      'handle asked',
-      'looked',
     ],
   },
   {
@@ -2132,8 +2130,6 @@ const LOCK_SPANS: ReadonlyArray<LockSpan> = [
       'closed',
       'looked',
       'lock released',
-      'handle asked',
-      'looked',
     ],
   },
   {
@@ -3173,6 +3169,62 @@ describe('BrowserFileSystem changes of one name', () => {
         expect(reason).toBeInstanceOf(TsgitError);
         expect((reason as TsgitError).data).toMatchObject({ code: 'PERMISSION_DENIED', path: 'a' });
         expect(textAt(store, 'a')).toBe('one');
+      });
+    });
+  });
+});
+
+describe('BrowserFileSystem stat of a written file', () => {
+  // Locks that run `next` as soon as a turn has ended, before its caller hears of it.
+  const locksFollowedBy = (next: () => void) => ({
+    request: async (_name: string, run: () => Promise<unknown>) => {
+      const result = await run();
+      next();
+      return result;
+    },
+  });
+
+  describe.each(REPORTING_WRITES)('Given another writer that is next', ({ name, invoke }) => {
+    describe(`When ${name} writes the file`, () => {
+      it('Then its stat is that of the version it wrote', async () => {
+        // Arrange
+        const store = sharedStore({ f: encode('old') });
+        const locks = locksFollowedBy(() => store.put('f', encode('later')));
+        vi.stubGlobal('navigator', { locks });
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const result = await invoke(sut, 'f');
+
+        // Assert
+        expect(result).toMatchObject({ size: 3, mtimeMs: 2, ctimeMs: 2, isFile: true });
+        expect(textAt(store, 'f')).toBe('later');
+      });
+    });
+  });
+
+  describe('Given a file removed under the look, which one engine then gives as empty', () => {
+    describe('When write reports its stat', () => {
+      it('Then throws FILE_NOT_FOUND for the path', async () => {
+        // Arrange
+        const store = sharedStore();
+        const removed = store.page();
+        vi.stubGlobal('navigator', {
+          locks: locksFollowedBy(() => void removed.removeEntry('f')),
+        });
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.write('f', new Uint8Array());
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({ code: 'FILE_NOT_FOUND', path: 'f' });
       });
     });
   });
