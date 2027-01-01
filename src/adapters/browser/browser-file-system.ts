@@ -16,6 +16,7 @@ import type {
   FileSystem,
   WriteOptions,
 } from '../../ports/file-system.js';
+import { abortedOnFault } from './clean-up.js';
 import { closeAndShow } from './close-and-show.js';
 import { fillNewFile } from './fill-new-file.js';
 import { movable, moveFile } from './move-file.js';
@@ -88,8 +89,10 @@ export class BrowserFileSystem implements FileSystem {
     const shown = await this.whileLeafNotRead(locks, path, async () => {
       const handle = await this.resolveFileHandle(path, true);
       const writable = await handle.createWritable();
-      await writable.write(ownBytes(data));
-      return closeAndShow(handle, writable);
+      return abortedOnFault(writable, path, async () => {
+        await writable.write(ownBytes(data));
+        return closeAndShow(handle, writable);
+      });
     });
     return this.statOfWritten(path, shown);
   }
@@ -102,11 +105,13 @@ export class BrowserFileSystem implements FileSystem {
     const locks = webLocksFor('writeStream');
     const handle = await this.resolveFileHandle(path, true);
     const writable = await handle.createWritable();
-    // No lock yet: `source` may read a file of the same name, and would wait for this write.
-    for await (const chunk of source) {
-      await writable.write(ownBytes(chunk));
-    }
-    const shown = await this.whileLeafNotRead(locks, path, () => closeAndShow(handle, writable));
+    const shown = await abortedOnFault(writable, path, async () => {
+      // No lock yet: `source` may read a file of the same name, and would wait for this write.
+      for await (const chunk of source) {
+        await writable.write(ownBytes(chunk));
+      }
+      return this.whileLeafNotRead(locks, path, () => closeAndShow(handle, writable));
+    });
     return this.statOfWritten(path, shown);
   }
 
@@ -129,8 +134,10 @@ export class BrowserFileSystem implements FileSystem {
       const handle = await this.resolveFileHandle(path, true);
       const existing = await handle.getFile();
       const writable = await handle.createWritable({ keepExistingData: true });
-      await writable.write({ type: 'write', position: existing.size, data: ownBytes(data) });
-      await closeAndShow(handle, writable);
+      await abortedOnFault(writable, path, async () => {
+        await writable.write({ type: 'write', position: existing.size, data: ownBytes(data) });
+        await closeAndShow(handle, writable);
+      });
     });
   }
 

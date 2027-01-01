@@ -2211,6 +2211,7 @@ const rootLosing = (rejection: unknown): FileSystemDirectoryHandle => {
       close: async () => {
         isClosed = true;
       },
+      abort: async () => undefined,
     }),
   };
   return {
@@ -3215,6 +3216,146 @@ describe('BrowserFileSystem stat of a written file', () => {
         // Assert
         expect(caught).toBeInstanceOf(TsgitError);
         expect((caught as TsgitError).data).toEqual({ code: 'FILE_NOT_FOUND', path: 'f' });
+      });
+    });
+  });
+});
+
+interface FailingWrite extends PlainWrite {
+  /** What the store refuses; a source fails by itself. */
+  readonly step: string;
+}
+
+const failingStream = async function* () {
+  yield encode('two');
+  throw QUOTA;
+};
+
+const FAILING_WRITES: ReadonlyArray<FailingWrite> = [
+  ...PLAIN_WRITES.flatMap((plain) => ['write f', 'close f'].map((step) => ({ ...plain, step }))),
+  {
+    name: 'writeStream',
+    step: 'its source',
+    invoke: (sut, path) => sut.writeStream(path, failingStream()),
+  },
+];
+
+const LOCKED_WRITES = PLAIN_WRITES.filter(({ name }) => name !== 'writeStream');
+
+describe('BrowserFileSystem write that fails', () => {
+  describe.each(FAILING_WRITES)('Given a $name that fails at $step', ({ step, invoke }) => {
+    describe('When the file is renamed right after', () => {
+      it('Then the rejection went out as it was and the file is moved as it was', async () => {
+        // Arrange
+        const store = sharedStore({ f: encode('old') });
+        const page = store.page((call) => {
+          if (call === step) throw QUOTA;
+        });
+        const sut = new BrowserFileSystem(page);
+        const other = new BrowserFileSystem(store.page());
+
+        // Act
+        let caught: unknown;
+        try {
+          await invoke(sut, 'f');
+        } catch (err) {
+          caught = err;
+        }
+        await other.rename('f', 'g');
+
+        // Assert
+        expect(caught).toBe(QUOTA);
+        expect(store.calls.filter((call) => call === 'abort f')).toHaveLength(1);
+        expect(textAt(store, 'g')).toBe('old');
+      });
+    });
+  });
+
+  describe.each(PLAIN_WRITES)('Given a writable that does not abort', ({ name, invoke }) => {
+    describe(`When ${name} fails`, () => {
+      it('Then an AggregateError carries the rejection, then the one of the abort', async () => {
+        // Arrange
+        const abort = rejectionNamed('InvalidStateError');
+        const faults = new Map<string, unknown>([
+          ['write f', QUOTA],
+          ['abort f', abort],
+        ]);
+        const page = sharedStore({ f: encode('old') }).page((call) => {
+          if (faults.has(call)) throw faults.get(call);
+        });
+        const sut = new BrowserFileSystem(page);
+
+        // Act
+        let caught: unknown;
+        try {
+          await invoke(sut, 'f');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(AggregateError);
+        expect((caught as AggregateError).errors).toEqual([QUOTA, abort]);
+        expect((caught as AggregateError).message).toBe(
+          'f could not be written, and its writable could not be aborted',
+        );
+      });
+    });
+  });
+
+  describe.each(LOCKED_WRITES)('Given a failed $name whose abort is held back', ({ invoke }) => {
+    describe('When the file is read', () => {
+      it('Then the read starts once the abort has ended', async () => {
+        // Arrange
+        const store = sharedStore({ f: encode('old') });
+        const { before, release } = holdAt('abort f');
+        const page = store.page((call) => {
+          if (call === 'write f') throw QUOTA;
+          return before(call);
+        });
+        const writer = new BrowserFileSystem(page);
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const writing = Promise.allSettled([invoke(writer, 'f')]);
+        await nextTurn();
+        const reading = sut.read('f');
+        await nextTurn();
+        const whileHeld = [...store.calls];
+        release();
+        const [result] = await Promise.all([reading, writing]);
+
+        // Assert
+        expect(whileHeld.at(-1)).toBe('abort f');
+        expect(decoded(result)).toBe('old');
+      });
+    });
+  });
+
+  describe('Given a stream write whose close failed and whose abort is held back', () => {
+    describe('When the file is read', () => {
+      it('Then the read does not wait for the abort', async () => {
+        // Arrange
+        const store = sharedStore({ f: encode('old') });
+        const { before, release } = holdAt('abort f');
+        const page = store.page((call) => {
+          if (call === 'close f') throw QUOTA;
+          return before(call);
+        });
+        const writer = new BrowserFileSystem(page);
+        const sut = new BrowserFileSystem(store.page());
+
+        // Act
+        const writing = Promise.allSettled([writer.writeStream('f', streamOf(encode('two')))]);
+        await nextTurn();
+        const result = await sut.read('f');
+        const whileHeld = [...store.calls];
+        release();
+        await writing;
+
+        // Assert
+        expect(whileHeld).toContain('abort f');
+        expect(decoded(result)).toBe('old');
       });
     });
   });
