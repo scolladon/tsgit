@@ -414,16 +414,19 @@ const outcomeOrRefusal = async (
   }
 };
 
-/** The repository a `.git` link leads to, broken where the links on its way are more than git follows. */
+/**
+ * The repository a `.git` link leads to. git opens the link through the kernel, so it dies on none:
+ * a place that cannot be resolved is no checkout here, never a broken one.
+ */
 const linkedCheckout = async (
   ctx: Context,
   checkout: string,
   path: FilePath,
-): Promise<Located | Broken> => {
+): Promise<Located | undefined> => {
   const dotGit = `${checkout}${SEPARATOR}${DOT_GIT}`;
   const target = await metadataOf(ctx, dotGit).readlink(dotGit);
   const place = await placeOf(ctx, checkout, target);
-  if (place === undefined) return broken(dotGitShown(path), 'directory');
+  if (place === undefined) return undefined;
   const gitDir = place.path;
   return {
     kind: 'located',

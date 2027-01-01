@@ -736,17 +736,17 @@ describe('a pointer the host refuses as it is spelled', () => {
   });
 });
 
-const NOT_A_REPOSITORY_LINK = { kind: 'broken', via: 'directory', shown: 'sub/.git' };
-
 /** How `sub` names the repository that `link` leads to. */
 const THROUGH_A_LINK: ReadonlyArray<{
   readonly given: string;
   readonly layOut: (ctx: Context, link: string) => Promise<void>;
+  readonly answer: string;
   readonly expected: object;
 }> = [
   {
     given: 'a gitdir line',
     layOut: (ctx, link) => ctx.fs.writeUtf8(`${ctx.layout.workDir}/sub/.git`, `gitdir: ${link}\n`),
+    answer: 'it is broken',
     expected: BROKEN,
   },
   {
@@ -757,19 +757,21 @@ const THROUGH_A_LINK: ReadonlyArray<{
       await ctx.fs.writeUtf8(`${admin}/commondir`, `${link}\n`);
       await ctx.fs.writeUtf8(`${ctx.layout.workDir}/sub/.git`, 'gitdir: ../admin\n');
     },
+    answer: 'it is broken',
     expected: BROKEN,
   },
   {
     given: 'a .git link',
     layOut: (ctx, link) => ctx.fs.symlink(link, `${ctx.layout.workDir}/sub/.git`),
-    expected: NOT_A_REPOSITORY_LINK,
+    answer: 'nothing is checked out',
+    expected: { kind: 'none' },
   },
 ];
 
 describe('a repository whose real path cannot be walked, though the host opens it', () => {
   describe.each(THROUGH_A_LINK)('Given $given through more links than git follows', (row) => {
     describe('When the checkout is probed', () => {
-      it('Then it is broken', async () => {
+      it(`Then ${row.answer}`, async () => {
         // Arrange
         const base = createMemoryContext();
         const { workDir } = base.layout;
@@ -792,7 +794,7 @@ describe('a repository whose real path cannot be walked, though the host opens i
     'Given $given through a link to a directory whose real path is too long',
     (row) => {
       describe('When the checkout is probed', () => {
-        it('Then it is broken', async () => {
+        it(`Then ${row.answer}`, async () => {
           // Arrange
           const base = createMemoryContext();
           const { workDir } = base.layout;

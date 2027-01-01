@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import * as path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { add as addPaths } from '../../src/application/commands/add.js';
 import { fsck } from '../../src/application/commands/fsck.js';
 import { mv } from '../../src/application/commands/mv.js';
@@ -71,6 +71,7 @@ import {
   theirs,
   throughClimbingPointer,
   updated,
+  upstream,
 } from './submodule-gitfile-fixtures.js';
 
 const ROW_TIMEOUT = 60_000;
@@ -3555,4 +3556,93 @@ describe.skipIf(!GIT_AVAILABLE || !POSIX)('a pointer the host refuses', () => {
       });
     },
   );
+});
+
+/** Two names that a path may hold, and a link to cross them in one letter. */
+const STEP = `${'a'.repeat(200)}/${'b'.repeat(200)}`;
+/** Together longer than a path may be on any POSIX host, and fewer links than git follows. */
+const STEPS = 12;
+
+const deepPlace = (): string => path.join(path.dirname(upstream), 'deep');
+
+/** A repository at `FIRST`, its real path longer than the host takes; the answer spells it through links. */
+const buildDeepRepository = (): string => {
+  const top = deepPlace();
+  mkdirSync(top);
+  theirs(top, 'clone', '-q', PEER_URL, 'clone');
+  theirs(path.join(top, 'clone'), 'checkout', '-q', FIRST);
+  let at = top;
+  for (let step = 0; step < STEPS; step++) {
+    mkdirSync(path.join(at, STEP), { recursive: true });
+    symlinkSync(STEP, path.join(at, 'l'));
+    at = path.join(at, 'l');
+  }
+  const repository = path.join(at, 'repo');
+  renameSync(path.join(top, 'clone/.git'), repository);
+  return repository;
+};
+
+/** Brings each step back to the top, so that the removal of the sites can name what it removes. */
+const flattenDeepPlace = (): void => {
+  let at = deepPlace();
+  for (let step = 0; step < STEPS; step++) {
+    const flat = path.join(deepPlace(), `step-${step}`);
+    renameSync(path.join(at, STEP), flat);
+    at = flat;
+  }
+};
+
+const linkedTo =
+  (repository: string) =>
+  (dir: string): void => {
+    updated(dir, [own('p')]);
+    removeDotGit(dir);
+    symlinkSync(repository, path.join(dir, 'p/.git'));
+  };
+
+const READERS_OF_A_LINK: ReadonlyArray<DotGitCommand & { readonly answer: object }> = [
+  {
+    command: 'status',
+    args: ['status', '--porcelain'],
+    call: async (ctx: Context) => ({ clean: (await status(ctx)).clean }),
+    answer: { clean: true },
+  },
+  {
+    command: 'add',
+    args: ['add', '--', 'p'],
+    call: async (ctx: Context) => ({ modified: (await addPaths(ctx, ['p'])).modified }),
+    answer: { modified: [] },
+  },
+];
+
+describe.skipIf(!GIT_AVAILABLE || !POSIX)('a .git link the host follows', () => {
+  describe('Given a clean submodule whose .git links to a repository of a real path too long', () => {
+    let repository: string;
+
+    beforeAll(() => {
+      repository = buildDeepRepository();
+    });
+
+    afterAll(flattenDeepPlace);
+
+    describe.each(READERS_OF_A_LINK)('When $command runs', ({ args, call, answer }) => {
+      it(
+        'Then both tools answer and leave the same state',
+        async () => {
+          // Arrange
+          const sut = runBoth;
+
+          // Act
+          const result = await sut(linkedTo(repository), args, call);
+
+          // Assert
+          expect(result.git.exitCodes).toEqual([0]);
+          expect(result.ours.attempts).toEqual([{ result: answer }]);
+          expect(result.ours.state).toEqual(result.git.state);
+          expect(result.git.state.status).toEqual({ exitCode: 0, stdout: '' });
+        },
+        ROW_TIMEOUT,
+      );
+    });
+  });
 });
