@@ -709,7 +709,11 @@ done
 # the measured pack is 1730007 bytes, 471 over the former cap, attributable to the Web Lock around
 # the create, the move that replaces the copy and the reads that look a file up again — runtime
 # code of the browser forms, and the doc blocks of the port in every declaration file.
-SIZE_CAP=$((1690 * 1024))
+# Raised 1690 -> 1691 KiB for what review added to the browser adapter: the measured pack is
+# 1731333 bytes, 773 over the former cap, attributable to the lock that reads and writes share,
+# the removal of a file whose exclusive create failed and the copy of a view before it is
+# written — runtime code of the browser forms.
+SIZE_CAP=$((1691 * 1024))
 
 # Register cleanup before any temp file exists so a failure between two
 # creations cannot leak the earlier ones; `rm -f` on the empty placeholders
