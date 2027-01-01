@@ -26,6 +26,7 @@ import {
 import type { Context } from '../../../ports/context.js';
 import { readConfig } from '../config-read.js';
 import { assertValidBooleanConfig } from './boolean-config-guard.js';
+import { renameIntoPlace } from './rename-into-place.js';
 
 export const buildIdx = async (
   ctx: Context,
@@ -295,16 +296,6 @@ const randomTmpSuffix = (): string => {
   return suffix;
 };
 
-/** Renames `tmpPath` into `finalPath`, preferring the platform's atomic
- *  replace where available and falling back to plain `rename` where an
- *  adapter does not provide it — see `ports/file-system.ts`'s `atomicRename`
- *  doc. Both replace an existing file at `finalPath`, which is exactly what a
- *  same-sha rewrite needs. */
-const renameIntoPlace = async (ctx: Context, tmpPath: string, finalPath: string): Promise<void> => {
-  const rename = ctx.fs.atomicRename ?? ctx.fs.rename;
-  await rename(tmpPath, finalPath);
-};
-
 function isFileNotFound(error: unknown): boolean {
   return errorDataCode(error) === 'FILE_NOT_FOUND';
 }
@@ -358,9 +349,9 @@ export const writePackArtifactsViaQuarantine = async (
   try {
     await ctx.fs.writeExclusive(tmpPackPath, input.packBytes);
     await ctx.fs.writeExclusive(tmpIdxPath, idxBytes);
-    await renameIntoPlace(ctx, tmpPackPath, paths.packPath);
+    await renameIntoPlace(ctx.fs, tmpPackPath, paths.packPath);
     renamed.pack = true;
-    await renameIntoPlace(ctx, tmpIdxPath, paths.idxPath);
+    await renameIntoPlace(ctx.fs, tmpIdxPath, paths.idxPath);
     renamed.idx = true;
   } finally {
     if (!renamed.pack) await rmTolerant(ctx, tmpPackPath);

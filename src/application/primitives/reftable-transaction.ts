@@ -81,6 +81,7 @@ import type { Context } from '../../ports/context.js';
 import { readConfig } from './config-read.js';
 import { assertStorePaths } from './internal/loose-ref-name.js';
 import { isDegradableReftableFault } from './internal/reftable-source.js';
+import { renameIntoPlace } from './internal/rename-into-place.js';
 import {
   isCheckedWhenAbsent,
   NO_TRANSACTION_NAMES,
@@ -846,8 +847,7 @@ async function commitListBody(
 ): Promise<void> {
   const body = TEXT_ENCODER.encode(tablesListBody(names));
   await ctx.fs.write(lockPath, body);
-  const rename = ctx.fs.atomicRename ?? ctx.fs.rename;
-  await rename(lockPath, tablesListPath(gitDir));
+  await renameIntoPlace(ctx.fs, lockPath, tablesListPath(gitDir));
 }
 
 async function commitStackList(ctx: Context, write: StagedStackWrite): Promise<void> {

@@ -31,7 +31,11 @@ import {
 import type { Context } from '../../../../src/ports/context.js';
 import type { FileSystem } from '../../../../src/ports/file-system.js';
 import { wrapFsValidator } from '../../../../src/repository/wrap-fs-validator.js';
-import { withoutRawBytes } from './fixtures.js';
+import {
+  RECEIVER_READING_RENAMES,
+  withoutRawBytes,
+  withReceiverReadingRename,
+} from './fixtures.js';
 import { commonReftableDir, withReftableStorage, writeReftableFiles } from './reftable-fixtures.js';
 
 const oid = (fill: number): ObjectId => ObjectId.fromRaw(new Uint8Array(20).fill(fill));
@@ -390,7 +394,7 @@ describe('reftable-transaction', () => {
         expect(data.reason).toContain(lockPath);
       });
 
-      it('Then a stale lock whose body matches tables.list is still never broken on the atomic path', async () => {
+      it('Then a held lock whose body matches tables.list is never broken', async () => {
         // Arrange
         const ctx = withReftableStorage(createMemoryContext());
         await applyReftableUpdates(ctx, [
@@ -465,6 +469,31 @@ describe('reftable-transaction', () => {
       });
     });
   });
+
+  describe.each(RECEIVER_READING_RENAMES)(
+    'Given an adapter whose $member reads its receiver',
+    ({ Adapter }) => {
+      describe('When the transaction commits', () => {
+        it('Then the ref is written and no lock stays', async () => {
+          // Arrange
+          const ctx = withReftableStorage(createMemoryContext());
+          const consumer = withReceiverReadingRename(ctx, Adapter);
+          const sut = applyReftableUpdates;
+
+          // Act
+          await sut(consumer, [{ kind: 'set', name: ref('refs/heads/a'), id: oid(0x01) }]);
+
+          // Assert
+          const store = createReftableRefStore(ctx);
+          expect(await store.resolveDirect(ref('refs/heads/a'))).toEqual({
+            kind: 'direct',
+            id: oid(0x01),
+          });
+          expect(await ctx.fs.exists(tablesListLockPath(ctx.layout.gitDir))).toBe(false);
+        });
+      });
+    },
+  );
 
   describe('Given a transaction whose own lock rename just committed', () => {
     describe('When another writer legitimately acquires a lock at that same path before this transaction’s cleanup runs', () => {
