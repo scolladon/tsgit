@@ -10,7 +10,7 @@ evidence:
 source: { run: loose-raw-ref-paths, phase: validation, date: 2026-12-27 }
 status: active
 supersedes: []
-last-verified: 2026-12-31
+last-verified: 2027-01-01
 ---
 # 097 — A refusal with two causes is tested below the command
 

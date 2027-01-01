@@ -19,7 +19,7 @@ evidence:
 source: { run: lift-delta-chain-read-cap, phase: review, date: 2026-10-20 }
 status: active
 supersedes: []
-last-verified: 2026-12-30
+last-verified: 2027-01-01
 ---
 # 003 — Wall-clock budget tests fail under foreign load
 
