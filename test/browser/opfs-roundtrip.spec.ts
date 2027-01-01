@@ -58,7 +58,7 @@ interface OpfsFs {
   read(path: string): Promise<Uint8Array>;
   readdir(path: string): Promise<ReadonlyArray<{ name: string }>>;
   rename(src: string, dst: string): Promise<void>;
-  stat(path: string): Promise<{ isDirectory: boolean }>;
+  stat(path: string): Promise<{ isDirectory: boolean; mtimeMs: number }>;
   exists(path: string): Promise<boolean>;
   lexists(path: string): Promise<boolean>;
   rm(path: string): Promise<void>;
@@ -225,7 +225,7 @@ test.describe('OPFS directory-occupant refusals', () => {
       expect(result.path).toBe('dst-dir');
     });
 
-    await test.step('the source file survives — rm never ran', () => {
+    await test.step('the source file survives — nothing was moved', () => {
       expect(result.srcBytes).toEqual([1, 2, 3]);
     });
 
@@ -261,7 +261,7 @@ test.describe('OPFS directory-occupant refusals', () => {
       return { survivor, bytes, absentCode };
     });
 
-    await test.step('the file is still there with its bytes — the emulation never unlinked it', () => {
+    await test.step('the file is still there with its bytes — the move onto itself kept it', () => {
       expect(result.survivor).toBe(true);
       expect(result.bytes).toEqual([7, 8, 9]);
     });
@@ -873,5 +873,61 @@ test.describe('OPFS read beside a rename', () => {
     expect(result.rejections).toEqual([]);
     expect(result.torn).toBe(0);
     expect(result.whole).toBeGreaterThan(0);
+  });
+});
+
+// Long enough for a second write of the same bytes to carry a later date.
+const LATER_DATE_DELAY_MS = 50;
+const RENAME_CASES = [
+  { src: 'mv/a', dst: 'mv/b' },
+  { src: 'mv/a', dst: 'other/b' },
+];
+
+test.describe('OPFS rename', () => {
+  test.skip(({ browserName }) => browserName === 'webkit', 'OPFS not exposed in Playwright WebKit');
+
+  test('Given a file, When renamed over another in its directory or another one, Then the target takes its bytes and date', async ({
+    readyPage,
+  }) => {
+    const result = await readyPage.evaluate(
+      async ({ cases, delayMs }) => {
+        const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+        const mod = (await import(MODULE_PATH)) as {
+          BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+        };
+        const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
+        const moves: {
+          bytes: number[];
+          sourceLeft: boolean;
+          written: number;
+          moved: number;
+        }[] = [];
+        for (const { src, dst } of cases) {
+          await sut.write(dst, new Uint8Array([9]));
+          await sut.write(src, new Uint8Array([1, 2, 3]));
+          const written = (await sut.stat(src)).mtimeMs;
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          await sut.rename(src, dst);
+          moves.push({
+            bytes: Array.from(await sut.read(dst)),
+            sourceLeft: await sut.exists(src),
+            written,
+            moved: (await sut.stat(dst)).mtimeMs,
+          });
+        }
+        return moves;
+      },
+      { cases: RENAME_CASES, delayMs: LATER_DATE_DELAY_MS },
+    );
+
+    await test.step('the target has the new bytes and the source does not exist', () => {
+      expect(result.map(({ bytes, sourceLeft }) => ({ bytes, sourceLeft }))).toEqual(
+        RENAME_CASES.map(() => ({ bytes: [1, 2, 3], sourceLeft: false })),
+      );
+    });
+
+    await test.step('the target keeps the date of the source', () => {
+      expect(result.map(({ moved }) => moved)).toEqual(result.map(({ written }) => written));
+    });
   });
 });

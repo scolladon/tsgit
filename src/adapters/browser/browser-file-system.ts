@@ -17,6 +17,7 @@ import type {
   WriteOptions,
 } from '../../ports/file-system.js';
 import { underCreateLock } from './create-lock.js';
+import { moveFile } from './move-file.js';
 import { rejectionName } from './rejection-name.js';
 
 export interface BrowserFileSystemOptions {
@@ -253,26 +254,18 @@ export class BrowserFileSystem implements FileSystem {
     }
   }
 
-  async rename(src: string, dst: string): Promise<void> {
-    // OPFS lacks native rename — emulate via read/write/rm. NON-ATOMIC: a failure or
-    // browser crash between `write(dst)` and `rm(src)` leaves both copies. This
-    // adapter does not expose `atomicRename` (the port's optional capability) for
-    // exactly this reason — callers must branch on its absence rather than assume
-    // `rename` is safe to commit through. See FileSystem port JSDoc.
-    const data = await this.read(src);
-    const dstKey = this.splitPath(dst).join('/');
-    // A self-rename is a no-op on every adapter (checked after the read so an absent
-    // source still reports FILE_NOT_FOUND); without it the emulation's `rm(src)` would
-    // unlink the file it had just rewritten.
-    if (this.splitPath(src).join('/') === dstKey) return;
-    await this.write(dst, data);
-    await this.rm(src); // invalidates src's own cache key as part of `rm`'s own contract
-    // No invalidation of `dstKey` here: it is `dst`'s full FILE path, never a cached
-    // parent-directory key — nothing can be nested under a file, so it can neither equal
-    // nor prefix-match any entry in `directoryHandleCacheKeys`. `dst`'s own parent
-    // directory handle is unaffected by writing a new file beneath it, so nothing there
-    // needs invalidating either.
-  }
+  rename = async (src: string, dst: string): Promise<void> => {
+    const handle = await this.resolveFileHandle(src, false);
+    const segments = this.splitPath(dst);
+    const directory = await this.walkToParent(segments, true, dst);
+    const leaf = leafSegment(segments, dst);
+    if ((await occupantOf(directory, leaf)) === 'directory') throw permissionDenied(dst);
+    await moveFile(handle, { directory, leaf }, { src, dst });
+  };
+
+  atomicRename = async (src: string, dst: string): Promise<void> => {
+    await this.rename(src, dst);
+  };
 
   async readlink(_path: string): Promise<string> {
     throw unsupportedOperation('readlink', 'OPFS does not support symbolic links');
@@ -445,7 +438,7 @@ export class BrowserFileSystem implements FileSystem {
     path: string,
     data: Uint8Array,
   ): Promise<void> {
-    await this.assertDoesNotExist(dir, leaf, path);
+    if ((await occupantOf(dir, leaf)) !== 'none') throw fileExists(path);
     const handle = await dir.getFileHandle(leaf, { create: true });
     const writable = await handle.createWritable();
     await writable.write(data as FileSystemWriteChunkType);
@@ -456,29 +449,13 @@ export class BrowserFileSystem implements FileSystem {
     this.directoryHandleCache.set(key, handle, key.length);
   }
 
-  /** Drops every cached entry at `path` or nested under it (`path/...`) — a removed or
-   *  renamed-away directory, and any deeper parent path this instance ever cached through it. */
+  /** Drops every cached entry at `path` or nested under it (`path/...`) — a removed
+   *  directory, and any deeper parent path this instance ever cached through it. */
   private invalidateDirectoryHandleCache(path: string): void {
     const prefix = `${path}/`;
     for (const key of this.directoryHandleCache.keys()) {
       if (key === path || key.startsWith(prefix)) this.directoryHandleCache.delete(key);
     }
-  }
-
-  private async assertDoesNotExist(
-    dir: FileSystemDirectoryHandle,
-    leaf: string,
-    path: string,
-  ): Promise<void> {
-    try {
-      await dir.getFileHandle(leaf, { create: false });
-    } catch (err) {
-      if (err instanceof TsgitError) throw err;
-      if (isTypeMismatch(err)) throw fileExists(path);
-      if (isNotFoundRejection(err)) return;
-      throw err;
-    }
-    throw fileExists(path);
   }
 }
 
@@ -486,6 +463,20 @@ function leafSegment(segments: ReadonlyArray<string>, path: string): string {
   const leaf = segments[segments.length - 1];
   if (leaf === undefined) throw fileNotFound(path);
   return leaf;
+}
+
+async function occupantOf(
+  directory: FileSystemDirectoryHandle,
+  leaf: string,
+): Promise<'file' | 'directory' | 'none'> {
+  try {
+    await directory.getFileHandle(leaf, { create: false });
+    return 'file';
+  } catch (err) {
+    if (isTypeMismatch(err)) return 'directory';
+    if (isNotFoundRejection(err)) return 'none';
+    throw err;
+  }
 }
 
 function isFileNotFound(err: unknown): boolean {

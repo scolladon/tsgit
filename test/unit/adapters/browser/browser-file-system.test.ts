@@ -21,17 +21,15 @@ describe('BrowserFileSystem', () => {
     });
 
     describe('When checking for the atomicRename capability', () => {
-      it('Then the adapter does not expose atomicRename (structurally absent, not merely undefined)', () => {
+      it('Then the adapter exposes atomicRename', () => {
         // Arrange
         const sut = new BrowserFileSystem({} as unknown as FileSystemDirectoryHandle);
 
         // Act
         const result = 'atomicRename' in sut;
 
-        // Assert — OPFS has no atomic rename; the member must be omitted
-        // entirely rather than present as a throwing stub, so callers can
-        // branch on its absence before attempting the operation.
-        expect(result).toBe(false);
+        // Assert
+        expect(result).toBe(true);
       });
     });
 
@@ -211,7 +209,10 @@ describe('BrowserFileSystem readdir rejection classification', () => {
 const rejectionNamed = (name: string): { readonly name: string } => ({ name });
 
 // A file handle holding one byte, enough for a read to succeed.
-const fileHandle = { getFile: async () => new Blob([new Uint8Array([1])]) };
+const fileHandle = {
+  getFile: async () => new Blob([new Uint8Array([1])]),
+  move: async () => undefined,
+};
 
 // A directory handle whose child lookups answer from `children`, as OPFS does whatever `create`
 // asks: a `'file'` child resolves a file lookup and rejects a directory lookup with
@@ -680,14 +681,12 @@ describe('BrowserFileSystem directory-handle cache', () => {
       const root = withRemoveEntry(directory({ sub }));
       const permissiveSub = sub as FileSystemDirectoryHandle & {
         getFileHandle: ReturnType<typeof vi.fn>;
-        removeEntry: ReturnType<typeof vi.fn>;
       };
       const writableFile = {
         getFile: async () => new Blob([new Uint8Array([1])]),
-        createWritable: async () => ({ write: async () => {}, close: async () => {} }),
+        move: async () => undefined,
       } as unknown as FileSystemFileHandle;
       permissiveSub.getFileHandle = vi.fn(async () => writableFile);
-      permissiveSub.removeEntry = vi.fn(async () => {});
       const sut = new BrowserFileSystem(root);
       await sut.read('sub/a.txt');
 
@@ -1499,6 +1498,180 @@ describe('BrowserFileSystem read of a replaced file', () => {
 
       // Assert
       expect(result).toBe('');
+    });
+  });
+});
+
+// A root with the file `a.lock`, whose handle has the given members, beside `children`.
+const rootWithSource = (source: object, children: Parameters<typeof directory>[0] = {}) => {
+  const root = directory(children);
+  const lookUp = root.getFileHandle as (name: string) => Promise<unknown>;
+  return Object.assign(root, {
+    getFileHandle: vi.fn((name: string) =>
+      name === 'a.lock' ? Promise.resolve(source) : lookUp(name),
+    ),
+    removeEntry: vi.fn(async () => undefined),
+  });
+};
+
+const movable = (move: (...args: unknown[]) => Promise<void>) => ({
+  ...fileHandle,
+  createWritable: vi.fn(),
+  move: vi.fn(move),
+});
+
+const MEMBERS = ['rename', 'atomicRename'] as const;
+
+const MOVE_REFUSALS = [
+  { name: 'InvalidModificationError', code: 'PERMISSION_DENIED', path: 'a' },
+  { name: 'NoModificationAllowedError', code: 'PERMISSION_DENIED', path: 'a' },
+  { name: 'NotFoundError', code: 'FILE_NOT_FOUND', path: 'a.lock' },
+] as const;
+
+describe('BrowserFileSystem rename', () => {
+  describe.each(MEMBERS)('Given a file and a free target, When %s is called unbound', (member) => {
+    it('Then the handle is moved, with nothing written or removed', async () => {
+      // Arrange
+      const source = movable(async () => undefined);
+      const root = rootWithSource(source);
+      const sut = new BrowserFileSystem(root);
+      const { [member]: moved } = sut;
+
+      // Act
+      await moved('a.lock', 'a');
+
+      // Assert
+      expect(source.move.mock.calls).toEqual([[root, 'a']]);
+      expect(source.createWritable).not.toHaveBeenCalled();
+      expect(root.removeEntry).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Given a directory at the target', () => {
+    describe('When a file is renamed onto it', () => {
+      it('Then throws PERMISSION_DENIED on the target and moves nothing', async () => {
+        // Arrange
+        const source = movable(async () => undefined);
+        const sut = new BrowserFileSystem(rootWithSource(source, { a: directory({}) }));
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.rename('a.lock', 'a');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        const data = (caught as TsgitError).data;
+        expect(data.code).toBe('PERMISSION_DENIED');
+        if (data.code === 'PERMISSION_DENIED') expect(data.path).toBe('a');
+        expect(source.move).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('Given a look at the target the store refuses', () => {
+    describe('When a file is renamed onto it', () => {
+      it('Then passes that rejection on and moves nothing', async () => {
+        // Arrange
+        const rejection = rejectionNamed('NotAllowedError');
+        const source = movable(async () => undefined);
+        const root = rootWithSource(source);
+        root.getFileHandle.mockImplementation(async (name: string) => {
+          if (name !== 'a.lock') throw rejection;
+          return source;
+        });
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.rename('a.lock', 'a');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBe(rejection);
+        expect(source.move).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe.each(MOVE_REFUSALS)('Given a move that rejects $name', ({ name, code, path }) => {
+    describe('When a file is renamed', () => {
+      it(`Then throws ${code} on ${path}`, async () => {
+        // Arrange
+        const source = movable(async () => {
+          throw rejectionNamed(name);
+        });
+        const sut = new BrowserFileSystem(rootWithSource(source));
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.rename('a.lock', 'a');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toMatchObject({ code, path });
+      });
+    });
+  });
+
+  describe('Given a move that rejects for a cause the adapter does not know', () => {
+    describe('When a file is renamed', () => {
+      it('Then passes that rejection on', async () => {
+        // Arrange
+        const rejection = rejectionNamed('UnknownError');
+        const source = movable(async () => {
+          throw rejection;
+        });
+        const sut = new BrowserFileSystem(rootWithSource(source));
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.rename('a.lock', 'a');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBe(rejection);
+      });
+    });
+  });
+
+  describe('Given a browser that cannot move a file', () => {
+    describe('When a file is renamed', () => {
+      it('Then throws UNSUPPORTED_OPERATION and writes nothing', async () => {
+        // Arrange
+        const source = { ...fileHandle, createWritable: vi.fn(), move: undefined };
+        const sut = new BrowserFileSystem(rootWithSource(source));
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.rename('a.lock', 'a');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({
+          code: 'UNSUPPORTED_OPERATION',
+          operation: 'rename',
+          reason: 'the browser cannot move a file',
+        });
+        expect(source.createWritable).not.toHaveBeenCalled();
+      });
     });
   });
 });
