@@ -19,8 +19,9 @@ import type {
 import { underCreateLock } from './create-lock.js';
 import { fillNewFile } from './fill-new-file.js';
 import { movable, moveFile } from './move-file.js';
+import { ownBytes } from './own-bytes.js';
 import { rejectionName } from './rejection-name.js';
-import { whileNotReplaced } from './replace-lock.js';
+import { whileNotRead, whileNotReplaced } from './replace-lock.js';
 import { webLocksFor } from './web-locks.js';
 
 export interface BrowserFileSystemOptions {
@@ -81,10 +82,14 @@ export class BrowserFileSystem implements FileSystem {
 
   // OPFS has no permission bits, so the creation mode is accepted and ignored.
   async write(path: string, data: Uint8Array, _options?: WriteOptions): Promise<FileStat> {
+    const locks = webLocksFor('write');
     const handle = await this.resolveFileHandle(path, true);
-    const writable = await handle.createWritable();
-    await writable.write(data as FileSystemWriteChunkType);
-    await writable.close();
+    // All of it under the lock: a rename onto a file whose writable is open is refused.
+    await this.whileLeafNotRead(locks, path, async () => {
+      const writable = await handle.createWritable();
+      await writable.write(ownBytes(data));
+      await closeAndShow(handle, writable);
+    });
     return this.lstat(path);
   }
 
@@ -93,12 +98,14 @@ export class BrowserFileSystem implements FileSystem {
     source: AsyncIterable<Uint8Array>,
     _options?: WriteOptions,
   ): Promise<FileStat> {
+    const locks = webLocksFor('writeStream');
     const handle = await this.resolveFileHandle(path, true);
     const writable = await handle.createWritable();
+    // No lock yet: `source` may read a file of the same name, and would wait for this write.
     for await (const chunk of source) {
-      await writable.write(chunk as FileSystemWriteChunkType);
+      await writable.write(ownBytes(chunk));
     }
-    await writable.close();
+    await this.whileLeafNotRead(locks, path, () => closeAndShow(handle, writable));
     return this.lstat(path);
   }
 
@@ -115,11 +122,14 @@ export class BrowserFileSystem implements FileSystem {
   }
 
   async append(path: string, data: Uint8Array): Promise<void> {
+    const locks = webLocksFor('append');
     const handle = await this.resolveFileHandle(path, true);
-    const existing = await handle.getFile();
-    const writable = await handle.createWritable({ keepExistingData: true });
-    await writable.write({ type: 'write', position: existing.size, data: data as BufferSource });
-    await writable.close();
+    await this.whileLeafNotRead(locks, path, async () => {
+      const existing = await handle.getFile();
+      const writable = await handle.createWritable({ keepExistingData: true });
+      await writable.write({ type: 'write', position: existing.size, data: ownBytes(data) });
+      await closeAndShow(handle, writable);
+    });
   }
 
   async exists(path: string): Promise<boolean> {
@@ -360,7 +370,15 @@ export class BrowserFileSystem implements FileSystem {
     }
   }
 
-  /** A file written, moved away or removed under its `File` may fail to read, so it is looked up
+  private whileLeafNotRead(
+    locks: LockManager,
+    path: string,
+    replace: () => Promise<void>,
+  ): Promise<void> {
+    return whileNotRead(locks, leafSegment(this.splitPath(path), path), replace);
+  }
+
+  /** A file moved away or removed under its `File` may fail to read, so it is looked up
    *  again. Two failed reads in a row of one unchanged file are a fault of the file, and that fault
    *  goes out. */
   private async readWhileItFails(
@@ -531,6 +549,21 @@ function isInvalidModification(err: unknown): boolean {
 
 function isNotFoundRejection(err: unknown): boolean {
   return rejectionName(err) === 'NotFoundError';
+}
+
+/** Ends with the new bytes in the sight of every page: one engine resolves a close before another
+ *  page sees them, and a look at the file waits for that. */
+async function closeAndShow(
+  handle: FileSystemFileHandle,
+  writable: FileSystemWritableFileStream,
+): Promise<void> {
+  await writable.close();
+  try {
+    await handle.getFile();
+  } catch (err) {
+    // Removed since: nothing is left to show.
+    if (!isNotFoundRejection(err)) throw err;
+  }
 }
 
 /** One engine dates a file to the second, so two versions of one size within it look the same. */

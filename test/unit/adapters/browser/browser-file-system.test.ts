@@ -4,6 +4,7 @@ import { BrowserFileSystem } from '../../../../src/adapters/browser/browser-file
 import { errorDataCode } from '../../../../src/domain/error-data-code.js';
 import { TsgitError } from '../../../../src/domain/index.js';
 import { encode } from '../../../../src/domain/objects/encoding.js';
+import { CHUNK_WRITERS, chunkRecorder } from './chunk-recorder-double.js';
 import { lockManager } from './web-locks-double.js';
 
 beforeEach(() => {
@@ -1968,8 +1969,8 @@ const REPLACE_PREFIX = /^tsgit:replace:/;
 
 const nextTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-// A root with the file `f` and the file `f.lock` to move onto it. Each reads or moves once
-// `release` is called; `events` tells the order.
+// A root with the file `f` and the file `f.lock` to move onto it. A read, a move or a close ends
+// once `release` is called; `events` tells the order.
 const rootHolding = () => {
   const events: string[] = [];
   let release: () => void = () => undefined;
@@ -1987,12 +1988,178 @@ const rootHolding = () => {
     await held;
     events.push('move ends');
   };
+  const createWritable = async () => ({
+    write: async () => undefined,
+    close: async () => {
+      events.push('close starts');
+      await held;
+      events.push('close ends');
+    },
+  });
   const handles = new Map<string, object>([
-    ['f', { getFile: async () => fileSeen(1, 'one', readBytes) }],
+    ['f', { getFile: async () => fileSeen(1, 'one', readBytes), createWritable }],
     ['f.lock', { getFile: async () => fileSeen(1, 'two'), move }],
   ]);
   const root = { getFileHandle: async (name: string) => handles.get(name) };
   return { root: root as unknown as FileSystemDirectoryHandle, events, release };
+};
+
+const streamOf = async function* (...chunks: ReadonlyArray<Uint8Array>) {
+  yield* chunks;
+};
+
+interface PlainWrite {
+  readonly name: string;
+  readonly invoke: (sut: BrowserFileSystem, path: string) => Promise<unknown>;
+}
+
+const PLAIN_WRITES: ReadonlyArray<PlainWrite> = [
+  { name: 'write', invoke: (sut, path) => sut.write(path, encode('two')) },
+  { name: 'writeStream', invoke: (sut, path) => sut.writeStream(path, streamOf(encode('two'))) },
+  { name: 'append', invoke: (sut, path) => sut.append(path, encode('two')) },
+];
+
+const REPORTING_WRITES = PLAIN_WRITES.filter(({ name }) => name !== 'append');
+
+interface LockSpan extends PlainWrite {
+  readonly title: string;
+  readonly events: ReadonlyArray<string>;
+}
+
+const LOCK_SPANS: ReadonlyArray<LockSpan> = [
+  {
+    name: 'write',
+    title: 'the lock is granted before the writable opens and let go after a look at the file',
+    invoke: (sut, path) => sut.write(path, encode('one')),
+    events: [
+      'handle asked',
+      'lock granted',
+      'opened',
+      'wrote one',
+      'closed',
+      'looked',
+      'lock released',
+      'handle asked',
+      'looked',
+    ],
+  },
+  {
+    name: 'writeStream',
+    title: 'the lock is granted after the last chunk and let go after a look at the file',
+    invoke: (sut, path) => sut.writeStream(path, streamOf(encode('o'), encode('ne'))),
+    events: [
+      'handle asked',
+      'opened',
+      'wrote o',
+      'wrote one',
+      'lock granted',
+      'closed',
+      'looked',
+      'lock released',
+      'handle asked',
+      'looked',
+    ],
+  },
+  {
+    name: 'append',
+    title: 'the lock is granted before the size is looked at and let go after another look',
+    invoke: (sut, path) => sut.append(path, encode('one')),
+    events: [
+      'handle asked',
+      'lock granted',
+      'looked',
+      'opened',
+      'wrote one',
+      'closed',
+      'looked',
+      'lock released',
+    ],
+  },
+];
+
+type Chunk = Uint8Array | { readonly data: Uint8Array };
+
+interface Holds {
+  readonly write?: Promise<void>;
+  readonly lookAfterClose?: Promise<void>;
+}
+
+const holdBack = () => {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { held, release };
+};
+
+// A directory whose files take what is written to them when it is closed. `holds` keeps a call
+// waiting; `events` tells the order.
+const directoryHolding = (contents: Readonly<Record<string, string>>, holds: Holds = {}) => {
+  const files = new Map(Object.entries(contents));
+  const events: string[] = [];
+  let isClosed = false;
+  const handleOf = (name: string) => ({
+    getFile: async () => {
+      if (isClosed) await holds.lookAfterClose;
+      events.push('looked');
+      return fileSeen(1, files.get(name) ?? '');
+    },
+    createWritable: async () => {
+      let pending = '';
+      events.push('opened');
+      return {
+        write: async (chunk: Chunk) => {
+          await holds.write;
+          pending += decoded(chunk instanceof Uint8Array ? chunk : chunk.data);
+          events.push(`wrote ${pending}`);
+        },
+        close: async () => {
+          files.set(name, pending);
+          isClosed = true;
+          events.push('closed');
+        },
+      };
+    },
+    move: async (_directory: unknown, leaf: string) => {
+      files.set(leaf, files.get(name) ?? '');
+      events.push('moved');
+    },
+  });
+  const getFileHandle = async (name: string) => {
+    events.push('handle asked');
+    return handleOf(name);
+  };
+  const handle = { getFileHandle } as unknown as FileSystemDirectoryHandle;
+  return { handle, files, events };
+};
+
+// A root whose file is removed, or cannot be read, once it is closed.
+const rootLosing = (rejection: unknown): FileSystemDirectoryHandle => {
+  let isClosed = false;
+  const loseOnceClosed = (): void => {
+    if (isClosed) throw rejection;
+  };
+  const handle = {
+    getFile: async () => {
+      loseOnceClosed();
+      return fileSeen(1, 'one');
+    },
+    createWritable: async () => ({
+      write: async () => undefined,
+      close: async () => {
+        isClosed = true;
+      },
+    }),
+  };
+  return {
+    getFileHandle: async () => {
+      loseOnceClosed();
+      return handle;
+    },
+    getDirectoryHandle: async () => {
+      throw rejectionNamed('NotFoundError');
+    },
+  } as unknown as FileSystemDirectoryHandle;
 };
 
 interface RefusedMember {
@@ -2011,9 +2178,15 @@ const LOCKED_MEMBERS: ReadonlyArray<RefusedMember> = [
     operation: 'rename',
     invoke: (sut) => sut.atomicRename('d/f.lock', 'd/f'),
   },
+  ...PLAIN_WRITES.map(({ name, invoke }) => ({
+    name,
+    operation: name,
+    invoke: (sut: BrowserFileSystem) => invoke(sut, 'd/f'),
+  })),
+  { name: 'writeUtf8', operation: 'write', invoke: (sut) => sut.writeUtf8('d/f', 'two') },
 ];
 
-describe('BrowserFileSystem read beside a rename', () => {
+describe('BrowserFileSystem read beside a replacement', () => {
   describe.each(READS)('Given a file, When $name reads it', ({ invoke }) => {
     it('Then it asks one shared lock with the folded name', async () => {
       // Arrange
@@ -2188,6 +2361,277 @@ describe('BrowserFileSystem read beside a rename', () => {
     });
   });
 
+  describe.each(PLAIN_WRITES)('Given a file in a directory, When $name writes it', ({ invoke }) => {
+    it('Then it asks one exclusive lock with the folded name of the file', async () => {
+      // Arrange
+      const { locks, asked } = lockManager();
+      vi.stubGlobal('navigator', { locks });
+      const { root: parent, release } = rootHolding();
+      release();
+      const sut = new BrowserFileSystem({
+        getDirectoryHandle: async () => parent,
+      } as unknown as FileSystemDirectoryHandle);
+
+      // Act
+      await invoke(sut, 'd/f');
+
+      // Assert
+      expect(asked).toEqual([{ name: REPLACED_NAME, mode: 'exclusive' }]);
+    });
+  });
+
+  describe.each(PLAIN_WRITES)('Given a file whose bytes a read still waits for', (plain) => {
+    describe(`When another adapter calls ${plain.name} on it`, () => {
+      it('Then the close starts once the bytes are back', async () => {
+        // Arrange
+        const { root, events, release } = rootHolding();
+        const reader = new BrowserFileSystem(root);
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        const reading = reader.read('f');
+        await nextTurn();
+        const writing = plain.invoke(sut, 'f');
+        await nextTurn();
+        release();
+        await Promise.all([reading, writing]);
+
+        // Assert
+        expect(events).toEqual(['read starts', 'read ends', 'close starts', 'close ends']);
+      });
+    });
+  });
+
+  describe.each(PLAIN_WRITES)('Given a $name whose close is held back', ({ invoke }) => {
+    describe('When the file is read', () => {
+      it('Then the read starts once the close has ended', async () => {
+        // Arrange
+        const { root, events, release } = rootHolding();
+        const writer = new BrowserFileSystem(root);
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        const writing = invoke(writer, 'f');
+        await nextTurn();
+        const reading = sut.read('f');
+        await nextTurn();
+        release();
+        await Promise.all([writing, reading]);
+
+        // Assert
+        expect(events).toEqual(['close starts', 'close ends', 'read starts', 'read ends']);
+      });
+    });
+  });
+
+  describe.each(LOCK_SPANS)('Given content to write', ({ name, title, invoke, events: order }) => {
+    describe(`When ${name} writes it`, () => {
+      it(`Then ${title}`, async () => {
+        // Arrange
+        const { handle, events } = directoryHolding({});
+        const { request } = lockManager().locks;
+        const locks = {
+          request: (lockName: string, run: () => Promise<void>) =>
+            request(lockName, async () => {
+              events.push('lock granted');
+              await run();
+              events.push('lock released');
+            }),
+        };
+        vi.stubGlobal('navigator', { locks });
+        const sut = new BrowserFileSystem(handle);
+
+        // Act
+        await invoke(sut, 'f');
+
+        // Assert
+        expect(events).toEqual(order);
+      });
+    });
+  });
+
+  describe.each(PLAIN_WRITES)('Given a $name whose look after its close is held back', (plain) => {
+    describe('When the file is read', () => {
+      it('Then the read starts once the look has ended', async () => {
+        // Arrange
+        const { held, release } = holdBack();
+        const { handle, events } = directoryHolding({ f: 'old' }, { lookAfterClose: held });
+        const writer = new BrowserFileSystem(handle);
+        const sut = new BrowserFileSystem(handle);
+
+        // Act
+        const writing = plain.invoke(writer, 'f');
+        await nextTurn();
+        const reading = sut.read('f');
+        await nextTurn();
+        const whileHeld = [...events];
+        release();
+        const [result] = await Promise.all([reading, writing]);
+
+        // Assert
+        expect(whileHeld.at(-1)).toBe('closed');
+        expect(events[whileHeld.length]).toBe('looked');
+        expect(decoded(result)).toBe('two');
+      });
+    });
+  });
+
+  describe('Given a write whose bytes are still going out', () => {
+    describe('When another adapter renames onto its file', () => {
+      it('Then the move starts once the write has closed and looked', async () => {
+        // Arrange
+        const { held, release } = holdBack();
+        const { handle, events } = directoryHolding({ f: 'old', 'f.lock': 'new' }, { write: held });
+        const writer = new BrowserFileSystem(handle);
+        const sut = new BrowserFileSystem(handle);
+
+        // Act
+        const writing = writer.write('f', encode('one'));
+        await nextTurn();
+        const moving = sut.rename('f.lock', 'f');
+        await nextTurn();
+        release();
+        await Promise.all([writing, moving]);
+
+        // Assert
+        const sinceWritten = events.slice(events.indexOf('wrote one'));
+        expect(events.indexOf('moved')).toBeGreaterThan(events.indexOf('closed'));
+        expect(sinceWritten.slice(0, 3)).toEqual(['wrote one', 'closed', 'looked']);
+      });
+    });
+  });
+
+  describe.each(REPORTING_WRITES)('Given a file removed once $name has closed it', ({ invoke }) => {
+    describe('When the write reports its stat', () => {
+      it('Then throws FILE_NOT_FOUND for the path', async () => {
+        // Arrange
+        const sut = new BrowserFileSystem(rootLosing(rejectionNamed('NotFoundError')));
+
+        // Act
+        let caught: unknown;
+        try {
+          await invoke(sut, 'f');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({ code: 'FILE_NOT_FOUND', path: 'f' });
+      });
+    });
+  });
+
+  describe('Given a file removed once an append has closed it', () => {
+    describe('When the append ends', () => {
+      it('Then it settles', async () => {
+        // Arrange
+        const sut = new BrowserFileSystem(rootLosing(rejectionNamed('NotFoundError')));
+
+        // Act
+        const result = await sut.append('f', encode('two')).then(() => 'settled');
+
+        // Assert
+        expect(result).toBe('settled');
+      });
+    });
+  });
+
+  describe.each(PLAIN_WRITES)('Given a file that cannot be looked at once closed', (plain) => {
+    describe(`When ${plain.name} writes it`, () => {
+      it('Then the rejection of the look goes out', async () => {
+        // Arrange
+        const fault = rejectionNamed('NotReadableError');
+        const sut = new BrowserFileSystem(rootLosing(fault));
+
+        // Act
+        let caught: unknown;
+        try {
+          await plain.invoke(sut, 'f');
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBe(fault);
+      });
+    });
+  });
+
+  describe('Given a source that reads a file of the same name in another directory', () => {
+    describe('When writeStream writes what it gives', () => {
+      it('Then the read has its lock before the write asks its own, and the file is copied', async () => {
+        // Arrange
+        const { locks, asked } = lockManager();
+        vi.stubGlobal('navigator', { locks });
+        const from = directoryHolding({ a: 'one' });
+        const to = directoryHolding({ a: 'old' });
+        const sut = new BrowserFileSystem({
+          getDirectoryHandle: async (name: string) => (name === 'in' ? from : to).handle,
+        } as unknown as FileSystemDirectoryHandle);
+        const source = async function* () {
+          yield await sut.read('in/a');
+        };
+
+        // Act
+        const copying = sut.writeStream('out/a', source());
+        await nextTurn();
+
+        // Assert
+        expect(asked.map(({ mode }) => mode)).toEqual(['shared', 'exclusive']);
+        await copying;
+        expect(from.files.get('a')).toBe('one');
+        expect(to.files.get('a')).toBe('one');
+      });
+    });
+  });
+
+  describe('Given a file of three bytes', () => {
+    describe('When two adapters append to it at once', () => {
+      it('Then the second one writes after the bytes of the first', async () => {
+        // Arrange
+        const positions: number[] = [];
+        let size = 3;
+        const handle = {
+          getFile: async () => ({ size }),
+          createWritable: async () => ({
+            write: async ({ position, data }: { position: number; data: Uint8Array }) => {
+              positions.push(position);
+              size = position + data.length;
+            },
+            close: async () => undefined,
+          }),
+        };
+        const root = { getFileHandle: async () => handle } as unknown as FileSystemDirectoryHandle;
+        const other = new BrowserFileSystem(root);
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        await Promise.all([other.append('f', encode('ab')), sut.append('f', encode('c'))]);
+
+        // Assert
+        expect(positions).toEqual([3, 5]);
+      });
+    });
+  });
+
+  describe('Given a path that holds nothing', () => {
+    describe('When a file is created there exclusively', () => {
+      it('Then it asks the create lock and no other', async () => {
+        // Arrange
+        const { locks, asked } = lockManager();
+        vi.stubGlobal('navigator', { locks });
+        const sut = new BrowserFileSystem(growingRoot().root);
+
+        // Act
+        await sut.writeExclusive('f', encode('one'));
+
+        // Assert
+        expect(asked).toEqual([{ name: 'tsgit:create:F', mode: 'exclusive' }]);
+      });
+    });
+  });
+
   describe.each(READS)(
     'Given a first look that fails to read, When $name meets it',
     ({ invoke }) => {
@@ -2239,4 +2683,51 @@ describe('BrowserFileSystem read beside a rename', () => {
       });
     },
   );
+});
+
+// Each shares a longer buffer, which one engine writes whole.
+const VIEWS = [
+  { shape: 'the middle', view: () => new Uint8Array([1, 2, 3, 4, 5, 6]).subarray(2, 4) },
+  { shape: 'the head', view: () => new Uint8Array([3, 4, 5, 6]).subarray(0, 2) },
+  { shape: 'the tail', view: () => new Uint8Array([1, 2, 3, 4]).subarray(2) },
+  // Its `slice` gives another view of the same buffer.
+  { shape: 'a Buffer on the middle', view: () => Buffer.from([1, 2, 3, 4, 5]).subarray(2, 4) },
+];
+
+describe('BrowserFileSystem bytes handed to a writable', () => {
+  beforeEach(() => {
+    vi.stubGlobal('navigator', { locks: lockManager().locks });
+  });
+
+  describe.each(CHUNK_WRITERS)('Given bytes for $name', ({ invoke }) => {
+    describe.each(VIEWS)('When they are $shape of a longer buffer', ({ view }) => {
+      it('Then the writable is handed those bytes alone, in a buffer of their own', async () => {
+        // Arrange
+        const { root, handed } = chunkRecorder();
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        await invoke(sut, view());
+
+        // Assert
+        expect(handed.map((chunk) => [...new Uint8Array(chunk.buffer)])).toEqual([[3, 4]]);
+      });
+    });
+
+    describe('When they fill their buffer', () => {
+      it('Then the writable is handed the very same object', async () => {
+        // Arrange
+        const { root, handed } = chunkRecorder();
+        const sut = new BrowserFileSystem(root);
+        const data = new Uint8Array([3, 4]);
+
+        // Act
+        await invoke(sut, data);
+
+        // Assert
+        expect(handed).toHaveLength(1);
+        expect(handed[0]).toBe(data);
+      });
+    });
+  });
 });

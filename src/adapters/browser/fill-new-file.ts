@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import { ownBytes } from './own-bytes.js';
 import { rejectionName } from './rejection-name.js';
 
 /** A file the running call created, under its create lock. */
@@ -44,7 +45,7 @@ export const fillNewFile = async (file: NewFile, path: string, data: Uint8Array)
   let writable: FileSystemWritableFileStream | undefined;
   try {
     writable = await file.handle.createWritable();
-    await writable.write(data as FileSystemWriteChunkType);
+    await writable.write(ownBytes(data));
     await writable.close();
   } catch (fault) {
     throw await faultAfterRemoval(fault, path, removeUnfinished(file, writable));
