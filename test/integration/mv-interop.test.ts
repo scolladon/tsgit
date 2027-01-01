@@ -21,6 +21,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  readlink,
   realpath,
   rename,
   rm,
@@ -2633,6 +2634,63 @@ describe.skipIf(!GIT_AVAILABLE || process.platform === 'win32')(
           });
           expect(gitRun.stderr).toContain(fatalLine('can not move directory into itself', data));
           await expectParity();
+        });
+      });
+    });
+
+    describe('Given a link that the directory of a later file is reached through', () => {
+      beforeEach(async () => {
+        await seed(['m/k', 'm/f', 'f']);
+        await linkBoth('k', 'm', true);
+        await linkBoth('l', 'k', true);
+      });
+
+      const expectLinkAloneRenamed = async (): Promise<void> => {
+        await expectParity();
+        for (const dir of [pair.peer, pair.ours]) {
+          expect(await readlink(path.join(dir, 'm/k'))).toBe('m');
+          expect(await readFile(path.join(dir, 'f'), 'utf8')).toBe('f\n');
+          expect(await readFile(path.join(dir, 'm/f'), 'utf8')).toBe('m/f\n');
+        }
+      };
+
+      describe('When force moves the link, then the file', () => {
+        it('Then both refuse the rename of the file and leave the same tree and index', async () => {
+          // Arrange
+          const sut = repo;
+          const stageBefore = lsStage(pair.ours);
+
+          // Act
+          const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-f', 'k', 'f', 'l/']);
+          const data = await outcomeOf(() => sut.mv(['k', 'f'], 'l/', { force: true }));
+
+          // Assert
+          expect(gitRun.exitCode).toBe(128);
+          expect(gitRun.stderr).toContain(
+            "fatal: renaming 'f' to 'l/f' failed: No such file or directory",
+          );
+          expect(data).toEqual({ code: 'FILE_NOT_FOUND', path: 'f' });
+          expect(lsStage(pair.ours)).toBe(stageBefore);
+          await expectLinkAloneRenamed();
+        });
+      });
+
+      describe('When force and skipErrors move the link, then the file', () => {
+        it('Then both skip the file and leave the same tree and index', async () => {
+          // Arrange
+          const sut = repo;
+
+          // Act
+          const gitRun = tryRunGitWithExit(['-C', pair.peer, 'mv', '-k', '-f', 'k', 'f', 'l/']);
+          const result = await sut.mv(['k', 'f'], 'l/', { force: true, skipErrors: true });
+
+          // Assert
+          expect(gitRun.exitCode).toBe(0);
+          expect(result).toEqual({
+            moved: [{ from: 'k', to: 'l/k' }],
+            skipped: [{ source: 'f', reason: 'rename-failed' }],
+          });
+          await expectLinkAloneRenamed();
         });
       });
     });

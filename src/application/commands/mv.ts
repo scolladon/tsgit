@@ -256,7 +256,6 @@ const followGitlinks = async (mover: SubmoduleMover, { gitlinks }: PlanItem): Pr
 const renameOrThrow = async (ctx: Context, item: PlanItem): Promise<'renamed'> => {
   // git meets a directory's missing parent only at the rename; a file's was refused while
   // planning. Asked here because a port's `rename` makes missing parents.
-  // Stryker disable next-line StringLiteral: equivalent — another literal asks a file's parent again, and planning already found it a directory.
   if (item.kind !== 'file') await assertParentDirectory(ctx, item.source, item.target);
   await renameInWorkingTree(ctx, item.source, item.target);
   return 'renamed';

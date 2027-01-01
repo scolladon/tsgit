@@ -1169,6 +1169,67 @@ describe('mv', () => {
     });
   });
 
+  describe('Given a link that the directory of a later file is reached through', () => {
+    /** The kernel's answer, which the in-memory rename words otherwise: it names the source. */
+    const refusingMissingParent = (ctx: Context): Context => ({
+      ...ctx,
+      fs: {
+        ...ctx.fs,
+        rename: async (from: string, to: string) => {
+          if (!(await ctx.fs.exists(to.slice(0, to.lastIndexOf('/'))))) throw fileNotFound(from);
+          return ctx.fs.rename(from, to);
+        },
+      },
+    });
+
+    const seedChainedLinks = async (): Promise<Context> => {
+      const ctx = await seedAndStage({ 'm/k': 'mk', 'm/f': 'mf', f: 'f' });
+      await ctx.fs.symlink('m', work(ctx, 'k'));
+      await ctx.fs.symlink('k', work(ctx, 'l'));
+      await add(ctx, ['k', 'l']);
+      return refusingMissingParent(ctx);
+    };
+
+    describe('When mv with force moves the link, then the file', () => {
+      it('Then the rename of the file is refused naming it, the link stays renamed and the index is unwritten', async () => {
+        // Arrange
+        const ctx = await seedChainedLinks();
+        const before = await ctx.fs.read(indexFile(ctx));
+        const sut = mv;
+
+        // Act
+        const error = await captureError(() => sut(ctx, ['k', 'f'], 'l/', { force: true }));
+
+        // Assert
+        expect(error?.data).toEqual({ code: 'FILE_NOT_FOUND', path: 'f' });
+        expect(await ctx.fs.readlink(work(ctx, 'm/k'))).toBe('m');
+        const gone = await captureError(() => ctx.fs.lstat(work(ctx, 'k')));
+        expect(gone?.data.code).toBe('FILE_NOT_FOUND');
+        expect([await readWork(ctx, 'f'), await readWork(ctx, 'm/f')]).toEqual(['f', 'mf']);
+        expect(await ctx.fs.read(indexFile(ctx))).toEqual(before);
+      });
+    });
+
+    describe('When mv with force and skipErrors moves the link, then the file', () => {
+      it('Then the link is moved and the file is skipped as rename-failed', async () => {
+        // Arrange
+        const ctx = await seedChainedLinks();
+        const sut = mv;
+
+        // Act
+        const result = await sut(ctx, ['k', 'f'], 'l/', { force: true, skipErrors: true });
+
+        // Assert
+        expect(result).toEqual({
+          moved: [{ from: 'k', to: 'l/k' }],
+          skipped: [{ source: 'f', reason: 'rename-failed' }],
+        });
+        expect([await readWork(ctx, 'f'), await readWork(ctx, 'm/f')]).toEqual(['f', 'mf']);
+        expect(await stagesOfIndex(ctx)).toEqual(['f@0', 'l/k@0', 'm/f@0', 'm/k@0']);
+      });
+    });
+  });
+
   describe('Given two directories without a common name for one target', () => {
     describe('When mv', () => {
       it('Then the first is renamed, the second rename is refused and the index stays', async () => {
