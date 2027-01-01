@@ -1,15 +1,26 @@
 /// <reference lib="dom" />
 /**
- * Property tests for what a caller finds at a path while the store changes or fails under the
- * adapter: a read gives one version of the file, whole, and a refused create leaves nothing.
+ * Property tests for what a caller finds at a path while another renames over it or the store
+ * fails: a read gives one version of the file, whole, and a refused create leaves nothing.
  */
 import fc from 'fast-check';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrowserFileSystem } from '../../../../src/adapters/browser/browser-file-system.js';
+import { lockManager } from './web-locks-double.js';
+
+beforeEach(() => {
+  vi.stubGlobal('navigator', { locks: lockManager().locks });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const INVARIANT_NUM_RUNS = 100;
 const MAX_FILE_BYTES = 8;
-const MAX_CHANGES = 6;
+const MAX_RENAMES = 6;
+const MAX_READS = 6;
+const MAX_TICKS = 12;
 
 const rejectionNamed = (name: string): { readonly name: string } => ({ name });
 
@@ -21,51 +32,106 @@ const versionBytes = (size: number, index: number): Uint8Array =>
  *  length, not at all, or as it was. */
 const STALE_READS = ['through', 'rejects', 'kept'] as const;
 
-interface Store {
+/** Dates do not tell two versions apart: one engine gives them to the second. */
+const ONE_DATE = 1;
+
+interface Race {
   readonly sizes: ReadonlyArray<number>;
-  readonly changes: ReadonlyArray<boolean>;
+  /** How many ticks each read waits before it starts. */
+  readonly readStarts: ReadonlyArray<number>;
+  /** How many ticks each call on a handle takes. */
+  readonly delays: ReadonlyArray<number>;
   readonly staleRead: (typeof STALE_READS)[number];
 }
 
-const arbStore = (): fc.Arbitrary<Store> =>
-  fc.record({
+const arbRace = (): fc.Arbitrary<Race> => {
+  const ticks = fc.integer({ min: 0, max: MAX_TICKS });
+  return fc.record({
     sizes: fc.array(fc.integer({ min: 1, max: MAX_FILE_BYTES }), {
       minLength: 1,
-      maxLength: MAX_CHANGES,
+      maxLength: MAX_RENAMES + 1,
     }),
-    changes: fc.array(fc.boolean(), { maxLength: 3 * MAX_CHANGES }),
+    readStarts: fc.array(ticks, { minLength: 1, maxLength: MAX_READS }),
+    delays: fc.array(ticks, { minLength: 1, maxLength: MAX_TICKS }),
     staleRead: fc.constantFrom(...STALE_READS),
   });
+};
 
-/** A root whose one file may become its next version before each call on it. */
-const rootReplacing = ({ sizes, changes, staleRead }: Store): FileSystemDirectoryHandle => {
-  const versions = sizes.map(versionBytes);
-  const schedule = [...changes];
-  let current = 0;
-  const now = (): Uint8Array => {
-    if (schedule.shift() === true) current = Math.min(current + 1, versions.length - 1);
-    return versions[current] as Uint8Array;
+const wait = async (ticks: number): Promise<void> => {
+  for (let tick = 0; tick < ticks; tick += 1) await Promise.resolve();
+};
+
+/** A root with the first version at `f` and each later one at its own name, to be moved there. */
+const rootRacing = ({ sizes, delays, staleRead }: Race): FileSystemDirectoryHandle => {
+  const files = new Map(
+    sizes.map((size, index) => [index === 0 ? 'f' : `v${index}`, versionBytes(size, index)]),
+  );
+  let calls = 0;
+  const pause = (): Promise<void> => {
+    calls += 1;
+    return wait(delays[calls % delays.length] as number);
   };
-  const readAs = (seen: Uint8Array, from: number, to: number): ArrayBuffer => {
-    const held = now();
-    if (held === seen || staleRead === 'kept') return new Uint8Array(seen.slice(from, to)).buffer;
-    if (staleRead === 'rejects') throw rejectionNamed('NotReadableError');
-    return new Uint8Array(held.slice(from, to)).buffer;
+  const halfAs = (name: string, seen: Uint8Array, from: number, to: number): Uint8Array => {
+    const held = files.get(name);
+    if (held === seen || staleRead === 'kept') return seen.slice(from, to);
+    if (held === undefined || staleRead === 'rejects') throw rejectionNamed('NotReadableError');
+    return held.slice(from, to);
   };
-  const blobOf = (seen: Uint8Array, from: number, to: number) => ({
+  const blobOf = (name: string, seen: Uint8Array, from: number, to: number) => ({
     size: to - from,
-    arrayBuffer: async () => readAs(seen, from, to),
+    arrayBuffer: async () => {
+      const middle = from + Math.floor((to - from) / 2);
+      await pause();
+      const start = halfAs(name, seen, from, middle);
+      await pause();
+      return new Uint8Array([...start, ...halfAs(name, seen, middle, to)]).buffer;
+    },
   });
-  const getFile = async () => {
-    const seen = now();
-    return {
-      ...blobOf(seen, 0, seen.length),
-      lastModified: current,
-      slice: (from: number, to: number) =>
-        blobOf(seen, Math.min(from, seen.length), Math.min(to, seen.length)),
-    };
+  const handleOf = (name: string) => ({
+    getFile: async () => {
+      await pause();
+      const seen = files.get(name);
+      if (seen === undefined) throw rejectionNamed('NotFoundError');
+      return {
+        ...blobOf(name, seen, 0, seen.length),
+        lastModified: ONE_DATE,
+        slice: (from: number, to: number) =>
+          blobOf(name, seen, Math.min(from, seen.length), Math.min(to, seen.length)),
+      };
+    },
+    move: async (_directory: unknown, leaf: string) => {
+      await pause();
+      files.set(leaf, files.get(name) as Uint8Array);
+      files.delete(name);
+      await pause();
+    },
+  });
+  const getFileHandle = async (name: string) => {
+    if (!files.has(name)) throw rejectionNamed('NotFoundError');
+    return handleOf(name);
   };
-  return { getFileHandle: async () => ({ getFile }) } as unknown as FileSystemDirectoryHandle;
+  return { getFileHandle } as unknown as FileSystemDirectoryHandle;
+};
+
+/** Renames every later version onto `f`, one after the other, while `read` reads it. */
+const readsBesideRenames = async (
+  race: Race,
+  read: (sut: BrowserFileSystem) => Promise<Uint8Array>,
+): Promise<ReadonlyArray<Uint8Array>> => {
+  const root = rootRacing(race);
+  const mover = new BrowserFileSystem(root);
+  const sut = new BrowserFileSystem(root);
+  const renameAll = async (): Promise<void> => {
+    for (let index = 1; index < race.sizes.length; index += 1) {
+      await mover.rename(`v${index}`, 'f');
+    }
+  };
+  const readAfter = async (ticks: number): Promise<Uint8Array> => {
+    await wait(ticks);
+    return read(sut);
+  };
+  const [results] = await Promise.all([Promise.all(race.readStarts.map(readAfter)), renameAll()]);
+  return results;
 };
 
 const FAULT_STEPS = ['getFileHandle', 'createWritable', 'write', 'close', 'none'] as const;
@@ -131,21 +197,20 @@ const rootFailing = ({ fault, occupant }: Creation) => {
   return { root: { getFileHandle, removeEntry } as unknown as FileSystemDirectoryHandle, files };
 };
 
-describe('BrowserFileSystem while the store changes', () => {
-  describe('Given an arbitrary file replaced between any two calls', () => {
-    describe('When it is read', () => {
+describe('BrowserFileSystem reads beside renames', () => {
+  describe('Given an arbitrary file renamed over while it is read', () => {
+    describe('When the whole file is read', () => {
       it('Then the bytes are one version, whole', async () => {
         // Arrange
-        const arbitrary = arbStore();
+        const arbitrary = arbRace();
 
         // Act + Assert
         await fc.assert(
-          fc.asyncProperty(arbitrary, async (store) => {
-            const sut = new BrowserFileSystem(rootReplacing(store));
+          fc.asyncProperty(arbitrary, async (race) => {
+            const results = await readsBesideRenames(race, (sut) => sut.read('f'));
 
-            const result = await sut.read('f');
-
-            expect(store.sizes.map(versionBytes)).toContainEqual(result);
+            const versions = race.sizes.map(versionBytes);
+            for (const result of results) expect(versions).toContainEqual(result);
           }),
           { numRuns: INVARIANT_NUM_RUNS },
         );
@@ -159,15 +224,15 @@ describe('BrowserFileSystem while the store changes', () => {
 
         // Act + Assert
         await fc.assert(
-          fc.asyncProperty(arbStore(), bound, bound, async (store, offset, length) => {
-            const sut = new BrowserFileSystem(rootReplacing(store));
+          fc.asyncProperty(arbRace(), bound, bound, async (race, offset, length) => {
+            const results = await readsBesideRenames(race, (sut) =>
+              sut.readSlice('f', offset, length),
+            );
 
-            const result = await sut.readSlice('f', offset, length);
-
-            const ranges = store.sizes.map((size, index) =>
+            const ranges = race.sizes.map((size, index) =>
               versionBytes(size, index).slice(offset, offset + length),
             );
-            expect(ranges).toContainEqual(result);
+            for (const result of results) expect(ranges).toContainEqual(result);
           }),
           { numRuns: INVARIANT_NUM_RUNS },
         );

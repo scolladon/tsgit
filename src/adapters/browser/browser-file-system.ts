@@ -20,6 +20,8 @@ import { underCreateLock } from './create-lock.js';
 import { fillNewFile } from './fill-new-file.js';
 import { movable, moveFile } from './move-file.js';
 import { rejectionName } from './rejection-name.js';
+import { whileNotReplaced } from './replace-lock.js';
+import { webLocksFor } from './web-locks.js';
 
 export interface BrowserFileSystemOptions {
   readonly rootHandle: FileSystemDirectoryHandle;
@@ -39,9 +41,9 @@ type BlobRead =
   | { readonly complete: true; readonly bytes: Uint8Array }
   | { readonly complete: false; readonly cause: unknown };
 
-interface OpenedFile {
-  readonly handle: FileSystemFileHandle;
+interface Look {
   readonly file: File;
+  readonly read: BlobRead;
 }
 
 export class BrowserFileSystem implements FileSystem {
@@ -61,17 +63,20 @@ export class BrowserFileSystem implements FileSystem {
   );
 
   async read(path: string): Promise<Uint8Array> {
-    return this.readWhileItChanges(path, (file) => file);
+    return this.readWhileItFails(webLocksFor('read'), path, wholeFile);
   }
 
   async readSlice(path: string, offset: number, length: number): Promise<Uint8Array> {
     if (offset < 0 || length < 0) throw permissionDenied(path);
     // Blob.slice is lazy — the browser reads only the requested range from the OPFS backing store.
-    return this.readWhileItChanges(path, (file) => file.slice(offset, offset + length));
+    return this.readWhileItFails(webLocksFor('readSlice'), path, (file) =>
+      file.slice(offset, offset + length),
+    );
   }
 
   async readUtf8(path: string): Promise<string> {
-    return new TextDecoder().decode(await this.read(path));
+    const bytes = await this.readWhileItFails(webLocksFor('readUtf8'), path, wholeFile);
+    return new TextDecoder().decode(bytes);
   }
 
   // OPFS has no permission bits, so the creation mode is accepted and ignored.
@@ -136,7 +141,7 @@ export class BrowserFileSystem implements FileSystem {
 
   async stat(path: string): Promise<FileStat> {
     try {
-      const { file } = await this.openFile(path);
+      const file = await this.openFile(path);
       return buildFileStat(file.size, file.lastModified, true);
     } catch (err) {
       if (!isFileNotFound(err)) throw err;
@@ -261,12 +266,13 @@ export class BrowserFileSystem implements FileSystem {
   }
 
   rename = async (src: string, dst: string): Promise<void> => {
+    const locks = webLocksFor('rename');
     const handle = movable(await this.resolveFileHandle(src, false));
     const segments = this.splitPath(dst);
     const directory = await this.walkToParent(segments, true, dst);
     const leaf = leafSegment(segments, dst);
     if ((await occupantOf(directory, leaf)) === 'directory') throw permissionDenied(dst);
-    await moveFile(handle, { directory, leaf }, { src, dst });
+    await moveFile(locks, handle, { directory, leaf }, { src, dst });
   };
 
   atomicRename = async (src: string, dst: string): Promise<void> => {
@@ -354,32 +360,42 @@ export class BrowserFileSystem implements FileSystem {
     }
   }
 
-  /** A file replaced under its `File` reads as an error, or as the new bytes at the old length:
-   *  the bytes count only when the file is the same after them, else it is looked up again. Only
-   *  two failed reads in a row of one unchanged file are a fault of the file, and that fault goes
-   *  out. */
-  private async readWhileItChanges(path: string, pick: (file: File) => Blob): Promise<Uint8Array> {
+  /** A file written, moved away or removed under its `File` may fail to read, so it is looked up
+   *  again. Two failed reads in a row of one unchanged file are a fault of the file, and that fault
+   *  goes out. */
+  private async readWhileItFails(
+    locks: LockManager,
+    path: string,
+    pick: (file: File) => Blob,
+  ): Promise<Uint8Array> {
+    const leaf = leafSegment(this.splitPath(path), path);
     let failed: File | undefined;
     while (true) {
-      const { handle, file } = await this.openFile(path);
-      const read = await readWhole(pick(file));
-      if (read.complete && (await isUnchanged(handle, file))) return read.bytes;
-      if (!read.complete && failed !== undefined && isSameVersion(failed, file)) throw read.cause;
-      failed = read.complete ? undefined : file;
+      const { file, read } = await whileNotReplaced(locks, leaf, () =>
+        this.lookAndRead(path, pick),
+      );
+      if (read.complete) return read.bytes;
+      if (failed !== undefined && isSameVersion(failed, file)) throw read.cause;
+      failed = file;
     }
+  }
+
+  private async lookAndRead(path: string, pick: (file: File) => Blob): Promise<Look> {
+    const file = await this.openFile(path);
+    return { file, read: await readWhole(pick(file)) };
   }
 
   /** One engine answers with an empty `File` for a file removed under the look, so an empty one
    *  is looked up twice. */
-  private async openFile(path: string): Promise<OpenedFile> {
-    const opened = await this.lookUpFile(path);
-    return opened.file.size === 0 ? this.lookUpFile(path) : opened;
+  private async openFile(path: string): Promise<File> {
+    const file = await this.lookUpFile(path);
+    return file.size === 0 ? this.lookUpFile(path) : file;
   }
 
-  private async lookUpFile(path: string): Promise<OpenedFile> {
+  private async lookUpFile(path: string): Promise<File> {
     const handle = await this.resolveFileHandle(path, false);
     try {
-      return { handle, file: await handle.getFile() };
+      return await handle.getFile();
     } catch (err) {
       if (isNotFoundRejection(err)) throw fileNotFound(path);
       throw err;
@@ -522,15 +538,8 @@ function isSameVersion(a: File, b: File): boolean {
   return a.lastModified === b.lastModified && a.size === b.size;
 }
 
-/** Asked of the handle already held, which every engine answers with the file now at the path. A
- *  file gone is a changed one. */
-async function isUnchanged(handle: FileSystemFileHandle, file: File): Promise<boolean> {
-  try {
-    return isSameVersion(file, await handle.getFile());
-  } catch (err) {
-    if (isNotFoundRejection(err)) return false;
-    throw err;
-  }
+function wholeFile(file: File): Blob {
+  return file;
 }
 
 async function readWhole(blob: Blob): Promise<BlobRead> {

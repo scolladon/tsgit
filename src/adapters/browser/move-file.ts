@@ -1,6 +1,12 @@
 /// <reference lib="dom" />
 import { fileNotFound, permissionDenied, unsupportedOperation } from '../../domain/index.js';
 import { rejectionName } from './rejection-name.js';
+import { whileNotRead } from './replace-lock.js';
+
+interface MoveTarget {
+  readonly directory: FileSystemDirectoryHandle;
+  readonly leaf: string;
+}
 
 /** `FileSystemFileHandle.move`, which TypeScript's DOM library does not declare. */
 interface MovableFileHandle extends FileSystemFileHandle {
@@ -41,12 +47,13 @@ const moveRefusal = async (
 };
 
 export const moveFile = async (
+  locks: LockManager,
   handle: MovableFileHandle,
-  target: { readonly directory: FileSystemDirectoryHandle; readonly leaf: string },
+  { directory, leaf }: MoveTarget,
   paths: { readonly src: string; readonly dst: string },
 ): Promise<void> => {
   try {
-    await handle.move(target.directory, target.leaf);
+    await whileNotRead(locks, leaf, () => handle.move(directory, leaf));
   } catch (err) {
     throw await moveRefusal(err, handle, paths);
   }

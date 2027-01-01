@@ -1,9 +1,18 @@
 /// <reference lib="dom" />
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrowserFileSystem } from '../../../../src/adapters/browser/browser-file-system.js';
 import { errorDataCode } from '../../../../src/domain/error-data-code.js';
 import { TsgitError } from '../../../../src/domain/index.js';
 import { encode } from '../../../../src/domain/objects/encoding.js';
+import { lockManager } from './web-locks-double.js';
+
+beforeEach(() => {
+  vi.stubGlobal('navigator', { locks: lockManager().locks });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('BrowserFileSystem', () => {
   describe('Given a browser file system', () => {
@@ -1017,24 +1026,6 @@ const growingRoot = (closing: Readonly<Record<string, Promise<void>>> = {}) => {
   return { root: { getFileHandle } as unknown as FileSystemDirectoryHandle, created, events };
 };
 
-// Runs the callbacks of one name in turn, as Web Locks do, and refuses a name that starts
-// with `-`, as they do.
-const lockManager = () => {
-  const names: string[] = [];
-  const tails = new Map<string, Promise<unknown>>();
-  const request = <T>(name: string, run: () => Promise<T>): Promise<T> => {
-    if (name.startsWith('-')) return Promise.reject(rejectionNamed('NotSupportedError'));
-    names.push(name);
-    const turn = (tails.get(name) ?? Promise.resolve()).then(run);
-    tails.set(
-      name,
-      turn.catch(() => undefined),
-    );
-    return turn;
-  };
-  return { locks: { request }, names };
-};
-
 // Two spellings of one name: the plain case, then three pairs that each need one step of the
 // fold that the others do not.
 const SPELLINGS: ReadonlyArray<readonly [string, string]> = [
@@ -1093,10 +1084,6 @@ const rootFailingAt = (
 const FILL_STEPS = ['createWritable', 'write', 'close'] as const;
 
 describe('BrowserFileSystem writeExclusive', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   describe('Given two calls at once on one path', () => {
     describe('When both write', () => {
       it('Then one fulfils and the other rejects with FILE_EXISTS on the path asked', async () => {
@@ -1150,7 +1137,7 @@ describe('BrowserFileSystem writeExclusive', () => {
     describe('When each is created', () => {
       it('Then both ask for the same lock', async () => {
         // Arrange
-        const { locks, names } = lockManager();
+        const { locks, asked } = lockManager();
         vi.stubGlobal('navigator', { locks });
         const sut = new BrowserFileSystem(growingRoot().root);
         const data = new Uint8Array([1]);
@@ -1160,8 +1147,8 @@ describe('BrowserFileSystem writeExclusive', () => {
         await sut.writeExclusive(second, data);
 
         // Assert
-        expect(names[0]).toMatch(/^tsgit:create:/);
-        expect(names[1]).toBe(names[0]);
+        expect(asked[0]?.name).toMatch(/^tsgit:create:/);
+        expect(asked[1]).toEqual(asked[0]);
       });
     });
   });
@@ -1464,37 +1451,8 @@ const CHANGED_TWICE: ReadonlyArray<SecondLook> = [
   { difference: 'the size only', lastModified: 1, content: 'three' },
 ];
 
-interface FailureOrder {
-  readonly order: string;
-  readonly looks: () => ReadonlyArray<Look>;
-}
-
 const failing = (lastModified: number): File =>
   fileSeen(lastModified, 'one', unreadable(rejectionNamed('NotReadableError')));
-
-// Each read that gives its bytes is followed by a look at the file; a read that fails is not.
-const ONE_FAILURE: ReadonlyArray<FailureOrder> = [
-  {
-    order: 'after the change',
-    looks: () => [
-      fileSeen(1, 'one'),
-      fileSeen(2, 'two'),
-      failing(1),
-      fileSeen(1, 'one'),
-      fileSeen(1, 'one'),
-    ],
-  },
-  {
-    order: 'before the change',
-    looks: () => [
-      failing(1),
-      fileSeen(1, 'two'),
-      fileSeen(2, 'one'),
-      fileSeen(2, 'one'),
-      fileSeen(2, 'one'),
-    ],
-  },
-];
 
 interface Lookup {
   readonly name: string;
@@ -1520,7 +1478,6 @@ describe('BrowserFileSystem read of a replaced file', () => {
           const sut = new BrowserFileSystem(
             rootLooking([
               fileSeen(1, 'one', unreadable(rejectionNamed('NotReadableError'))),
-              fileSeen(lastModified, content),
               fileSeen(lastModified, content),
             ]),
           );
@@ -1572,7 +1529,6 @@ describe('BrowserFileSystem read of a replaced file', () => {
               fileSeen(1, 'one', unreadable(rejectionNamed('NotReadableError'))),
               fileSeen(lastModified, content, unreadable(rejectionNamed('NotReadableError'))),
               fileSeen(3, 'last'),
-              fileSeen(3, 'last'),
             ]),
           );
 
@@ -1594,7 +1550,7 @@ describe('BrowserFileSystem read of a replaced file', () => {
       it('Then it gives the file of a second look', async () => {
         // Arrange
         const sut = new BrowserFileSystem(
-          rootLooking([fileSeen(1, 'abcd', short), fileSeen(2, 'full'), fileSeen(2, 'full')]),
+          rootLooking([fileSeen(1, 'abcd', short), fileSeen(2, 'full')]),
         );
 
         // Act
@@ -1697,99 +1653,11 @@ describe('BrowserFileSystem read of a replaced file', () => {
   });
 
   describe.each(READS)(
-    'Given a file replaced under a read that gives its full length, When $name meets it',
-    ({ invoke }) => {
-      it.each(CHANGED_TWICE)(
-        'Then it gives the new file, which differs by $difference',
-        async ({ lastModified, content }) => {
-          // Arrange
-          const mixed = async (): Promise<Uint8Array> => encode('thr');
-          const sut = new BrowserFileSystem(
-            rootLooking([
-              fileSeen(1, 'one', mixed),
-              fileSeen(lastModified, content),
-              fileSeen(lastModified, content),
-              fileSeen(lastModified, content),
-            ]),
-          );
-
-          // Act
-          const result = await invoke(sut, content.length);
-
-          // Assert
-          expect(result).toBe(content);
-        },
-      );
-    },
-  );
-
-  describe.each(READS)(
-    'Given a file absent for one look after its read, When $name meets it',
-    ({ invoke }) => {
-      it('Then it gives the file found next', async () => {
-        // Arrange
-        const sut = new BrowserFileSystem(
-          rootLooking([
-            fileSeen(1, 'one'),
-            rejectionNamed('NotFoundError'),
-            fileSeen(2, 'two'),
-            fileSeen(2, 'two'),
-          ]),
-        );
-
-        // Act
-        const result = await invoke(sut, 3);
-
-        // Assert
-        expect(result).toBe('two');
-      });
-    },
-  );
-
-  describe.each(READS)(
-    'Given a look after the read that the store refuses, When $name meets it',
-    ({ invoke }) => {
-      it('Then the same rejection goes out', async () => {
-        // Arrange
-        const refusal = rejectionNamed('NotAllowedError');
-        const sut = new BrowserFileSystem(rootLooking([fileSeen(1, 'one'), refusal]));
-
-        // Act
-        let caught: unknown;
-        try {
-          await invoke(sut, 3);
-        } catch (err) {
-          caught = err;
-        }
-
-        // Assert
-        expect(caught).toBe(refusal);
-      });
-    },
-  );
-
-  describe.each(READS)(
-    'Given a file that fails once and changes once, When $name meets it',
-    ({ invoke }) => {
-      it.each(ONE_FAILURE)('Then the failure $order does not go out', async ({ looks }) => {
-        // Arrange
-        const sut = new BrowserFileSystem(rootLooking(looks()));
-
-        // Act
-        const result = await invoke(sut, 3);
-
-        // Assert
-        expect(result).toBe('one');
-      });
-    },
-  );
-
-  describe.each(READS)(
-    'Given a directory that takes the place of the file under the read, When $name meets it',
+    'Given a directory that takes the place of a file that stops being readable, When $name meets it',
     ({ invoke }) => {
       it('Then it throws FILE_NOT_FOUND, though the old handle gives an empty file', async () => {
         // Arrange
-        const looks = [fileSeen(1, 'one'), fileSeen(2, ''), fileSeen(2, '')];
+        const looks = [failing(1), fileSeen(2, ''), fileSeen(2, '')];
         const held = { getFile: async () => looks.shift() };
         const getFileHandle = vi
           .fn()
@@ -1834,9 +1702,7 @@ describe('BrowserFileSystem read of a replaced file', () => {
   describe.each(READS)('Given a file seen empty twice, When $name meets it', ({ invoke }) => {
     it('Then it gives no bytes', async () => {
       // Arrange
-      const sut = new BrowserFileSystem(
-        rootLooking([fileSeen(1, ''), fileSeen(1, ''), fileSeen(1, '')]),
-      );
+      const sut = new BrowserFileSystem(rootLooking([fileSeen(1, ''), fileSeen(1, '')]));
 
       // Act
       const result = await invoke(sut, 0);
@@ -2095,4 +1961,282 @@ describe('BrowserFileSystem rename', () => {
       });
     });
   });
+});
+
+const REPLACED_NAME = 'tsgit:replace:F';
+const REPLACE_PREFIX = /^tsgit:replace:/;
+
+const nextTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+// A root with the file `f` and the file `f.lock` to move onto it. Each reads or moves once
+// `release` is called; `events` tells the order.
+const rootHolding = () => {
+  const events: string[] = [];
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const readBytes = async (): Promise<Uint8Array> => {
+    events.push('read starts');
+    await held;
+    events.push('read ends');
+    return encode('one');
+  };
+  const move = async (): Promise<void> => {
+    events.push('move starts');
+    await held;
+    events.push('move ends');
+  };
+  const handles = new Map<string, object>([
+    ['f', { getFile: async () => fileSeen(1, 'one', readBytes) }],
+    ['f.lock', { getFile: async () => fileSeen(1, 'two'), move }],
+  ]);
+  const root = { getFileHandle: async (name: string) => handles.get(name) };
+  return { root: root as unknown as FileSystemDirectoryHandle, events, release };
+};
+
+interface RefusedMember {
+  readonly name: string;
+  readonly operation: string;
+  readonly invoke: (sut: BrowserFileSystem) => Promise<unknown>;
+}
+
+const LOCKED_MEMBERS: ReadonlyArray<RefusedMember> = [
+  { name: 'read', operation: 'read', invoke: (sut) => sut.read('d/f') },
+  { name: 'readSlice', operation: 'readSlice', invoke: (sut) => sut.readSlice('d/f', 0, 1) },
+  { name: 'readUtf8', operation: 'readUtf8', invoke: (sut) => sut.readUtf8('d/f') },
+  { name: 'rename', operation: 'rename', invoke: (sut) => sut.rename('d/f.lock', 'd/f') },
+  {
+    name: 'atomicRename',
+    operation: 'rename',
+    invoke: (sut) => sut.atomicRename('d/f.lock', 'd/f'),
+  },
+];
+
+describe('BrowserFileSystem read beside a rename', () => {
+  describe.each(READS)('Given a file, When $name reads it', ({ invoke }) => {
+    it('Then it asks one shared lock with the folded name', async () => {
+      // Arrange
+      const { locks, asked } = lockManager();
+      vi.stubGlobal('navigator', { locks });
+      const sut = new BrowserFileSystem(rootLooking([fileSeen(1, 'one')]));
+
+      // Act
+      await invoke(sut, 3);
+
+      // Assert
+      expect(asked).toEqual([{ name: REPLACED_NAME, mode: 'shared' }]);
+    });
+  });
+
+  describe('Given a file in a directory', () => {
+    describe('When it is read', () => {
+      it('Then the lock has the name of the file alone', async () => {
+        // Arrange
+        const { locks, asked } = lockManager();
+        vi.stubGlobal('navigator', { locks });
+        const parent = rootLooking([fileSeen(1, 'one')]);
+        const sut = new BrowserFileSystem({
+          getDirectoryHandle: async () => parent,
+        } as unknown as FileSystemDirectoryHandle);
+
+        // Act
+        await sut.read('d/f');
+
+        // Assert
+        expect(asked).toEqual([{ name: REPLACED_NAME, mode: 'shared' }]);
+      });
+    });
+  });
+
+  describe.each(SPELLINGS)('Given the spellings %j and %j of one name', (first, second) => {
+    describe('When each is read', () => {
+      it('Then both ask for the same lock', async () => {
+        // Arrange
+        const { locks, asked } = lockManager();
+        vi.stubGlobal('navigator', { locks });
+        const sut = new BrowserFileSystem(rootLooking([fileSeen(1, 'one'), fileSeen(1, 'one')]));
+
+        // Act
+        await sut.read(first);
+        await sut.read(second);
+
+        // Assert
+        expect(asked[0]?.name).toMatch(REPLACE_PREFIX);
+        expect(asked[1]).toEqual(asked[0]);
+      });
+    });
+  });
+
+  describe.each(MEMBERS)('Given a file and a free target, When %s moves it', (member) => {
+    it('Then it asks one exclusive lock with the folded name of the target', async () => {
+      // Arrange
+      const { locks, asked } = lockManager();
+      vi.stubGlobal('navigator', { locks });
+      const sut = new BrowserFileSystem(
+        rootWithSource(
+          movable(async () => undefined),
+          { d: directory({}) },
+        ),
+      );
+
+      // Act
+      await sut[member]('a.lock', 'd/f');
+
+      // Assert
+      expect(asked).toEqual([{ name: REPLACED_NAME, mode: 'exclusive' }]);
+    });
+  });
+
+  describe('Given a directory at the target', () => {
+    describe('When a file is renamed onto it', () => {
+      it('Then it is refused without a lock', async () => {
+        // Arrange
+        const { locks, asked } = lockManager();
+        vi.stubGlobal('navigator', { locks });
+        const source = movable(async () => undefined);
+        const sut = new BrowserFileSystem(rootWithSource(source, { a: directory({}) }));
+
+        // Act
+        const result = await sut.rename('a.lock', 'a').catch(errorDataCode);
+
+        // Assert
+        expect(result).toBe('PERMISSION_DENIED');
+        expect(asked).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a file whose status is asked', () => {
+    describe('When stat answers', () => {
+      it('Then it asks no lock', async () => {
+        // Arrange
+        const { locks, asked } = lockManager();
+        vi.stubGlobal('navigator', { locks });
+        const sut = new BrowserFileSystem(rootLooking([fileSeen(1, 'one')]));
+
+        // Act
+        const result = await sut.stat('f');
+
+        // Assert
+        expect(result.size).toBe(3);
+        expect(asked).toEqual([]);
+      });
+    });
+  });
+
+  describe.each(READS)('Given a file whose bytes $name still waits for', ({ invoke }) => {
+    describe('When another adapter renames onto it', () => {
+      it('Then the move starts once the bytes are back', async () => {
+        // Arrange
+        const { root, events, release } = rootHolding();
+        const reader = new BrowserFileSystem(root);
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        const reading = invoke(reader, 3);
+        await nextTurn();
+        const moving = sut.rename('f.lock', 'f');
+        await nextTurn();
+        release();
+        await Promise.all([reading, moving]);
+
+        // Assert
+        expect(events).toEqual(['read starts', 'read ends', 'move starts', 'move ends']);
+      });
+    });
+  });
+
+  describe.each(READS)('Given a rename whose move is in flight', ({ name, invoke }) => {
+    describe(`When ${name} reads the target`, () => {
+      it('Then it starts once the move has ended', async () => {
+        // Arrange
+        const { root, events, release } = rootHolding();
+        const mover = new BrowserFileSystem(root);
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        const moving = mover.rename('f.lock', 'f');
+        await nextTurn();
+        const reading = invoke(sut, 3);
+        await nextTurn();
+        release();
+        await Promise.all([moving, reading]);
+
+        // Assert
+        expect(events).toEqual(['move starts', 'move ends', 'read starts', 'read ends']);
+      });
+    });
+  });
+
+  describe('Given a file whose bytes one read still waits for', () => {
+    describe('When it is read again', () => {
+      it('Then the second read does not wait for the first', async () => {
+        // Arrange
+        const { root, events, release } = rootHolding();
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        const reading = [sut.read('f'), sut.read('f')];
+        await nextTurn();
+        release();
+        await Promise.all(reading);
+
+        // Assert
+        expect(events).toEqual(['read starts', 'read starts', 'read ends', 'read ends']);
+      });
+    });
+  });
+
+  describe.each(READS)(
+    'Given a first look that fails to read, When $name meets it',
+    ({ invoke }) => {
+      it('Then it asks a second lock and gives the second version', async () => {
+        // Arrange
+        const { locks, asked } = lockManager();
+        vi.stubGlobal('navigator', { locks });
+        const sut = new BrowserFileSystem(rootLooking([failing(1), fileSeen(2, 'two')]));
+
+        // Act
+        const result = await invoke(sut, 3);
+
+        // Assert
+        expect(result).toBe('two');
+        expect(asked).toEqual([
+          { name: REPLACED_NAME, mode: 'shared' },
+          { name: REPLACED_NAME, mode: 'shared' },
+        ]);
+      });
+    },
+  );
+
+  describe.each(LOCKED_MEMBERS)(
+    'Given a browser without Web Locks, When $name is called',
+    ({ operation, invoke }) => {
+      it(`Then throws UNSUPPORTED_OPERATION for ${operation} and asks for no handle`, async () => {
+        // Arrange
+        vi.stubGlobal('navigator', {});
+        const root = { getFileHandle: vi.fn(), getDirectoryHandle: vi.fn() };
+        const sut = new BrowserFileSystem(root as unknown as FileSystemDirectoryHandle);
+
+        // Act
+        let caught: unknown;
+        try {
+          await invoke(sut);
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({
+          code: 'UNSUPPORTED_OPERATION',
+          operation,
+          reason: 'the browser has no Web Locks',
+        });
+        expect(root.getFileHandle).not.toHaveBeenCalled();
+        expect(root.getDirectoryHandle).not.toHaveBeenCalled();
+      });
+    },
+  );
 });

@@ -801,7 +801,9 @@ test.describe('OPFS exclusive create', () => {
 });
 
 const RENAME_ROUNDS = 200;
-const RENAMED_BYTES = 4096;
+// The bytes of each version in turn, the version at `index` filled with `index + 1`. The sizes differ
+// so that the bytes of one version read at the length of another show.
+const RENAMED_SIZES = [100, 300_000, 5_000, 70_000];
 const READ_BOUND = 20_000;
 const WRITER_DONE_KEY = 'opfs-rename-writer-done';
 
@@ -812,27 +814,27 @@ interface ReadingWindow {
 test.describe('OPFS read beside a rename', () => {
   test.skip(({ browserName }) => browserName === 'webkit', 'OPFS not exposed in Playwright WebKit');
 
-  test('Given one page renaming over a file, When another page reads it, Then every read returns one whole file', async ({
+  test('Given one page renaming over a file, When another page reads it, Then every read returns one whole version', async ({
     readyPage,
     context,
   }) => {
     const otherPage = await context.newPage();
     await waitForTsgitReady(otherPage);
     await readyPage.evaluate(
-      async ({ size, doneKey }) => {
+      async ({ sizes, doneKey }) => {
         const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
         const mod = (await import(MODULE_PATH)) as {
           BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
         };
         const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
         localStorage.removeItem(doneKey);
-        await sut.write('rr/t', new Uint8Array(size));
+        await sut.write('rr/t', new Uint8Array(sizes[0] as number).fill(1));
       },
-      { size: RENAMED_BYTES, doneKey: WRITER_DONE_KEY },
+      { sizes: RENAMED_SIZES, doneKey: WRITER_DONE_KEY },
     );
 
     const reading = otherPage.evaluate(
-      async ({ size, doneKey, bound }) => {
+      async ({ sizes, doneKey, bound }) => {
         const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
         const mod = (await import(MODULE_PATH)) as {
           BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
@@ -844,7 +846,8 @@ test.describe('OPFS read beside a rename', () => {
         for (let i = 0; i < bound && localStorage.getItem(doneKey) === null; i += 1) {
           try {
             const bytes = await sut.read('rr/t');
-            if (bytes.length === size && bytes.every((byte) => byte === bytes[0])) {
+            const fill = bytes[0] ?? 0;
+            if (bytes.length === sizes[fill - 1] && bytes.every((byte) => byte === fill)) {
               whole += 1;
               (window as unknown as ReadingWindow).hasReadWhole = true;
             } else torn += 1;
@@ -854,14 +857,14 @@ test.describe('OPFS read beside a rename', () => {
         }
         return { rejections, torn, whole };
       },
-      { size: RENAMED_BYTES, doneKey: WRITER_DONE_KEY, bound: READ_BOUND },
+      { sizes: RENAMED_SIZES, doneKey: WRITER_DONE_KEY, bound: READ_BOUND },
     );
     // The renames start only once the reader reads, however long its page took to start.
     await otherPage.waitForFunction(
       () => (window as unknown as ReadingWindow).hasReadWhole === true,
     );
     const writing = readyPage.evaluate(
-      async ({ rounds, size, doneKey }) => {
+      async ({ rounds, sizes, doneKey }) => {
         const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
         const mod = (await import(MODULE_PATH)) as {
           BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
@@ -869,14 +872,16 @@ test.describe('OPFS read beside a rename', () => {
         const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
         try {
           for (let round = 0; round < rounds; round += 1) {
-            await sut.write('rr/t.lock', new Uint8Array(size).fill(round));
+            const index = round % sizes.length;
+            const version = new Uint8Array(sizes[index] as number).fill(index + 1);
+            await sut.write('rr/t.lock', version);
             await sut.rename('rr/t.lock', 'rr/t');
           }
         } finally {
           localStorage.setItem(doneKey, 'done');
         }
       },
-      { rounds: RENAME_ROUNDS, size: RENAMED_BYTES, doneKey: WRITER_DONE_KEY },
+      { rounds: RENAME_ROUNDS, sizes: RENAMED_SIZES, doneKey: WRITER_DONE_KEY },
     );
     const [result] = await Promise.all([reading, writing]);
 
