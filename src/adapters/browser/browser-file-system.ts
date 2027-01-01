@@ -16,6 +16,7 @@ import type {
   FileSystem,
   WriteOptions,
 } from '../../ports/file-system.js';
+import { underCreateLock } from './create-lock.js';
 
 export interface BrowserFileSystemOptions {
   readonly rootHandle: FileSystemDirectoryHandle;
@@ -96,11 +97,7 @@ export class BrowserFileSystem implements FileSystem {
     if (segments.length === 0) throw permissionDenied(path);
     const dir = await this.walkToParent(segments, true, path);
     const leaf = leafSegment(segments, path);
-    await this.assertDoesNotExist(dir, leaf, path);
-    const handle = await dir.getFileHandle(leaf, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(data as FileSystemWriteChunkType);
-    await writable.close();
+    await underCreateLock(leaf, () => this.createFile(dir, leaf, path, data));
   }
 
   async writeUtf8(path: string, content: string): Promise<void> {
@@ -412,6 +409,19 @@ export class BrowserFileSystem implements FileSystem {
       }
     }
     return dir;
+  }
+
+  private async createFile(
+    dir: FileSystemDirectoryHandle,
+    leaf: string,
+    path: string,
+    data: Uint8Array,
+  ): Promise<void> {
+    await this.assertDoesNotExist(dir, leaf, path);
+    const handle = await dir.getFileHandle(leaf, { create: true });
+    const writable = await handle.createWritable();
+    await writable.write(data as FileSystemWriteChunkType);
+    await writable.close();
   }
 
   private cacheDirectoryHandle(key: string, handle: FileSystemDirectoryHandle): void {

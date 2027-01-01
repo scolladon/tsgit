@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BrowserFileSystem } from '../../../../src/adapters/browser/browser-file-system.js';
 import { errorDataCode } from '../../../../src/domain/error-data-code.js';
 import { TsgitError } from '../../../../src/domain/index.js';
@@ -990,6 +990,229 @@ describe('BrowserFileSystem append', () => {
         expect(createWritableOptions).toEqual([{ keepExistingData: true }]);
         expect(written).toEqual([{ type: 'write', position: 3, data }]);
         expect(close).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+});
+
+// A root whose files appear when they are created. `closing` holds back the close of a file;
+// `events` tells the order.
+const growingRoot = (closing: Readonly<Record<string, Promise<void>>> = {}) => {
+  const created: string[] = [];
+  const events: string[] = [];
+  const handleOf = (name: string) => ({
+    createWritable: async () => ({
+      write: async () => undefined,
+      close: async () => {
+        await closing[name];
+        events.push(`closed ${name}`);
+      },
+    }),
+  });
+  const getFileHandle = async (name: string, options?: { readonly create?: boolean }) => {
+    if (created.includes(name)) return handleOf(name);
+    if (options?.create !== true) throw rejectionNamed('NotFoundError');
+    created.push(name);
+    return handleOf(name);
+  };
+  return { root: { getFileHandle } as unknown as FileSystemDirectoryHandle, created, events };
+};
+
+// Runs the callbacks of one name in turn, as Web Locks do, and refuses a name that starts
+// with `-`, as they do.
+const lockManager = () => {
+  const names: string[] = [];
+  const tails = new Map<string, Promise<unknown>>();
+  const request = <T>(name: string, run: () => Promise<T>): Promise<T> => {
+    if (name.startsWith('-')) return Promise.reject(rejectionNamed('NotSupportedError'));
+    names.push(name);
+    const turn = (tails.get(name) ?? Promise.resolve()).then(run);
+    tails.set(
+      name,
+      turn.catch(() => undefined),
+    );
+    return turn;
+  };
+  return { locks: { request }, names };
+};
+
+// Two spellings of one name: each pair needs one step of the fold that the others do not.
+const SPELLINGS: ReadonlyArray<readonly [string, string]> = [
+  ['Foo', 'foo'],
+  ['\u00e9', 'e\u0301'],
+  ['\u00b5', '\u03bc'],
+  ['\u00df', '\u1e9e'],
+];
+
+describe('BrowserFileSystem writeExclusive', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  describe('Given two calls at once on one path', () => {
+    describe('When both write', () => {
+      it('Then one fulfils and the other rejects with FILE_EXISTS on the path asked', async () => {
+        // Arrange
+        vi.stubGlobal('navigator', { locks: lockManager().locks });
+        const sut = new BrowserFileSystem(growingRoot().root);
+        const data = new Uint8Array([1]);
+
+        // Act
+        const result = await Promise.allSettled([
+          sut.writeExclusive('f', data),
+          sut.writeExclusive('f', data),
+        ]);
+
+        // Assert
+        expect(result.map((settled) => settled.status)).toEqual(['fulfilled', 'rejected']);
+        const caught = (result[1] as PromiseRejectedResult).reason;
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({ code: 'FILE_EXISTS', path: 'f' });
+      });
+    });
+
+    describe('When the winner has not closed its file yet', () => {
+      it("Then the refused call settles after the winner's close", async () => {
+        // Arrange
+        vi.stubGlobal('navigator', { locks: lockManager().locks });
+        let release: () => void = () => undefined;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const { root, events } = growingRoot({ f: held });
+        const sut = new BrowserFileSystem(root);
+        const data = new Uint8Array([1]);
+
+        // Act
+        const winner = sut.writeExclusive('f', data);
+        const loser = sut.writeExclusive('f', data).catch(() => {
+          events.push('refused');
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        release();
+        await Promise.all([winner, loser]);
+
+        // Assert
+        expect(events).toEqual(['closed f', 'refused']);
+      });
+    });
+  });
+
+  describe.each(SPELLINGS)('Given the spellings %j and %j of one name', (first, second) => {
+    describe('When each is created', () => {
+      it('Then both ask for the same lock', async () => {
+        // Arrange
+        const { locks, names } = lockManager();
+        vi.stubGlobal('navigator', { locks });
+        const sut = new BrowserFileSystem(growingRoot().root);
+        const data = new Uint8Array([1]);
+
+        // Act
+        await sut.writeExclusive(first, data);
+        await sut.writeExclusive(second, data);
+
+        // Assert
+        expect(names[0]).toMatch(/^tsgit:create:/);
+        expect(names[1]).toBe(names[0]);
+      });
+    });
+  });
+
+  describe('Given a browser without Web Locks', () => {
+    describe('When creating a file', () => {
+      it('Then throws UNSUPPORTED_OPERATION and creates no file', async () => {
+        // Arrange
+        vi.stubGlobal('navigator', {});
+        const { root, created } = growingRoot();
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.writeExclusive('f', new Uint8Array([1]));
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBeInstanceOf(TsgitError);
+        expect((caught as TsgitError).data).toEqual({
+          code: 'UNSUPPORTED_OPERATION',
+          operation: 'writeExclusive',
+          reason: 'the browser has no Web Locks',
+        });
+        expect(created).toEqual([]);
+      });
+    });
+  });
+
+  describe('Given a file whose close is held back', () => {
+    describe('When another name is created', () => {
+      it('Then the other file is closed first', async () => {
+        // Arrange
+        vi.stubGlobal('navigator', { locks: lockManager().locks });
+        let release: () => void = () => undefined;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const { root, events } = growingRoot({ a: held });
+        const sut = new BrowserFileSystem(root);
+        const data = new Uint8Array([1]);
+
+        // Act
+        const first = sut.writeExclusive('a', data);
+        await sut.writeExclusive('b', data);
+        release();
+        await first;
+
+        // Assert
+        expect(events).toEqual(['closed b', 'closed a']);
+      });
+    });
+  });
+
+  describe('Given a leaf starting with a dash', () => {
+    describe('When creating it', () => {
+      it('Then the file is created', async () => {
+        // Arrange
+        vi.stubGlobal('navigator', { locks: lockManager().locks });
+        const { root, created } = growingRoot();
+        const sut = new BrowserFileSystem(root);
+
+        // Act
+        await sut.writeExclusive('-x', new Uint8Array([1]));
+
+        // Assert
+        expect(created).toEqual(['-x']);
+      });
+    });
+  });
+
+  describe('Given a look the store refuses', () => {
+    describe('When creating the file', () => {
+      it('Then passes that rejection on and creates no file', async () => {
+        // Arrange
+        vi.stubGlobal('navigator', { locks: lockManager().locks });
+        const rejection = rejectionNamed('NotAllowedError');
+        const created: string[] = [];
+        const sut = new BrowserFileSystem({
+          getFileHandle: async (name: string, options?: { readonly create?: boolean }) => {
+            if (options?.create !== true) throw rejection;
+            created.push(name);
+          },
+        } as unknown as FileSystemDirectoryHandle);
+
+        // Act
+        let caught: unknown;
+        try {
+          await sut.writeExclusive('f', new Uint8Array([1]));
+        } catch (err) {
+          caught = err;
+        }
+
+        // Assert
+        expect(caught).toBe(rejection);
+        expect(created).toEqual([]);
       });
     });
   });

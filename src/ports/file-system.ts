@@ -114,6 +114,9 @@ export interface FileSystem {
    *  refuses. The code at the immediate parent is adapter-dependent (Node reports FILE_EXISTS,
    *  matching its own `mkdir -p`'s EEXIST; the memory adapter reports NOT_A_DIRECTORY carrying
    *  the ancestor path); every deeper ancestor reports NOT_A_DIRECTORY on both.
+   * - **One winner:** calls at once on one path, from any context that shares the store, MUST
+   *  leave one winner. In the browser adapter a refused call also finds the file as the winner
+   *  wrote it; Node creates, then writes.
    */
   readonly writeExclusive: (path: string, data: Uint8Array) => Promise<void>;
 
