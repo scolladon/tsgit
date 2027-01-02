@@ -78,6 +78,7 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a4e | **pick message bytes** | ~~32.115~~ | S | wrong-result on the default path: a clean `cherry-pick` rewrites the message it copies, so the commit id differs from git's; the `-x` footer after a trailer block is part (b), same function and suites |
 | 4a4f | **pick and revert hooks** | 32.116 | S | wrong-result where one of the two hooks is installed: `prepare-commit-msg` and `post-commit` never run; reuses the rebase hook module |
 | 4a4g | **init file-system probes** | 32.123 | S | wrong-result on macOS: git stages both names of a case-only rename in a repository tsgit made, for `core.ignorecase` is missing; takes `core.logallrefupdates` with it, in the same config block |
+| 4a4h | **directory removed by another tab** | 32.131 | S | refusal mismatch on a common path: after one tab removes a directory, `checkout` and `branch.create` fail in the other until its repository is opened again; first of the refusal-mismatch rows, for it needs no rare input; own seam (`walkToParent` in `browser-file-system.ts`) and pins |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
 | 4a6 | **detached pick** | 32.111 | S | refusal mismatch on a common path: `cherry-pick` and `revert` refuse every detached HEAD where git picks onto it; own seam (`history-rewrite.ts`) and pins |
 | 4a7 | **failed pick resume** | 32.117 | S | refusal mismatch: a pick whose commit fails cannot be continued; next to 32.111, which moves the same ref update |
@@ -1324,3 +1325,21 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 
   Fix: run the look and the create under one Web Lock (`navigator.locks`). It was tried on a copy and gives the last column. [R-1650](RULINGS.md) left it to a change of its own. Decision point: what the adapter does where `navigator.locks` is missing, a queue of its own or a refusal; and whether the lock has one name per origin or one per path, for a directory handle does not tell its path. To pin first: Firefox and WebKit; a worker beside a page; the cost on `writeObject`, which creates each loose object through the same call; the ref, `packed-refs`, `shallow` and reftable locks.
   Not folded: out of scope.
+
+### Open (scoped 2027-01-02 — follow-ups surfaced by the browser-exclusive-create run, triaged)
+
+- [ ] **32.131** In the browser a repository object cannot write again in a directory that another tab removed — pre-existing at e3902c59, measured on Chromium, Firefox and WebKit over a real OPFS. The adapter keeps the handle of each directory it has walked, and drops it only when the same object removes the directory. After another object removed it, every write there fails, and the next call fails the same way. `checkout` of a branch that holds the directory answers `FILE_NOT_FOUND`; `branch.create('x/b')` rejects with a raw `NotFoundError` or `UnknownError`. A new repository object works. Locus: `walkToParent` and `directoryHandleCache` in `src/adapters/browser/browser-file-system.ts`. Size S. Refusal mismatch.
+
+  ```
+  R1, R2: two repository objects on one OPFS directory, one call after the other; branch two adds p/f
+                                       Chromium         Firefox          WebKit           no handle cache, all three
+  R1 checkout two, R1 checkout main, R1 checkout two, R2 checkout main   ok
+  R1 checkout two                      FILE_NOT_FOUND   FILE_NOT_FOUND   FILE_NOT_FOUND   ok
+  R1 checkout two, again               FILE_NOT_FOUND   FILE_NOT_FOUND   FILE_NOT_FOUND   ok
+  a new object, checkout two           ok               ok               ok               ok
+  R1 branch.create x/a, R2 branch.delete x/a                             ok
+  R1 branch.create x/b, twice          NotFoundError    UnknownError     UnknownError     ok, then BRANCH_EXISTS
+  ```
+
+  Fix: when a call through a kept handle fails, drop the handle, walk again and try once more; not tried. Decision point: how to tell a directory that is gone, for the engines name it differently, and whether the walk is done again under the lock of the leaf. To pin first: `write`, `writeExclusive`, `append`, `rename`; a nested directory; the cost on `writeObject`, which the cache serves.
+  Not folded: needs its own decision.

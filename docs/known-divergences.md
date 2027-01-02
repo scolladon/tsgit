@@ -1501,6 +1501,27 @@ A well-formed repository, but a configuration, layout or argument shape few call
   tsgit status() on main     ENAMETOOLONG
   ```
 
+- **(browser adapter, WebKit `UnknownError`)** In WebKit a `rename` whose source goes during the call, and a `writeStream` whose file is moved away while it is written, reject with a raw `UnknownError` — measured on WebKit 2336 over a real OPFS. Chromium and Firefox name a source that is gone, so the adapter answers `FILE_NOT_FOUND`; they refuse to move a file a stream still fills. WebKit gives one name to several faults, and the adapter passes on a name it does not classify ([R-1695](RULINGS.md)). It takes two calls at once on one path of the adapter. Two pages that ran `status`, `log`, `add`, `commit` and `checkout` at once saw none in 3 runs of 12 s. The `rename` half came with the move of 32.130; before it, the same races gave a raw `NotFoundError`. Locus: `moveRefusal` in `src/adapters/browser/move-file.ts`, `writeStream` in `src/adapters/browser/browser-file-system.ts`. Not folded: needs a probe.
+  ```
+  handle = getFileHandle('s'); removeEntry('s'); handle.move(dir, 'x')
+    WebKit UnknownError, 3 of 3       Chromium, Firefox NotFoundError
+  w = createWritable() of f; w.write(a); move f to g; w.write(b)
+    WebKit: the move ok, the write UnknownError, 3 of 3
+    Chromium, Firefox: the move NoModificationAllowedError, the stream ok
+  6 loops of random calls on 4 paths, 2 pages, 12 s, WebKit, 3 runs, one page of each
+    rename       UnknownError 148 of 1661, 116 of 1534, 145 of 1747
+    writeStream  UnknownError 416 of 1672, 392 of 1447, 459 of 1773
+  ```
+
+- **(browser adapter, `rmdir` of a directory in use)** `rmdir` of the browser adapter answers `FILE_NOT_FOUND` for a directory that holds a file open for writing, while the directory stands — pre-existing at e3902c59, measured on Chromium, Firefox and WebKit over a real OPFS. The engine rejects with `NoModificationAllowedError`, and every rejection but `InvalidModificationError` takes that code. Only a direct caller of the adapter sees it: the library reads `FILE_NOT_FOUND` and `DIRECTORY_NOT_EMPTY` alike, in `src/application/primitives/internal/empty-directories.ts`, and keeps the directory. Locus: `removeDirectoryLeaf` in `src/adapters/browser/browser-file-system.ts`. Not folded: needs its own decision.
+  ```
+  write w/f; createWritable() of w/f, left open          Chromium   Firefox   WebKit
+  removeEntry('w') of the engine                         NoModificationAllowedError, 9 of 9
+  rmdir('w') of the adapter                              FILE_NOT_FOUND, 9 of 9
+  rm('w/f') of the adapter                               PERMISSION_DENIED, 9 of 9
+  repo.rm(['e/f']) beside an untracked e/u held open     removed: ['e/f'], e/u kept, as when it is not held (WebKit, 3 of 3)
+  ```
+
 ## Performance off the hot path
 
 Measured, on a command that is not on a common caller path.
