@@ -6,15 +6,6 @@
  * agreement for the reftable `RefStore`, not faithfulness to canonical git —
  * that is the interop suite's job.
  *
- * The browser adapter has no `atomicRename` (`ctx.fs.atomicRename ===
- * undefined`), so its commit takes the write transaction's degraded path —
- * write the new `tables.list` body into the lock, then delete it. This
- * scenario plants a STALE lock (body identical to the current `tables.list`)
- * before the write on exactly that adapter, to exercise the one sanctioned
- * recovery: a lock whose body matches the current list is provably a lost
- * `rm` after a completed write, and is broken rather than left to time out —
- * the browser is the only adapter where that code path runs.
- *
  * `nonLogPrefixMatches` is the byte-comparable half of the write: the ref
  * section is rebuilt from the newest table's own logical records via
  * `buildReftableRefSection` — pure, sync, no compression — and compared to
@@ -39,11 +30,7 @@
  */
 
 import { loadReftableStack } from '../../../src/application/primitives/load-reftable-stack.ts';
-import {
-  reftableDir,
-  tablesListLockPath,
-  tablesListPath,
-} from '../../../src/application/primitives/path-layout.ts';
+import { reftableDir, tablesListPath } from '../../../src/application/primitives/path-layout.ts';
 import { resolveRef } from '../../../src/application/primitives/resolve-ref.ts';
 import { updateRef } from '../../../src/application/primitives/update-ref.ts';
 import { writeObject } from '../../../src/application/primitives/write-object.ts';
@@ -121,15 +108,6 @@ const buildSeedTable = (): Uint8Array => {
   return buildReftable({ ...headerSpec, blocks: [block] });
 };
 
-/** Plants a lock whose body equals the CURRENT `tables.list` — the shape a
- *  crashed degraded commit leaves (the new body was written into the lock,
- *  only the final unlink was lost). Recovery is provable only where this is
- *  planted deliberately: a real crash mid-write is not reproducible here. */
-const plantStaleTablesListLock = async (ctx: Context, gitDir: string): Promise<void> => {
-  const currentListBody = await ctx.fs.read(tablesListPath(gitDir));
-  await ctx.fs.write(tablesListLockPath(gitDir), currentListBody);
-};
-
 export const reftableRefsScenario: Scenario<ReftableRefsScenarioResult> = {
   name: 'reftable-refs',
   inputs: { files: [], author: AUTHOR, message: MESSAGES.seed },
@@ -160,14 +138,6 @@ export const reftableRefsScenario: Scenario<ReftableRefsScenarioResult> = {
     await ctx.fs.write(`${dir}/seed.ref`, buildSeedTable());
 
     const oidBeforeWrite = await resolveRef(ctx, MAIN_REF);
-
-    // Degraded-path-only: the atomic adapters would time out acquiring a
-    // lock that is never broken on their path (REFTABLE_LOCKED) — planting
-    // it unconditionally would fail node/memory rather than exercise
-    // browser's recovery.
-    if (ctx.fs.atomicRename === undefined) {
-      await plantStaleTablesListLock(ctx, ctx.layout.gitDir);
-    }
 
     await writeObject(ctx, {
       type: 'commit',

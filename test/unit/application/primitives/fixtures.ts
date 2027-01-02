@@ -295,6 +295,35 @@ export async function buildSeededContext(parts: BuildSeededContextParts = {}): P
   return ctx;
 }
 
+/** A consumer's own adapter: its renames are methods of a class that read their receiver. */
+class ReceiverReadingRename {
+  constructor(private readonly inner: FileSystem) {}
+
+  rename(src: string, dst: string): Promise<void> {
+    return this.inner.rename(src, dst);
+  }
+}
+
+class ReceiverReadingAtomicRename extends ReceiverReadingRename {
+  atomicRename(src: string, dst: string): Promise<void> {
+    return this.rename(src, dst);
+  }
+}
+
+export const RECEIVER_READING_RENAMES = [
+  { member: 'rename', Adapter: ReceiverReadingRename },
+  { member: 'atomicRename', Adapter: ReceiverReadingAtomicRename },
+] as const;
+
+/** `base` on an `Adapter` whose renames break when they are called detached from it. */
+export const withReceiverReadingRename = (
+  base: Context,
+  Adapter: (typeof RECEIVER_READING_RENAMES)[number]['Adapter'],
+): Context => {
+  const { rename: _rename, atomicRename: _atomicRename, ...others } = base.fs;
+  return { ...base, fs: Object.assign(new Adapter(base.fs), others) };
+};
+
 /** The longest component a POSIX file system names. */
 const NAME_MAX = 255;
 

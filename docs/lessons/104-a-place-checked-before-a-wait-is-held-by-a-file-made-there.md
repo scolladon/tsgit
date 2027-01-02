@@ -10,7 +10,7 @@ evidence:
 source: { run: control-character-paths, phase: review, date: 2026-12-30 }
 status: active
 supersedes: []
-last-verified: 2026-12-31
+last-verified: 2027-01-01
 ---
 # 104 — A place checked before a wait is held by a file made there
 

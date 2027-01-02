@@ -11,7 +11,7 @@ evidence:
 source: { run: pick-message-bytes, phase: validation, date: 2026-12-29 }
 status: active
 supersedes: []
-last-verified: 2026-12-31
+last-verified: 2027-01-01
 ---
 # 103 — A test over a list holds one list that mixes its kinds
 

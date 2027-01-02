@@ -256,8 +256,8 @@ const withMaxResponseBytes = (ctx: MemCtx, max: number): MemCtx =>
 const withFsPatch = (ctx: MemCtx, patch: Partial<MemCtx['fs']>): MemCtx =>
   ({ ...ctx, fs: { ...ctx.fs, ...patch } }) as MemCtx;
 
-/** Reframes a Context onto an `fs` that omits `atomicRename` — the browser
- *  adapter's own shape — while sharing the same underlying memory
+/** Reframes a Context onto an `fs` that omits `atomicRename` — the shape of a
+ *  consumer's own adapter — while sharing the same underlying memory
  *  filesystem instance. */
 const withoutAtomicRename = (ctx: MemCtx): MemCtx => {
   const { atomicRename: _atomicRename, ...rest } = ctx.fs;

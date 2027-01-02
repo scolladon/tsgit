@@ -10,7 +10,7 @@ evidence:
 source: { run: merge-mode-only-side, phase: review, date: 2026-12-08 }
 status: active
 supersedes: []
-last-verified: 2026-12-31
+last-verified: 2027-01-01
 ---
 # 081 — A fix's test diff is read for the rows it removes
 

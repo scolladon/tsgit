@@ -10,7 +10,7 @@ evidence:
 source: { run: config-lock, phase: validation, date: 2026-12-31 }
 status: active
 supersedes: []
-last-verified: 2026-12-31
+last-verified: 2027-01-01
 ---
 # 107 — A queue in front of a lock that waits is tested with no wait
 

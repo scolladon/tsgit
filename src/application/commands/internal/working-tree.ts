@@ -135,7 +135,7 @@ export const discardDirectory = async (ctx: Context, rawPath: string): Promise<v
  * A directory is renamed in one step where the port can (`renameDirectory`).
  * Otherwise the whole subtree is read first, every directory is recreated, each
  * leaf is moved, and only the empty source directories are removed. A fault
- * after the first move leaves a partial move, like the browser's own `rename`.
+ * after the first move leaves a partial move.
  * The destination parent is created first (a rename does not create parents).
  */
 export const renameInWorkingTree = async (

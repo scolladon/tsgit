@@ -114,6 +114,9 @@ export interface FileSystem {
    *  refuses. The code at the immediate parent is adapter-dependent (Node reports FILE_EXISTS,
    *  matching its own `mkdir -p`'s EEXIST; the memory adapter reports NOT_A_DIRECTORY carrying
    *  the ancestor path); every deeper ancestor reports NOT_A_DIRECTORY on both.
+   * - **One winner:** calls at once on one path, from any context that shares the store, MUST
+   *  leave one winner. In the browser adapter a refused call also finds the file as the winner
+   *  wrote it; Node creates, then writes.
    */
   readonly writeExclusive: (path: string, data: Uint8Array) => Promise<void>;
 
@@ -219,8 +222,7 @@ export interface FileSystem {
 
   /**
    * Rename `src` to `dst`. Atomic where the platform supports it (Node: yes on POSIX;
-   * Browser OPFS: no — emulated as read + write + rm, caller must tolerate partial
-   * failure between steps). Both paths must be on the same logical root.
+   * Browser OPFS: a file is moved in one step). Both paths must be on the same logical root.
    * `src === dst` is a no-op on every adapter once `src` exists — an absent `src` is still
    * refused with FILE_NOT_FOUND. On the node and memory adapters, on every platform: a
    * non-directory source refuses a directory destination with PERMISSION_DENIED — the node
@@ -242,21 +244,22 @@ export interface FileSystem {
    * destination's chain, NOT_A_DIRECTORY everywhere — each changing nothing. Their `path` names
    * `src` or `dst` by adapter and platform (node: `src` at the immediate parent or through a
    * dangling symlink, else `dst` on POSIX and `src` on Windows; memory and browser: the path
-   * whose chain is blocked), so callers must not branch on it. The browser adapter's
-   * emulation moves files only: a directory source reports
-   * FILE_NOT_FOUND (a directory `src === dst` included), a directory destination reports
-   * PERMISSION_DENIED carrying `dst`, and no directory is replaced.
+   * whose chain is blocked), so callers must not branch on it. The browser adapter moves
+   * files only: a directory source reports FILE_NOT_FOUND (a directory `src === dst`
+   * included), a directory destination reports PERMISSION_DENIED carrying `dst`, and no
+   * directory is replaced.
    */
   readonly rename: (src: string, dst: string) => Promise<void>;
 
   /**
    * Rename `src` over `dst` as a single atomic replace. OPTIONAL: present only
    * where the platform can guarantee that no observer ever sees an intermediate
-   * state. Node (`rename(2)`) and memory (synchronous map surgery inside one
-   * event-loop turn) provide it; OPFS has no rename and no atomic replace, so the
-   * browser adapter omits it. Omission is a documented answer, not an oversight:
-   * a lock-file protocol that finds this absent must take its own degraded path
-   * rather than assuming `rename` is safe to commit through.
+   * state. The three adapters provide it: Node (`rename(2)`), memory (synchronous
+   * map surgery inside one event-loop turn) and browser (the file handle's `move`,
+   * refused with UNSUPPORTED_OPERATION where the engine has none). It stays optional
+   * for an adapter of a consumer: without it a lock is committed in more than one
+   * step, so a stop between the steps can leave the lock behind, and the next write
+   * is refused until it is removed.
    * Inherits every `rename` refusal above by delegation. Atomic for every arrangement on a
    * platform whose own rename honours the kind rules, and for every non-replacing arrangement
    * everywhere: the guard only inspects, and the single entry-moving mutation is the `rename`

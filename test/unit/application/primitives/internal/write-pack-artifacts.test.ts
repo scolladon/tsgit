@@ -20,6 +20,7 @@ import {
 } from '../../../../../src/domain/storage/index.js';
 import type { Context } from '../../../../../src/ports/context.js';
 import { packIndexEntriesOf } from '../../../../fixtures/storage/pack-index-entries.js';
+import { RECEIVER_READING_RENAMES, withReceiverReadingRename } from '../fixtures.js';
 
 const PACK_SHA = 'f'.repeat(40);
 const PACK_BYTES = new TextEncoder().encode('fake-pack-bytes');
@@ -747,6 +748,33 @@ describe('writePackArtifactsViaQuarantine', () => {
       });
     });
   });
+
+  describe.each(RECEIVER_READING_RENAMES)(
+    'Given an adapter whose $member reads its receiver',
+    ({ Adapter }) => {
+      describe('When writePackArtifactsViaQuarantine runs', () => {
+        it('Then the pack and its index land under their final names', async () => {
+          // Arrange
+          const ctx = createMemoryContext();
+          const dir = packDirOf(ctx);
+          const sut = writePackArtifactsViaQuarantine;
+
+          // Act
+          await sut(withReceiverReadingRename(ctx, Adapter), {
+            packDir: dir,
+            packBytes: PACK_BYTES,
+            entries: buildEntries(2),
+            packSha: PACK_SHA,
+            promisor: false,
+          });
+
+          // Assert
+          const names = (await ctx.fs.readdir(dir)).map((entry) => entry.name).sort();
+          expect(names).toEqual(['idx', 'pack', 'rev'].map((kind) => `pack-${PACK_SHA}.${kind}`));
+        });
+      });
+    },
+  );
 
   describe('Given both renames succeed', () => {
     describe('When writePackArtifactsViaQuarantine finishes', () => {

@@ -74,10 +74,11 @@ than one. The resize moved three parts that sit off the common caller path or ar
 | 4a4d9 | **control characters in file names** | ~~32.127~~ | S | consumer API bug: one `Icon\r` file, which macOS writes in a folder with a custom icon, makes `status`, `add` with `all` and `stash.push` with untracked files throw, and no call can stage it; above the wrong-result rows; own file (`working-tree-path.ts`) and pins |
 | 4a4d10 | **config lock** | ~~32.128~~ | M | data-integrity: config writes take no `config.lock`, so of 40 `config.set` at once all report success and 1 or 2 stay, and a write of git at the same time is lost; above the wrong-result rows; own file (`update-config.ts`) and pins; decision point: how a writer waits for a held lock |
 | 4a4d11 | **mv of a submodule** | ~~32.129~~ | M | data-integrity: `mv` of a directory that holds a submodule leaves `.gitmodules`, the `.git` file and `core.worktree` on the old path, so `git status` exits 128; above the wrong-result rows; own file (`mv.ts`) and pins |
-| 4a4d12 | **exclusive create in the browser** | 32.130 | M | data-integrity: on OPFS two `add` at once on one repository object both take `index.lock`, and the file of the call that reports success is not staged; after ~~32.129~~, for it takes the browser adapter and two calls at once; own file (`browser-file-system.ts`) and pins; decision point: what guards the create where Web Locks are missing |
+| 4a4d12 | **exclusive create in the browser** | ~~32.130~~ | M | data-integrity: on OPFS two `add` at once on one repository object both take `index.lock`, and the file of the call that reports success is not staged; after ~~32.129~~, for it takes the browser adapter and two calls at once; own file (`browser-file-system.ts`) and pins; decision point: what guards the create where Web Locks are missing |
 | 4a4e | **pick message bytes** | ~~32.115~~ | S | wrong-result on the default path: a clean `cherry-pick` rewrites the message it copies, so the commit id differs from git's; the `-x` footer after a trailer block is part (b), same function and suites |
 | 4a4f | **pick and revert hooks** | 32.116 | S | wrong-result where one of the two hooks is installed: `prepare-commit-msg` and `post-commit` never run; reuses the rebase hook module |
 | 4a4g | **init file-system probes** | 32.123 | S | wrong-result on macOS: git stages both names of a case-only rename in a repository tsgit made, for `core.ignorecase` is missing; takes `core.logallrefupdates` with it, in the same config block |
+| 4a4h | **directory removed by another tab** | 32.131 | S | refusal mismatch on a common path: after one tab removes a directory, `checkout` and `branch.create` fail in the other until its repository is opened again; first of the refusal-mismatch rows, for it needs no rare input; own seam (`walkToParent` in `browser-file-system.ts`) and pins |
 | 4a5 | **case-only renames** | 32.110 | S | refusal mismatch on an ordinary macOS merge; own files and pins |
 | 4a6 | **detached pick** | 32.111 | S | refusal mismatch on a common path: `cherry-pick` and `revert` refuse every detached HEAD where git picks onto it; own seam (`history-rewrite.ts`) and pins |
 | 4a7 | **failed pick resume** | 32.117 | S | refusal mismatch: a pick whose commit fails cannot be continued; next to 32.111, which moves the same ref update |
@@ -1306,7 +1307,7 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 
 ### Open (scoped 2026-12-31 — follow-ups surfaced by the config-lock run, triaged)
 
-- [ ] **32.130** With the browser adapter two callers can take the same lock at once, so a staged file is lost — pre-existing at a4d47131, measured on Chromium 159 over a real OPFS. `writeExclusive` looks for the file, then creates it, and another call can pass the look in between. Two `add` calls on one repository object are enough: one throws `FILE_NOT_FOUND`, the other returns as a success, and its file is not in the index. Two pages of one origin do the same on some runs. With the Node adapter the second call is refused `RESOURCE_LOCKED` and the file of the first is staged, as git's `index.lock` does. Config writes of one repository object queue and lose nothing; every other lock goes through the same call. Locus: `writeExclusive` and `assertDoesNotExist` in `src/adapters/browser/browser-file-system.ts`. Size M. Data integrity.
+- [x] **32.130** With the browser adapter two callers can take the same lock at once, so a staged file is lost — pre-existing at a4d47131, measured on Chromium 159 over a real OPFS. `writeExclusive` looks for the file, then creates it, and another call can pass the look in between. Two `add` calls on one repository object are enough: one throws `FILE_NOT_FOUND`, the other returns as a success, and its file is not in the index. Two pages of one origin do the same on some runs. With the Node adapter the second call is refused `RESOURCE_LOCKED` and the file of the first is staged, as git's `index.lock` does. Config writes of one repository object queue and lose nothing; every other lock goes through the same call. Locus: `writeExclusive` and `assertDoesNotExist` in `src/adapters/browser/browser-file-system.ts`. Size M. Data integrity. · R-1681–R-1708 · design/browser-exclusive-create.md
 
   ```
   20 rounds each, 40 for the two-page writeExclusive
@@ -1324,3 +1325,21 @@ Surfaced while landing alternates (#302) and the 2026-10-06 triage of tsgit agai
 
   Fix: run the look and the create under one Web Lock (`navigator.locks`). It was tried on a copy and gives the last column. [R-1650](RULINGS.md) left it to a change of its own. Decision point: what the adapter does where `navigator.locks` is missing, a queue of its own or a refusal; and whether the lock has one name per origin or one per path, for a directory handle does not tell its path. To pin first: Firefox and WebKit; a worker beside a page; the cost on `writeObject`, which creates each loose object through the same call; the ref, `packed-refs`, `shallow` and reftable locks.
   Not folded: out of scope.
+
+### Open (scoped 2027-01-02 — follow-ups surfaced by the browser-exclusive-create run, triaged)
+
+- [ ] **32.131** In the browser a repository object cannot write again in a directory that another tab removed — pre-existing at e3902c59, measured on Chromium, Firefox and WebKit over a real OPFS. The adapter keeps the handle of each directory it has walked, and drops it only when the same object removes the directory. After another object removed it, every write there fails, and the next call fails the same way. `checkout` of a branch that holds the directory answers `FILE_NOT_FOUND`; `branch.create('x/b')` rejects with a raw `NotFoundError` or `UnknownError`. A new repository object works. Locus: `walkToParent` and `directoryHandleCache` in `src/adapters/browser/browser-file-system.ts`. Size S. Refusal mismatch.
+
+  ```
+  R1, R2: two repository objects on one OPFS directory, one call after the other; branch two adds p/f
+                                       Chromium         Firefox          WebKit           no handle cache, all three
+  R1 checkout two, R1 checkout main, R1 checkout two, R2 checkout main   ok
+  R1 checkout two                      FILE_NOT_FOUND   FILE_NOT_FOUND   FILE_NOT_FOUND   ok
+  R1 checkout two, again               FILE_NOT_FOUND   FILE_NOT_FOUND   FILE_NOT_FOUND   ok
+  a new object, checkout two           ok               ok               ok               ok
+  R1 branch.create x/a, R2 branch.delete x/a                             ok
+  R1 branch.create x/b, twice          NotFoundError    UnknownError     UnknownError     ok, then BRANCH_EXISTS
+  ```
+
+  Fix: when a call through a kept handle fails, drop the handle, walk again and try once more; not tried. Decision point: how to tell a directory that is gone, for the engines name it differently, and whether the walk is done again under the lock of the leaf. To pin first: `write`, `writeExclusive`, `append`, `rename`; a nested directory; the cost on `writeObject`, which the cache serves.
+  Not folded: needs its own decision.

@@ -10,7 +10,7 @@ evidence:
 source: { run: config-lock, phase: review, date: 2026-12-31 }
 status: active
 supersedes: []
-last-verified: 2026-12-31
+last-verified: 2027-01-01
 ---
 # 106 — A file that replaces another takes its mode while it is empty
 

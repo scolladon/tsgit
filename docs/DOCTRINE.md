@@ -35,7 +35,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 - **Trigger:** review proves a git divergence whose locus is a line or function the change already edits, but whose cause predates the change and lies outside the brief's subject; the design recommends deferring it to impact triage; or the design recommends the ledger because the divergence needs a rare state, such as a corrupt store; or the design pins one consumer per family of callers and argues that the others reach the seam through the same helper and cannot fail apart.
 - **Rule:** fold it in the current change, per consumer of the seam, with a ruling and an interop pin per consumer; do not defer a proven divergence in an edited seam because it is off-subject; rarity is not a reason to leave it; a command that reaches the seam through a shared helper is still a consumer and gets its own interop row.
-- **Evidence:** R-1234, R-1359, R-1419, R-1622, R-1630
+- **Evidence:** R-1234, R-1359, R-1419, R-1622, R-1630, R-1703
 - **Counter-cases:** none
 
 ## D-6 — A faithfulness fix that only changes verdicts or returned values is not marked breaking
@@ -75,16 +75,16 @@ design can apply without reopening the conversation. Each entry cites the ruling
 
 ## D-11 — A divergence the change's own pin rows expose is folded, even in a seam the change does not edit
 
-- **Trigger:** an interop row the change adds mismatches git for a cause outside the seam the change edits (another command's path), the mismatch is confirmed on main without the change, and the design recommends narrowing the row's comparison and recording the gap in the ledger; or the design shapes the row's fixture so the divergence does not show, and lists it as out of scope; or the change's probes meet again a divergence already recorded in `docs/known-divergences.md`; or the design proposes to match a file git writes for the common shapes and to record in the ledger the shapes that need a rare key or attribute; or the design converts a field in one returning command and lists the other commands that return the same field as out of scope, because the brief fenced them.
+- **Trigger:** an interop row the change adds mismatches git for a cause outside the seam the change edits (another command's path), the mismatch is confirmed on main without the change, and the design recommends narrowing the row's comparison and recording the gap in the ledger; or the design shapes the row's fixture so the divergence does not show, and lists it as out of scope; or the change's probes meet again a divergence already recorded in `docs/known-divergences.md`; or the design proposes to match a file git writes for the common shapes and to record in the ledger the shapes that need a rare key or attribute; or the design converts a field in one returning command and lists the other commands that return the same field as out of scope, because the brief fenced them; or the probes of the change expose a defect on another command's path that the change makes visible, and the design recommends its own change although the design is not past the size of its row.
 - **Rule:** fold the fix in the current change with its own git pins and a ruling; never narrow a row's comparison or shape its fixture to step around a confirmed divergence; a file git writes is matched in every shape the pins expose, and a rare key or attribute, or the size of the fix, is not a reason to leave a shape out; a field one command starts to return converted is converted in every command that returns it; bring the tally to the user when folds start spawning new edges.
-- **Evidence:** R-1409, R-1413, R-1428, R-1494, R-1506, R-1592, R-1613, R-1648
+- **Evidence:** R-1409, R-1413, R-1428, R-1494, R-1506, R-1592, R-1613, R-1648, R-1688
 - **Counter-cases:** R-1496 — a divergence met outside the file under change, in the state a refused command leaves, whose fix has no known cost, goes to known-divergences with its proof. R-1507 — a shape that needs its own port member and codec, in a change already past the size of its row, ships as its own change (D-14). R-1521 — a ledger row met again that loses no byte, whose fix is which line each command picks, at calls in command files the change does not edit, one of them a call the next ranked item edits, stays in the ledger.
 
 ## D-12 — An invariant git holds by construction is kept by construction
 
 - **Trigger:** git's behaviour guarantees a property through its mechanism (two temporary files never share a name, for one), and the design reproduces it with a method that only makes a violation improbable.
 - **Rule:** reproduce the guarantee itself; never accept a probabilistic stand-in for a property git cannot violate.
-- **Evidence:** R-1440
+- **Evidence:** R-1440, R-1699
 - **Counter-cases:** none
 
 ## D-13 — A destructive edge git itself has is copied, not fixed
@@ -99,7 +99,7 @@ design can apply without reopening the conversation. Each entry cites the ruling
 - **Trigger:** the design of a row comes out well above the row's size, and one of its parts is a second mechanism with its own port member, codec and pins; the first mechanism works without it, and leaving it out changes nothing that is right on main.
 - **Rule:** split that part into its own change, ranked right after, with a ruling that names what stays wrong until it ships; the change keeps every row the first mechanism already makes right, and compares the rest only where the text converts.
 - **Evidence:** R-1507, R-1527
-- **Counter-cases:** none
+- **Counter-cases:** R-1681 — the change a split left to later, once the owner opens it, takes the mechanism the split refused, which ends the split and does not oppose it.
 
 ## D-15 — Text read from stored bytes carries a byte no charset names as an escape, out and in
 

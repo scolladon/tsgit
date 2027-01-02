@@ -16,6 +16,14 @@ import type {
   FileSystem,
   WriteOptions,
 } from '../../ports/file-system.js';
+import { abortedOnFault } from './clean-up.js';
+import { closeAndShow } from './close-and-show.js';
+import { fillNewFile } from './fill-new-file.js';
+import { movable, moveFile } from './move-file.js';
+import { ownBytes } from './own-bytes.js';
+import { isEngineRefusal, rejectionName } from './rejection-name.js';
+import { whileNotRead, whileNotReplaced } from './replace-lock.js';
+import { webLocksFor } from './web-locks.js';
 
 export interface BrowserFileSystemOptions {
   readonly rootHandle: FileSystemDirectoryHandle;
@@ -30,6 +38,15 @@ const OPFS_DIR_MODE = 0o040755;
 // history walk does not thrash the cache.
 const DIRECTORY_HANDLE_CACHE_MAX_BYTES = 128 * 1024;
 const DIRECTORY_HANDLE_CACHE_MAX_ENTRIES = 512;
+
+type BlobRead =
+  | { readonly complete: true; readonly bytes: Uint8Array }
+  | { readonly complete: false; readonly cause: unknown };
+
+interface Look {
+  readonly file: File;
+  readonly read: BlobRead;
+}
 
 export class BrowserFileSystem implements FileSystem {
   constructor(private readonly rootHandle: FileSystemDirectoryHandle) {}
@@ -48,33 +65,36 @@ export class BrowserFileSystem implements FileSystem {
   );
 
   async read(path: string): Promise<Uint8Array> {
-    const handle = await this.resolveFileHandle(path, false);
-    const file = await handle.getFile();
-    return new Uint8Array(await file.arrayBuffer());
+    return this.readWhileItFails(webLocksFor('read'), path, wholeFile);
   }
 
   async readSlice(path: string, offset: number, length: number): Promise<Uint8Array> {
     if (offset < 0 || length < 0) throw permissionDenied(path);
-    const handle = await this.resolveFileHandle(path, false);
-    const file = await handle.getFile();
     // Blob.slice is lazy — the browser reads only the requested range from the OPFS backing store.
-    const slice = file.slice(offset, offset + length);
-    return new Uint8Array(await slice.arrayBuffer());
+    return this.readWhileItFails(webLocksFor('readSlice'), path, (file) =>
+      file.slice(offset, offset + length),
+    );
   }
 
   async readUtf8(path: string): Promise<string> {
-    const handle = await this.resolveFileHandle(path, false);
-    const file = await handle.getFile();
-    return file.text();
+    const bytes = await this.readWhileItFails(webLocksFor('readUtf8'), path, wholeFile);
+    return new TextDecoder().decode(bytes);
   }
 
   // OPFS has no permission bits, so the creation mode is accepted and ignored.
   async write(path: string, data: Uint8Array, _options?: WriteOptions): Promise<FileStat> {
-    const handle = await this.resolveFileHandle(path, true);
-    const writable = await handle.createWritable();
-    await writable.write(data as FileSystemWriteChunkType);
-    await writable.close();
-    return this.lstat(path);
+    const locks = webLocksFor('write');
+    // All of it under the lock: the look-up makes the entry, which a removal could take before its
+    // bytes, and a rename onto a file whose writable is open is refused.
+    const shown = await this.whileLeafNotRead(locks, path, async () => {
+      const handle = await this.resolveFileHandle(path, true);
+      const writable = await handle.createWritable();
+      return abortedOnFault(writable, path, async () => {
+        await writable.write(ownBytes(data));
+        return closeAndShow(handle, writable);
+      });
+    });
+    return this.statOfWritten(path, shown);
   }
 
   async writeStream(
@@ -82,25 +102,26 @@ export class BrowserFileSystem implements FileSystem {
     source: AsyncIterable<Uint8Array>,
     _options?: WriteOptions,
   ): Promise<FileStat> {
+    const locks = webLocksFor('writeStream');
     const handle = await this.resolveFileHandle(path, true);
     const writable = await handle.createWritable();
-    for await (const chunk of source) {
-      await writable.write(chunk as FileSystemWriteChunkType);
-    }
-    await writable.close();
-    return this.lstat(path);
+    const shown = await abortedOnFault(writable, path, async () => {
+      // No lock yet: `source` may read a file of the same name, and would wait for this write.
+      for await (const chunk of source) {
+        await writable.write(ownBytes(chunk));
+      }
+      return this.whileLeafNotRead(locks, path, () => closeAndShow(handle, writable));
+    });
+    return this.statOfWritten(path, shown);
   }
 
   async writeExclusive(path: string, data: Uint8Array): Promise<void> {
+    const locks = webLocksFor('writeExclusive');
     const segments = this.splitPath(path);
     if (segments.length === 0) throw permissionDenied(path);
     const dir = await this.walkToParent(segments, true, path);
     const leaf = leafSegment(segments, path);
-    await this.assertDoesNotExist(dir, leaf, path);
-    const handle = await dir.getFileHandle(leaf, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(data as FileSystemWriteChunkType);
-    await writable.close();
+    await whileNotRead(locks, [leaf], () => this.createFile(dir, leaf, path, data));
   }
 
   async writeUtf8(path: string, content: string): Promise<void> {
@@ -108,11 +129,16 @@ export class BrowserFileSystem implements FileSystem {
   }
 
   async append(path: string, data: Uint8Array): Promise<void> {
-    const handle = await this.resolveFileHandle(path, true);
-    const existing = await handle.getFile();
-    const writable = await handle.createWritable({ keepExistingData: true });
-    await writable.write({ type: 'write', position: existing.size, data: data as BufferSource });
-    await writable.close();
+    const locks = webLocksFor('append');
+    await this.whileLeafNotRead(locks, path, async () => {
+      const handle = await this.resolveFileHandle(path, true);
+      const existing = await handle.getFile();
+      const writable = await handle.createWritable({ keepExistingData: true });
+      await abortedOnFault(writable, path, async () => {
+        await writable.write({ type: 'write', position: existing.size, data: ownBytes(data) });
+        await closeAndShow(handle, writable);
+      });
+    });
   }
 
   async exists(path: string): Promise<boolean> {
@@ -134,8 +160,7 @@ export class BrowserFileSystem implements FileSystem {
 
   async stat(path: string): Promise<FileStat> {
     try {
-      const handle = await this.resolveFileHandle(path, false);
-      const file = await handle.getFile();
+      const file = await this.openFile(path);
       return buildFileStat(file.size, file.lastModified, true);
     } catch (err) {
       if (!isFileNotFound(err)) throw err;
@@ -219,31 +244,51 @@ export class BrowserFileSystem implements FileSystem {
   }
 
   async rm(path: string): Promise<void> {
+    const locks = webLocksFor('rm');
     const segments = this.splitPath(path);
     if (segments.length === 0) throw permissionDenied(path);
     const dir = await this.walkToParent(segments, false, path);
     const leaf = leafSegment(segments, path);
-    try {
-      await dir.removeEntry(leaf);
-    } catch {
-      throw fileNotFound(path);
-    }
+    await whileNotRead(locks, [leaf], () => this.removeLeaf(dir, leaf, path));
     this.invalidateDirectoryHandleCache(segments.join('/'));
   }
 
+  private async removeLeaf(
+    dir: FileSystemDirectoryHandle,
+    leaf: string,
+    path: string,
+  ): Promise<void> {
+    try {
+      await dir.removeEntry(leaf);
+    } catch (err) {
+      if (isNotFoundRejection(err)) throw fileNotFound(path);
+      throw isEngineRefusal(err) ? permissionDenied(path) : err;
+    }
+  }
+
   async rmdir(path: string): Promise<void> {
+    const locks = webLocksFor('rmdir');
     const segments = this.splitPath(path);
     if (segments.length === 0) throw permissionDenied(path);
     const dir = await this.walkToParent(segments, false, path);
     const leaf = leafSegment(segments, path);
-    // `removeEntry` also removes a file, so the entry's kind is checked first.
+    await whileNotRead(locks, [leaf], () => this.removeDirectoryLeaf(dir, leaf, path));
+    this.invalidateDirectoryHandleCache(segments.join('/'));
+  }
+
+  /** `removeEntry` also removes a file, so the entry's kind is checked first, under the same lock:
+   *  another caller could put a file there in between. */
+  private async removeDirectoryLeaf(
+    dir: FileSystemDirectoryHandle,
+    leaf: string,
+    path: string,
+  ): Promise<void> {
     await this.assertDirectoryEntry(dir, leaf, path);
     try {
       await dir.removeEntry(leaf);
     } catch (err) {
       throw isInvalidModification(err) ? directoryNotEmpty(path) : fileNotFound(path);
     }
-    this.invalidateDirectoryHandleCache(segments.join('/'));
   }
 
   private async assertDirectoryEntry(
@@ -259,26 +304,20 @@ export class BrowserFileSystem implements FileSystem {
     }
   }
 
-  async rename(src: string, dst: string): Promise<void> {
-    // OPFS lacks native rename — emulate via read/write/rm. NON-ATOMIC: a failure or
-    // browser crash between `write(dst)` and `rm(src)` leaves both copies. This
-    // adapter does not expose `atomicRename` (the port's optional capability) for
-    // exactly this reason — callers must branch on its absence rather than assume
-    // `rename` is safe to commit through. See FileSystem port JSDoc.
-    const data = await this.read(src);
-    const dstKey = this.splitPath(dst).join('/');
-    // A self-rename is a no-op on every adapter (checked after the read so an absent
-    // source still reports FILE_NOT_FOUND); without it the emulation's `rm(src)` would
-    // unlink the file it had just rewritten.
-    if (this.splitPath(src).join('/') === dstKey) return;
-    await this.write(dst, data);
-    await this.rm(src); // invalidates src's own cache key as part of `rm`'s own contract
-    // No invalidation of `dstKey` here: it is `dst`'s full FILE path, never a cached
-    // parent-directory key — nothing can be nested under a file, so it can neither equal
-    // nor prefix-match any entry in `directoryHandleCacheKeys`. `dst`'s own parent
-    // directory handle is unaffected by writing a new file beneath it, so nothing there
-    // needs invalidating either.
-  }
+  rename = async (src: string, dst: string): Promise<void> => {
+    const locks = webLocksFor('rename');
+    const handle = movable(await this.resolveFileHandle(src, false));
+    const segments = this.splitPath(dst);
+    const directory = await this.walkToParent(segments, true, dst);
+    const leaf = leafSegment(segments, dst);
+    if ((await occupantOf(directory, leaf)) === 'directory') throw permissionDenied(dst);
+    const source = { handle, leaf: leafSegment(this.splitPath(src), src) };
+    await moveFile(locks, source, { directory, leaf }, { src, dst });
+  };
+
+  atomicRename = async (src: string, dst: string): Promise<void> => {
+    await this.rename(src, dst);
+  };
 
   async readlink(_path: string): Promise<string> {
     throw unsupportedOperation('readlink', 'OPFS does not support symbolic links');
@@ -361,6 +400,63 @@ export class BrowserFileSystem implements FileSystem {
     }
   }
 
+  private whileLeafNotRead<T>(
+    locks: LockManager,
+    path: string,
+    change: () => Promise<T>,
+  ): Promise<T> {
+    return whileNotRead(locks, [leafSegment(this.splitPath(path), path)], change);
+  }
+
+  /** The stat of the version a write closed, not of one that came after it. An empty `File` may
+   *  stand for a removed file, so that one is looked up again. */
+  private async statOfWritten(path: string, shown: File | undefined): Promise<FileStat> {
+    if (shown === undefined || shown.size === 0) return this.lstat(path);
+    return buildFileStat(shown.size, shown.lastModified, true);
+  }
+
+  /** A file moved away or removed under its `File` may fail to read, so it is looked up
+   *  again. Two failed reads in a row of one unchanged file are a fault of the file, and that fault
+   *  goes out. */
+  private async readWhileItFails(
+    locks: LockManager,
+    path: string,
+    pick: (file: File) => Blob,
+  ): Promise<Uint8Array> {
+    const leaf = leafSegment(this.splitPath(path), path);
+    let failed: File | undefined;
+    while (true) {
+      const { file, read } = await whileNotReplaced(locks, leaf, () =>
+        this.lookAndRead(path, pick),
+      );
+      if (read.complete) return read.bytes;
+      if (failed !== undefined && isSameVersion(failed, file)) throw read.cause;
+      failed = file;
+    }
+  }
+
+  private async lookAndRead(path: string, pick: (file: File) => Blob): Promise<Look> {
+    const file = await this.openFile(path);
+    return { file, read: await readWhole(pick(file)) };
+  }
+
+  /** One engine answers with an empty `File` for a file removed under the look, so an empty one
+   *  is looked up twice. */
+  private async openFile(path: string): Promise<File> {
+    const file = await this.lookUpFile(path);
+    return file.size === 0 ? this.lookUpFile(path) : file;
+  }
+
+  private async lookUpFile(path: string): Promise<File> {
+    const handle = await this.resolveFileHandle(path, false);
+    try {
+      return await handle.getFile();
+    } catch (err) {
+      if (isNotFoundRejection(err)) throw fileNotFound(path);
+      throw err;
+    }
+  }
+
   private async resolveDirHandle(
     path: string,
     create: boolean,
@@ -414,33 +510,28 @@ export class BrowserFileSystem implements FileSystem {
     return dir;
   }
 
+  private async createFile(
+    dir: FileSystemDirectoryHandle,
+    leaf: string,
+    path: string,
+    data: Uint8Array,
+  ): Promise<void> {
+    if ((await occupantOf(dir, leaf)) !== 'none') throw fileExists(path);
+    const handle = await dir.getFileHandle(leaf, { create: true });
+    await fillNewFile({ directory: dir, leaf, handle }, path, data);
+  }
+
   private cacheDirectoryHandle(key: string, handle: FileSystemDirectoryHandle): void {
     this.directoryHandleCache.set(key, handle, key.length);
   }
 
-  /** Drops every cached entry at `path` or nested under it (`path/...`) — a removed or
-   *  renamed-away directory, and any deeper parent path this instance ever cached through it. */
+  /** Drops every cached entry at `path` or nested under it (`path/...`) — a removed
+   *  directory, and any deeper parent path this instance ever cached through it. */
   private invalidateDirectoryHandleCache(path: string): void {
     const prefix = `${path}/`;
     for (const key of this.directoryHandleCache.keys()) {
       if (key === path || key.startsWith(prefix)) this.directoryHandleCache.delete(key);
     }
-  }
-
-  private async assertDoesNotExist(
-    dir: FileSystemDirectoryHandle,
-    leaf: string,
-    path: string,
-  ): Promise<void> {
-    try {
-      await dir.getFileHandle(leaf, { create: false });
-    } catch (err) {
-      if (err instanceof TsgitError) throw err;
-      if (isTypeMismatch(err)) throw fileExists(path);
-      if (isNotFoundRejection(err)) return;
-      throw err;
-    }
-    throw fileExists(path);
   }
 }
 
@@ -448,6 +539,20 @@ function leafSegment(segments: ReadonlyArray<string>, path: string): string {
   const leaf = segments[segments.length - 1];
   if (leaf === undefined) throw fileNotFound(path);
   return leaf;
+}
+
+async function occupantOf(
+  directory: FileSystemDirectoryHandle,
+  leaf: string,
+): Promise<'file' | 'directory' | 'none'> {
+  try {
+    await directory.getFileHandle(leaf, { create: false });
+    return 'file';
+  } catch (err) {
+    if (isTypeMismatch(err)) return 'directory';
+    if (isNotFoundRejection(err)) return 'none';
+    throw err;
+  }
 }
 
 function isFileNotFound(err: unknown): boolean {
@@ -471,15 +576,6 @@ async function orAbsentFileNotFound<T>(probe: () => Promise<T>): Promise<T | und
   }
 }
 
-// Reads a rejection's `name` structurally rather than through `instanceof Error`, so a
-// DOMException raised in another realm (a handle handed across a worker boundary) is
-// still classified — the same posture the application layer takes on `data.code`.
-function rejectionName(err: unknown): string | undefined {
-  if (typeof err !== 'object' || err === null) return undefined;
-  const name = (err as { readonly name?: unknown }).name;
-  return typeof name === 'string' ? name : undefined;
-}
-
 function isTypeMismatch(err: unknown): boolean {
   return rejectionName(err) === 'TypeMismatchError';
 }
@@ -490,6 +586,26 @@ function isInvalidModification(err: unknown): boolean {
 
 function isNotFoundRejection(err: unknown): boolean {
   return rejectionName(err) === 'NotFoundError';
+}
+
+/** One engine dates a file to the second, so two versions of one size within it look the same. */
+function isSameVersion(a: File, b: File): boolean {
+  return a.lastModified === b.lastModified && a.size === b.size;
+}
+
+function wholeFile(file: File): Blob {
+  return file;
+}
+
+async function readWhole(blob: Blob): Promise<BlobRead> {
+  try {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (bytes.length === blob.size) return { complete: true, bytes };
+    // Not FILE_NOT_FOUND: callers read that code as "nothing there".
+    return { complete: false, cause: new Error(`read ${bytes.length} bytes of ${blob.size}`) };
+  } catch (cause) {
+    return { complete: false, cause };
+  }
 }
 
 function buildFileStat(size: number, timeMs: number, isFile: boolean): FileStat {

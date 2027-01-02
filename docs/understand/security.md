@@ -70,7 +70,7 @@ A `RESOURCE_LOCKED` error fires when another writer holds the lock. Stale-lock b
 
 A config write is the one that waits: up to `core.configLockTimeout` (1000 ms by default, `0` for one try, negative for no limit), then `RESOURCE_LOCKED`. `breakStaleLockMs` concerns the index only; a config lock is never broken. The calls of one repository object on one file queue in front of the lock.
 
-**Browser limit.** OPFS has no exclusive create: the adapter looks, then creates. One repository object loses no config write, because its calls queue. Two repository objects, or two tabs, can still both take a config lock and lose a write. No other lock there has a queue, so two calls of one repository object are enough: await one `add` before the next.
+**Browser limit.** In the browser, a create, a write, a rename, the removal of a file or of an empty directory, and every read of a file's bytes run under a Web Lock of the origin, named by the file's leaf name (a stream write takes it to close). So two calls, two repository objects, two tabs or a worker exclude each other as `index.lock` does on disk: the second caller of a lock file is refused (`RESOURCE_LOCKED`, `REF_LOCKED`, `REFTABLE_LOCKED`, as on Node). A rename is one step, so a closed tab leaves a lock file behind only when it closes before the commit; that file is refused like git's stale lock, and tsgit breaks it only under `breakStaleLockMs`, for the index. The Web Lock does not cover a recursive removal, a writer that is not tsgit, or a directory the user picked from disk, where other programs write past it.
 
 ## TLS & SSRF guards (Node HTTP)
 

@@ -8,9 +8,10 @@
  *   names the exact git operation that broke instead of a trailing aggregate.
  */
 
+import type { Page } from '@playwright/test';
 import { buildSeededContext } from '../unit/application/primitives/fixtures.ts';
 import { buildSyntheticPack, type EntrySpec } from '../unit/application/primitives/pack-fixture.ts';
-import { expect, runOpfsRoundTrip, test } from './fixtures.js';
+import { expect, runOpfsRoundTrip, test, waitForTsgitReady } from './fixtures.js';
 
 // Playwright's WebKit headless build does not expose
 // navigator.storage.getDirectory (OPFS works in production Safari but is
@@ -57,7 +58,7 @@ interface OpfsFs {
   read(path: string): Promise<Uint8Array>;
   readdir(path: string): Promise<ReadonlyArray<{ name: string }>>;
   rename(src: string, dst: string): Promise<void>;
-  stat(path: string): Promise<{ isDirectory: boolean }>;
+  stat(path: string): Promise<{ isDirectory: boolean; mtimeMs: number }>;
   exists(path: string): Promise<boolean>;
   lexists(path: string): Promise<boolean>;
   rm(path: string): Promise<void>;
@@ -224,7 +225,7 @@ test.describe('OPFS directory-occupant refusals', () => {
       expect(result.path).toBe('dst-dir');
     });
 
-    await test.step('the source file survives — rm never ran', () => {
+    await test.step('the source file survives — nothing was moved', () => {
       expect(result.srcBytes).toEqual([1, 2, 3]);
     });
 
@@ -245,7 +246,7 @@ test.describe('OPFS directory-occupant refusals', () => {
       await sut.write('same.txt', new Uint8Array([7, 8, 9]));
 
       await sut.rename('same.txt', 'same.txt');
-      // The same entry spelled two ways: the guard must compare normalized segments, not strings.
+      // The same entry spelled two ways: the move onto itself keeps the file.
       await sut.rename('/same.txt', 'same.txt');
       const survivor = await sut.exists('same.txt');
       const bytes = survivor ? Array.from(await sut.read('same.txt')) : [];
@@ -260,7 +261,7 @@ test.describe('OPFS directory-occupant refusals', () => {
       return { survivor, bytes, absentCode };
     });
 
-    await test.step('the file is still there with its bytes — the emulation never unlinked it', () => {
+    await test.step('the file is still there with its bytes — the move onto itself kept it', () => {
       expect(result.survivor).toBe(true);
       expect(result.bytes).toEqual([7, 8, 9]);
     });
@@ -554,6 +555,514 @@ test.describe('OPFS depth-10 delta-chain read — cold-read directory-walk probe
 
     await test.step('reads the correct tip content through the chain', () => {
       expect(result.contentLength).toBeGreaterThan(0);
+    });
+  });
+});
+
+const EXCLUSIVE_ROUNDS = 10;
+const EXCLUSIVE_BYTES = 65_536;
+const ONE_WINNER = { outcomes: ['FILE_EXISTS', 'ok'], refusedLengths: [EXCLUSIVE_BYTES] };
+const ONE_WINNER_EACH_ROUND = Array.from({ length: EXCLUSIVE_ROUNDS }, () => ONE_WINNER);
+
+interface Claim {
+  readonly outcome: string;
+  readonly length?: number;
+}
+
+type ClaimPath = (fs: OpfsFs, path: string, size: number) => Promise<Claim>;
+
+interface ClaimingWindow {
+  claimPath: ClaimPath;
+}
+
+// A refused call reads the file at once, so a row also tells what the loser finds.
+const installClaimPath = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    (window as unknown as ClaimingWindow).claimPath = async (fs, path, size) => {
+      try {
+        await fs.writeExclusive(path, new Uint8Array(size).fill(1));
+        return { outcome: 'ok' };
+      } catch (err) {
+        const { data, name } = err as { data?: { code?: string }; name: string };
+        return { outcome: data?.code ?? name, length: (await fs.read(path)).length };
+      }
+    };
+  });
+
+const toRound = (claims: ReadonlyArray<Claim>) => ({
+  outcomes: claims.map((claim) => claim.outcome).sort(),
+  refusedLengths: claims.filter((claim) => claim.outcome !== 'ok').map((claim) => claim.length),
+});
+
+interface ExclusiveAddRepo {
+  init(): Promise<unknown>;
+  add(paths: ReadonlyArray<string>): Promise<unknown>;
+  status(): Promise<{ changes: ReadonlyArray<{ path: string }> }>;
+  dispose(): Promise<void>;
+}
+
+interface ExclusiveAddOpener {
+  openRepository(opts: { rootHandle: FileSystemDirectoryHandle }): Promise<ExclusiveAddRepo>;
+}
+
+test.describe('OPFS exclusive create', () => {
+  test.skip(({ browserName }) => browserName === 'webkit', 'OPFS not exposed in Playwright WebKit');
+
+  test('Given one adapter, When writeExclusive runs twice at once on one path, Then one call wins and the other finds the whole file', async ({
+    readyPage,
+  }) => {
+    await installClaimPath(readyPage);
+
+    const result = await readyPage.evaluate(
+      async ({ rounds, size }) => {
+        const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+        const mod = (await import(MODULE_PATH)) as {
+          BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+        };
+        const { claimPath } = window as unknown as ClaimingWindow;
+        const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
+        const claims: Claim[][] = [];
+        for (let round = 0; round < rounds; round += 1) {
+          const path = `one/f${round}`;
+          claims.push(await Promise.all([claimPath(sut, path, size), claimPath(sut, path, size)]));
+        }
+        return claims;
+      },
+      { rounds: EXCLUSIVE_ROUNDS, size: EXCLUSIVE_BYTES },
+    );
+
+    expect(result.map(toRound)).toEqual(ONE_WINNER_EACH_ROUND);
+  });
+
+  test('Given two adapters over nested roots, When each creates the same file at once, Then one call wins and the other finds the whole file', async ({
+    readyPage,
+  }) => {
+    await installClaimPath(readyPage);
+
+    const result = await readyPage.evaluate(
+      async ({ rounds, size }) => {
+        const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+        const mod = (await import(MODULE_PATH)) as {
+          BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+        };
+        const { claimPath } = window as unknown as ClaimingWindow;
+        const root = await navigator.storage.getDirectory();
+        const nested = await root.getDirectoryHandle('sub', { create: true });
+        const outer = new mod.BrowserFileSystem(root);
+        const inner = new mod.BrowserFileSystem(nested);
+        const claims: Claim[][] = [];
+        for (let round = 0; round < rounds; round += 1) {
+          claims.push(
+            await Promise.all([
+              claimPath(outer, `sub/f${round}`, size),
+              claimPath(inner, `f${round}`, size),
+            ]),
+          );
+        }
+        return claims;
+      },
+      { rounds: EXCLUSIVE_ROUNDS, size: EXCLUSIVE_BYTES },
+    );
+
+    expect(result.map(toRound)).toEqual(ONE_WINNER_EACH_ROUND);
+  });
+
+  test('Given two pages of one origin, When each creates the same file at once, Then one call wins and the other finds the whole file', async ({
+    readyPage,
+    context,
+  }) => {
+    const otherPage = await context.newPage();
+    await waitForTsgitReady(otherPage);
+    const pages = [readyPage, otherPage];
+    await Promise.all(pages.map(installClaimPath));
+    const claimFrom = (page: Page, path: string): Promise<Claim> =>
+      page.evaluate(
+        async ({ path, size }) => {
+          const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+          const mod = (await import(MODULE_PATH)) as {
+            BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+          };
+          const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
+          return (window as unknown as ClaimingWindow).claimPath(sut, path, size);
+        },
+        { path, size: EXCLUSIVE_BYTES },
+      );
+
+    const result: Claim[][] = [];
+    for (let round = 0; round < EXCLUSIVE_ROUNDS; round += 1) {
+      result.push(await Promise.all(pages.map((page) => claimFrom(page, `pages/f${round}`))));
+    }
+
+    expect(result.map(toRound)).toEqual(ONE_WINNER_EACH_ROUND);
+  });
+
+  test('Given a page and a worker, When each creates the same file at once, Then one call wins and the other finds the whole file', async ({
+    readyPage,
+  }) => {
+    await installClaimPath(readyPage);
+
+    const result = await readyPage.evaluate(
+      async ({ rounds, size }) => {
+        const modulePath = `${location.origin}/dist/esm/adapters/browser/index.js`;
+        const mod = (await import(modulePath)) as {
+          BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+        };
+        const source = `
+          import { BrowserFileSystem } from '${modulePath}';
+          const fs = new BrowserFileSystem(await navigator.storage.getDirectory());
+          self.onmessage = async ({ data: path }) => {
+            try {
+              await fs.writeExclusive(path, new Uint8Array(${size}).fill(1));
+              self.postMessage({ outcome: 'ok' });
+            } catch (err) {
+              const outcome = err.data?.code ?? err.name;
+              self.postMessage({ outcome, length: (await fs.read(path)).length });
+            }
+          };
+          self.postMessage('ready');
+        `;
+        const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+        const worker = new Worker(url, { type: 'module' });
+        const nextMessage = (): Promise<unknown> =>
+          new Promise((resolve, reject) => {
+            worker.onmessage = (event) => resolve(event.data);
+            worker.onerror = (event) => reject(new Error(event.message));
+          });
+        await nextMessage();
+        const { claimPath } = window as unknown as ClaimingWindow;
+        const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
+        const claims: Claim[][] = [];
+        for (let round = 0; round < rounds; round += 1) {
+          const path = `worker/f${round}`;
+          const fromWorker = nextMessage() as Promise<Claim>;
+          worker.postMessage(path);
+          claims.push(await Promise.all([claimPath(sut, path, size), fromWorker]));
+        }
+        worker.terminate();
+        URL.revokeObjectURL(url);
+        return claims;
+      },
+      { rounds: EXCLUSIVE_ROUNDS, size: EXCLUSIVE_BYTES },
+    );
+
+    expect(result.map(toRound)).toEqual(ONE_WINNER_EACH_ROUND);
+  });
+
+  test('Given one repository, When two adds run at once, Then each add stages its file or is refused on the lock', async ({
+    readyPage,
+  }) => {
+    const result = await readyPage.evaluate(
+      async ({ rounds, size }) => {
+        const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+        const mod = (await import(MODULE_PATH)) as {
+          BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+        };
+        const tsgit = (window as unknown as { __tsgit: ExclusiveAddOpener }).__tsgit;
+        const root = await navigator.storage.getDirectory();
+        const names = ['f1', 'f2'];
+        const verdicts: string[][] = [];
+        for (let round = 0; round < rounds; round += 1) {
+          const rootHandle = await root.getDirectoryHandle(`r${round}`, { create: true });
+          const repo = await tsgit.openRepository({ rootHandle });
+          try {
+            await repo.init();
+            const sut = new mod.BrowserFileSystem(rootHandle);
+            for (const [index, name] of names.entries()) {
+              await sut.write(name, new Uint8Array(size).fill(index + 1));
+            }
+            const outcomes = await Promise.all(
+              names.map((name) =>
+                repo.add([name]).then(
+                  () => 'ok',
+                  (err: { data?: { code?: string }; name: string }) => err.data?.code ?? err.name,
+                ),
+              ),
+            );
+            const staged = (await repo.status()).changes.map((change) => change.path);
+            verdicts.push(
+              names.map(
+                (name, index) =>
+                  `${outcomes[index]}:${staged.includes(name) ? 'staged' : 'unstaged'}`,
+              ),
+            );
+          } finally {
+            await repo.dispose();
+          }
+        }
+        return verdicts;
+      },
+      { rounds: EXCLUSIVE_ROUNDS, size: EXCLUSIVE_BYTES },
+    );
+
+    const allowed = ['ok:staged', 'RESOURCE_LOCKED:unstaged'];
+    expect(result.flat().filter((verdict) => !allowed.includes(verdict))).toEqual([]);
+    expect(result.filter((round) => !round.includes('ok:staged'))).toEqual([]);
+  });
+});
+
+const REPLACE_ROUNDS = 100;
+// The bytes of each version in turn, the version at `index` filled with `index + 1`. The sizes differ
+// so that the bytes of one version read at the length of another show.
+const REPLACED_SIZES = [100, 300_000, 5_000, 70_000];
+const READ_BOUND = 20_000;
+const WRITER_DONE_KEY = 'opfs-replace-writer-done';
+
+interface ReadingWindow {
+  hasReadWhole?: boolean;
+}
+
+const REPLACEMENTS = [
+  { title: 'renaming over', writtenPath: 'rr/t.lock' },
+  { title: 'writing', writtenPath: 'rr/t' },
+];
+
+test.describe('OPFS read beside a replacement', () => {
+  test.skip(({ browserName }) => browserName === 'webkit', 'OPFS not exposed in Playwright WebKit');
+
+  for (const { title, writtenPath } of REPLACEMENTS) {
+    test(`Given one page ${title} a file, When another page reads it, Then every read returns one whole version`, async ({
+      readyPage,
+      context,
+    }) => {
+      const otherPage = await context.newPage();
+      await waitForTsgitReady(otherPage);
+      await readyPage.evaluate(
+        async ({ sizes, doneKey }) => {
+          const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+          const mod = (await import(MODULE_PATH)) as {
+            BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+          };
+          const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
+          localStorage.removeItem(doneKey);
+          await sut.write('rr/t', new Uint8Array(sizes[0] as number).fill(1));
+        },
+        { sizes: REPLACED_SIZES, doneKey: WRITER_DONE_KEY },
+      );
+
+      const reading = otherPage.evaluate(
+        async ({ sizes, doneKey, bound }) => {
+          const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+          const mod = (await import(MODULE_PATH)) as {
+            BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+          };
+          const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
+          const rejections: string[] = [];
+          const wholeVersions: number[] = [];
+          let torn = 0;
+          for (let i = 0; i < bound && localStorage.getItem(doneKey) === null; i += 1) {
+            try {
+              const bytes = await sut.read('rr/t');
+              const fill = bytes[0] ?? 0;
+              if (bytes.length === sizes[fill - 1] && bytes.every((byte) => byte === fill)) {
+                if (!wholeVersions.includes(fill)) wholeVersions.push(fill);
+                (window as unknown as ReadingWindow).hasReadWhole = true;
+              } else torn += 1;
+            } catch (err) {
+              rejections.push((err as Error).name);
+            }
+          }
+          return { rejections, torn, wholeVersions };
+        },
+        { sizes: REPLACED_SIZES, doneKey: WRITER_DONE_KEY, bound: READ_BOUND },
+      );
+      // The replacements start only once the reader reads, however long its page took to start.
+      await otherPage.waitForFunction(
+        () => (window as unknown as ReadingWindow).hasReadWhole === true,
+      );
+      const writing = readyPage.evaluate(
+        async ({ rounds, sizes, doneKey, writtenPath }) => {
+          const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+          const mod = (await import(MODULE_PATH)) as {
+            BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+          };
+          const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
+          try {
+            for (let round = 0; round < rounds; round += 1) {
+              const index = round % sizes.length;
+              const version = new Uint8Array(sizes[index] as number).fill(index + 1);
+              await sut.write(writtenPath, version);
+              if (writtenPath !== 'rr/t') await sut.rename(writtenPath, 'rr/t');
+            }
+          } finally {
+            localStorage.setItem(doneKey, 'done');
+          }
+        },
+        { rounds: REPLACE_ROUNDS, sizes: REPLACED_SIZES, doneKey: WRITER_DONE_KEY, writtenPath },
+      );
+      const [result] = await Promise.all([reading, writing]);
+
+      expect(result.rejections).toEqual([]);
+      expect(result.torn).toBe(0);
+      const replacements = result.wholeVersions.filter((version) => version !== 1);
+      expect(replacements).not.toEqual([]);
+    });
+  }
+});
+
+// Long enough for a second write of the same bytes to carry a later date.
+const LATER_DATE_DELAY_MS = 50;
+const RENAME_CASES = [
+  { src: 'mv/a', dst: 'mv/b', isOccupied: true },
+  { src: 'mv/a', dst: 'other/b', isOccupied: true },
+  { src: 'mv/a', dst: 'missing/dir/b', isOccupied: false },
+];
+
+test.describe('OPFS rename', () => {
+  test.skip(({ browserName }) => browserName === 'webkit', 'OPFS not exposed in Playwright WebKit');
+
+  test('Given a file, When renamed over another one or into a directory that does not exist, Then the target takes its bytes and date', async ({
+    readyPage,
+  }) => {
+    const result = await readyPage.evaluate(
+      async ({ cases, delayMs }) => {
+        const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+        const mod = (await import(MODULE_PATH)) as {
+          BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+        };
+        const sut = new mod.BrowserFileSystem(await navigator.storage.getDirectory());
+        const moves: {
+          bytes: number[];
+          sourceLeft: boolean;
+          written: number;
+          moved: number;
+        }[] = [];
+        for (const { src, dst, isOccupied } of cases) {
+          if (isOccupied) await sut.write(dst, new Uint8Array([9]));
+          await sut.write(src, new Uint8Array([1, 2, 3]));
+          const written = (await sut.stat(src)).mtimeMs;
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          await sut.rename(src, dst);
+          moves.push({
+            bytes: Array.from(await sut.read(dst)),
+            sourceLeft: await sut.exists(src),
+            written,
+            moved: (await sut.stat(dst)).mtimeMs,
+          });
+        }
+        return moves;
+      },
+      { cases: RENAME_CASES, delayMs: LATER_DATE_DELAY_MS },
+    );
+
+    await test.step('the target has the new bytes and the source does not exist', () => {
+      expect(result.map(({ bytes, sourceLeft }) => ({ bytes, sourceLeft }))).toEqual(
+        RENAME_CASES.map(() => ({ bytes: [1, 2, 3], sourceLeft: false })),
+      );
+    });
+
+    await test.step('the target keeps the date of the source', () => {
+      expect(result.map(({ moved }) => moved)).toEqual(result.map(({ written }) => written));
+    });
+  });
+});
+
+const REFTABLE_ROUNDS = 10;
+const TAGS_PER_ROUND = 10;
+const ALLOWED_TAG_VERDICTS = ['ok:written', 'REFTABLE_LOCKED:absent'];
+
+// The shape `git init --ref-format=reftable` leaves, with an empty stack.
+const REFTABLE_REPOSITORY_FILES = [
+  ['.git/config', '[core]\n\trepositoryformatversion = 1\n[extensions]\n\trefStorage = reftable\n'],
+  ['.git/HEAD', 'ref: refs/heads/main\n'],
+  ['.git/objects/info/packs', ''],
+  ['.git/refs/heads', 'this repository uses the reftable format\n'],
+  ['.git/reftable/tables.list', ''],
+] as const;
+
+interface TaggingRepository {
+  primitives: { writeObject(object: unknown): Promise<string> };
+  tag: {
+    create(input: { name: string; target: string }): Promise<unknown>;
+    list(): Promise<{ tags: ReadonlyArray<{ name: string }> }>;
+  };
+  dispose(): Promise<void>;
+}
+
+interface TaggingOpener {
+  openRepository(options: { rootHandle: FileSystemDirectoryHandle }): Promise<TaggingRepository>;
+}
+
+test.describe('OPFS reftable', () => {
+  test.skip(({ browserName }) => browserName === 'webkit', 'OPFS not exposed in Playwright WebKit');
+
+  test('Given two repository objects on one reftable repository, When they create tags at once, Then each tag is written or refused on the lock', async ({
+    readyPage,
+  }) => {
+    const result = await readyPage.evaluate(
+      async ({ rounds, tags, files }) => {
+        const MODULE_PATH = '/dist/esm/adapters/browser/index.js';
+        const mod = (await import(MODULE_PATH)) as {
+          BrowserFileSystem: new (rootHandle: FileSystemDirectoryHandle) => OpfsFs;
+        };
+        const tsgit = (window as unknown as { __tsgit: TaggingOpener }).__tsgit;
+        const root = await navigator.storage.getDirectory();
+        const author = {
+          name: 'A U Thor',
+          email: 'author@example.com',
+          timestamp: 0,
+          timezoneOffset: '+0000',
+        };
+        const outcomes: { verdicts: string[]; locks: string[] }[] = [];
+        for (let round = 0; round < rounds; round += 1) {
+          const rootHandle = await root.getDirectoryHandle(`rt${round}`, { create: true });
+          const sut = new mod.BrowserFileSystem(rootHandle);
+          for (const [path, content] of files) {
+            await sut.write(path, new TextEncoder().encode(content));
+          }
+          const writers = [
+            await tsgit.openRepository({ rootHandle }),
+            await tsgit.openRepository({ rootHandle }),
+          ] as const;
+          const target = await writers[0].primitives.writeObject({
+            type: 'commit',
+            id: '',
+            data: {
+              tree: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+              parents: [],
+              author,
+              committer: author,
+              message: 'tagged commit',
+              extraHeaders: [],
+            },
+          });
+          const names = Array.from({ length: tags }, (_, index) => `t${index}`);
+          const codes = await Promise.all(
+            names.map((name, index) =>
+              writers[index % 2 === 0 ? 0 : 1].tag.create({ name, target }).then(
+                () => 'ok',
+                (err: { data?: { code?: string }; name: string }) => err.data?.code ?? err.name,
+              ),
+            ),
+          );
+          const reader = await tsgit.openRepository({ rootHandle });
+          const listed = (await reader.tag.list()).tags.map((tag) => tag.name);
+          outcomes.push({
+            verdicts: names.map(
+              (name, index) =>
+                `${codes[index]}:${listed.includes(`refs/tags/${name}`) ? 'written' : 'absent'}`,
+            ),
+            locks: (await sut.readdir('.git/reftable'))
+              .map((entry) => entry.name)
+              .filter((name) => name.endsWith('.lock')),
+          });
+          await Promise.all([...writers, reader].map((repo) => repo.dispose()));
+        }
+        return outcomes;
+      },
+      { rounds: REFTABLE_ROUNDS, tags: TAGS_PER_ROUND, files: REFTABLE_REPOSITORY_FILES },
+    );
+
+    await test.step('each tag is written, or refused on the lock and absent', () => {
+      const verdicts = result.flatMap((round) => round.verdicts);
+      expect(verdicts.filter((verdict) => !ALLOWED_TAG_VERDICTS.includes(verdict))).toEqual([]);
+    });
+
+    await test.step('each round writes at least one tag', () => {
+      expect(result.filter((round) => !round.verdicts.includes('ok:written'))).toEqual([]);
+    });
+
+    await test.step('no lock is left behind', () => {
+      expect(result.flatMap((round) => round.locks)).toEqual([]);
     });
   });
 });
